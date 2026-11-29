@@ -7,6 +7,7 @@
 #include "ui/ui_internal.h"
 #include "brain.h"
 #include "brain/brain_host.h"
+#include "core/combo.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -215,6 +216,154 @@ static int pane_note(canvas_t *c, int y, const char *s, color_t col)
     return h;
 }
 
+/* ---- 콤보와 손맛 (때는 juice.c가 정한다) ----
+ * 내 칸 안에는 테두리와 그 안쪽 가장자리만 쓴다. 칸 안의 어느 자리든 어떤 스테이지는 캐릭터나 안내를 그리므로
+ * (날기의 새는 천장까지 날고, 보트와 달리기는 맨 위 줄 아래에 안내를 쓴다) 글자는 코어의 아래 띠에 둔다.
+ *   득점: 테두리가 잠깐 초록이 되고, 칸의 왼쪽과 오른쪽 가장자리를 따라 불꽃이 튀어 오른다(득점이 클수록, 콤보가
+ *         높을수록 많다). 아래 띠의 "YOU n"이 몇 틱 튄다. 콤보 숫자가 오르는 득점에서만 그런다(점수가 매 틱 오르는
+ *         스테이지에서도 COMBO_STEP_GAP틱에 한 번이다)
+ *   콤보 2 이상: 아래 띠의 "FLY n" 뒤에 검은 딱지로 "XN"과, 그 밑에 끊기기까지 남은 시간을 줄어드는 선으로.
+ *         숫자가 오른 순간에는 딱지가 위로 커지며 뒤집힌 색으로 번쩍인다. 줄다리기 막대는 그만큼 짧아진다
+ *   피버(콤보 FEVER_AT 이상): 테두리에 무지개가 돌고 불꽃이 계속 오른다. 피버가 시작되고 1초 동안 딱지에 "FEVER!"
+ *   실점: 테두리가 잠깐 빨강이 된다. 콤보 3 이상이 끊겼으면 딱지 자리에 잠깐 "끊김"
+ *   초파리의 득점: 초파리 칸의 테두리가 잠깐 빨강이 된다
+ * 앞뒤가 바뀐 순간("역전!", "추월당함!"이 막대 자리에 뜬다)에는 딱지를 그리지 않는다.
+ * 불꽃의 자리는 틱 번호를 섞은 수로 정한다(그림을 그릴 때마다 같은 틱이면 같은 자리다). */
+#define PULSE_TICKS 4         /* 득점, 실점 때 테두리의 색이 바뀌어 있는 틱(앞의 2틱은 안쪽 줄까지 두 줄) */
+#define SPARK_LIFE  10        /* 불꽃 하나가 떠 있는 틱 */
+#define JUMP_TICKS  3         /* 콤보 숫자가 오른 뒤 딱지가 커져 있는 틱 */
+#define POP_TICKS   4         /* 아래 띠의 내 점수가 튀는 틱 */
+#define BREAK_TICKS 16        /* "끊김"을 보여 주는 틱 */
+#define FEVER_SHOUT 20        /* 피버가 시작된 뒤 딱지에 "FEVER!"를 쓰는 틱. 그 뒤에는 숫자만 쓴다(오래 깜빡이면 시끄럽다) */
+#define SPARK_TOP   14        /* 불꽃은 내 칸의 위에서 이만큼 아래에서 사라진다(스테이지가 맨 위에 그리는 줄) */
+#define SPARK_LOW   20        /* 불꽃은 내 칸의 아래에서 이만큼 위에서부터 떠오른다(스테이지가 맨 아래에 그리는 줄) */
+
+static const color_t rainbow[] = { C_RED, C_ORANGE, C_YELLOW, C_GREEN, C_CYAN, C_BLUE, C_PURPLE, C_PINK };
+#define RAINBOW_N ((int)(sizeof rainbow / sizeof rainbow[0]))
+static const color_t warm[] = { C_YELLOW, C_ORANGE, C_PINK, C_WHITE };     /* "FEVER!"의 색 */
+
+/* 콤보의 색: 2는 흰색, 3~4는 노랑, 피버는 주황(딱지 밑의 선은 분홍) */
+static color_t combo_color(int combo)
+{
+    if (combo >= FEVER_AT) return C_ORANGE;
+    return combo >= 3 ? C_YELLOW : C_WHITE;
+}
+
+/* 네모의 테두리를 무지개로. 색 띠가 틱마다 시계 방향으로 돈다 */
+static void rainbow_rect(canvas_t *c, int x, int y, int w, int h, int tick)
+{
+    #define RB(p) rainbow[((((p) - tick * 3) % (RAINBOW_N * 8) + RAINBOW_N * 8) % (RAINBOW_N * 8)) / 8]
+    int p = 0;
+    for (int i = 0; i < w; i++, p++) ui_px(c, x + i, y, RB(p));
+    for (int i = 1; i < h; i++, p++) ui_px(c, x + w - 1, y + i, RB(p));
+    for (int i = w - 2; i >= 0; i--, p++) ui_px(c, x + i, y + h - 1, RB(p));
+    for (int i = h - 2; i >= 1; i--, p++) ui_px(c, x, y + i, RB(p));
+    #undef RB
+}
+
+/* 불꽃 하나. side 0은 내 칸의 왼쪽 가장자리, 1은 오른쪽. h가 자리와 빠르기를 정하고, a는 떠오른 뒤 지난 틱이다 */
+static color_t spark_color(int combo, uint32_t h)
+{
+    if (combo >= FEVER_AT) return rainbow[(h >> 20) % RAINBOW_N];
+    if ((h >> 20) % 3 == 0) return C_WHITE;
+    return combo >= 3 ? C_YELLOW : C_GOOD;
+}
+
+/* 불꽃의 꼬리 색: 머리보다 조금 어둡게 */
+static color_t spark_tail(color_t col)
+{
+    switch (col) {
+    case C_WHITE: return C_GRAY3;
+    case C_GOOD: return C_GREEN;
+    case C_YELLOW: return C_ORANGE;
+    default: return col;
+    }
+}
+
+static void spark(canvas_t *c, int side, uint32_t h, int a, int combo)
+{
+    color_t col = a < 2 ? C_WHITE : spark_color(combo, h);                      /* 막 튄 불꽃은 희다 */
+    int inset = 1 + (int)(h % 6);
+    int x = side ? ME_X + PANE_W - 3 - inset : ME_X + inset;
+    int y = TOP_H + PANE_H - SPARK_LOW - (int)((h >> 4) % 50) - a * (2 + (int)((h >> 10) % 3));
+    if (((h >> 13) + (uint32_t)a) % 3 == 0) x += side ? -1 : 1;                  /* 조금씩 흔들린다 */
+    if (y <= TOP_H + SPARK_TOP) return;
+    int sz = a < SPARK_LIFE - 3 && (h >> 16) % 3 != 0 ? 2 : 1;                   /* 대개 2x2, 끝 무렵에는 한 점 */
+    ui_rect(c, x, y, sz, sz, col);
+    if (y + sz + 1 < TOP_H + PANE_H - 1) ui_rect(c, x + sz / 2, y + sz, 1, 2, spark_tail(col));
+}
+
+static void draw_sparks(canvas_t *c, const juice_view_t *j)
+{
+    if (j->gain_age < SPARK_LIFE) {                  /* 득점: 한 번에 튀는 불꽃 */
+        int n = 4 + j->gain / 2 + j->combo / 2;
+        if (n > 8) n = 8;
+        uint32_t at = (uint32_t)(j->tick - j->gain_age);
+        for (int side = 0; side < 2; side++)
+            for (int k = 0; k < n; k++) {
+                uint32_t h = mix(at, (uint32_t)(side * 16 + k), 41u);
+                int a = j->gain_age - (int)((h >> 24) % 2);                     /* 한 틱 늦게 떠오르는 것도 있다 */
+                if (a >= 0) spark(c, side, h, a, j->combo);
+            }
+    }
+    if (j->fever)                                    /* 피버: 두 틱에 하나꼴로 양쪽에서 계속 오른다 */
+        for (int a = 0; a < SPARK_LIFE && a <= j->fever_age; a++)
+            for (int side = 0; side < 2; side++) {
+                uint32_t h = mix((uint32_t)(j->tick - a), (uint32_t)side, 97u);
+                if ((h >> 28) % 2 == 0) spark(c, side, h, a, j->combo);
+            }
+}
+
+/* 내 칸의 테두리 위에 득점과 실점의 깜빡임, 피버의 무지개를 그린다. 앞뒤가 바뀐 순간(flip)에는 그리지 않는다.
+ * 마지막 3초에는 바깥 줄의 깜빡임을 그대로 두고 안쪽 줄에만 그린다 */
+static void draw_juice_edge(canvas_t *c, const juice_view_t *j, int last)
+{
+    color_t pulse = C_NONE;
+    int age = 0;
+    if (j->loss_age < PULSE_TICKS && j->loss_age <= j->gain_age) { pulse = C_RED; age = j->loss_age; }
+    else if (j->gain_age < PULSE_TICKS) { pulse = C_GOOD; age = j->gain_age; }
+    if (pulse != C_NONE) {
+        if (!last) frame_rect(c, ME_X - 1, TOP_H - 1, PANE_W + 2, PANE_H + 2, pulse);
+        if (age < 2 || last) frame_rect(c, ME_X, TOP_H, PANE_W, PANE_H, pulse);
+    } else if (j->fever && !last) {
+        rainbow_rect(c, ME_X - 1, TOP_H - 1, PANE_W + 2, PANE_H + 2, j->tick);
+    }
+}
+
+/* 아래 띠(위 by)의 x에 콤보 딱지: "XN", 피버가 시작된 1초 동안 "FEVER!", 끊겼으면 "끊김".
+ * 딱지의 폭을 돌려준다. 그릴 것이 없으면 0 */
+static int draw_combo(canvas_t *c, const juice_view_t *j, int x, int by)
+{
+    static const char fever[] = "FEVER!", cut[] = "끊김";
+    int w = ui_text_w(fever) + 6;                    /* 딱지의 폭은 늘 같다(줄다리기 막대가 숫자마다 움직이지 않게) */
+    if (j->combo >= 2) {
+        char num[16];
+        snprintf(num, sizeof num, "X%d", j->combo);
+        if (ui_text_w(num) + 6 > w) w = ui_text_w(num) + 6;
+        color_t col = combo_color(j->combo);
+        if (j->gain_age < JUMP_TICKS) {
+            /* 숫자가 막 올랐다: 딱지가 위로 커지며(내 칸의 맨 아래를 몇 줄 덮는다) 흰색, 그다음 콤보의 색으로 뒤집혀 번쩍인다 */
+            int up = JUMP_TICKS - j->gain_age;
+            ui_rect(c, x - 1, by - up, w + 2, 11 + up, j->gain_age == 0 ? C_WHITE : col);
+            ui_text(c, x + (w - ui_text_w(num)) / 2, by + 2 - up, num, C_BLACK);
+        } else {
+            int shout = j->fever && j->fever_age < FEVER_SHOUT;
+            ui_rect(c, x, by, w, 11, C_BLACK);
+            ui_text(c, x + (w - ui_text_w(shout ? fever : num)) / 2, by + 1, shout ? fever : num,
+                    shout ? warm[(j->tick / 2) % 4] : col);
+            /* 끊기기까지 남은 시간: 딱지 밑의 선이 줄어든다 */
+            ui_rect(c, x + 2, by + 9, (w - 4) * j->window / COMBO_WINDOW, 1, j->fever ? C_PINK : col);
+        }
+        return w;
+    }
+    if (j->break_age < BREAK_TICKS && j->broken >= 3) {
+        ui_rect(c, x, by - 2, w, 13, C_BLACK);       /* 한글은 12줄이라 딱지를 위로 두 줄 늘린다 */
+        ui_text(c, x + (w - ui_text_w(cut)) / 2, by - 1, cut, j->break_age < 2 ? C_RED : C_GRAY3);
+        return w;
+    }
+    return 0;
+}
+
 void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const panes[],
                          int n_players, int me, const hud_t *hud)
 {
@@ -241,9 +390,11 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
         snprintf(buf, sizeof buf, "TIME %d", (hud->ticks_left + 19) / 20);
     ui_text(full, SCREEN_W - 3 - ui_text_w(buf), 3, buf, C_TEXT);
 
-    /* 초파리 칸 */
+    /* 초파리 칸. 초파리가 득점하면 테두리가 잠깐 빨강이 된다 */
+    const juice_view_t *j = &hud->juice;
     canvas_blit(full, FLY_X, TOP_H, fly);
-    frame_rect(full, FLY_X - 1, TOP_H - 1, PANE_W + 2, PANE_H + 2, C_GRAY2);
+    frame_rect(full, FLY_X - 1, TOP_H - 1, PANE_W + 2, PANE_H + 2,
+               !j->on || j->fly_age >= 4 ? C_GRAY2 : (j->fly_age < 2 ? C_RED : CX_MAROON));
 
     /* 내 칸(테두리 강조) */
     if (me >= 0 && me < n_players)
@@ -252,6 +403,8 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
     color_t edge = hud->flip > 0 ? C_GOOD : (hud->flip < 0 ? C_RED : (last && (hud->ticks_left / 5) % 2 ? C_RED : C_YELLOW));
     frame_rect(full, ME_X - 1, TOP_H - 1, PANE_W + 2, PANE_H + 2, edge);
     if (hud->flip) frame_rect(full, ME_X, TOP_H, PANE_W, PANE_H, edge);
+    else if (j->on) draw_juice_edge(full, j, last);
+    if (j->on) draw_sparks(full, j);
 
     /* 오른쪽 위: 다른 참가자 한 명을 절반 크기로, 또는 키보드 치는 초파리. hud->watch가 정한다 */
     frame_rect(full, OTHER_X - 1, TOP_H - 1, OTHER_W + 1, OTHER_H + 1, C_GRAY2);
@@ -278,10 +431,22 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
     int by = TOP_H + PANE_H + 1;
     ui_rect(full, 0, by, SCREEN_W, SCREEN_H - by, C_GRAY1);
     snprintf(buf, sizeof buf, "YOU %d   FLY %d", hud->my_score, hud->fly_score);
-    ui_text(full, 3, by + 2, buf, hud->my_score >= hud->fly_score ? C_GOOD : C_BAD);
+    {
+        /* 득점하면 "YOU n"이 몇 틱 튄다: 초록 바탕에 흰 글자로 한 픽셀 올라갔다가, 노랑으로 */
+        char you[24];
+        int pop = j->on ? j->gain_age : JUICE_NEVER;
+        color_t col = hud->my_score >= hud->fly_score ? C_GOOD : C_BAD;
+        snprintf(you, sizeof you, "YOU %d", hud->my_score);
+        if (pop < 2) ui_rect(full, 1, by, ui_text_w(you) + 3, 11, C_GREEN);
+        ui_text(full, 3, by + 2 - (pop < 2), you, pop < 2 ? C_WHITE : (pop < POP_TICKS ? C_YELLOW : col));
+        ui_text(full, 3 + ui_text_w(you), by + 2, buf + strlen(you), col);
+    }
     /* 초파리와의 줄다리기: 막대의 초록이 내 몫이고 빨강이 초파리의 몫이다. 점수가 같으면 반반이고, 앞설수록 초록이
      * 넓어진다. 앞뒤가 바뀐 순간에는 막대 자리에 "역전!"이나 "추월당함!"을 쓴다 */
     int tx0 = 3 + ui_text_w(buf) + 8, tx1 = SCREEN_W - 3 - 44 - 6;
+    /* 콤보 딱지는 막대의 왼쪽 끝에 놓고 막대를 그만큼 줄인다. 앞뒤가 바뀐 순간에는 그 글자에 자리를 내준다 */
+    int chip = j->on && !hud->flip ? draw_combo(full, j, tx0 - 4, by) : 0;
+    if (chip > 0) tx0 += chip + 1;
     if (hud->flip) {
         const char *say = hud->flip > 0 ? "역전!" : "추월당함!";
         ui_text(full, (tx0 + tx1 - ui_text_w(say)) / 2, by - 1, say, hud->flip > 0 ? C_GOOD : C_BAD);

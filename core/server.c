@@ -34,6 +34,7 @@
 #include "boss/boss.h"
 #include "brain/brain_host.h"
 #include "core/brain_sup.h"
+#include "core/combo.h"
 #include "core/frame.h"
 #include "core/msg.h"
 #include "core/selfdir.h"
@@ -100,7 +101,8 @@ static struct {
     float phase2;                    /* 2페이즈로 넘어가는 초파리 체력의 비율. 음수이면 boss/config.ini의 값(phase2_hp), 0이면 2페이즈가 없다 */
     int idle_ms;                     /* 말이 없는 접속을 끊는 시간. 검사에서 --idle-ms=N 으로 줄인다 */
     int rejoin_ms;                   /* 끊긴 사람의 자리를 남겨 두는 시간. 0이면 끊기는 즉시 나간 것으로 한다(--rejoin-ms=N) */
-} opt = { PROTO_PORT, 4, 0, 0, 0, "fast", {{0}}, 0, 3000, 2000, 2000, 6000, 0, 0, -1, -1.0f, IDLE_WAIT_MS, REJOIN_WAIT_MS };
+} opt = { PROTO_PORT, 4, 0, 0, 0, "fast", {{0}}, 0, 3000, 2000, 3000, 6000, 0, 0, -1, -1.0f, IDLE_WAIT_MS, REJOIN_WAIT_MS };
+/* 판정은 3초다. 판정 화면이 점수를 세고, 승패를 띄우고, 보너스를 한 줄씩 보여 준 뒤 마지막 1초는 가만히 둔다 */
 
 static int64_t now_ms(void)
 {
@@ -677,6 +679,9 @@ typedef struct {
     int skip;                        /* 규칙 설명에서 스페이스를 눌렀다(다 읽었다) */
     int bot;                         /* 사람이 아니다(client --bot). "남은 시간 넘기기"에서 세지 않는다 */
     int revived;                     /* 기회 0으로 이번 라운드를 뛰어(부활전) 이겼다. 기회 1개로 돌아왔다(판정 단계) */
+    combo_t combo;                   /* 이번 라운드의 콤보(스테이지가 보낸 화면마다 센다, core/combo.h) */
+    int streak;                      /* 연달아 이긴 미니게임 라운드 수. 지면 0, 판을 시작할 때 0 */
+    int bonus, bonus_flags;          /* 이번 판정에서 누적 점수에 더한 보너스와 그 가지(BONUS_F_*) */
     long join_no;
     uint64_t token;                  /* 이 자리의 세션 토큰. 다시 들어오는 접속이 이것을 대면 자리를 돌려준다 */
     int64_t away_until;              /* 접속이 끊겼다: 이 시각(ms)까지 자리를 남겨 둔다. 0이면 기다리지 않는다 */
@@ -702,6 +707,14 @@ static void phase2_abort(void);
 static int present(int s)
 {
     return seats[s].used && (seats[s].connected || (seats[s].away_until && now_ms() < seats[s].away_until));
+}
+
+/* 라운드마다 새로 세는 것(점수, 승패, 부활, 콤보, 보너스)을 지운다 */
+static void clear_round(seat_t *p)
+{
+    p->passed = p->score = p->revived = 0;
+    p->bonus = p->bonus_flags = 0;
+    combo_reset(&p->combo);
 }
 
 static int host_seat(void)
@@ -736,6 +749,12 @@ static void send_phase(void)
         m.revived[s] = (uint8_t)seats[s].revived;
         m.score[s] = seats[s].score;
         m.total[s] = seats[s].total;
+        m.bonus[s] = seats[s].bonus;
+        m.bonus_flags[s] = (uint8_t)seats[s].bonus_flags;
+        if (!phase2_on) {                            /* 보스전 2페이즈의 판정에는 연승과 콤보를 싣지 않는다(보너스가 없다) */
+            m.streak[s] = (uint8_t)(seats[s].streak > 255 ? 255 : seats[s].streak);
+            m.max_combo[s] = (uint8_t)(seats[s].combo.max_combo > 255 ? 255 : seats[s].combo.max_combo);
+        }
         if (seats[s].used) memcpy(m.name[s], seats[s].name, PROTO_NAME_LEN);
     }
     atomic_store(&pub_seats, m.n_seats);
@@ -823,7 +842,7 @@ static void to_lobby(void)
         seats[s].away_until = 0;
         seats[s].ready = 0;
         seats[s].pane = -1;
-        seats[s].passed = seats[s].score = seats[s].revived = 0;
+        clear_round(&seats[s]);
     }
     fill_seats();
     send_phase();
@@ -861,7 +880,7 @@ static void start_round(void)
     int n = 0;
     /* 자리에 있는 사람은 모두 뛴다. 기회를 다 잃은 사람도 뛴다(부활전: 이기면 기회 1개로 돌아온다, enter_verdict) */
     for (int s = 0; s < PROTO_SEATS; s++) {
-        seats[s].passed = seats[s].score = seats[s].revived = 0;
+        clear_round(&seats[s]);
         seats[s].pane = present(s) ? n++ : -1;
     }
     if (n == 0) { finish_game(); return; }
@@ -900,7 +919,7 @@ static void start_game(void)
     round_no = void_count = 0;
     for (int s = 0; s < PROTO_SEATS; s++) {
         seats[s].lives = 3;
-        seats[s].total = 0;
+        seats[s].total = seats[s].streak = 0;
     }
     /* 스테이지 순서를 섞는다 */
     stage_rng_t r;
@@ -921,13 +940,40 @@ static void start_game(void)
     start_round();
 }
 
+/* 보너스: 판정 때 누적 점수에만 더한다(규칙과 값은 core/combo.h). 이번 라운드 점수와 승패는 그대로다.
+ * 연승은 미니게임 라운드를 이긴 수를 센다. 지면 0이 된다. 보스전 2페이즈의 판정에서는 부르지 않는다(연승도 세지 않는다).
+ * 나간 사람(접속이 끊긴 사람)과, 그 라운드의 화면을 하나도 받지 못한 자리(combo.have가 0)에는 주지 않는다 */
+static void award_bonus(int s)
+{
+    seat_t *p = &seats[s];
+    p->streak = p->passed ? p->streak + 1 : 0;
+    if (!p->connected) return;
+    combo_bonus_t b = combo_bonus(&p->combo, p->passed, p->streak);
+    if (b.amount <= 0) return;
+    p->bonus = b.amount;
+    p->bonus_flags = b.flags;
+    p->total += b.amount;
+    char why[96];
+    int n = 0;
+    why[0] = '\0';
+    if (b.comeback) n += snprintf(why + n, sizeof why - (size_t)n, "%s역전승 +%d", n ? ", " : "", b.comeback);
+    if (b.perfect) n += snprintf(why + n, sizeof why - (size_t)n, "%s퍼펙트 +%d", n ? ", " : "", b.perfect);
+    if (b.fever) n += snprintf(why + n, sizeof why - (size_t)n, "%s피버 x%d +%d", n ? ", " : "", p->combo.max_combo, b.fever);
+    if (b.streak) snprintf(why + n, sizeof why - (size_t)n, "%s%d연승 +%d", n ? ", " : "", p->streak, b.streak);
+    fprintf(stderr, "서버: %s 님 보너스 +%d (%s), 누적 %d\n", p->name, b.amount, why, p->total);
+}
+
 static void enter_verdict(void)
 {
     /* 초파리 점수도 참가자 점수와 같은 한도로 자른다. 한쪽만 자르면 비교가 뒤집힌다 */
     int fly = st.result.fly_score > SCORE_MAX ? SCORE_MAX
             : (st.result.fly_score < -SCORE_MAX ? -SCORE_MAX : st.result.fly_score);
     for (int s = 0; s < PROTO_SEATS; s++) {
-        if (!seats[s].used || seats[s].pane < 0) continue;
+        seats[s].bonus = seats[s].bonus_flags = 0;
+        if (!seats[s].used || seats[s].pane < 0) {
+            if (!phase2_on) seats[s].streak = 0;             /* 이번 라운드를 뛰지 않았다. 연승이 끊긴다 */
+            continue;
+        }
         /* 스테이지가 터무니없는 점수를 보내도 누적 점수가 넘치지 않게 범위를 자른다 */
         int32_t sc = st.result.score[seats[s].pane];
         seats[s].score = sc > SCORE_MAX ? SCORE_MAX : (sc < -SCORE_MAX ? -SCORE_MAX : sc);
@@ -938,6 +984,7 @@ static void enter_verdict(void)
         if (seats[s].revived) seats[s].lives = 1;
         else if (!seats[s].passed && seats[s].lives > 0) seats[s].lives--;
         seats[s].total += seats[s].score;
+        if (!phase2_on) award_bonus(s);
     }
     fly_score = fly;
     stage_close();                               /* 스테이지는 스스로 끝난다. 거두는 것은 SIGCHLD에서 */
@@ -1011,7 +1058,7 @@ static void start_boss(void)
     if (opt.boss_sec > 0) c.ticks = opt.boss_sec * 20;
     if (opt.phase2 >= 0.0f) c.phase2_hp = opt.phase2;
     for (int s = 0; s < PROTO_SEATS; s++) {
-        seats[s].passed = seats[s].score = seats[s].revived = 0;
+        clear_round(&seats[s]);
         seats[s].pane = -1;
         if (present(s) && seats[s].lives > 0 && n < BOSS_PLAYERS) {
             seats[s].pane = n;
@@ -1079,7 +1126,10 @@ static void start_phase2(void)
     fprintf(stderr, "서버: 보스전 2페이즈 시작 (참가자 %d명, 초파리 체력 %d/%d)\n", n, boss.fly.hp, boss.fly.hp_max);
     phase2_on = 1;
     fly_score = 0;
-    for (int s = 0; s < PROTO_SEATS; s++) seats[s].skip = 0;
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        seats[s].skip = 0;
+        combo_reset(&seats[s].combo);                    /* 2페이즈에는 보너스가 없다. 지난 라운드의 콤보만 지워 둔다 */
+    }
     phase = PH_CARD;
     deadline = now_ms() + opt.card_ms;
     send_phase();
@@ -1154,6 +1204,21 @@ static void skip_check(const frame_head_t *fh)
     fprintf(stderr, "서버: 사람 참가자가 모두 탈락했거나 끝냈습니다. 남은 %d틱을 빨리 감습니다\n", st.info.n_ticks - st.ticks_sent);
 }
 
+/* 콤보: 스테이지가 보낸 화면마다 참가자의 점수, 초파리 점수, 상태를 센다. 보너스는 판정 때 준다(award_bonus).
+ * 스테이지가 터무니없는 점수를 보내도 넘치지 않게 판정과 같은 한도로 자른다 */
+static int clamp_score(int32_t v) { return v > SCORE_MAX ? SCORE_MAX : (v < -SCORE_MAX ? -SCORE_MAX : v); }
+
+static void combo_track(const frame_head_t *fh)
+{
+    if (phase != PH_PLAY) return;
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        int p = seats[s].pane;
+        if (!seats[s].used || p < 0 || p >= fh->n_panes || p >= PROTO_PANES) continue;
+        combo_step(&seats[s].combo, fh->tick, clamp_score(fh->score[p]), clamp_score(fh->fly_score),
+                   fh->state[p] & FRAME_STATE_MASK);
+    }
+}
+
 static void on_stage_readable(void)
 {
     msg_hdr_t h;
@@ -1176,6 +1241,7 @@ static void on_stage_readable(void)
             frame_head_t fh;
             memcpy(&fh, stage_buf, sizeof fh);
             skip_check(&fh);
+            combo_track(&fh);
         }
         uint8_t flags = (uint8_t)(h.flags | (st.fast ? FRAME_FAST : 0) | ((st.auto_secs << FRAME_AUTO_SHIFT) & FRAME_AUTO_MASK));
         for (int i = 0; i < MAX_CONN; i++)

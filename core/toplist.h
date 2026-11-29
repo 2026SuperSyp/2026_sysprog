@@ -21,7 +21,7 @@ void toplist_draw(canvas_t *full, const top_msg_t *m, int y0, int y1, int mark_f
 int  default_screen_drew(void);
 
 /* 기본 화면(core/default_screens.c)에서 비어 있는 띠 */
-#define TOPLIST_RANK_Y0   (16 + 9 * PROTO_SEATS)     /* 이번 판 순위 줄들의 아래 */
+#define TOPLIST_RANK_Y0   (16 + 13 * PROTO_SEATS)    /* 이번 판 순위 줄들(13픽셀 간격)의 아래 */
 #define TOPLIST_RANK_Y1   SCREEN_H
 #define TOPLIST_LOBBY_Y0  (32 + 10 * PROTO_SEATS)    /* 참가자 줄들의 아래 */
 #define TOPLIST_LOBBY_Y1  118                        /* 아래 안내 글자의 위 */
