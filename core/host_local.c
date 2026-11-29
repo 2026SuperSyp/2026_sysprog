@@ -1,7 +1,8 @@
 /* 터미널 앞단: make run이 쓴다.
- * 흐름: 규칙 설명 3초 -> 3, 2, 1, GO 2초 -> 게임 -> 판정 2초
+ * 흐름: 규칙 설명 3초 -> 3, 2, 1, GO 2초 -> 게임 -> 판정 3초(서버의 판정과 같은 길이)
  * 0번 참가자는 키보드와 마우스, 나머지는 무작위 입력이다. q로 나간다.
  * 탈락하면 R로 되살아나거나(부활이 있는 스테이지) 스페이스로 남은 시간을 빨리 감는다. */
+#include "core/combo.h"
 #include "core/host.h"
 #include "core/log.h"
 #include "core/scenes.h"
@@ -19,6 +20,7 @@
 #define FAST_NS   10000000L      /* 남은 시간을 빨리 감을 때의 틱 간격. 서버(FAST_TICK_MS)와 같다 */
 #define AUTO_TICKS 60            /* 탈락한 뒤 이만큼(3초) 되살아나지 않으면 저절로 빨리 감는다. 서버(AUTO_SKIP_TICKS)와 같다 */
 #define OUT_CAP   (1 << 20)
+#define VERDICT_TICKS 60         /* 판정 화면(3초) */
 
 typedef struct {
     const host_opts_t *o;
@@ -33,6 +35,7 @@ typedef struct {
     int watch;                 /* 오른쪽 위에 보여 줄 것: 다른 참가자 또는 WATCH_FLY. Tab으로 바꾼다 */
     int fast;                  /* 내가 더 뛰지 않는다: 남은 틱을 빠르게 돌린다 */
     int out_since;             /* 내가 탈락한 틱 + 1. 뛰고 있으면 0. 이때부터 AUTO_TICKS 동안 되살아나지 않으면 빨리 감는다 */
+    combo_t combo[8];          /* 참가자마다의 콤보. 판정 화면의 보너스를 서버와 같은 규칙으로 센다(core/combo.h) */
 } local_t;
 
 static void write_all(const char *buf, size_t n)
@@ -174,6 +177,10 @@ static void local_frame(host_frontend_t *fe, int tick, const canvas_t *fly,
         .fast = L->fast,
         .auto_secs = auto_secs,
     };
+    juice_step(tick, hud.my_score, hud.fly_score, mine);         /* 콤보와 손맛 효과 */
+    hud.juice = juice_view();
+    for (int p = 0; p < L->o->n_players && p < 8; p++)          /* 판정의 보너스를 세는 콤보(모든 참가자) */
+        combo_step(&L->combo[p], tick, (int)(res->score[p] + 0.5f), hud.fly_score, state[p] & HOST_STATE_MASK);
     compose_stage_frame(L->full, fly, panes, L->o->n_players, 0, &hud);
     show(L);
 }
@@ -231,16 +238,24 @@ int host_local_main(const host_opts_t *o, int argc, char **argv)
     stage_result_t res;
     host_play(o, &fe, &res);
 
-    round_result_t rr = { .n = o->n_players, .fly_score = (float)(int)(res.fly_score + 0.5f),
-                          .stage_name = L.info->title, .me = 0 };
-    for (int p = 0; p < o->n_players && p < 8; p++) {
+    /* 판정. 한 판뿐이므로 연승은 이겼으면 1이다(연승 보너스는 없다). 보너스는 서버와 같은 규칙으로 센다 */
+    round_result_t rr = { .n = o->n_players < 8 ? o->n_players : 8, .fly_score = (float)(int)(res.fly_score + 0.5f),
+                          .stage_name = L.info->title, .me = 0, .dur = VERDICT_TICKS * STAGE_TICK_DT };
+    for (int p = 0; p < rr.n; p++) {
         snprintf(rr.name[p], sizeof rr.name[p], p == 0 ? "YOU" : "BOT%d", p);
         rr.score[p] = (float)(int)(res.score[p] + 0.5f);
         rr.passed[p] = rr.score[p] >= rr.fly_score;
         rr.lives[p] = rr.passed[p] ? 3 : 2;
         rr.next[p] = NEXT_ROUND;
+        rr.streak[p] = rr.passed[p];
+        rr.max_combo[p] = L.combo[p].max_combo;
+        combo_bonus_t b = combo_bonus(&L.combo[p], rr.passed[p], rr.streak[p]);
+        rr.bonus_comeback[p] = b.comeback;
+        rr.bonus_perfect[p] = b.perfect;
+        rr.bonus_fever[p] = b.fever;
+        rr.bonus_streak[p] = b.streak;
     }
-    scene(&L, 40, draw_verdict, &rr);
+    scene(&L, VERDICT_TICKS, draw_verdict, &rr);
 
     term_leave();
     /* 결과는 로그로 보낸다. make run이 끝나면서 로그의 마지막 줄들을 보여 준다. */

@@ -75,6 +75,29 @@ void fx_set_in_draw(int on);                 /* 켜져 있는 동안 fx_*가 불
  * screen은 초파리 앞의 모니터에 띄울 그림(초파리 칸)이고 없으면 NULL이다. */
 void flycam_draw(canvas_t *c, int x, int y, const float *rate, int frame, const canvas_t *screen);
 
+/* ---- 콤보와 손맛 (juice.c) ---- */
+/* 미니게임 화면에서 내 칸의 점수가 오르고 내리는 것을 보고 콤보와 효과의 때를 정한다. 규칙은 core/combo.h에 있다.
+ * 그리는 쪽(core/client.c, core/host_local.c)이 새 틱마다 juice_step을 한 번 부르고, juice_view로 받은 것을
+ * hud_t의 juice에 넣는다. 같은 틱을 다시 주면 아무것도 하지 않고, 틱이 되돌아가면 새 판으로 보고 처음부터 센다.
+ * 상태는 하나뿐이다. 한 스레드(그리는 스레드)에서만 부른다. */
+#define JUICE_NEVER (1 << 20)    /* 아직 없었던 사건까지 지난 틱 */
+typedef struct {
+    int on;                      /* 0이면 아무것도 그리지 않는다(아직 프레임을 받지 않았다) */
+    int tick;                    /* 마지막으로 본 틱. 반짝임과 불꽃의 자리를 여기서 정한다 */
+    int combo;                   /* 지금 콤보. 2 이상이면 글자를 띄운다 */
+    int window;                  /* 콤보가 끊기기까지 남은 틱 */
+    int fever;                   /* 피버 중이다 */
+    int fever_age;               /* 피버가 시작된 뒤 지난 틱 */
+    int gain_age, gain;          /* 콤보 숫자가 마지막으로 오른 뒤 지난 틱과 그때 오른 점수 */
+    int loss_age;                /* 마지막 실점 뒤 지난 틱 */
+    int break_age, broken;       /* 콤보가 실점으로 끊긴 뒤 지난 틱과 끊긴 숫자 */
+    int fly_age;                 /* 초파리가 마지막으로 득점한(테두리를 깜빡인) 뒤 지난 틱 */
+} juice_view_t;
+void juice_reset(void);
+/* tick의 내 점수, 초파리 점수(반올림한 정수)와 내 상태(STAGE_*) */
+void juice_step(int tick, int my_score, int fly_score, int state);
+juice_view_t juice_view(void);
+
 /* ---- 합성 (compose.c) ---- */
 struct brain_map;                /* brain/brain_host.h */
 typedef struct {
@@ -101,6 +124,7 @@ typedef struct {
     int skip;                    /* 내가 "넘기기"(스페이스)를 이미 눌렀다. 다른 참가자를 기다리는 중이다 */
     int fast;                    /* 남은 시간을 빨리 감는 중이다 */
     int auto_secs;               /* 0보다 크면 이 초 뒤에 저절로 빨리 감기 시작한다(모두 탈락했고 아무도 되살아나지 않을 때) */
+    juice_view_t juice;          /* 콤보와 손맛 효과(juice_view). on이 0이면 그리지 않는다 */
 } hud_t;
 /* 전체 화면에 위 띠, 초파리 칸, 내 칸, 다른 참가자 한 명(절반 크기), 뇌 표시, 아래 띠를 놓는다.
  * panes[i]는 참가자 i의 칸이고 me는 가운데에 크게 놓을 참가자다. */

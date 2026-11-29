@@ -28,6 +28,7 @@
  * 보스전의 시선은 여기서 정한다. 마우스가 가로로 움직인 만큼 내 방향(S.look_ang)을 돌려 바로 그 방향으로 그리고,
  * 서버에는 결과인 방향만 알린다(INPUT_LOOK). 서버를 거쳐 돌아온 방향으로 그리면 한두 틱 늦어서 마우스가 무겁다.
  * 터미널은 마우스를 가둘 수 없어서 화면 끝에서 더 못 움직이므로, 마우스가 화면 양 끝에 있는 동안은 계속 돈다. */
+#include "core/combo.h"
 #include "core/frame.h"
 #include "core/msg.h"
 #include "core/scenes.h"
@@ -106,6 +107,7 @@ static struct {
     phase_msg_t ph;
     int have_phase;
     int64_t phase_at;                /* 이 단계 메시지를 받은 시각(ms) */
+    uint32_t phase_len;              /* 이 단계에 처음 들어왔을 때 남아 있던 시간(ms_left). 판정 화면이 움직임을 그 안에 끝낸다 */
     frame_head_t head;
     int have_frame;
     int frame_fast;                  /* 마지막 화면에 FRAME_FAST가 있었다: 서버가 남은 시간을 빨리 감는 중이다 */
@@ -256,6 +258,7 @@ static void *recv_main(void *arg)
             S.have_phase = 1;
             if (S.ph.phase != was) {
                 S.phase_at = now_ms();
+                S.phase_len = S.ph.ms_left;
                 if (S.ph.phase != PH_PLAY) S.have_frame = 0;
                 if (S.ph.phase != PH_BOSS) {
                     S.have_boss = S.have_look = S.have_boss_brain = S.look_shown_ok = 0;
@@ -973,7 +976,21 @@ static void draw(canvas_t *full)
             .verb_big = S.head.tick < VERB_TICKS,
             .n_ticks = S.head.n_ticks,
         };
+        /* 새 라운드에 들어왔으면 지난 라운드의 알림과 콤보를 지운다. 틱이 되돌아가는 것만 보면, 라운드 도중에 끊겼다가
+         * 다음 라운드 도중에 다시 들어온 사람은 지난 라운드의 점수와 견주게 된다 */
+        static int64_t fed_at = -1;
+        static int fed_round = -1;
+        if (S.phase_at != fed_at || ph->round != fed_round) {
+            fed_at = S.phase_at;
+            fed_round = ph->round;
+            note_reset();
+            juice_reset();
+        }
         note_update(&S.head, hud.my_score, hud.fly_score);
+        /* 콤보와 손맛 효과: 지금 보는 칸의 점수와 상태로 센다(새 틱일 때만 일한다). 관전 중이면 보고 있는 칸의 것이다.
+         * 그리는 스레드가 그린 화면만 세므로 화면을 건너뛰면 서버가 센 콤보(보너스는 이것으로 준다)와 조금 다를 수 있다 */
+        juice_step(S.head.tick, hud.my_score, hud.fly_score, S.head.state[view] & FRAME_STATE_MASK);
+        hud.juice = juice_view();
         if (S.head.tick - note.flip_tick < FLIP_TICKS) hud.flip = note.flip;
         if (note.say >= 0 && S.head.tick - note.say_tick < SAY_TICKS) hud.fly_say = say_text[note.say];
         /* 뛰는 사람이 가만히 있으면 할 일과 조작 키를 다시 띄운다. 관전 중에는 띄우지 않는다.
@@ -997,7 +1014,8 @@ static void draw(canvas_t *full)
         break;
     }
     case PH_VERDICT: {
-        round_result_t rr = { .fly_score = (float)ph->fly_score, .stage_name = ph->title, .me = -1, .t = t };
+        round_result_t rr = { .fly_score = (float)ph->fly_score, .stage_name = ph->title, .me = -1, .t = t,
+                              .dur = S.phase_len / 1000.0 };
         for (int pane = 0; pane < PROTO_SEATS; pane++) {
             for (int s = 0; s < PROTO_SEATS; s++) {
                 if (ph->pane_of[s] != pane) continue;
@@ -1007,6 +1025,15 @@ static void draw(canvas_t *full)
                 rr.passed[rr.n] = ph->passed[s];
                 rr.lives[rr.n] = ph->lives[s];
                 rr.revived[rr.n] = ph->revived[s];
+                /* 보너스는 가지(bonus_flags)와 최고 콤보, 연승만 온다. 가지마다의 값은 서버와 같은 규칙(core/combo.h)으로 다시 센다.
+                 * 그 합이 서버가 누적 점수에 더한 bonus다 */
+                int f = ph->bonus_flags[s];
+                rr.max_combo[rr.n] = ph->max_combo[s];
+                rr.streak[rr.n] = ph->streak[s];
+                rr.bonus_comeback[rr.n] = (f & BONUS_F_COMEBACK) ? BONUS_COMEBACK : 0;
+                rr.bonus_perfect[rr.n] = (f & BONUS_F_PERFECT) ? BONUS_PERFECT : 0;
+                rr.bonus_fever[rr.n] = (f & BONUS_F_FEVER) ? combo_fever_bonus(ph->max_combo[s]) : 0;
+                rr.bonus_streak[rr.n] = (f & BONUS_F_STREAK) ? combo_streak_bonus(ph->streak[s]) : 0;
                 /* 기회가 0이어도 다음 라운드를 뛴다(부활전). 마지막 라운드 뒤에는 기회가 남은 사람만 보스전에 간다 */
                 rr.next[rr.n] = ph->round < ph->n_rounds ? NEXT_ROUND : (ph->lives[s] > 0 ? NEXT_BOSS : NEXT_SPECTATE);
                 rr.n++;
@@ -1384,6 +1411,7 @@ static int run_bot(int wait_players, int drop_at)
     msg_hdr_t h;
     static const uint16_t boss_keys[] = { 'w', IN_K_LEFT, 'e', 'w', '2', 'e', IN_K_RIGHT, 'W', '3', 'e', '1', ' ', 's', 'r' };
     int frames = 0, sent_ready = 0, sent_start = 0, rounds = 0, last_phase = -1, top_n = -1, boss_seen = 0, boss_n = 0;
+    int bonus = 0;                                   /* 판정마다 받은 보너스의 합(누적 점수에 이미 들어 있다) */
     alarm(120);                                      /* 멈춰 버리면 검사가 끝나지 않으므로 */
     for (;;) {
         /* 올 것이 없으면 1초마다 PING을 보낸다(서버가 말 없는 접속을 끊는다) */
@@ -1418,7 +1446,10 @@ static int run_bot(int wait_players, int drop_at)
         if (ph.phase != last_phase) {
             if (ph.phase == PH_LOBBY) sent_ready = sent_start = 0;
             if (ph.phase == PH_CARD) send_key(' ');          /* 봇은 규칙 설명을 기다리지 않는다(모두 누르면 건너뛴다) */
-            if (ph.phase == PH_VERDICT) rounds++;
+            if (ph.phase == PH_VERDICT) {
+                rounds++;
+                if (ph.me >= 0 && ph.me < PROTO_SEATS) bonus += ph.bonus[ph.me];
+            }
             if (ph.phase == PH_BOSS) boss_seen = 1;
             last_phase = ph.phase;
         }
@@ -1428,8 +1459,8 @@ static int run_bot(int wait_players, int drop_at)
             for (int s = 0; s < PROTO_SEATS; s++) if (ph.seated[s] && !ph.ready[s]) all = 0;
             if (ph.me == ph.host && all && ph.n_seats >= wait_players && !sent_start) { send_key('f'); sent_start = 1; }
         } else if (ph.phase == PH_RANK) {
-            printf("BOT rounds=%d frames=%d me=%d total=%d top=%d boss=%d\n", rounds, frames, ph.me,
-                   ph.me >= 0 ? ph.total[ph.me] : 0, top_n, boss_seen);
+            printf("BOT rounds=%d frames=%d me=%d total=%d bonus=%d top=%d boss=%d\n", rounds, frames, ph.me,
+                   ph.me >= 0 ? ph.total[ph.me] : 0, bonus, top_n, boss_seen);
             return (rounds > 0 && frames > 0) ? 0 : 1;
         }
     }

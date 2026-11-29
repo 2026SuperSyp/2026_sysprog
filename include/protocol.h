@@ -11,7 +11,8 @@
 
 #include <stdint.h>
 
-#define PROTO_VERSION    9             /* 9: 탈락한 뒤의 부활과 넘기기(frame_head_t의 state, FRAME_FAST), HELLO의 bot.
+#define PROTO_VERSION    10            /* 10: 판정의 보너스와 연승(phase_msg_t의 bonus, bonus_flags, streak, max_combo).
+                                        * 9: 탈락한 뒤의 부활과 넘기기(frame_head_t의 state, FRAME_FAST), HELLO의 bot.
                                         * 8: 할 일 한 마디(info_msg_t와 phase_msg_t의 verb), 부활(phase_msg_t의 revived).
                                         * 7: 재접속(HELLO와 WELCOME에 세션 토큰).
                                         * 6: 보스전 초파리의 나는 자세와 벽에 붙기(boss_snap_t에 높이, 기울기).
@@ -89,7 +90,8 @@ typedef struct {
 typedef struct {
     uint32_t ms_left;                  /* 이 단계가 끝날 때까지 남은 시간. 로비는 0 */
     int32_t  score[PROTO_SEATS];       /* 이번 라운드 점수(판정 단계) */
-    int32_t  total[PROTO_SEATS];       /* 누적 점수 */
+    int32_t  total[PROTO_SEATS];       /* 누적 점수(보너스를 더한 것) */
+    int32_t  bonus[PROTO_SEATS];       /* 이번 라운드의 판정에서 누적 점수에 더한 보너스(판정 단계, core/combo.h) */
     int32_t  fly_score;                /* 이번 라운드 초파리 점수 */
     uint8_t  phase;                    /* PH_* */
     uint8_t  round;                    /* 1부터. 로비에서는 0 */
@@ -103,12 +105,17 @@ typedef struct {
     uint8_t  lives[PROTO_SEATS];
     uint8_t  passed[PROTO_SEATS];      /* 이번 라운드에서 초파리를 이겼는가(판정 단계) */
     uint8_t  revived[PROTO_SEATS];     /* 기회 0에서 이번 라운드를 이겨 기회 1개로 돌아왔는가(판정 단계) */
+    uint8_t  bonus_flags[PROTO_SEATS]; /* 받은 보너스의 가지(core/combo.h의 BONUS_F_*, 판정 단계) */
+    uint8_t  streak[PROTO_SEATS];      /* 이번 라운드까지 연달아 이긴 판 수(판정 단계) */
+    uint8_t  max_combo[PROTO_SEATS];   /* 이번 라운드의 최고 콤보(판정 단계, 255까지) */
+    uint8_t  pad[3];
     char     name[PROTO_SEATS][PROTO_NAME_LEN];
     char     title[32];                /* 이번 스테이지 */
     char     rule[96];
     char     controls[48];
     char     verb[24];                 /* 할 일 한 마디. 없으면 빈 글자열 */
 } phase_msg_t;
+_Static_assert(sizeof(phase_msg_t) == 328, "phase_msg_t에 채움 바이트가 없어야 한다");
 
 /* 역대 순위. 랭킹 파일에서 점수가 높은 순서로 뽑은 것이다. i번째가 i+1등이다. */
 #define PROTO_TOP_N 10
