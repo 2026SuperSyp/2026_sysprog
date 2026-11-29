@@ -27,6 +27,7 @@
 #define MARK_TICKS 6                   /* 초파리 머리 위의 "!", "?"를 보여 주는 틱 수 */
 #define GAIN_TICKS 10                  /* 통과할 때 "+N"을 보여 주는 틱 수 */
 #define STIM_H     12                  /* 자극 세기 1.0일 때 초파리 옆 막대의 높이 */
+#define OK_TICKS   10                  /* 연습 중 바닥에서 튕겼을 때 "괜찮아!"를 보여 주는 틱 수 */
 
 typedef struct {
     float x;
@@ -45,6 +46,7 @@ typedef struct {
     int   streak;                      /* 부딪히지 않고 이어서 통과한 기둥 수 */
     int   pass_tick;                   /* 마지막으로 점수를 얻은 틱("+N"을 띄운다) */
     float last_gain;                   /* 그때 얻은 점수 */
+    int   ok_tick;                     /* 연습 중 마지막으로 바닥에서 튕긴 틱("괜찮아!"를 띄운다) */
     float score;
     unsigned char passed[MAX_PIPES];
     float danger_below, danger_above;  /* 초파리 칸에 보여 줄, 이번 틱에 잰 위험 */
@@ -56,6 +58,7 @@ static pipe_t pipes[MAX_PIPES];
 static int    gap_seq[MAX_PIPES];      /* 씨앗에서 미리 만든 틈 위치(0~1) * 1000 */
 static int    n_pipes, next_pipe, n_players, tick_no, total_ticks;
 static int    n_score_pipes;           /* 판이 끝나기 전에 몸 뒤로 지나가서 점수가 나는 기둥 수 */
+static int    practice_end;            /* 이 틱 전까지는 연습(바닥에 닿아도 부딪힌 것으로 치지 않는다) */
 
 /* 초파리 칸의 뇌 표시. stage_tick에서 적고 그리기는 읽기만 한다. */
 static float fly_stim_l, fly_stim_r;   /* 이번 틱에 준 왼쪽(아래 위험), 오른쪽(위 위험) 다가옴 */
@@ -84,7 +87,7 @@ static sprite_id_t spr_trap, spr_spider; /* 아래 장애물의 파리지옥 머
 
 static void reset_side(side_t *s)
 {
-    *s = (side_t){ .y = (CEIL_Y + GROUND_Y) / 2.0f, .last_flap = -100, .pass_tick = -100 };
+    *s = (side_t){ .y = (CEIL_Y + GROUND_Y) / 2.0f, .last_flap = -100, .pass_tick = -100, .ok_tick = -100 };
 }
 
 /* i번째 기둥의 난이도(0~1). 첫 기둥이 0이고 점수가 나는 마지막 기둥이 1이다. */
@@ -129,6 +132,10 @@ void stage_start(const stage_ctx_t *ctx)
     n_score_pipes = total_ticks - pass_ticks >= next_pipe
                   ? (total_ticks - pass_ticks - next_pipe) / pipe_every + 1 : 1;
 
+    /* 첫 기둥이 나온 뒤 앞 가장자리가 몸 앞에 닿을 때까지는 연습이다. 처음 하는 사람이
+     * 날갯짓의 세기를 익히는 동안 바닥에 닿아도 점수를 잃거나 쉬지 않게 한다. */
+    practice_end = next_pipe + (int)((PANE_W + 2 - (BIRD_X + BIRD_HW)) / scroll_speed);
+
     /* 문제는 씨앗에서만 만든다. 틈이 너무 크게 오르내리지 않게 이전 틈 근처에서 고르고,
      * 뒤의 기둥일수록 오르내림의 폭을 키운다. */
     stage_rng_t rng;
@@ -151,6 +158,7 @@ void stage_start(const stage_ctx_t *ctx)
 
 static int is_dead(const side_t *s)  { return tick_no < s->dead_until; }
 static int is_invul(const side_t *s) { return tick_no < s->invul_until; }
+static int is_practice(void)         { return tick_no < practice_end; }
 
 /* 날갯짓한다. 쉬는 중이거나 바로 전에 날갯짓했으면 하지 않고 0을 돌려준다. */
 static int flap(side_t *s, int gap)
@@ -248,6 +256,11 @@ static void move_side(side_t *s, int pane)
 
     if (s->y + BIRD_HH >= GROUND_Y) {
         if (is_invul(s)) { s->y = GROUND_Y - BIRD_HH; s->vy = -flap_speed; }
+        else if (is_practice()) {                               /* 연습 중: 감점 없이 튕겨 오른다 */
+            s->y = GROUND_Y - BIRD_HH;
+            s->vy = -flap_speed;
+            s->ok_tick = tick_no;
+        }
         else             { s->y = GROUND_Y - BIRD_HH; crash(s, pane); return; }
     }
     for (int i = 0; i < n_pipes; i++) {
@@ -409,6 +422,10 @@ static void draw_brain(canvas_t *c, const side_t *s)
 static void draw_side(canvas_t *c, const side_t *s, int is_fly)
 {
     ui_clear(c, C_BG);
+    if (!is_fly && is_practice()) {                                    /* 연습 안내. 기둥이 가리도록 먼저 그린다 */
+        const char *hint = "스페이스: 날기";
+        ui_text(c, (PANE_W - ui_text_w(hint)) / 2, CEIL_Y + 3, hint, C_GRAY3);
+    }
     draw_world(c);
 
     int blink = is_invul(s) && !is_dead(s) && (tick_no / 2) % 2;
@@ -423,6 +440,10 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
     }
     if (is_fly) draw_brain(c, s);
     if (is_dead(s)) ui_text(c, BIRD_X + 8, (int)s->y - 6, "쿵!", C_BAD);
+    if (tick_no - 1 - s->ok_tick < OK_TICKS) {                         /* 연습 중 바닥에서 튕김: 몸 위에 */
+        int oy = (int)s->y - 18;
+        ui_text(c, BIRD_X + 8, oy < CEIL_Y ? CEIL_Y : oy, "괜찮아!", C_GOOD);
+    }
 
     char buf[32];
     int age = tick_no - 1 - s->pass_tick;                              /* 통과한 뒤 지난 틱 */
@@ -439,6 +460,8 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
         ui_bar(c, 15, 4, 18, s->danger_below, C_WARN);
         ui_text(c, 36, 0, "↑", C_TEXT);
         ui_bar(c, 49, 4, 18, s->danger_above, C_WARN);
+    } else if (is_practice()) {                                        /* 첫 기둥이 오기 전: 연습 안내 */
+        ui_text(c, 2, 0, "연습", C_WARN);
     } else if (s->streak >= 2) {                                       /* 이어서 통과한 수 */
         snprintf(buf, sizeof buf, "연속 %d", s->streak);
         ui_text(c, 2, 0, buf, C_GOOD);
