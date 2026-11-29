@@ -11,7 +11,8 @@
 
 #include <stdint.h>
 
-#define PROTO_VERSION    8             /* 8: 할 일 한 마디(info_msg_t와 phase_msg_t의 verb), 부활(phase_msg_t의 revived).
+#define PROTO_VERSION    9             /* 9: 탈락한 뒤의 부활과 넘기기(frame_head_t의 state, FRAME_FAST), HELLO의 bot.
+                                        * 8: 할 일 한 마디(info_msg_t와 phase_msg_t의 verb), 부활(phase_msg_t의 revived).
                                         * 7: 재접속(HELLO와 WELCOME에 세션 토큰).
                                         * 6: 보스전 초파리의 나는 자세와 벽에 붙기(boss_snap_t에 높이, 기울기).
                                         * 5: 보스전 초파리의 다리(boss_snap_t에 걸음의 위상과 크기).
@@ -70,7 +71,8 @@ typedef struct {
     uint16_t version;                  /* PROTO_VERSION */
     uint16_t peek;                     /* 1이면 역대 순위(MSG_TOP)만 받고 끊는다. 자리에 앉지 않는다 */
     char     name[PROTO_NAME_LEN];
-    uint8_t  pad[4];
+    uint8_t  bot;                      /* 1이면 사람이 아니다(client --bot). 봇은 "남은 시간 넘기기"를 막지 않는다 */
+    uint8_t  pad[3];
     uint64_t token;                    /* 재접속: 전에 받은 세션 토큰. 처음 들어오는 것이면 0 */
 } hello_msg_t;
 /* 세션 토큰은 서버가 접속마다 무작위로 만들어 그 사람에게만 알려 주는 수다. 게임 도중에 접속이 끊긴 사람이 다시 들어오며
@@ -136,8 +138,17 @@ typedef struct {
 /* 화면. 앞 화면에 기대지 않는 완결된 그림이다.
  * 머리 뒤에 (n_panes + 1)개의 그림이 온다. 첫째가 초파리 칸이고 그 뒤가 참가자 칸이다.
  * 그림 하나는 4바이트 길이와 그만큼의 바이트이고, (개수, 색 번호) 쌍으로 줄여 담는다.
- * flags에 FRAME_HAS_MAP이 있으면 뇌 지도 하나가 더 온다(칸마다 뉴런 유무, 발화, 표시 순서로 w*h씩). */
+ * flags에 FRAME_HAS_MAP이 있으면 뇌 지도 하나가 더 온다(칸마다 뉴런 유무, 발화, 표시 순서로 w*h씩).
+ * flags의 FRAME_FAST는 서버가 클라이언트로 넘길 때 켠다: 지금 남은 시간을 빨리 감는 중이다.
+ * FRAME_AUTO_MASK 자리의 두 비트도 서버가 채운다: 0이 아니면 그 초 뒤에 저절로 빨리 감기 시작한다(1~3). */
 #define FRAME_HAS_MAP 1
+#define FRAME_FAST    2
+#define FRAME_AUTO_SHIFT 2
+#define FRAME_AUTO_MASK  0x0C
+/* state[i]는 칸 i의 참가자가 지금 뛰는 중인지다. 아래 두 비트(FRAME_STATE_MASK)가 stage.h의 STAGE_*이고,
+ * FRAME_SKIP이 켜져 있으면 그 참가자가 "남은 시간 넘기기"(스페이스)를 눌렀다. 뛰는 중인 참가자는 0이다. */
+#define FRAME_STATE_MASK 0x03
+#define FRAME_SKIP       0x80
 typedef struct {
     uint16_t tick, n_ticks;
     int32_t  score[PROTO_PANES];
@@ -145,6 +156,7 @@ typedef struct {
     uint8_t  n_panes;
     uint8_t  map_w, map_h;
     uint8_t  pad;
+    uint8_t  state[PROTO_PANES];
     uint8_t  stim[PROTO_GROUPS];       /* 뇌 집단별 자극(0~255) */
     uint8_t  rate[PROTO_GROUPS];       /* 뇌 집단별 반응(0~255) */
 } frame_head_t;

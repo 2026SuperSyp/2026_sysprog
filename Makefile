@@ -216,7 +216,7 @@ client: all
 # 시작할 때 지난번의 봇을 치우고 끝날 때 봇도 같이 끈다.
 demo-local: all brain-check
 	@mkdir -p build/logs
-	@pkill -f "client --bot --wait=3 --port=$(or $(PORT),4620) " 2>/dev/null; \
+	@pkill -f "^build/[a-z]*/client --bot --wait=3 --port=$(or $(PORT),4620) " 2>/dev/null; \
 	 $(B)/server --port=$(or $(PORT),4620) $(if $(ORDER),--order=$(ORDER)) --brain=$(or $(BRAIN),fast) \
 	    > build/logs/server.log 2>&1 & sv=$$!; sleep 0.5; \
 	 $(B)/client --bot --wait=3 --port=$(or $(PORT),4620) --name=BOT1 > build/logs/bot1.log 2>&1 & b1=$$!; \

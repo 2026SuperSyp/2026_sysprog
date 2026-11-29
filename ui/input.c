@@ -167,6 +167,7 @@ int input_stage_key(const in_event_t *ev)
     case IN_K_DOWN:  case 's': case 'S': return SK_DOWN;
     case ' ':                            return SK_ACT;
     case 'f': case 'F':                  return SK_SUB;
+    case 'r': case 'R':                  return SK_REVIVE;
     }
     if (ev->code >= '1' && ev->code <= '9') return SK_1 + (ev->code - '1');
     return SK_NONE;

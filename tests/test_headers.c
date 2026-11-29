@@ -9,6 +9,8 @@ int main(void)
     T_EQ_INT(SK_NONE, 0);
     T_EQ_INT(SK_LEFT, 1);
     T_EQ_INT(SK_9, 15);
+    T_EQ_INT(SK_REVIVE, 16);                         /* 새 키는 끝에만 붙는다 */
+    T_EQ_INT(STAGE_PLAYING, 0);
     T_EQ_INT(BR_SUGAR, 0);
     T_EQ_INT(BR_VALENCE, 18);                        /* 전부터 있던 것들의 번호는 그대로다 */
     T_EQ_INT(BR_OBJECT_L, 19);                       /* 새 항목은 끝에만 붙는다(11/25: 몸을 움직이는 명령 뉴런 여섯) */

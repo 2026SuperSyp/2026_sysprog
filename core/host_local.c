@@ -1,6 +1,7 @@
 /* 터미널 앞단: make run이 쓴다.
  * 흐름: 규칙 설명 3초 -> 3, 2, 1, GO 2초 -> 게임 -> 판정 2초
- * 0번 참가자는 키보드와 마우스, 나머지는 무작위 입력이다. q로 나간다. */
+ * 0번 참가자는 키보드와 마우스, 나머지는 무작위 입력이다. q로 나간다.
+ * 탈락하면 R로 되살아나거나(부활이 있는 스테이지) 스페이스로 남은 시간을 빨리 감는다. */
 #include "core/host.h"
 #include "core/log.h"
 #include "core/scenes.h"
@@ -15,6 +16,8 @@
 #include <unistd.h>
 
 #define TICK_NS   50000000L
+#define FAST_NS   10000000L      /* 남은 시간을 빨리 감을 때의 틱 간격. 서버(FAST_TICK_MS)와 같다 */
+#define AUTO_TICKS 60            /* 탈락한 뒤 이만큼(3초) 되살아나지 않으면 저절로 빨리 감는다. 서버(AUTO_SKIP_TICKS)와 같다 */
 #define OUT_CAP   (1 << 20)
 
 typedef struct {
@@ -28,6 +31,8 @@ typedef struct {
     const stage_info_t *info;
     int notice_shown;
     int watch;                 /* 오른쪽 위에 보여 줄 것: 다른 참가자 또는 WATCH_FLY. Tab으로 바꾼다 */
+    int fast;                  /* 내가 더 뛰지 않는다: 남은 틱을 빠르게 돌린다 */
+    int out_since;             /* 내가 탈락한 틱 + 1. 뛰고 있으면 0. 이때부터 AUTO_TICKS 동안 되살아나지 않으면 빨리 감는다 */
 } local_t;
 
 static void write_all(const char *buf, size_t n)
@@ -81,7 +86,7 @@ static void wait_tick(local_t *L)
             if (r > 0) L->in_len += (size_t)r;
         }
     }
-    L->next.tv_nsec += TICK_NS;
+    L->next.tv_nsec += L->fast ? FAST_NS : TICK_NS;
     if (L->next.tv_nsec >= 1000000000L) { L->next.tv_nsec -= 1000000000L; L->next.tv_sec++; }
 }
 
@@ -114,6 +119,8 @@ static int local_inputs(host_frontend_t *fe, int tick, host_input_t *out, int ma
                 L->watch = L->o->n_players > 1 ? 1 : WATCH_FLY;
             else
                 L->watch = L->watch >= L->o->n_players - 1 ? WATCH_FLY : L->watch + 1;
+        } else if (L->fast) {
+            continue;                            /* 빨리 감는 동안에는 누른 것을 쓰지 않는다 */
         } else if (ev.kind == IN_KEY) {
             int key = input_stage_key(&ev);
             if (key != SK_NONE) out[n++] = (host_input_t){ .player = 0, .key = key };
@@ -131,11 +138,22 @@ static int local_inputs(host_frontend_t *fe, int tick, host_input_t *out, int ma
 }
 
 static void local_frame(host_frontend_t *fe, int tick, const canvas_t *fly,
-                        canvas_t *const panes[], const stage_result_t *res)
+                        canvas_t *const panes[], const stage_result_t *res, const uint8_t *state)
 {
     local_t *L = fe->self;
     const float *stim, *rate;
     brain_host_peek(&stim, &rate);
+    /* 여기서 사람은 0번뿐이다. 0번이 더 할 일이 없으면 바로, 탈락했으면 넘기기를 누르거나 AUTO_TICKS가 지났을 때
+     * 남은 틱을 빠르게 돌린다(한 번 켜지면 끝까지). 그 안에 되살아나면 없던 일이 된다 */
+    int mine = state[0] & HOST_STATE_MASK, auto_secs = 0;
+    if (mine == STAGE_PLAYING) {
+        L->out_since = 0;
+    } else if (!L->fast) {
+        if (!L->out_since) L->out_since = tick + 1;
+        int left = AUTO_TICKS - (tick + 1 - L->out_since);
+        if (mine == STAGE_DONE || (state[0] & HOST_SKIP) || left <= 0) L->fast = 1;
+        else auto_secs = (left + 19) / 20;
+    }
     hud_t hud = {
         .title = L->info->title,
         .ticks_left = L->o->n_ticks - tick - 1,
@@ -151,6 +169,10 @@ static void local_frame(host_frontend_t *fe, int tick, const canvas_t *fly,
         .verb = L->info->verb,
         .n_ticks = L->o->n_ticks,
         .verb_big = tick < 20,                   /* 게임이 시작하고 1초 동안 할 일을 크게 */
+        .out = state[0] & HOST_STATE_MASK,
+        .skip = (state[0] & HOST_SKIP) != 0,
+        .fast = L->fast,
+        .auto_secs = auto_secs,
     };
     compose_stage_frame(L->full, fly, panes, L->o->n_players, 0, &hud);
     show(L);

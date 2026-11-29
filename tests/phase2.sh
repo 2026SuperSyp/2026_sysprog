@@ -22,6 +22,9 @@ wait_line() {   # wait_line <파일> <패턴> <초>
 }
 run_case() {    # run_case <이름> <포트> <서버 옵션...> : 서버와 봇 2명으로 한 판. rs에 서버 종료값
     _n=$1; _p=$2; shift 2
+    # 지난번의 서버 로그를 먼저 지운다. 남아 있으면 새 서버가 로그를 비우기 전에 아래 wait_line이 지난번의
+    # "기다립니다"를 보고 지나가서, 서버가 뜨기도 전에 봇이 접속하려다 실패한다
+    rm -f $L/phase2_${_n}_server.log
     $B/server --port=$_p --fast --once --seed=1 --order=example --rounds=1 --ticks=60 --tick-ms=5 --boss=6 \
         --ranking=$L/phase2_ranking.txt "$@" > $L/phase2_${_n}_server.log 2>&1 &
     SV=$!
