@@ -52,6 +52,7 @@ static int n_sw, n_players, tick_no, max_lives;
 static int warn_t, appr_t, slam_t, lift_t;
 static int stun_t, move_gap, hop_cooldown;
 static int pop_t, mark_t;
+static int hint_n;   /* 피할 쪽 화살표를 띄우는 처음 파리채 수 */
 
 static float head_w, body_w, step;
 static float hit_penalty, score_per_dodge;
@@ -138,6 +139,7 @@ void stage_start(const stage_ctx_t *ctx)
 
     pop_t = (int)cfg_get("pop_ticks", 10.0f);
     mark_t = (int)cfg_get("mark_ticks", 6.0f);
+    hint_n = (int)cfg_get("hint_swats", 3.0f);
 
     loom_gain =
         cfg_get("loom_gain", 1.3f);
@@ -180,6 +182,7 @@ void stage_start(const stage_ctx_t *ctx)
     if (stun_t < 0) stun_t = 0;
     if (move_gap < 0) move_gap = 0;
     if (hop_cooldown < 0) hop_cooldown = 0;
+    if (hint_n < 0) hint_n = 0;
     if (first_delay < 0) first_delay = 0;
     if (rest_min < 0) rest_min = 0;
     if (rest_max < rest_min) rest_max = rest_min;
@@ -766,6 +769,72 @@ static void draw_pop(canvas_t *c, const side_t *s)
     ui_text(c, x, POP_Y, buf, col);
 }
 
+/* 처음 hint_n개의 파리채가 내려오는 동안 그림자 안에 있으면
+ * 캐릭터 옆에 피할 쪽을 가리키는 화살표를 띄운다.
+ * 가까운 쪽으로 가면 벽에 막혀 못 벗어날 때는 반대쪽을 가리킨다. */
+static void draw_hint(canvas_t *c, const side_t *s)
+{
+    if (s->lives <= 0)
+        return;
+
+    /* draw_swatter와 같이 마지막으로 처리한 틱을 본다 */
+    int shown_tick = tick_no - 1;
+    int k = -1;
+
+    for (int i = 0; i < n_sw && i < hint_n; i++) {
+        if (shown_tick >= sw[i].start &&
+            shown_tick <
+                sw[i].start + warn_t + sw[i].appr) {
+            k = i;
+            break;
+        }
+    }
+
+    if (k < 0)
+        return;
+
+    float sx = (float)sw[k].x;
+    float reach = (head_w + body_w) / 2.0f;
+
+    if (absf(sx - s->x) >= reach)
+        return;
+
+    /* 그 쪽으로 맞는 폭 밖까지 가도 벽 안에 남는지 */
+    int can_l = sx - reach >= body_w / 2.0f;
+    int can_r = sx + reach <= PANE_W - body_w / 2.0f;
+    int dir;
+
+    if (can_l && can_r)
+        dir = s->x - (sx - reach) <= sx + reach - s->x ? -1 : 1;
+    else if (can_l)
+        dir = -1;
+    else if (can_r)
+        dir = 1;
+    else
+        return;
+
+    /* 화살표는 가로 8, 세로 7칸이다. 캐릭터의 그 쪽 옆,
+     * 그림자(바닥 위 4줄)보다 위에 둔다. 옆에 자리가 없으면
+     * 캐릭터 위, 결과 글자보다 아래에 둔다. */
+    int cx = (int)s->x;
+    int half = (int)body_w / 2;
+    int cy = FLOOR_Y + 4;
+    int x0 = dir > 0 ? cx + half + 2 : cx - half - 3 - 7;
+
+    if (x0 < 0 || x0 + 7 > PANE_W - 1) {
+        x0 = cx - 4;
+        cy = FLOOR_Y - 6;
+    }
+
+    /* 꼬리 쪽 4칸은 굵기 3, 그 뒤로 끝을 향해 좁아진다 */
+    for (int i = 0; i < 8; i++) {
+        int hh = i < 4 ? 1 : 7 - i;
+        int x = dir > 0 ? x0 + i : x0 + 7 - i;
+
+        ui_rect(c, x, cy - hh, 1, hh * 2 + 1, C_YELLOW);
+    }
+}
+
 static void draw_side(
     canvas_t *c,
     const side_t *s,
@@ -827,6 +896,8 @@ static void draw_side(
 
     if (is_fly)
         draw_brain(c, (int)s->x);
+    else
+        draw_hint(c, s);
 
     draw_pop(c, s);
 
