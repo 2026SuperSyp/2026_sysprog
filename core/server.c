@@ -871,6 +871,20 @@ static void start_round(void)
 static int skip_to_boss;                     /* 이번 판은 미니게임 없이 바로 보스전으로 간다(방장의 B) */
 static void start_boss(void);
 
+/* 미니게임 도중에 남은 라운드를 건너뛰고 보스전으로 간다(방장의 B, 관리 명령 boss. 시험과 시연용).
+ * 기회가 남은 사람이 없으면 보스전에 들어갈 사람이 없어 판이 랭킹으로 끝나 버리므로, 그때는 자리에 있는
+ * 모두에게 기회를 하나씩 주고 들여보낸다 */
+static void jump_to_boss(void)
+{
+    int alive = 0;
+    for (int s = 0; s < PROTO_SEATS; s++)
+        if (present(s) && seats[s].lives > 0) alive++;
+    for (int s = 0; alive == 0 && s < PROTO_SEATS; s++)
+        if (present(s)) seats[s].lives = 1;
+    round_no = opt.n_rounds;
+    start_boss();
+}
+
 static void start_game(void)
 {
     game_seed = opt.seed ? opt.seed : (uint32_t)now_ms();
@@ -1309,7 +1323,7 @@ static void on_input(const event_t *e)
     if (ie.kind == IN_KEY && (ie.code == 'b' || ie.code == 'B') && s == host_seat() && opt.boss_sec != 0) {
         if (phase == PH_LOBBY) { skip_to_boss = 1; start_game(); return; }
         if (phase2_on) return;                           /* 이미 보스전(2페이즈)이다 */
-        if (phase == PH_CARD || phase == PH_READY || phase == PH_PLAY) { round_no = opt.n_rounds; start_boss(); return; }
+        if (phase == PH_CARD || phase == PH_READY || phase == PH_PLAY) { jump_to_boss(); return; }
     }
 
     if (phase == PH_LOBBY && ie.kind == IN_KEY) {
@@ -1383,7 +1397,7 @@ static void on_ctl(const char *cmd)
             if (seats[s].used) fprintf(stderr, "서버:   자리 %d %s %s 기회 %d 점수 %d\n", s, seats[s].name,
                                        seats[s].connected ? "접속" : "끊김", seats[s].lives, seats[s].total);
     } else if (strcmp(cmd, "boss") == 0) {
-        if (!phase2_on && (phase == PH_CARD || phase == PH_READY || phase == PH_PLAY) && opt.boss_sec != 0) { round_no = opt.n_rounds; start_boss(); }
+        if (!phase2_on && (phase == PH_CARD || phase == PH_READY || phase == PH_PLAY) && opt.boss_sec != 0) jump_to_boss();
     } else if (strcmp(cmd, "lobby") == 0) {
         if (phase != PH_LOBBY) { to_lobby(); send_phase(); }
     } else if (strcmp(cmd, "quit") == 0) {
