@@ -11,7 +11,8 @@
 
 #include <stdint.h>
 
-#define PROTO_VERSION    7             /* 7: 재접속(HELLO와 WELCOME에 세션 토큰).
+#define PROTO_VERSION    8             /* 8: 할 일 한 마디(info_msg_t와 phase_msg_t의 verb), 부활(phase_msg_t의 revived).
+                                        * 7: 재접속(HELLO와 WELCOME에 세션 토큰).
                                         * 6: 보스전 초파리의 나는 자세와 벽에 붙기(boss_snap_t에 높이, 기울기).
                                         * 5: 보스전 초파리의 다리(boss_snap_t에 걸음의 위상과 크기).
                                         * 4: 보스전의 먹이(boss_snap_t에 놓인 먹이와 먹는 상태).
@@ -99,11 +100,12 @@ typedef struct {
     uint8_t  ready[PROTO_SEATS];
     uint8_t  lives[PROTO_SEATS];
     uint8_t  passed[PROTO_SEATS];      /* 이번 라운드에서 초파리를 이겼는가(판정 단계) */
-    uint8_t  pad[3];
+    uint8_t  revived[PROTO_SEATS];     /* 기회 0에서 이번 라운드를 이겨 기회 1개로 돌아왔는가(판정 단계) */
     char     name[PROTO_SEATS][PROTO_NAME_LEN];
     char     title[32];                /* 이번 스테이지 */
     char     rule[96];
     char     controls[48];
+    char     verb[24];                 /* 할 일 한 마디. 없으면 빈 글자열 */
 } phase_msg_t;
 
 /* 역대 순위. 랭킹 파일에서 점수가 높은 순서로 뽑은 것이다. i번째가 i+1등이다. */
@@ -164,6 +166,7 @@ typedef struct {
     char     title[32];
     char     rule[96];
     char     controls[48];
+    char     verb[24];
 } info_msg_t;
 
 typedef struct {

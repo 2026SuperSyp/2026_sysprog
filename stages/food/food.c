@@ -158,6 +158,7 @@ static const stage_info_t info = {
     .title    = "음식 골라 먹기",
     .rule     = "단 것만 받아먹기\n쓴 것, 짠 것, 물건은 피하기!",
     .controls = "A D",
+    .verb     = "골라 먹어!",
 };
 
 const stage_info_t *stage_info(void) { return &info; }

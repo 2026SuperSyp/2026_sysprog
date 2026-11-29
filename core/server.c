@@ -668,6 +668,7 @@ static int stage_spawn(const char *name, uint32_t seed, int n_players)
 typedef struct {
     int used, conn, gen, connected, ready, lives, total, pane, passed, score;
     int skip;                        /* 규칙 설명에서 스페이스를 눌렀다(다 읽었다) */
+    int revived;                     /* 기회 0으로 이번 라운드를 뛰어(부활전) 이겼다. 기회 1개로 돌아왔다(판정 단계) */
     long join_no;
     uint64_t token;                  /* 이 자리의 세션 토큰. 다시 들어오는 접속이 이것을 대면 자리를 돌려준다 */
     int64_t away_until;              /* 접속이 끊겼다: 이 시각(ms)까지 자리를 남겨 둔다. 0이면 기다리지 않는다 */
@@ -724,6 +725,7 @@ static void send_phase(void)
         m.ready[s] = (uint8_t)seats[s].ready;
         m.lives[s] = (uint8_t)(seats[s].lives < 0 ? 0 : seats[s].lives);
         m.passed[s] = (uint8_t)seats[s].passed;
+        m.revived[s] = (uint8_t)seats[s].revived;
         m.score[s] = seats[s].score;
         m.total[s] = seats[s].total;
         if (seats[s].used) memcpy(m.name[s], seats[s].name, PROTO_NAME_LEN);
@@ -732,6 +734,7 @@ static void send_phase(void)
     memcpy(m.title, st.info.title, sizeof m.title);
     memcpy(m.rule, st.info.rule, sizeof m.rule);
     memcpy(m.controls, st.info.controls, sizeof m.controls);
+    memcpy(m.verb, st.info.verb, sizeof m.verb);
     for (int i = 0; i < MAX_CONN; i++) {
         if (!members[i].in) continue;
         m.me = (int8_t)members[i].seat;
@@ -811,7 +814,7 @@ static void to_lobby(void)
         seats[s].away_until = 0;
         seats[s].ready = 0;
         seats[s].pane = -1;
-        seats[s].passed = seats[s].score = 0;
+        seats[s].passed = seats[s].score = seats[s].revived = 0;
     }
     fill_seats();
     send_phase();
@@ -847,9 +850,10 @@ static void stage_failed(const char *why)
 static void start_round(void)
 {
     int n = 0;
+    /* 자리에 있는 사람은 모두 뛴다. 기회를 다 잃은 사람도 뛴다(부활전: 이기면 기회 1개로 돌아온다, enter_verdict) */
     for (int s = 0; s < PROTO_SEATS; s++) {
-        seats[s].passed = seats[s].score = 0;
-        seats[s].pane = (present(s) && seats[s].lives > 0) ? n++ : -1;
+        seats[s].passed = seats[s].score = seats[s].revived = 0;
+        seats[s].pane = present(s) ? n++ : -1;
     }
     if (n == 0) { finish_game(); return; }
     const char *name = opt.order[(round_no + void_count) % opt.n_order];
@@ -906,7 +910,10 @@ static void enter_verdict(void)
         seats[s].score = sc > SCORE_MAX ? SCORE_MAX : (sc < -SCORE_MAX ? -SCORE_MAX : sc);
         /* 같거나 높으면 이긴 것이다. 도중에 나간 사람은 진 것으로 한다 */
         seats[s].passed = seats[s].connected && seats[s].score >= fly;
-        if (!seats[s].passed) seats[s].lives--;
+        /* 기회가 0인 사람(부활전)은 이기면 기회 1개로 돌아오고 지면 0 그대로다. 보스전 2페이즈에는 부활이 없다 */
+        seats[s].revived = !phase2_on && seats[s].lives <= 0 && seats[s].passed;
+        if (seats[s].revived) seats[s].lives = 1;
+        else if (!seats[s].passed && seats[s].lives > 0) seats[s].lives--;
         seats[s].total += seats[s].score;
     }
     fly_score = fly;
@@ -981,7 +988,7 @@ static void start_boss(void)
     if (opt.boss_sec > 0) c.ticks = opt.boss_sec * 20;
     if (opt.phase2 >= 0.0f) c.phase2_hp = opt.phase2;
     for (int s = 0; s < PROTO_SEATS; s++) {
-        seats[s].passed = seats[s].score = 0;
+        seats[s].passed = seats[s].score = seats[s].revived = 0;
         seats[s].pane = -1;
         if (present(s) && seats[s].lives > 0 && n < BOSS_PLAYERS) {
             seats[s].pane = n;
@@ -1102,7 +1109,7 @@ static void on_stage_readable(void)
     if (h.type == MSG_INFO && h.len == sizeof st.info) {
         memcpy(&st.info, stage_buf, sizeof st.info);
         st.info.title[sizeof st.info.title - 1] = st.info.rule[sizeof st.info.rule - 1] = '\0';
-        st.info.controls[sizeof st.info.controls - 1] = '\0';
+        st.info.controls[sizeof st.info.controls - 1] = st.info.verb[sizeof st.info.verb - 1] = '\0';
         st.got_info = 1;
         send_phase();
     } else if (h.type == MSG_FRAME) {
@@ -1169,11 +1176,13 @@ static void on_deadline(void)
         int alive = 0;
         if (phase2_on) { finish_phase2(); break; }       /* 보스전 2페이즈의 판정이었다 */
         round_no++;
+        /* 기회가 모두 0이어도 정해진 라운드는 끝까지 한다(부활전). 마지막 라운드 뒤에는 기회가 남은 사람만 보스전에 가고,
+         * 아무도 없으면 랭킹으로 간다. 자리에 아무도 없으면 start_round가 판을 끝낸다 */
         for (int s = 0; s < PROTO_SEATS; s++)
             if (present(s) && seats[s].lives > 0) alive++;
-        if (alive == 0) finish_game();
-        else if (round_no >= opt.n_rounds) { if (opt.boss_sec != 0) start_boss(); else finish_game(); }
-        else start_round();
+        if (round_no < opt.n_rounds) start_round();
+        else if (alive > 0 && opt.boss_sec != 0) start_boss();
+        else finish_game();
         break;
     }
     case PH_BOSS:

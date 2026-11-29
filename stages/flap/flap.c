@@ -72,6 +72,7 @@ static const stage_info_t info = {
     .title    = "플래핑 플라이",
     .rule     = "스페이스로 날갯짓\n거미줄과 파리지옥 사이로 통과!",
     .controls = "스페이스 또는 W",
+    .verb     = "날아!",
 };
 
 const stage_info_t *stage_info(void) { return &info; }

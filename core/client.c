@@ -72,6 +72,14 @@
 #define LOOK_SEND_MS   16            /* 시선을 서버에 알리는 간격의 하한 */
 #define LOOK_KEY_STEP  (65536 / BOSS_DIRS)           /* 방향키 좌우로 한 번에 도는 각도 */
 #define LOOK_SMOOTH_MS 45.0          /* 화면의 시선이 정한 방향을 따라가는 빠르기. 글자 칸이 크면 마우스가 뚝뚝 끊겨 온다 */
+/* 미니게임의 안내 */
+#define VERB_TICKS     20            /* 게임이 시작하고 할 일 한 마디를 내 칸에 크게 띄우는 틱 수(1초) */
+#define IDLE_MS        3000          /* 게임 도중 이만큼 아무것도 누르지 않으면 할 일과 조작 키를 다시 띄운다 */
+#define FLIP_LEAD      3             /* 점수가 이만큼 벌어져야 앞섰다고 본다(0점 근처에서 "역전!"이 깜빡이지 않게) */
+#define FLIP_TICKS     14            /* "역전!", "추월당함!"을 띄워 두는 틱 수 */
+#define FLIP_GAP       20            /* 그 알림 사이의 최소 틱 수 */
+#define SAY_TICKS      15            /* 초파리의 한 마디를 띄워 두는 틱 수 */
+#define SAY_GAP        20            /* 같은 말을 다시 띄우기까지의 틱 수 */
 
 static int sock = -1;
 /* 재접속(아래 rejoin). 소켓은 수신 스레드만 바꾸고, 바꾸는 동안 입력 스레드가 쓰지 못하게 sock_mu로 지킨다 */
@@ -118,6 +126,7 @@ static struct {
     int64_t jump_at, jump_done_at;   /* 내가 뛰어오른 때(뛰는 중이 아니면 0), 그 뜀이 화면에서 끝난 때 */
     int jump_queued;                 /* 내려서기 직전에 또 눌렀다: 내려서자마자 다시 뛴다 */
     int watch;                       /* 오른쪽 위에 볼 칸. WATCH_FLY이면 키보드 치는 초파리 */
+    int64_t input_at;                /* 게임 도중에 내가 마지막으로 키나 마우스를 쓴 때(ms). 게임이 시작할 때로 채운다 */
     int dirty, quit;
     int rejoining;                   /* 접속이 끊겨 다시 붙는 중이다 */
     char why[96];                    /* 끝난 이유 */
@@ -253,6 +262,7 @@ static void *recv_main(void *arg)
                 }
                 S.boss_help = 0;
                 if (S.ph.phase == PH_CARD) S.watch = -1;         /* 새 라운드: 볼 칸을 다시 고른다 */
+                if (S.ph.phase == PH_PLAY) S.input_at = S.phase_at;
             }
             S.dirty = 1;
             pthread_cond_broadcast(&S.cv);
@@ -307,7 +317,80 @@ static void *recv_main(void *arg)
     }
 }
 
+/* ---- 미니게임 화면의 알림 ------------------------------------------------------
+ * 받은 프레임의 점수와 뇌의 반응만으로 정한다(통신에 더 싣지 않는다). 그리기 스레드만 쓴다.
+ *   앞뒤 바뀜: 점수가 FLIP_LEAD 이상 벌어진 쪽이 앞선 것이다. 앞선 쪽이 바뀌는 순간을 알린다.
+ *   초파리의 한 마디: 뇌의 반응이 절반(128)을 막 넘는 순간, 그 반응의 뜻을 짧은 말로 띄운다. */
+enum { SAY_ESCAPE, SAY_FEED, SAY_SPIT, SAY_LEFT, SAY_RIGHT, SAY_WALK, SAY_BACK, SAY_N };
+static const char *const say_text[SAY_N] = { "도망!", "냠!", "퉤!", "왼쪽!", "오른쪽!", "가자!", "뒤로!" };
+static struct {
+    int tick;                        /* 마지막으로 본 프레임의 틱 */
+    int lead, flip, flip_tick;       /* 앞선 쪽(1 나, -1 초파리, 0 아직 모름), 마지막으로 알린 바뀜과 그 틱 */
+    int say, say_tick;               /* 띄운 말(없으면 -1)과 그 틱 */
+    int said_at[SAY_N];              /* 말마다 마지막으로 띄운 틱 */
+    uint8_t rate[PROTO_GROUPS];      /* 지난 프레임의 반응 */
+} note = { .tick = 1 << 30 };        /* 첫 프레임에서 새 판으로 보고 채운다 */
+
+static void note_reset(void)
+{
+    memset(&note, 0, sizeof note);
+    note.tick = -1;
+    note.say = -1;
+    note.flip_tick = note.say_tick = -1000;
+    for (int k = 0; k < SAY_N; k++) note.said_at[k] = -1000;
+}
+
+/* 프레임을 그릴 때마다 부른다. 새 프레임일 때만 일한다. my, fly는 지금 보는 칸의 점수와 초파리의 점수다 */
+static void note_update(const frame_head_t *h, int my, int fly)
+{
+    if (h->tick < note.tick) note_reset();           /* 틱이 되돌아갔다: 새 판이다 */
+    if (h->tick == note.tick) return;
+    note.tick = h->tick;
+
+    int lead = my - fly >= FLIP_LEAD ? 1 : (fly - my >= FLIP_LEAD ? -1 : note.lead);
+    if (lead != note.lead && note.lead != 0 && h->tick - note.flip_tick >= FLIP_GAP) {
+        note.flip = lead;
+        note.flip_tick = h->tick;
+    }
+    note.lead = lead;
+
+    #define ON(g)  (h->rate[g] >= 128 && note.rate[g] < 128)                 /* 방금 켜졌다 */
+    #define OFF(g) (h->rate[g] < 128 && note.rate[g] >= 128)                 /* 방금 꺼졌다 */
+    int say = -1;
+    if (ON(BR_ESCAPE)) say = SAY_ESCAPE;
+    else if (ON(BR_FEED)) say = SAY_FEED;
+    else if (OFF(BR_FEED) && h->stim[BR_BITTER] > 0) say = SAY_SPIT;         /* 먹으려다 쓴맛에 그만뒀다 */
+    else if (ON(BR_BACKWARD)) say = SAY_BACK;
+    else if (ON(BR_TURN_L) || ON(BR_STEER_L)) say = SAY_LEFT;
+    else if (ON(BR_TURN_R) || ON(BR_STEER_R)) say = SAY_RIGHT;
+    else if (ON(BR_WALK_L) || ON(BR_WALK_R)) say = SAY_WALK;
+    #undef ON
+    #undef OFF
+    /* 달아남, 먹기, 뱉기는 떠 있는 말을 밀어낸다. 다른 말은 앞의 말이 사라진 뒤에만 띄운다 */
+    if (say >= 0 && h->tick - note.said_at[say] >= SAY_GAP &&
+        (say <= SAY_SPIT || h->tick - note.say_tick >= SAY_TICKS)) {
+        note.say = say;
+        note.say_tick = note.said_at[say] = h->tick;
+    }
+    memcpy(note.rate, h->rate, sizeof note.rate);
+}
+
 /* ---- 입력 스레드 ------------------------------------------------------------- */
+/* 게임 도중에 키나 마우스를 썼다. 가만히 있는 사람에게 띄운 안내를 거둔다 */
+static void note_input(void)
+{
+    pthread_mutex_lock(&S.mu);
+    if (S.have_phase && S.ph.phase == PH_PLAY) {
+        int64_t now = now_ms();
+        if (now - S.input_at >= IDLE_MS) {           /* 안내가 떠 있었다. 바로 지운다 */
+            S.dirty = 1;
+            pthread_cond_broadcast(&S.cv);
+        }
+        S.input_at = now;
+    }
+    pthread_mutex_unlock(&S.mu);
+}
+
 /* 보스전에서 H: 키 안내를 켜고 끈다. 보스전이 아니면 0을 돌려주고 아무것도 하지 않는다 */
 static int toggle_boss_help(void)
 {
@@ -694,6 +777,7 @@ static void *input_main(void *arg)
             }
             if (boss && look_send(1) != 0) { quit_with("서버와의 접속이 끊겼습니다"); return NULL; }
             if (boss && ev.kind == IN_KEY && ev.code == ' ') jump_predict();     /* 뛰어오르기는 누른 순간부터 그린다 */
+            if (!boss && (ev.kind == IN_KEY || ev.kind == IN_POINTER)) note_input();
             input_msg_t m = { .kind = ev.kind, .flags = (uint8_t)(ev.flags & 0x3f), .code = ev.code };
             if (ev.kind == IN_POINTER) {
                 /* 터미널 글자 칸을 전체 화면의 픽셀로 바꿔서 올린다 */
@@ -844,17 +928,17 @@ static void draw(canvas_t *full)
         break;
     }
     case PH_CARD:
-        scene_card(full, ph->title, ph->rule, ph->controls, (int)(t * 20.0));
+        scene_card(full, ph->title, ph->rule, ph->controls, ph->verb, (int)(t * 20.0));
         if (ph->me >= 0 && ph->pane_of[ph->me] >= 0) {               /* 이번 판에 뛰는 사람에게만 알린다 */
             static const char skip[] = "스페이스: 건너뛰기";
             ui_text(full, SCREEN_W - 4 - ui_text_w(skip), SCREEN_H - 14, skip, C_GRAY3);
         }
         break;
     case PH_READY:
-        scene_count(full, (int)(t * 20.0));
+        scene_count(full, (int)(t * 20.0), ph->verb);
         break;
     case PH_PLAY: {
-        if (!S.have_frame) { scene_count(full, 39); break; }
+        if (!S.have_frame) { scene_count(full, 39, ph->verb); break; }
         int n = S.head.n_panes, view = view_pane(ph);
         if (view >= n) view = 0;
         if (S.watch != WATCH_FLY && (S.watch < 0 || S.watch >= n || S.watch == view)) {
@@ -872,13 +956,22 @@ static void draw(canvas_t *full)
             .round = ph->round,
             .my_score = S.head.score[view],
             .fly_score = S.head.fly_score,
-            .lives = (ph->me >= 0) ? ph->lives[ph->me] : 0,
+            .lives = (ph->me >= 0 && ph->pane_of[ph->me] >= 0) ? ph->lives[ph->me] : -1,
             .controls = ph->controls,
             .watch = S.watch,
             .brain_stim = stim,
             .brain_rate = rate,
             .brain_map = S.fm.has_map ? &S.fm.map : NULL,
+            .verb = ph->verb,
+            .verb_big = S.head.tick < VERB_TICKS,
+            .n_ticks = S.head.n_ticks,
         };
+        note_update(&S.head, hud.my_score, hud.fly_score);
+        if (S.head.tick - note.flip_tick < FLIP_TICKS) hud.flip = note.flip;
+        if (note.say >= 0 && S.head.tick - note.say_tick < SAY_TICKS) hud.fly_say = say_text[note.say];
+        /* 뛰는 사람이 가만히 있으면 할 일과 조작 키를 다시 띄운다. 관전 중에는 띄우지 않는다 */
+        int64_t idle = now_ms() - S.input_at;
+        if (ph->me >= 0 && ph->pane_of[ph->me] >= 0 && idle >= IDLE_MS) hud.hint = (int)((idle - IDLE_MS) / 50) + 1;
         compose_stage_frame(full, S.fly, S.panes, n, view, &hud);
         if (ph->me < 0 || ph->pane_of[ph->me] < 0) {                 /* 관전 중 */
             spectate_state_t sp = { .t = t };
@@ -898,7 +991,9 @@ static void draw(canvas_t *full)
                 rr.score[rr.n] = (float)ph->score[s];
                 rr.passed[rr.n] = ph->passed[s];
                 rr.lives[rr.n] = ph->lives[s];
-                rr.next[rr.n] = ph->lives[s] > 0 ? NEXT_ROUND : NEXT_SPECTATE;
+                rr.revived[rr.n] = ph->revived[s];
+                /* 기회가 0이어도 다음 라운드를 뛴다(부활전). 마지막 라운드 뒤에는 기회가 남은 사람만 보스전에 간다 */
+                rr.next[rr.n] = ph->round < ph->n_rounds ? NEXT_ROUND : (ph->lives[s] > 0 ? NEXT_BOSS : NEXT_SPECTATE);
                 rr.n++;
             }
         }

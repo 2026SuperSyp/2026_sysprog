@@ -148,6 +148,9 @@ static void local_frame(host_frontend_t *fe, int tick, const canvas_t *fly,
         .brain_stim = stim,
         .brain_rate = rate,
         .brain_map = brain_host_map(),
+        .verb = L->info->verb,
+        .n_ticks = L->o->n_ticks,
+        .verb_big = tick < 20,                   /* 게임이 시작하고 1초 동안 할 일을 크게 */
     };
     compose_stage_frame(L->full, fly, panes, L->o->n_players, 0, &hud);
     show(L);
@@ -168,13 +171,13 @@ static void scene(local_t *L, int ticks, void (*draw)(local_t *, int tick, void 
 static void draw_card(local_t *L, int tick, void *arg)
 {
     (void)tick; (void)arg;
-    scene_card(L->full, L->info->title, L->info->rule, L->info->controls, tick);
+    scene_card(L->full, L->info->title, L->info->rule, L->info->controls, L->info->verb, tick);
 }
 
 static void draw_count(local_t *L, int tick, void *arg)
 {
     (void)arg;
-    scene_count(L->full, tick);
+    scene_count(L->full, tick, L->info->verb);
 }
 
 static void draw_verdict(local_t *L, int tick, void *arg)

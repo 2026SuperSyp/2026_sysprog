@@ -9,6 +9,7 @@
 #include "brain/brain_host.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #define TOP_H    14
 #define FLY_X    1
@@ -160,6 +161,58 @@ void compose_brain_panel(canvas_t *c, int x, int y, const float *stim, const flo
     else draw_brain(c, x, y, stim, rate, frame);
 }
 
+/* ---- 크게 쓰는 글자 ---- */
+int compose_big_w(const char *s, int scale) { return (ui_text_w(s) + 2) * scale; }
+int compose_big_h(const char *s, int scale) { return (ui_text_h(s) + 2) * scale; }
+
+void compose_big_text(canvas_t *c, int x, int y, const char *s, color_t col, int scale)
+{
+    if (!c || !s || !s[0] || scale < 1) return;
+    canvas_t *small = canvas_new(ui_text_w(s) + 2, ui_text_h(s) + 2);
+    if (!small) return;
+    ui_clear(small, C_NONE);
+    for (int k = 0; k < 9; k++)                      /* 여덟 방향으로 한 픽셀씩 밀어 검게 찍은 것이 테두리가 된다 */
+        if (k != 4) ui_text(small, k % 3, k / 3, s, C_BLACK);
+    ui_text(small, 1, 1, s, col);
+    canvas_blit_scaled(c, x, y, small, scale);
+    canvas_free(small);
+}
+
+/* c가 NULL이면 그리지 않고 높이만 잰다 */
+int compose_shout(canvas_t *c, int cx, int y, int max_w, const char *s, color_t col)
+{
+    char line[2][64];
+    int n = 1, h = 0;
+    if (!s || !s[0]) return 0;
+    snprintf(line[0], sizeof line[0], "%s", s);
+    const char *sp = strchr(s, ' ');
+    if (compose_big_w(s, 2) > max_w && sp) {         /* 한 줄로 들어가지 않으면 빈칸에서 나눈다 */
+        snprintf(line[0], sizeof line[0], "%.*s", (int)(sp - s), s);
+        snprintf(line[1], sizeof line[1], "%s", sp + 1);
+        n = 2;
+    }
+    for (int i = 0; i < n; i++) {
+        compose_big_text(c, cx - compose_big_w(line[i], 2) / 2, y + h, line[i], col, 2);
+        h += compose_big_h(line[i], 2);
+    }
+    return h;
+}
+
+/* ---- 내 칸 위에 덧그리는 안내 ---- */
+#define HINT_BLINK 8          /* 가만히 있는 사람에게 띄우는 안내가 깜빡이는 간격(틱) */
+#define LAST_TICKS 60         /* 판이 끝나기 전 이만큼(3초)은 남은 초를 크게 세고 내 칸의 테두리를 깜빡인다 */
+#define TUG_RANGE  40         /* 줄다리기 막대가 한쪽 끝까지 가는 점수 차이 */
+
+/* 내 칸의 가로 가운데, 위 y에 글자 한 줄을 작은 검은 상자에 담아 놓는다. 상자의 높이를 돌려준다 */
+static int pane_note(canvas_t *c, int y, const char *s, color_t col)
+{
+    int w = ui_text_w(s) + 6, h = ui_text_h(s) > UI_FONT_H ? 14 : 10;
+    int x = ME_X + (PANE_W - w) / 2;
+    ui_rect(c, x, y, w, h, C_BLACK);
+    ui_text(c, x + 3, y + 1, s, col);
+    return h;
+}
+
 void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const panes[],
                          int n_players, int me, const hud_t *hud)
 {
@@ -171,8 +224,16 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
     /* 왼쪽에는 조작 키를 판 내내 보여 준다(게임 이름은 규칙 설명에서 이미 봤다). 조작 키가 없으면 게임 이름을 쓴다.
      * 한글은 한 줄이 12픽셀이라 위로 올려 놓는다. 그러면 글자열 안의 영문이 오른쪽 글자와 같은 높이가 된다 */
     int keys = hud->controls && hud->controls[0];
+    int blink = hud->hint > 0 && ((hud->hint - 1) / HINT_BLINK) % 2 == 0;     /* 가만히 있는 사람에게 깜빡여 알린다 */
     const char *left = keys ? hud->controls : (hud->title ? hud->title : "");
-    ui_text(full, 3, ui_text_h(left) > UI_FONT_H ? 3 - UI_KFONT_LATIN_DY : 3, left, keys ? C_CYAN : C_YELLOW);
+    ui_text(full, 3, ui_text_h(left) > UI_FONT_H ? 3 - UI_KFONT_LATIN_DY : 3, left, keys ? (blink ? C_YELLOW : C_CYAN) : C_YELLOW);
+    /* 심지: 띠의 맨 아래 두 줄이 남은 시간만큼 왼쪽부터 차 있다. 줄어들수록 초록, 노랑, 빨강이 된다 */
+    int last = hud->ticks_left < LAST_TICKS;
+    if (hud->n_ticks > 0 && hud->ticks_left > 0) {
+        int w = SCREEN_W * hud->ticks_left / hud->n_ticks;
+        ui_rect(full, 0, TOP_H - 3, w > SCREEN_W ? SCREEN_W : w, 2,
+                last ? C_RED : (hud->ticks_left * 3 < hud->n_ticks ? C_WARN : C_GOOD));
+    }
     snprintf(buf, sizeof buf, "R%d  TIME %d", hud->round, (hud->ticks_left + 19) / 20);
     if (3 + ui_text_w(left) + 6 > SCREEN_W - 3 - ui_text_w(buf))         /* 조작 키가 길면 라운드 번호를 뺀다 */
         snprintf(buf, sizeof buf, "TIME %d", (hud->ticks_left + 19) / 20);
@@ -185,7 +246,10 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
     /* 내 칸(테두리 강조) */
     if (me >= 0 && me < n_players)
         canvas_blit(full, ME_X, TOP_H, panes[me]);
-    frame_rect(full, ME_X - 1, TOP_H - 1, PANE_W + 2, PANE_H + 2, C_YELLOW);
+    /* 테두리: 앞뒤가 바뀐 순간에는 초록(역전)이나 빨강(추월당함), 마지막 3초에는 빨강과 노랑이 번갈아 깜빡인다 */
+    color_t edge = hud->flip > 0 ? C_GOOD : (hud->flip < 0 ? C_RED : (last && (hud->ticks_left / 5) % 2 ? C_RED : C_YELLOW));
+    frame_rect(full, ME_X - 1, TOP_H - 1, PANE_W + 2, PANE_H + 2, edge);
+    if (hud->flip) frame_rect(full, ME_X, TOP_H, PANE_W, PANE_H, edge);
 
     /* 오른쪽 위: 다른 참가자 한 명을 절반 크기로, 또는 키보드 치는 초파리. hud->watch가 정한다 */
     frame_rect(full, OTHER_X - 1, TOP_H - 1, OTHER_W + 1, OTHER_H + 1, C_GRAY2);
@@ -201,14 +265,57 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
     /* 오른쪽 아래: 초파리 뇌 표시 */
     compose_brain_panel(full, OTHER_X, TOP_H + OTHER_H, hud->brain_stim, hud->brain_rate, hud->brain_map,
                         hud->ticks_left / 2);
+    if (hud->fly_say && hud->fly_say[0]) {           /* 초파리의 한 마디: 뇌의 반응이 막 켜졌다 */
+        int w = ui_text_w(hud->fly_say) + 4;
+        int x = OTHER_X + (OTHER_W - w) / 2;
+        ui_rect(full, x, TOP_H + OTHER_H + 1, w, 14, C_BLACK);
+        ui_text(full, x + 2, TOP_H + OTHER_H + 2, hud->fly_say, C_WARN);
+    }
 
     /* 아래 띠 */
     int by = TOP_H + PANE_H + 1;
     ui_rect(full, 0, by, SCREEN_W, SCREEN_H - by, C_GRAY1);
     snprintf(buf, sizeof buf, "YOU %d   FLY %d", hud->my_score, hud->fly_score);
     ui_text(full, 3, by + 2, buf, hud->my_score >= hud->fly_score ? C_GOOD : C_BAD);
-    snprintf(buf, sizeof buf, "LIVES %d", hud->lives);
-    ui_text(full, SCREEN_W - 3 - ui_text_w(buf), by + 2, buf, C_TEXT);
+    /* 초파리와의 줄다리기: 막대의 초록이 내 몫이고 빨강이 초파리의 몫이다. 점수가 같으면 반반이고, 앞설수록 초록이
+     * 넓어진다. 앞뒤가 바뀐 순간에는 막대 자리에 "역전!"이나 "추월당함!"을 쓴다 */
+    int tx0 = 3 + ui_text_w(buf) + 8, tx1 = SCREEN_W - 3 - 44 - 6;
+    if (hud->flip) {
+        const char *say = hud->flip > 0 ? "역전!" : "추월당함!";
+        ui_text(full, (tx0 + tx1 - ui_text_w(say)) / 2, by - 1, say, hud->flip > 0 ? C_GOOD : C_BAD);
+    } else if (tx1 - tx0 >= 30) {
+        int d = hud->my_score - hud->fly_score, w = tx1 - tx0;
+        d = d > TUG_RANGE ? TUG_RANGE : (d < -TUG_RANGE ? -TUG_RANGE : d);
+        int mid = tx0 + w / 2 + d * (w / 2 - 2) / TUG_RANGE;             /* 두 몫이 만나는 곳 */
+        ui_rect(full, tx0, by + 3, mid - tx0, 5, C_GOOD);
+        ui_rect(full, mid, by + 3, tx1 - mid, 5, C_RED);
+        ui_rect(full, mid - 1, by + 2, 2, 7, C_WHITE);                   /* 매듭 */
+        ui_rect(full, tx0 + w / 2, by + 9, 1, 2, C_TEXT);                /* 가운데 눈금 */
+    }
+    /* 남은 기회. 0이면 이번 라운드는 부활전이다(이기면 기회 1개로 돌아온다). 음수이면 내 것이 아니라(관전) 쓰지 않는다 */
+    if (hud->lives == 0) {
+        ui_text(full, SCREEN_W - 3 - ui_text_w("부활전"), by - 1, "부활전", C_ORANGE);    /* 한글은 12줄이라 한 줄 올려 쓴다 */
+    } else if (hud->lives > 0) {
+        snprintf(buf, sizeof buf, "LIVES %d", hud->lives);
+        ui_text(full, SCREEN_W - 3 - ui_text_w(buf), by + 2, buf, C_TEXT);
+    }
+
+    /* 게임이 시작하고 1초: 할 일을 내 칸 가운데에 크게 */
+    if (hud->verb_big && hud->verb && hud->verb[0]) {
+        int h = compose_shout(NULL, 0, 0, PANE_W - 4, hud->verb, C_YELLOW);
+        compose_shout(full, ME_X + PANE_W / 2, TOP_H + (PANE_H - h) / 2, PANE_W - 4, hud->verb, C_YELLOW);
+    }
+    /* 마지막 3초: 남은 초를 내 칸 위쪽에 크게 센다. 초마다 앞의 반 초만 보여서 게임 그림을 오래 가리지 않는다 */
+    if (last && hud->ticks_left > 0 && hud->hint == 0 && hud->ticks_left % 20 >= 10) {
+        snprintf(buf, sizeof buf, "%d", hud->ticks_left / 20 + 1);
+        compose_shout(full, ME_X + PANE_W / 2, TOP_H + 18, PANE_W - 4, buf, C_RED);
+    }
+    /* 가만히 있는 사람에게: 내 칸 위쪽에 할 일과 조작 키를 작게. 조작 키가 칸보다 길면 위 띠의 조작 키만 깜빡인다 */
+    if (hud->hint > 0) {
+        int y = TOP_H + 2;
+        if (hud->verb && hud->verb[0]) y += pane_note(full, y, hud->verb, blink ? C_YELLOW : C_WHITE);
+        if (keys && ui_text_w(hud->controls) + 6 <= PANE_W) pane_note(full, y, hud->controls, blink ? C_CYAN : C_WHITE);
+    }
 }
 
 int compose_my_pane_xy(int screen_x, int screen_y, int *pane_x, int *pane_y)

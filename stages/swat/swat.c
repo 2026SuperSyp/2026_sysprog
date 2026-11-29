@@ -68,6 +68,7 @@ static const stage_info_t info = {
     .title = "파리채 피하기",
     .rule = "그림자 자리를 피하세요\n바로 옆에서 피하면 보너스",
     .controls = "A D 좌우 이동",
+    .verb = "피해!",
 };
 
 const stage_info_t *stage_info(void)

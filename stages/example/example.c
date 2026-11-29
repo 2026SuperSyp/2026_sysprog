@@ -56,6 +56,7 @@ static const stage_info_t info = {
     .title    = "돌 피하기",
     .rule     = "돌을 피해 초파리를 이기세요\n아슬하게 피하면 점수 더",
     .controls = "A D 또는 마우스",
+    .verb     = "피해!",
 };
 
 const stage_info_t *stage_info(void) { return &info; }

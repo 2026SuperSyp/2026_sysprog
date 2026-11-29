@@ -67,6 +67,7 @@ static const stage_info_t info = {
     .title    = "초파리 추격",
     .rule     = "장애물을 피해 달려요\n초파리에게 물리면 탈락",
     .controls = "A D 차선 W 점프 S 슬라이드",
+    .verb     = "달려!",
 };
 
 const stage_info_t *stage_info(void) { return &info; }

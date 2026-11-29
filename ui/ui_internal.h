@@ -83,12 +83,19 @@ typedef struct {
     int round;                   /* 위 띠: 라운드 (1부터) */
     int my_score;                /* 아래 띠 */
     int fly_score;               /* 아래 띠 */
-    int lives;                   /* 아래 띠: 남은 기회 */
+    int lives;                   /* 아래 띠: 남은 기회. 0이면 "부활전", 음수이면 쓰지 않는다(관전) */
     const char *controls;        /* 위 띠: 조작 키 한 줄. 있으면 게임 이름 자리에 판 내내 보여 준다. 없으면 NULL */
     int watch;                   /* 오른쪽 위에 보여 줄 다른 참가자. 없으면 -1, 키보드 치는 초파리는 WATCH_FLY */
     const float *brain_stim;     /* 오른쪽 아래 뇌 표시: 집단별 자극(BRAIN_GROUP_COUNT개). 없으면 NULL */
     const float *brain_rate;     /* 오른쪽 아래 뇌 표시: 집단별 반응 */
     const struct brain_map *brain_map;   /* 진짜 뇌일 때의 뇌 지도. 없으면 NULL이고 그때는 점 격자 그림을 쓴다 */
+    const char *verb;            /* 할 일 한 마디(예: "피해!"). 없으면 NULL */
+    int verb_big;                /* 1이면 내 칸 가운데에 할 일을 크게 띄운다(게임이 시작하고 1초) */
+    int hint;                    /* 0보다 크면 가만히 있는 사람에게 내 칸 위쪽에 할 일과 조작 키를 작게 띄운다.
+                                    값은 띄운 뒤 지난 틱 수 + 1이다(깜빡임에 쓴다) */
+    int n_ticks;                 /* 위 띠의 심지: 판 전체의 틱 수. 0이면 심지를 그리지 않는다 */
+    int flip;                    /* 방금 초파리와 앞뒤가 바뀌었다: 1이면 내가 앞질렀고(역전), -1이면 따라잡혔다. 아니면 0 */
+    const char *fly_say;         /* 뇌 표시 위에 띄울 초파리의 한 마디(예: "도망!"). 없으면 NULL */
 } hud_t;
 /* 전체 화면에 위 띠, 초파리 칸, 내 칸, 다른 참가자 한 명(절반 크기), 뇌 표시, 아래 띠를 놓는다.
  * panes[i]는 참가자 i의 칸이고 me는 가운데에 크게 놓을 참가자다. */
@@ -103,6 +110,14 @@ int  compose_my_pane_xy(int screen_x, int screen_y, int *pane_x, int *pane_y);
 #define BRAIN_PANEL_H (PANE_H / 2)
 void compose_brain_panel(canvas_t *c, int x, int y, const float *stim, const float *rate,
                          const struct brain_map *map, int frame);
+/* 글자열을 scale배로 키워 (x, y)에 놓는다. 둘레에 검은 테두리를 둘러 그림 위에서도 읽힌다. 작은 캔버스에 그려 키우므로
+ * 픽셀 그림으로 보낼 때도 받아 두지 않고 키운 그대로 나온다. 차지하는 크기는 compose_big_w, compose_big_h로 얻는다 */
+void compose_big_text(canvas_t *c, int x, int y, const char *s, color_t col, int scale);
+int  compose_big_w(const char *s, int scale);
+int  compose_big_h(const char *s, int scale);
+/* 할 일 한 마디를 두 배로 키워 가로 가운데가 cx, 위가 y인 곳에 놓는다. 너비가 max_w를 넘으면 빈칸에서 두 줄로 나눈다.
+ * 차지한 높이를 돌려준다. s가 없거나 비었으면 아무것도 그리지 않고 0 */
+int  compose_shout(canvas_t *c, int cx, int y, int max_w, const char *s, color_t col);
 
 /* ---- 표시 (present.c) ---- */
 typedef struct present_state present_state_t;

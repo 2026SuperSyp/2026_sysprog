@@ -1,7 +1,7 @@
 /* 파이프 앞단: 서버가 스테이지를 띄울 때 쓴다.
  *
  * 서버와는 물려받은 fd 두 개로 메시지를 주고받는다(규격은 protocol.h).
- *   뜨자마자        스테이지 -> 서버  INFO (제목, 규칙, 틱 수)
+ *   뜨자마자        스테이지 -> 서버  INFO (제목, 규칙, 조작, 할 일 한 마디, 틱 수)
  *   틱마다          서버 -> 스테이지  INPUT 여러 개, 그리고 TICK 하나
  *                   스테이지 -> 서버  FRAME 하나
  *   마지막 틱 뒤    스테이지 -> 서버  RESULT
@@ -83,6 +83,7 @@ int host_pipe_main(const host_opts_t *o, int rfd, int wfd)
     utf8_copy(info.title, sizeof info.title, si->title);          /* 넘치면 글자 경계에서 자른다 */
     utf8_copy(info.rule, sizeof info.rule, si->rule);
     utf8_copy(info.controls, sizeof info.controls, si->controls);
+    utf8_copy(info.verb, sizeof info.verb, si->verb);             /* 없으면(NULL) 빈 글자열이 된다 */
     if (msg_send(wfd, MSG_INFO, 0, 0, &info, sizeof info) != 0) return 0;
 
     host_frontend_t fe = { pipe_inputs, pipe_frame, &p };

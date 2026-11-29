@@ -80,6 +80,7 @@ static const stage_info_t info = {
     .title    = "보트 탈출",
     .rule     = "차례대로 노를 저어 도망쳐요\n닿으면 물려요 스페이스 넘김",
     .controls = "A D 젓기 W 물튀김 F 열매",
+    .verb     = "저어!",
 };
 
 const stage_info_t *stage_info(void) { return &info; }

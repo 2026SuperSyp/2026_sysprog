@@ -11,10 +11,12 @@ int  scene_bubble_w(const char *text);
 int  scene_bubble_h(const char *text);
 
 /* 규칙 설명: 위에 제목, 시프봇이 말풍선으로 규칙(두 줄까지, '\n'에서 나눈다)을 말하고 마지막 줄에 조작법을 알려 준다.
+ * 할 일 한 마디(verb, 없으면 NULL)는 시프봇 옆에 두 배로 크게 쓴다.
  * tick은 이 장면이 뜬 뒤 지난 틱 수다(입 모양이 움직인다). */
-void scene_card(canvas_t *full, const char *title, const char *rule, const char *controls, int tick);
-/* 카운트다운: tick 0~9는 3, 10~19는 2, 20~29는 1, 그 뒤는 GO! 시프봇 그림이 크게 나온다 */
-void scene_count(canvas_t *full, int tick);
+void scene_card(canvas_t *full, const char *title, const char *rule, const char *controls, const char *verb, int tick);
+/* 카운트다운: tick 0~9는 3, 10~19는 2, 20~29는 1, 그 뒤는 GO! 시프봇 그림이 크게 나온다.
+ * GO 때는 그 아래에 할 일 한 마디(verb, 없으면 NULL)를 크게 쓴다 */
+void scene_count(canvas_t *full, int tick, const char *verb);
 /* 입장 화면: 파티장 앞에서 시프봇이 인사한다. 아래에 메뉴 셋(입장, 지난 랭킹, 나가기)이 있고
  * selected(0~2)가 고른 것이다. tick으로 불빛과 시프봇이 움직인다. */
 void scene_title(canvas_t *full, int tick, int selected);

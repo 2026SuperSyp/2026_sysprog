@@ -8,6 +8,7 @@
 #define LINE_PITCH 14          /* 한글 여러 줄의 줄 간격 */
 #define BUBBLE_PAD 5
 #define MAX_LINES  4
+#define VERB_CX    164         /* 규칙 설명에서 할 일 한 마디를 놓는 가로 가운데: 시프봇(x 36~85) 오른쪽 빈 곳 */
 
 static void center_text(canvas_t *c, int y, const char *s, color_t col)
 {
@@ -92,7 +93,7 @@ void scene_bubble(canvas_t *c, int x, int y, const char *text, color_t ink, int 
     bubble(c, x, y, text, ink, tail_x, -1, ink);
 }
 
-void scene_card(canvas_t *full, const char *title, const char *rule, const char *controls, int tick)
+void scene_card(canvas_t *full, const char *title, const char *rule, const char *controls, const char *verb, int tick)
 {
     static sprite_id_t talk = SPR_MISSING;
     static const int talk_frames[] = { 0, 1, 2, 1 };        /* 말하는 입 모양: 1 > 2 > 3 > 2 */
@@ -112,9 +113,11 @@ void scene_card(canvas_t *full, const char *title, const char *rule, const char 
     /* 시프봇이 왼쪽 아래에서 말하고, 말풍선의 꼬리가 그쪽으로 내려온다 */
     bubble(full, bx, by, say, C_TEXT, bx + 14 < 60 ? 60 : bx + 14, has_keys ? n_rule : -1, C_CYAN);
     ui_sprite(full, sipbot("sipbot_talk", &talk), 36, by + bh + 6, talk_frames[(tick / 4) % 4]);
+    /* 할 일 한 마디는 시프봇 오른쪽에 두 배로 크게 외친다 */
+    compose_shout(full, VERB_CX, by + bh + 4, 2 * (SCREEN_W - 4 - VERB_CX), verb, C_YELLOW);
 }
 
-void scene_count(canvas_t *full, int tick)
+void scene_count(canvas_t *full, int tick, const char *verb)
 {
     static sprite_id_t count = SPR_MISSING;
     static canvas_t *small;                        /* 그림 한 장을 받아 두 배로 키우는 데 쓴다 */
@@ -130,11 +133,14 @@ void scene_count(canvas_t *full, int tick)
     ui_clear(small, C_BG);
     ui_sprite(small, id, 0, 0, k);
 
-    /* 3, 2, 1, GO 그림을 두 배로 키워 가운데에 놓는다. 숫자는 그림 안에 들어 있다 */
-    int ox = (SCREEN_W - 2 * w) / 2, oy = (SCREEN_H - 2 * h) / 2;
+    /* 3, 2, 1, GO 그림을 두 배로 키워 가운데에 놓는다. 숫자는 그림 안에 들어 있다.
+     * 할 일 한 마디가 있으면 GO 때 그림 아래에 크게 쓴다. 그 자리만큼 그림을 처음부터 위로 올려 둔다 */
+    int vh = compose_shout(NULL, 0, 0, SCREEN_W - 8, verb, C_YELLOW);
+    int ox = (SCREEN_W - 2 * w) / 2, oy = (SCREEN_H - 2 * h - vh) / 2;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
             ui_rect(full, ox + 2 * x, oy + 2 * y, 2, 2, small->px[y * w + x]);
+    if (k == 3) compose_shout(full, SCREEN_W / 2, oy + 2 * h, SCREEN_W - 8, verb, C_YELLOW);
 }
 
 void scene_title(canvas_t *full, int tick, int selected)

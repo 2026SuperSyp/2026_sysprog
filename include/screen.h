@@ -32,6 +32,7 @@ typedef struct {
     int lives[8];              /* 이번 판정을 반영한 뒤 남은 기회 */
     int next[8];               /* 다음에 가는 곳. NEXT_* */
     int me; double t;
+    int revived[8];            /* 기회 0으로 뛰어(부활전) 이겨서 기회 1개로 돌아왔으면 1 */
 } round_result_t;
 
 /* 랭킹. total이 큰 순서로 정렬돼서 온다. i번째 줄이 i+1등이다. */

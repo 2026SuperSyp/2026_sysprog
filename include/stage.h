@@ -37,6 +37,8 @@ typedef struct {
     const char *title;      /* 게임 이름. 한글 8자(영문 16자)까지. 예: "거미줄 미로" */
     const char *rule;       /* 시프봇이 말해 주는 규칙. 두 줄까지('\n'으로 나눔), 한 줄에 한글 14자까지 */
     const char *controls;   /* 조작 한 줄. 한글 14자까지. 예: "마우스" */
+    const char *verb;       /* 할 일을 외치는 한 마디. 한글 4자쯤, 느낌표를 붙인다. 예: "피해!"
+                               규칙 설명과 게임 시작 때 크게 나온다. 없으면 NULL(아무것도 띄우지 않는다) */
 } stage_info_t;
 
 typedef struct {

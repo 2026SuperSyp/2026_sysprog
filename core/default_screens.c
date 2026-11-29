@@ -71,7 +71,8 @@ WEAK void screen_result(canvas_t *full, const round_result_t *r)
     ui_clear(full, C_BG);
     center(full, 8, r->stage_name ? r->stage_name : "", C_YELLOW);
     if (r->me >= 0 && r->me < r->n)
-        center(full, 26, r->passed[r->me] ? "WIN" : "LOSE", r->passed[r->me] ? C_GOOD : C_BAD);
+        center(full, 26, r->revived[r->me] ? "WIN  부활!" : (r->passed[r->me] ? "WIN" : "LOSE"),
+               r->passed[r->me] ? C_GOOD : C_BAD);
     snprintf(buf, sizeof buf, "FLY %.0f", (double)r->fly_score);
     center(full, 44, buf, C_TEXT);
     for (int i = 0; i < n; i++) {
@@ -79,7 +80,11 @@ WEAK void screen_result(canvas_t *full, const round_result_t *r)
         color_t col = r->passed[i] ? C_GOOD : C_BAD;
         if (i == r->me) row_text(full, 20, y, ">", col);
         row_text(full, 32, y, r->name[i], col);
-        snprintf(buf, sizeof buf, "%4.0f  %s LIVES %d", (double)r->score[i], r->passed[i] ? "WIN " : "LOSE", r->lives[i]);
+        /* 기회 0에서 이겨 돌아온 사람은 WIN 자리에 "부활!"을 쓴다(한글이 넓어서 빈칸을 하나 줄인다) */
+        if (r->revived[i])
+            snprintf(buf, sizeof buf, "%4.0f 부활! LIVES %d", (double)r->score[i], r->lives[i]);
+        else
+            snprintf(buf, sizeof buf, "%4.0f  %s LIVES %d", (double)r->score[i], r->passed[i] ? "WIN " : "LOSE", r->lives[i]);
         row_text(full, 128, y, buf, col);
     }
 }
