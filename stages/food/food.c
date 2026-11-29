@@ -130,6 +130,7 @@ typedef struct {
     int   last_cat, last_until;        /* 방금 먹은 갈래를 이 틱까지 밝게 */
     int   last_kind;                   /* 마지막에 먹은 음식 종류(웩의 이유를 띄운다) */
     int   pop_pts, pop_until, pop_side;   /* 이 틱까지 머리 옆(pop_side: -1 왼쪽, +1 오른쪽)에 "+점수"를 띄운다 */
+    int   solo_until;                  /* 사람: 이 틱까지 "이제 혼자서!"(정답 표시가 끝남). 0이면 아직 안 띄움 */
     float score;
 } side_t;
 
@@ -142,6 +143,7 @@ static int    kind_seq[MAX_FOODS], lane_seq[MAX_FOODS];   /* 씨앗에서 미리
 static float  fall_speed, eat_zone, touch_w, score_good, score_bad, score_skip_bad, feed_threshold, run_speed;
 static float  loom_px, escape_threshold, near_px;
 static int    spit_ticks, gap_start, gap_end, yuck_ticks, max_hearts, crumble_layers, tower_max, move_gap, fly_notice_y;
+static int    hint_foods, solo_ticks;
 static sprite_id_t spr_person, spr_trash;
 
 #define POP_TICKS   10                 /* "+점수" 글자가 떠 있는 틱 수 */
@@ -191,6 +193,8 @@ void stage_start(const stage_ctx_t *ctx)
     loom_px        = cfg_get("fly_loom_px", 24.0f);
     escape_threshold = cfg_get("escape_threshold", 0.5f);
     near_px          = cfg_get("dodge_near_px", 16.0f);
+    hint_foods       = (int)cfg_get("hint_foods", 5.0f);
+    solo_ticks       = (int)cfg_get("hint_solo_ticks", 30.0f);
     float bad_ratio  = cfg_get("bad_ratio", 0.45f);
     float trap_ratio = cfg_get("trap_ratio", 0.35f);
     int   max_traps  = (int)cfg_get("max_traps", 2.0f);
@@ -475,6 +479,13 @@ void stage_tick(double dt)
         for (int p = 0; p < n_players; p++) settle(&pl[p], i);
         if (foods[i].y > PANE_H + 12) foods[i].alive = 0;
     }
+
+    /* 정답 표시가 붙은 마지막 음식이 내 머리를 지나면 "이제 혼자서!"를 잠깐 띄운다.
+     * 그리기는 tick_no가 하나 오른 뒤이므로 +1 한다. */
+    if (hint_foods > 0 && hint_foods <= n_foods)
+        for (int p = 0; p < n_players; p++)
+            if (pl[p].solo_until == 0 && pl[p].dec[hint_foods - 1] != D_NONE)
+                pl[p].solo_until = tick_no + 1 + solo_ticks;
     tick_no++;
 }
 
@@ -556,13 +567,116 @@ static const char *bad_reason(int kind)
     }
 }
 
-/* 가운데를 x에 맞춰 글자를 쓰되 칸 밖으로 나가지 않게 한다 */
-static void draw_msg(canvas_t *c, int x, int y, const char *msg, color_t col)
+/* 가운데를 x에 맞춘 글자의 왼쪽 끝. 칸 밖으로 나가지 않게 한다 */
+static int msg_x(int x, const char *msg)
 {
     int w = ui_text_w(msg), tx = x - w / 2;
     if (tx > PANE_W - 1 - w) tx = PANE_W - 1 - w;
     if (tx < 1) tx = 1;
-    ui_text(c, tx, y, msg, col);
+    return tx;
+}
+
+static void draw_msg(canvas_t *c, int x, int y, const char *msg, color_t col)
+{
+    ui_text(c, msg_x(x, msg), y, msg, col);
+}
+
+/* 떨어지는 음식 그림의 아래 가운데. 몸 위로 떨어졌는데 못 먹은 것(웩, 탈락 중)은
+ * 머리에 맞고 옆으로 튕겨 나간다 */
+static void food_pos(const side_t *s, int i, int *x, int *y)
+{
+    *x = lane_x(foods[i].lane);
+    *y = (int)foods[i].y;
+    if (s->dec[i] == D_PASSED && s->hit[i]) {
+        float d = foods[i].y - (head_y(s) + 4);
+        *x += (int)(bounce_dir(i) * d * 3.0f);
+        *y = head_y(s) + 4 - (int)(d * 0.4f);
+    }
+}
+
+/* 콤보 상자의 가운데(cx)와 글자 줄의 위(cy). 상자는 가로 cx-22~cx+21, 세로 cy-3~cy+16을 덮는다 */
+static void combo_pos(const side_t *s, int *cx, int *cy)
+{
+    int x = (int)s->x, hy = head_y(s);
+    *cy = hy - 30 < HUD_H + 4 ? HUD_H + 4 : hy - 30;
+    *cx = x < 30 ? 30 : (x > PANE_W - 30 ? PANE_W - 30 : x);
+}
+
+/* 머리 위 글자: 웩의 이유, 또는 초파리가 맛보고 거부함. 없으면 NULL */
+static const char *head_msg(const side_t *s, color_t *col)
+{
+    if (tick_no < s->yuck_until && !is_out(s)) { *col = C_BAD;   return bad_reason(s->last_kind); }
+    if (tick_no < s->spit_until)               { *col = C_GRAY3; return "퉤!"; }
+    return NULL;
+}
+
+/* 머리 옆 "+점수" 글자를 buf에 쓰고 왼쪽 위를 (tx, ty)에 준다. 떠 있지 않으면 0 */
+static int pop_pos(const side_t *s, char *buf, size_t n, int *tx, int *ty)
+{
+    if (tick_no >= s->pop_until) return 0;
+    snprintf(buf, n, "+%d", s->pop_pts);
+    int x = (int)s->x, w = ui_text_w(buf), right = s->pop_side >= 0;
+    if (right && x + 9 + w > PANE_W - 1) right = 0;               /* 칸 밖으로 나가면 반대쪽에 쓴다 */
+    if (!right && x - 9 - w < 1)         right = 1;
+    *tx = right ? x + 9 : x - 9 - w;
+    *ty = head_y(s) - 2 - (POP_TICKS - (s->pop_until - tick_no)) / 2;
+    return 1;
+}
+
+static int overlap(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh)
+{
+    return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+}
+
+/* 네모 (x, y, w, h)가 사람 그림이나 머리 근처 글자(콤보, 웩의 이유, 퉤, "+점수")와 겹치나 */
+static int busy(const side_t *s, int x, int y, int w, int h)
+{
+    int cx, cy, tx, ty, pw = ui_sprite_w(spr_person), ph = ui_sprite_h(spr_person);
+    char buf[8];
+    color_t col;
+    const char *m = head_msg(s, &col);
+    if (overlap(x, y, w, h, (int)s->x - pw / 2, feet_y(s) - ph, pw, ph)) return 1;
+    if (tick_no < s->combo_until) {
+        combo_pos(s, &cx, &cy);
+        if (overlap(x, y, w, h, cx - 22, cy - 3, 44, 20)) return 1;
+    }
+    if (m && overlap(x, y, w, h, msg_x((int)s->x, m), head_y(s) - 27, ui_text_w(m), UI_KFONT_H)) return 1;
+    if (pop_pos(s, buf, sizeof buf, &tx, &ty) && overlap(x, y, w, h, tx, ty, ui_text_w(buf), UI_FONT_H)) return 1;
+    return 0;
+}
+
+/* 처음 하는 사람을 위한 정답 표시(사람 칸에만 그린다. 초파리는 맛을 보고 스스로 정한다)
+ *  - 처음 hint_foods개의 음식 오른쪽에 먹어도 되면 초록 O, 피해야 하면 빨간 X를 붙인다.
+ *    먹거나 머리 높이를 지나기 전까지만 붙이고, 사람 그림이나 머리 근처 글자와 겹치는 틱에는 그리지 않는다.
+ *  - 마지막 표시가 지나가면 칸 위쪽에 "이제 혼자서!"를 잠깐 띄운다. 음식이나 글자와 겹치면 감춘다. */
+static void draw_hints(canvas_t *c, const side_t *s)
+{
+    if (is_out(s)) return;
+    for (int i = 0; i < n_foods && i < hint_foods; i++) {
+        if (!foods[i].alive || s->dec[i] != D_NONE) continue;
+        int good = KIND[foods[i].kind].good;
+        const char *mk = good ? "O" : "X";
+        int mx = lane_x(foods[i].lane) + 10, my = (int)foods[i].y - 13;  /* 그림 오른쪽 끝에서 2픽셀 띄운다 */
+        int bw = ui_text_w(mk) + 3, bh = UI_FONT_H + 2;                  /* 색 바탕에 흰 글자로 써서 멀리서도 보인다 */
+        if (mx + bw > PANE_W) mx = PANE_W - bw;
+        if (busy(s, mx, my, bw, bh)) continue;
+        ui_rect(c, mx, my, bw, bh, good ? C_GOOD : C_BAD);
+        ui_text(c, mx + 2, my + 1, mk, C_WHITE);
+    }
+
+    if (tick_no >= s->solo_until) return;
+    const char *msg = "이제 혼자서!";
+    int w = ui_text_w(msg), x = PANE_W / 2 - w / 2, y = HUD_H + 1;
+    if (busy(s, x, y, w, UI_KFONT_H)) return;
+    for (int i = 0; i < n_foods; i++) {
+        if (!foods[i].alive || s->dec[i] == D_EATEN) continue;
+        int fx, fy;
+        sprite_id_t id = spr_food[foods[i].kind];
+        food_pos(s, i, &fx, &fy);
+        if (overlap(x, y, w, UI_KFONT_H, fx - ui_sprite_w(id) / 2, fy - ui_sprite_h(id), ui_sprite_w(id), ui_sprite_h(id)))
+            return;
+    }
+    ui_text(c, x, y, msg, C_WARN);
 }
 
 /* 초파리 칸의 뇌 표시(stage_tick에서 적어 둔 값을 읽기만 한다)
@@ -595,13 +709,8 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
     /* 떨어지는 음식. 먹은 것은 안 보이고, 지나간 것은 옆으로 튕겨 나간다 */
     for (int i = 0; i < n_foods; i++) {
         if (!foods[i].alive || s->dec[i] == D_EATEN || foods[i].y > GROUND_Y) continue;
-        int fx = lane_x(foods[i].lane), y = (int)foods[i].y;
-        if (s->dec[i] == D_PASSED && s->hit[i]) {
-            /* 몸 위로 떨어졌는데 못 먹은 것(웩, 탈락 중)은 머리에 맞고 옆으로 튕겨 나간다 */
-            float d = foods[i].y - (hy + 4);
-            fx += (int)(bounce_dir(i) * d * 3.0f);
-            y = hy + 4 - (int)(d * 0.4f);
-        }
+        int fx, y;
+        food_pos(s, i, &fx, &y);
         draw_food(c, foods[i].kind, fx, y);
     }
 
@@ -621,26 +730,23 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
     }
 
     if (tick_no < s->combo_until) {                             /* 콤보 */
-        int cy = hy - 30 < HUD_H + 4 ? HUD_H + 4 : hy - 30;
-        int cx = x < 30 ? 30 : (x > PANE_W - 30 ? PANE_W - 30 : x);
+        int cx, cy;
+        combo_pos(s, &cx, &cy);
         ui_rect(c, cx - 22, cy, 44, 14, C_YELLOW);
         ui_rect(c, cx - 18, cy - 3, 36, 20, C_YELLOW);
         ui_text(c, cx - ui_text_w("콤보!") / 2, cy + 1, "콤보!", C_RED);
     }
     /* 머리 위: 웩의 이유, 또는 초파리가 맛보고 거부함. 머리에서 튕겨 나가는 음식보다 조금 위에 쓴다 */
-    if (yuck && !is_out(s))           draw_msg(c, x, hy - 27, bad_reason(s->last_kind), C_BAD);
-    else if (tick_no < s->spit_until) draw_msg(c, x, hy - 27, "퉤!", C_GRAY3);
+    color_t mcol;
+    const char *m = head_msg(s, &mcol);
+    if (m) draw_msg(c, x, hy - 27, m, mcol);
 
-    if (tick_no < s->pop_until) {                               /* 머리 옆에 "+점수"가 떠오른다 */
-        char buf[8];
-        snprintf(buf, sizeof buf, "+%d", s->pop_pts);
-        int w = ui_text_w(buf), right = s->pop_side >= 0;
-        if (right && x + 9 + w > PANE_W - 1) right = 0;           /* 칸 밖으로 나가면 반대쪽에 쓴다 */
-        if (!right && x - 9 - w < 1)         right = 1;
-        int tx = right ? x + 9 : x - 9 - w;
-        ui_text(c, tx, hy - 2 - (POP_TICKS - (s->pop_until - tick_no)) / 2, buf, C_YELLOW);
-    }
+    char buf[8];
+    int tx, ty;
+    if (pop_pos(s, buf, sizeof buf, &tx, &ty))                  /* 머리 옆에 "+점수"가 떠오른다 */
+        ui_text(c, tx, ty, buf, C_YELLOW);
     if (is_fly) draw_brain(c, s);
+    else        draw_hints(c, s);
 
     draw_tally(c, s);
     draw_hud(c, s);
