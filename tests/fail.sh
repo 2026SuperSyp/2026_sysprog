@@ -1,7 +1,7 @@
 #!/bin/sh
 # 서버와 클라이언트가 실패 상황을 견디는지 본다. 경우마다 한 줄(통과/실패)을 찍는다.
 #   sh tests/fail.sh [첫 포트] [경우 번호 ...]
-# 첫 포트부터 10개를 쓴다(기본 4720~4729). 번호를 주면 그 경우만 돌린다.
+# 첫 포트부터 11개를 쓴다(기본 4720~4730, 경우 c가 첫 포트 + c - 1). 번호를 주면 그 경우만 돌린다.
 # 경우들은 서로 다른 포트에서 동시에 돈다. FAIL_SERIAL=1이면 하나씩 돌린다.
 # 로그는 build/logs/fail/ 에 남는다. 스레드 검사용 실행 파일은 build/tsan/ 에 따로 만든다.
 # 먼저 make all 로 서버, 클라이언트, 스테이지를 빌드해 두어야 한다.
@@ -11,12 +11,13 @@
 #   3  스테이지가 없거나 뜨자마자 죽음    8  서버를 죽이고 다시 띄움
 #   4  참가자 한 명이 도중에 나감         9  접속이 16개를 넘음, HELLO가 아주 느림, 접속을 되풀이
 #   5  참가자가 모두 도중에 나감         10  스레드 검사(ThreadSanitizer)
+#                                        11  남은 시간 넘기기(사람이 모두 뛰지 않게 됨)
 # 새는 것은 세 가지로 본다: 서버가 끝날 때 메모리 검사 도구가 남긴 것(서버, 봇, 클라이언트, 스테이지 로그),
 # 판이나 접속이 끝난 뒤 서버의 fd와 스레드 수(1번, 9번), 접속을 되풀이하는 동안 서버의 메모리(9번).
 # kill -9로 죽인 프로세스는 검사 도구가 아무것도 남기지 못한다(8번).
 BASE=${1:-4720}
 [ $# -gt 0 ] && shift
-CASES=${*:-1 2 3 4 5 6 7 8 9 10}
+CASES=${*:-1 2 3 4 5 6 7 8 9 10 11}
 B=${SSP_BUILD:-build/dev}         # 다른 빌드를 보려면 SSP_BUILD=build/release 처럼 준다
 L=build/logs/fail
 PEER=$B/tests/fail_peer
@@ -41,7 +42,7 @@ fi
 # 가짜 스테이지: 검사용 접속자가 그 노릇도 한다(종류는 tests/fail_peer.c에 있다).
 # 서버가 build/dev/stage_<이름>을 띄우므로 그 이름으로 복사해 두고, 끝날 때 지운다.
 FAKES=""
-for k in crash partial win early bigscore count; do
+for k in crash partial win early bigscore count out down; do
     cp $PEER $B/stage_t_$k || exit 1
     FAKES="$FAKES $B/stage_t_$k"
 done
@@ -89,7 +90,7 @@ wait_gone() {   # wait_gone <pid> <초> : 내 자식이 아닌 프로세스가 �
 
 server() {      # server <경우> <옵션...> : 띄우고 SV에 pid를 둔다. NOFILE이 있으면 fd 한도를 그만큼으로 낮춘다
     _c=$1; shift
-    PORT=$((BASE + _c % 10))
+    PORT=$((BASE + _c - 1))
     ( [ -n "$NOFILE" ] && ulimit -n $NOFILE; exec ${SERVER_BIN:-$B/server} --port=$PORT --ranking=$L/ranking.txt --boss=0 --rejoin-ms=0 "$@" ) >> $L/c$_c.server.log 2>&1 &
     SV=$!
     echo $SV >> $L/pids
@@ -612,6 +613,154 @@ case_10() {
     [ "$n" -eq 0 ] || WHY="$WHY 경고 ${n}건(build/logs/fail/tsan.*)"
     echo "tsan 경고=$n 화면 클라이언트 종료값=$rc 출력=${hb}바이트" > $L/c10.numbers
     report 10 "스레드 검사(ThreadSanitizer): 서버, 봇 2명, 화면 클라이언트로 한 판"
+}
+
+# ---- 11. 남은 시간 넘기기 --------------------------------------------------------------
+# 가짜 스테이지 t_out은 참가자가 모두 처음부터 더 할 일이 없는 판(STAGE_DONE)이고, t_down은 모두 탈락했지만 R로 되살아날
+# 수 있는 판(STAGE_DOWN)이다(아무도 되살아나지 않는다). 접속해 있는 사람 참가자가 모두 뛰지 않으면 서버가 남은 틱을
+# 10ms(FAST_TICK_MS)마다 보낸다. 평소에는 50ms마다다. 되살아날 수 있는데 스페이스(넘기기)를 누르지 않은 사람이 있으면
+# 60틱(AUTO_SKIP_TICKS, 3초)을 기다린 뒤에 그렇게 한다. --fast로 띄우면 서버가 틱 간격을 바꾸지 않으므로 여기서는
+# --fast 없이 평소 박자로 띄운다. 그래서 준비(2초)와 판정(2초)도 평소 길이다. 규칙 설명은 모두 스페이스를 눌러 건너뛴다.
+# 사람 쪽(fail_peer --mode=skip)이 판정 때 찍는 SKIP 줄로 본다: play_ms는 게임 단계의 길이, fast_ms는 게임 단계가 시작되고
+# 첫 FRAME_FAST 화면이 오기까지, auto와 auto_max는 남은 초(FRAME_AUTO_MASK)가 붙은 화면 수와 그 가장 큰 값이다.
+skip_v() {      # skip_v <로그 이름> <이름> : c11.<로그 이름>.log의 SKIP 줄에서 그 값을 라운드마다 한 줄씩
+    sed -n "s/^SKIP .* $2=\([-0-9]*\).*/\1/p" $L/c11.$1.log
+}
+
+case_11() {
+    begin
+    n=200
+    slow=$((n * 50 * 9 / 10))   # 평소 박자로 n틱이면 10초다. 이보다 짧게 끝났으면 빨리 감은 것이다
+    soon=1000                   # 첫 FRAME_FAST가 게임 단계가 시작되고 이 안에 왔으면 "바로" 빨리 감은 것이다
+    late=2500                   # 3초(60틱)를 기다렸으면 첫 FRAME_FAST는 3000ms쯤에 온다. 이보다 일찍 왔으면 기다리지 않은 것이다
+
+    # (가) t_out, 사람 1명(게임 중에 아무것도 누르지 않음)과 봇 2명이 2라운드: 누를 것 없이 라운드마다 바로 빨리 감고,
+    #      남은 초는 알리지 않으며, 판은 랭킹까지 간다
+    server 11 --seed=1 --order=t_out --rounds=2 --ticks=$n || WHY="$WHY (가) 서버가 뜨지 않음"
+    bot 11 ABOT1 3; B1=$LAST
+    sleep 0.15
+    bot 11 ABOT2 3; B2=$LAST
+    sleep 0.15
+    peer 11 a_human --mode=skip --name=HUMAN --after=0 --sec=50; H=$LAST
+    wait_exit $B1 50; r1=$?
+    wait_exit $B2 50; r2=$?
+    wait_exit $H 50; rh=$?
+    [ $r1 -eq 0 ] && [ $r2 -eq 0 ] && [ $rh -eq 0 ] || WHY="$WHY (가) 봇=$r1,$r2 사람=$rh"
+    nf=$(grep -c '빨리 감습니다' $L/c11.server.log)
+    [ "$nf" -eq 2 ] || WHY="$WHY (가) 빨리 감기가 ${nf}번(라운드마다 한 번이어야 함)"
+    grep -q '무효' $L/c11.server.log && WHY="$WHY (가) 라운드가 무효가 됨"
+    [ "$(grep -c '^SKIP ' $L/c11.a_human.log)" -eq 2 ] || WHY="$WHY (가) 판정이 2번이 아님"
+    grep -q 'rounds=2' $L/c11.ABOT1.log || WHY="$WHY (가) 봇의 판이 2라운드가 아님($(cat $L/c11.ABOT1.log))"
+    a_ms=$(skip_v a_human play_ms | sort -n | tail -n 1)
+    a_fast=$(skip_v a_human fast | sort -n | head -n 1)
+    a_fms=$(skip_v a_human fast_ms | sort -n | tail -n 1)
+    a_auto=$(skip_v a_human auto | sort -n | tail -n 1)
+    [ "${a_fast:-0}" -gt 0 ] || WHY="$WHY (가) 빨리 감는 화면(FRAME_FAST)을 받지 못함"
+    [ "${a_fms:--1}" -ge 0 ] && [ "${a_fms:--1}" -le $soon ] || WHY="$WHY (가) 첫 빨리 감는 화면이 ${a_fms:-?}ms에 옴(${soon}ms 안이어야 함)"
+    [ "${a_auto:-1}" -eq 0 ] || WHY="$WHY (가) 되살아날 사람이 없는데 남은 초를 알린 화면이 ${a_auto:-?}장"
+    sleep 0.3
+    [ -z "$(stage_pid)" ] || WHY="$WHY (가) 스테이지가 남아 있음"
+    [ "$(zombies)" -eq 0 ] || WHY="$WHY (가) 거두지 않은 자식이 있음"
+    stop_server 11
+
+    # (나) t_down, 사람 1명과 봇 1명, 아무도 누르지 않는다: 3초 동안은 평소대로 가며 남은 초(3, 2, 1)를 알리고,
+    #      그 뒤 저절로 빨리 감는다. 게임 단계는 (가)보다 3초쯤 길고 평소보다는 훨씬 짧다
+    mv $L/c11.server.log $L/c11.server_a.log
+    server 11 --seed=1 --order=t_down --rounds=1 --ticks=$n || WHY="$WHY (나) 서버가 뜨지 않음"
+    bot 11 BBOT1 2; B1=$LAST
+    sleep 0.15
+    peer 11 b_human --mode=skip --name=HUMAN --after=0 --sec=50; H=$LAST
+    wait_exit $B1 50; r1=$?
+    wait_exit $H 50; rh=$?
+    [ $r1 -eq 0 ] && [ $rh -eq 0 ] || WHY="$WHY (나) 봇=$r1 사람=$rh"
+    nf=$(grep -c '빨리 감습니다' $L/c11.server.log)
+    [ "$nf" -eq 1 ] || WHY="$WHY (나) 빨리 감기가 ${nf}번(한 번이어야 함)"
+    grep -q '무효' $L/c11.server.log && WHY="$WHY (나) 라운드가 무효가 됨"
+    b_ms=$(skip_v b_human play_ms)
+    b_fms=$(skip_v b_human fast_ms)
+    b_auto=$(skip_v b_human auto)
+    b_amax=$(skip_v b_human auto_max)
+    [ "${b_fms:--1}" -ge $late ] || WHY="$WHY (나) 첫 빨리 감는 화면이 ${b_fms:-?}ms에 옴(${late}ms 뒤여야 함)"
+    [ "${b_auto:-0}" -ge 40 ] && [ "${b_amax:-0}" -eq 3 ] || WHY="$WHY (나) 남은 초를 알린 화면이 ${b_auto:-?}장, 가장 큰 값 ${b_amax:-?}(60장쯤, 3이어야 함)"
+    stop_server 11
+
+    # (다) t_down, 사람 2명과 봇 1명. 한 사람만 스페이스를 누른다: 다른 사람이 아직 고르는 중이므로 바로 빨리 감지 않고,
+    #      3초 뒤에 저절로 빨리 감는다
+    mv $L/c11.server.log $L/c11.server_b.log
+    server 11 --seed=1 --order=t_down --rounds=1 --ticks=$n || WHY="$WHY (다) 서버가 뜨지 않음"
+    bot 11 CBOT1 3; B1=$LAST
+    sleep 0.15
+    peer 11 c_human1 --mode=skip --name=HUMAN1 --after=100 --sec=50; H1=$LAST
+    sleep 0.15
+    peer 11 c_human2 --mode=skip --name=HUMAN2 --after=0 --sec=50; H2=$LAST
+    wait_exit $B1 50; r1=$?
+    wait_exit $H1 50; rh1=$?
+    wait_exit $H2 50; rh2=$?
+    [ $r1 -eq 0 ] && [ $rh1 -eq 0 ] && [ $rh2 -eq 0 ] || WHY="$WHY (다) 봇=$r1 사람=$rh1,$rh2"
+    nf=$(grep -c '빨리 감습니다' $L/c11.server.log)
+    [ "$nf" -eq 1 ] || WHY="$WHY (다) 빨리 감기가 ${nf}번(한 번이어야 함)"
+    grep -q '무효' $L/c11.server.log && WHY="$WHY (다) 라운드가 무효가 됨"
+    c_ms=$(skip_v c_human1 play_ms)
+    c_sent=$(skip_v c_human1 sent)
+    c_fms=$(skip_v c_human1 fast_ms)
+    [ "${c_sent:-0}" -ge 10 ] || WHY="$WHY (다) 누른 사람이 스페이스를 ${c_sent:-0}번만 누름"
+    [ "${c_fms:--1}" -ge $late ] || WHY="$WHY (다) 한 사람만 눌렀는데 첫 빨리 감는 화면이 ${c_fms:-?}ms에 옴(${late}ms 뒤여야 함)"
+    stop_server 11
+
+    # (라) t_down, 사람 2명과 봇 1명. 두 사람이 모두 스페이스를 누른다: 3초를 기다리지 않고 바로 빨리 감는다
+    mv $L/c11.server.log $L/c11.server_c.log
+    server 11 --seed=1 --order=t_down --rounds=1 --ticks=$n || WHY="$WHY (라) 서버가 뜨지 않음"
+    bot 11 DBOT1 3; B1=$LAST
+    sleep 0.15
+    peer 11 d_human1 --mode=skip --name=HUMAN1 --after=100 --sec=50; H1=$LAST
+    sleep 0.15
+    peer 11 d_human2 --mode=skip --name=HUMAN2 --after=100 --sec=50; H2=$LAST
+    wait_exit $B1 50; r1=$?
+    wait_exit $H1 50; rh1=$?
+    wait_exit $H2 50; rh2=$?
+    [ $r1 -eq 0 ] && [ $rh1 -eq 0 ] && [ $rh2 -eq 0 ] || WHY="$WHY (라) 봇=$r1 사람=$rh1,$rh2"
+    nf=$(grep -c '빨리 감습니다' $L/c11.server.log)
+    [ "$nf" -eq 1 ] || WHY="$WHY (라) 빨리 감기가 ${nf}번(한 번이어야 함)"
+    grep -q '무효' $L/c11.server.log && WHY="$WHY (라) 라운드가 무효가 됨"
+    d_ms=$( (skip_v d_human1 play_ms; skip_v d_human2 play_ms) | sort -n | tail -n 1)
+    d_fms=$( (skip_v d_human1 fast_ms; skip_v d_human2 fast_ms) | sort -n | tail -n 1)
+    [ "${d_fms:--1}" -ge 0 ] && [ "${d_fms:--1}" -le $soon ] || WHY="$WHY (라) 둘 다 눌렀는데 첫 빨리 감는 화면이 ${d_fms:-?}ms에 옴(${soon}ms 안이어야 함)"
+    stop_server 11
+
+    # (마) t_out, 사람 없이 봇만: 봇이라고 밝힌 접속자가 스페이스를 눌러도 빨리 감지 않고 평소 길이로 끝난다
+    mv $L/c11.server.log $L/c11.server_d.log
+    server 11 --seed=1 --order=t_out --rounds=1 --ticks=$n || WHY="$WHY (마) 서버가 뜨지 않음"
+    bot 11 EBOT1 3; B1=$LAST
+    sleep 0.15
+    bot 11 EBOT2 3; B2=$LAST
+    sleep 0.15
+    peer 11 e_bot --mode=skip --bot --name=FAKEBOT --after=100 --sec=50; H=$LAST
+    wait_exit $B1 50; r1=$?
+    wait_exit $B2 50; r2=$?
+    wait_exit $H 50; rh=$?
+    [ $r1 -eq 0 ] && [ $r2 -eq 0 ] && [ $rh -eq 0 ] || WHY="$WHY (마) 봇=$r1,$r2,$rh"
+    grep -q '빨리 감습니다' $L/c11.server.log && WHY="$WHY (마) 봇만 있는데 빨리 감음"
+    grep -q '무효' $L/c11.server.log && WHY="$WHY (마) 라운드가 무효가 됨"
+    e_ms=$(skip_v e_bot play_ms)
+    e_sent=$(skip_v e_bot sent)
+    e_fast=$(skip_v e_bot fast)
+    e_auto=$(skip_v e_bot auto)
+    [ "${e_sent:-0}" -ge 10 ] || WHY="$WHY (마) 봇 접속자가 스페이스를 ${e_sent:-0}번만 누름"
+    [ "${e_ms:-0}" -ge $slow ] || WHY="$WHY (마) 게임 단계가 ${e_ms:-?}ms에 끝남(${slow}ms 이상이어야 함)"
+    [ "${e_fast:-1}" -eq 0 ] && [ "${e_auto:-1}" -eq 0 ] || WHY="$WHY (마) 빨리 감는 화면 ${e_fast:-?}장, 남은 초를 알린 화면 ${e_auto:-?}장을 받음"
+    stop_server 11
+
+    # 게임 단계의 길이를 평소 길이(마)와 견준다. 바로 빨리 감은 (가)는 절반보다 짧고(5배속이면 5분의 1쯤),
+    # 3초를 기다린 (나)와 (다)는 4분의 3보다 짧되 (나)는 (가)보다 1.5초 넘게 길어야 한다(3초에서 빨리 감은 몫을 뺀 만큼)
+    ref=${e_ms:-$((n * 50))}
+    [ -n "$a_ms" ] && [ $((a_ms * 2)) -le "$ref" ] || WHY="$WHY (가) 빨리 감은 게임 단계가 ${a_ms:-?}ms(평소 ${ref}ms의 절반 이하여야 함)"
+    [ -n "$b_ms" ] && [ $((b_ms * 4)) -le $((ref * 3)) ] || WHY="$WHY (나) 게임 단계가 ${b_ms:-?}ms(평소 ${ref}ms의 4분의 3 이하여야 함)"
+    [ -n "$c_ms" ] && [ $((c_ms * 4)) -le $((ref * 3)) ] || WHY="$WHY (다) 게임 단계가 ${c_ms:-?}ms(평소 ${ref}ms의 4분의 3 이하여야 함)"
+    [ -n "$a_ms" ] && [ -n "$b_ms" ] && [ "$b_ms" -ge $((a_ms + 1500)) ] || WHY="$WHY (나) 게임 단계가 ${b_ms:-?}ms(바로 빨리 감은 ${a_ms:-?}ms보다 1500ms 넘게 길어야 함)"
+    echo "n_ticks=$n play_ms: 모두 끝냄=$a_ms 아무도 안 누름=$b_ms 한 명만 누름=$c_ms 둘 다 누름=$d_ms 봇만=$e_ms" \
+         "/ fast_ms: 모두 끝냄=$a_fms 아무도 안 누름=$b_fms 한 명만 누름=$c_fms 둘 다 누름=$d_fms" \
+         "/ 남은 초를 알린 화면: 아무도 안 누름=$b_auto장(가장 큰 값 $b_amax)" > $L/c11.numbers
+    report 11 "남은 시간 넘기기: 모두 끝내면 바로, 되살아날 수 있으면 3초 뒤나 모두 누르면 바로 빨리 감고, 봇만 있으면 평소대로"
 }
 
 # ---- 실행 ------------------------------------------------------------------------

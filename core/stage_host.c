@@ -15,6 +15,20 @@ __attribute__((weak)) void stage_pointer(int player, int x, int y, int pressed)
     (void)player; (void)x; (void)y; (void)pressed;
 }
 
+/* 탈락이 없는 스테이지는 stage_state를 만들지 않아도 된다. 그때는 모두가 판 내내 뛰는 중이다. */
+__attribute__((weak)) int stage_state(int player)
+{
+    (void)player;
+    return STAGE_PLAYING;
+}
+
+/* 스테이지가 엉뚱한 값을 돌려줘도 뛰는 중으로 친다(넘기기가 잘못 켜지지 않게) */
+static int state_of(int player)
+{
+    int s = stage_state(player);
+    return (s == STAGE_DONE || s == STAGE_DOWN) ? s : STAGE_PLAYING;
+}
+
 static int fly_mismatch;
 int host_fly_mismatch(void) { return fly_mismatch; }
 
@@ -46,6 +60,8 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
     stage_start(&ctx);
 
     stage_result_t res;
+    uint8_t skip[STAGE_MAX_PLAYERS] = {0};       /* 뛰는 중이 아닌 참가자가 "넘기기"(스페이스)를 눌렀다 */
+    uint8_t state[STAGE_MAX_PLAYERS] = {0};
     for (int tick = 0; tick < o->n_ticks; tick++) {
         /* 1. 입력. 같은 참가자의 같은 키는 한 틱에 한 번만 넘긴다. */
         host_input_t in[MAX_INPUTS];
@@ -58,9 +74,11 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
             if (in[i].is_pointer) {
                 stage_pointer(p, clampi(in[i].x, 0, PANE_W - 1), clampi(in[i].y, 0, PANE_H - 1),
                               in[i].pressed ? 1 : 0);
-            } else if (in[i].key > SK_NONE && in[i].key <= SK_9) {
+            } else if (in[i].key > SK_NONE && in[i].key <= SK_REVIVE) {
                 if (seen[p] & (1u << in[i].key)) continue;
                 seen[p] |= 1u << in[i].key;
+                /* 뛰는 중이 아닌 참가자의 스페이스는 스테이지로 가지 않는다. "남은 시간 넘기기"다 */
+                if (in[i].key == SK_ACT && state_of(p) != STAGE_PLAYING) { skip[p] = 1; continue; }
                 stage_input(p, in[i].key, t);
             }
         }
@@ -93,8 +111,15 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
             for (int p = 0; p < n; p++) fx_apply(p, panes[p]);
         }
 
+        /* 참가자의 상태. 되살아나 다시 뛰는 사람의 "넘기기"는 지운다 */
+        for (int p = 0; p < n; p++) {
+            int s = state_of(p);
+            if (s == STAGE_PLAYING) skip[p] = 0;
+            state[p] = (uint8_t)(s | (skip[p] ? HOST_SKIP : 0));
+        }
+
         /* 7. 앞단으로 넘긴다. 8. 이펙트의 남은 시간을 줄인다. */
-        if (fe->frame) fe->frame(fe, tick, fly, panes, &res);
+        if (fe->frame) fe->frame(fe, tick, fly, panes, &res, state);
         fx_tick();
     }
 

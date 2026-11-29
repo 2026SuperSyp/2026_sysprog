@@ -599,6 +599,13 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
         ui_text(me, (PANE_W - ui_text_w("차례 아님!")) / 2, HUD_H + 16, "차례 아님!", C_WARN);
 }
 
+/* 초파리에게 잡힌 뒤에는 더 할 일이 없다(협동이라 모두 같다). 코어가 남은 시간을 빨리 돌린다 */
+int stage_state(int player)
+{
+    (void)player;
+    return caught ? STAGE_DONE : STAGE_PLAYING;
+}
+
 void stage_result(stage_result_t *out)
 {
     /* 협동이라 모두 같은 점수다. 잡히면 버틴 시간만큼(99 미만)이고 초파리는 100이다.

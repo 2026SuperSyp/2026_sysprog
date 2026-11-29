@@ -5,7 +5,9 @@
  * 단 음식은 받아먹고, 쓴 것, 짠 것, 썩은 것, 먹을 수 없는 것(의자, 돌 등)은 피해야 한다.
  * 먹은 음식은 발밑에 탑으로 쌓이고, 나쁜 음식을 먹으면 하트가 깎이고 탑이 무너진다.
  * 내 머리 쪽으로 오던 나쁜 음식을 피하면 점수를 조금 준다(다른 줄로 떨어진 것은 주지 않는다).
- * 하트를 다 잃으면 그 자리에서 멈추고 점수가 고정된다(판은 끝까지 간다).
+ * 하트를 다 잃으면 탈락해 그 자리에서 멈춘다(판은 끝까지 간다). 탈락한 사람은 R을 누르면 그 자리에서
+ * 하트 1개로 되살아나고 revive_penalty점을 잃는다(몇 번이든). 되살아난 뒤 웩 하는 틱 수 동안은
+ * 못 움직이고 닿은 것을 먹지 않는다(머리에 닿아 있던 나쁜 음식에 바로 다시 탈락하지 않게). 초파리는 되살아나지 않는다.
  *
  * 초파리
  *  - 이동은 규칙이다: 다음에 떨어지는 음식의 줄로 간다. (진짜 뇌에는 음식을 찾아가는
@@ -140,7 +142,7 @@ static food_t foods[MAX_FOODS];
 static int    n_foods, next_spawn, n_players, tick_no, total_ticks;
 
 static int    kind_seq[MAX_FOODS], lane_seq[MAX_FOODS];   /* 씨앗에서 미리 만든 음식 순서와 줄 */
-static float  fall_speed, eat_zone, touch_w, score_good, score_bad, score_skip_bad, feed_threshold, run_speed;
+static float  fall_speed, eat_zone, touch_w, score_good, score_bad, score_skip_bad, feed_threshold, run_speed, revive_penalty;
 static float  loom_px, escape_threshold, near_px;
 static int    spit_ticks, gap_start, gap_end, yuck_ticks, max_hearts, crumble_layers, tower_max, move_gap, fly_notice_y;
 static int    hint_foods, solo_ticks;
@@ -184,6 +186,8 @@ void stage_start(const stage_ctx_t *ctx)
     yuck_ticks     = (int)cfg_get("yuck_ticks", 16.0f);
     spit_ticks     = (int)cfg_get("fly_spit_ticks", 20.0f);
     max_hearts     = (int)cfg_get("hearts", 3.0f);
+    revive_penalty = cfg_get("revive_penalty", 5.0f);
+    if (!(revive_penalty >= 0.0f)) revive_penalty = 0.0f;          /* 부활로 점수가 오르지 않게 */
     crumble_layers = (int)cfg_get("crumble_layers", 2.0f);
     tower_max      = (int)cfg_get("tower_max_layers", 4.0f);
     run_speed      = cfg_get("run_speed", 5.0f);
@@ -299,10 +303,25 @@ static void step(side_t *s, int dir)
     s->last_move = tick_no;
 }
 
+/* 탈락한 사람이 R을 눌렀다: 그 자리에서 하트 1개로 되살아나고 점수를 revive_penalty만큼 잃는다.
+ * 탈락한 동안 머리를 지나간 음식은 settle에서 이미 D_PASSED로 정리됐고 점수도 주지 않았다(그대로 둔다).
+ * 웩 하는 틱 수를 다시 걸어, 지금 머리에 닿아 있거나 곧 닿을 음식은 먹지 않고 머리에 맞고 지나가게 한다.
+ * 탈락하지 않았으면 아무것도 하지 않는다. */
+static void revive(side_t *s, int pane)
+{
+    if (!is_out(s)) return;
+    s->hearts = 1;
+    s->score -= revive_penalty;
+    if (s->score < 0) s->score = 0;
+    s->yuck_until = tick_no + yuck_ticks;
+    fx_flash(pane, C_GOOD, 80);
+}
+
 void stage_input(int player, int key, double t)
 {
     (void)t;
     side_t *s = &pl[player];
+    if (key == SK_REVIVE) revive(s, player);
     if (key == SK_LEFT)  step(s, -1);
     if (key == SK_RIGHT) step(s, +1);
 }
@@ -760,6 +779,13 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
 {
     draw_side(fly_canvas, &fly, 1);
     draw_side(me, &pl[player], 0);
+}
+
+/* 하트를 다 잃으면 R을 누를 때까지 탈락이다. 읽기만 한다 */
+int stage_state(int player)
+{
+    if (player < 0 || player >= n_players) return STAGE_PLAYING;
+    return is_out(&pl[player]) ? STAGE_DOWN : STAGE_PLAYING;
 }
 
 void stage_result(stage_result_t *out)

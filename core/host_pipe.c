@@ -50,7 +50,7 @@ static int pipe_inputs(host_frontend_t *fe, int tick, host_input_t *out, int max
 }
 
 static void pipe_frame(host_frontend_t *fe, int tick, const canvas_t *fly,
-                       canvas_t *const panes[], const stage_result_t *res)
+                       canvas_t *const panes[], const stage_result_t *res, const uint8_t *state)
 {
     pipe_t *p = fe->self;
     const float *stim, *rate;
@@ -61,7 +61,10 @@ static void pipe_frame(host_frontend_t *fe, int tick, const canvas_t *fly,
     head.tick = (uint16_t)tick;
     head.n_ticks = (uint16_t)p->o->n_ticks;
     head.n_panes = (uint8_t)p->o->n_players;
-    for (int i = 0; i < p->o->n_players && i < PROTO_PANES; i++) head.score[i] = rounded(res->score[i]);
+    for (int i = 0; i < p->o->n_players && i < PROTO_PANES; i++) {
+        head.score[i] = rounded(res->score[i]);
+        head.state[i] = state[i];                /* HOST_SKIP과 FRAME_SKIP, STAGE_*의 자리는 같다 */
+    }
     head.fly_score = rounded(res->fly_score);
     brain_host_peek(&stim, &rate);
     for (int g = 0; g < BRAIN_GROUP_COUNT && g < PROTO_GROUPS; g++) {

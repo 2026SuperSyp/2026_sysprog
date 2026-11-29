@@ -3,13 +3,19 @@
  * tests/fail.sh가 빌드해서 쓴다. 통신 규격(protocol.h)만 쓰고 다른 코드는 링크하지 않는다.
  *
  *   build/dev/tests/fail_peer --port=N --mode=이름 [--name=이름] [--sec=초] [--n=개수] [--rcvbuf=바이트]
- *                             [--until=단계] [--after=ms]
+ *                             [--until=단계] [--after=ms] [--bot]
  *
  *   watch     들어가서 준비하고 받기만 한다. 단계가 바뀔 때(PHASE)와 도중에 누가 나갈 때(SEATS) 한 줄씩 찍는다.
  *             --until의 단계(기본 RANK)로 넘어가는 것을 보면 0으로 끝난다
  *   flood     watch와 같되 게임 중에 입력을 쉬지 않고 보낸다
  *   probe     watch와 같되 게임 중에 --after(ms)마다 키를 하나 보낸다. 판정 때 "PROBE sent=보낸 수 got=점수"를
  *             찍는다. stage_t_count와 같이 쓰면 점수가 스테이지에 닿은 내 입력의 수다
+ *   skip      watch와 같되 규칙 설명 때 스페이스를 한 번 누르고(봇처럼), 게임 중에 --after(ms)마다 스페이스를 누른다
+ *             ("남은 시간 넘기기"). --after=0이면 게임 중에는 누르지 않는다. 판정 때
+ *             "SKIP round=.. sent=누른 수 frames=받은 화면 수 fast=그 가운데 FRAME_FAST인 수 fast_ms=게임 단계가 시작되고
+ *             첫 FRAME_FAST 화면이 오기까지(없으면 -1) auto=FRAME_AUTO_MASK 자리가 0이 아닌 화면 수 auto_max=그 자리의
+ *             가장 큰 값(초) play_ms=게임 단계의 길이"를 찍는다
+ *   --bot     HELLO에 봇이라고 적는다(client --bot처럼). 서버는 봇을 "남은 시간 넘기기"에서 세지 않는다
  *   drip      HELLO를 --after(ms)마다 한 바이트씩 보낸다. --n개를 한꺼번에 연다. 모두 끊기면
  *             "DRIP n=.. closed=.. max_ms=.." 를 찍고 0, --sec 안에 다 끊기지 않으면 3
  *   slow      HELLO와 준비 키만 보내고 --sec 동안 아무것도 읽지 않는다. 항상 0
@@ -31,9 +37,15 @@
  *   early     1틱 뒤 읽는 쪽을 먼저 닫고, 0.3초 뒤에 RESULT를 보낸다
  *   bigscore  1틱 뒤 점수가 모두 2147483647인 RESULT를 보내고, 끝나지 않고 남는다
  *   count     150틱 동안 작은 FRAME으로 답하면서 참가자별로 받은 INPUT을 세고, 그 수를 점수로 보낸다
+ *   out       참가자가 모두 처음부터 더 할 일이 없는 판(완주한 것과 같다). --ticks(서버가 주면, 없으면 120)틱 동안 frame_head_t만 있는 FRAME으로
+ *             답한다(n_panes는 --players, state는 모두 STAGE_DONE). 참가자 p의 스페이스(SK_ACT)가 오면 그 뒤로
+ *             state[p]에 FRAME_SKIP을 켠다(core/stage_host.c가 하는 일). 서버는 머리만 읽는다. 그림이 없으므로 화면
+ *             클라이언트의 frame_unpack은 이 화면을 버리고, 봇은 화면을 풀지 않는다. 끝나면 모두 이기는 RESULT를 보낸다
+ *   down      out과 같되 state가 모두 STAGE_DOWN이다(탈락했지만 R로 되살아날 수 있는 판). 아무도 되살아나지 않는다
  *
  * 끝나는 값: 0 기대한 대로, 1 접속이 끊겼거나 기대와 다름, 2 사용법, 3 시간 초과 */
 #include "protocol.h"
+#include "stage.h"                  /* SK_ACT, STAGE_DONE, STAGE_DOWN(가짜 스테이지 out, down). 함수는 쓰지 않는다 */
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -51,7 +63,8 @@
 
 #define MAX_FILL 64
 
-static int port = PROTO_PORT, n_conn = 20, rcvbuf = 0, after_ms = 1500;
+static int port = PROTO_PORT, n_conn = 20, rcvbuf = 0, after_ms = 1500, as_bot = 0;
+static int stage_players = 1, stage_ticks = 0;  /* 가짜 스테이지: 서버가 준 --players, --ticks(없으면 0) */
 static double limit_sec = 20.0;
 static const char *mode = "", *name = "PEER", *until = "RANK";
 
@@ -102,7 +115,7 @@ static int put_msg(int fd, uint8_t type, const void *body, uint32_t len)
 
 static int put_hello(int fd, uint16_t version)
 {
-    hello_msg_t hello = { .version = version };
+    hello_msg_t hello = { .version = version, .bot = (uint8_t)as_bot };
     snprintf(hello.name, sizeof hello.name, "%s", name);
     return put_msg(fd, MSG_HELLO, &hello, sizeof hello);
 }
@@ -147,13 +160,15 @@ static const char *phase_name(int ph)
     return (ph >= 0 && ph <= PH_RANK) ? names[ph] : "?";
 }
 
-/* flood: 0 받기만, 1 입력을 쉬지 않고, 2 after_ms마다 하나씩(probe) */
+/* flood: 0 받기만, 1 입력을 쉬지 않고, 2 after_ms마다 하나씩(probe), 3 after_ms마다 스페이스(skip) */
 static int run_watch(int flood)
 {
     static uint8_t body[sizeof(phase_msg_t)];
     int fd = dial(), last_phase = -1, last_round = -1, last_seated = 0, sent_ready = 0;
-    long frames = 0, total_frames = 0, sent = 0, bytes = 0, probed = 0;
-    int64_t t0 = now_ms(), last_frame = 0, gap = 0, next_probe = 0, pinged = 0;
+    int probing = flood == 2 || (flood == 3 && after_ms > 0);
+    uint16_t probe_key = flood == 3 ? ' ' : 'a';
+    long frames = 0, total_frames = 0, sent = 0, bytes = 0, probed = 0, fast = 0, autos = 0, auto_max = 0;
+    int64_t t0 = now_ms(), last_frame = 0, gap = 0, next_probe = 0, pinged = 0, play_at = 0, fast_at = 0;
     if (fd < 0 || put_hello(fd, PROTO_VERSION) != 0) { printf("END 접속 실패\n"); return 1; }
 
     for (;;) {
@@ -163,15 +178,15 @@ static int run_watch(int flood)
             pinged = now;
             put_msg(fd, MSG_PING, NULL, 0);
         }
-        if (flood == 2 && last_phase == PH_PLAY && now >= next_probe) {
-            if (put_key(fd, 'a') != 0) { printf("END 접속이 끊겼습니다 probed=%ld\n", probed); return 1; }
+        if (probing && last_phase == PH_PLAY && now >= next_probe) {
+            if (put_key(fd, probe_key) != 0) { printf("END 접속이 끊겼습니다 probed=%ld\n", probed); return 1; }
             probed++;
             next_probe = now + after_ms;
         }
         struct pollfd pf = { fd, POLLIN, 0 };
         if (flood == 1 && last_phase == PH_PLAY) pf.events |= POLLOUT;
         int wait_ms = 100;
-        if (flood == 2 && last_phase == PH_PLAY) wait_ms = next_probe > now ? (int)(next_probe - now) : 0;
+        if (probing && last_phase == PH_PLAY) wait_ms = next_probe > now ? (int)(next_probe - now) : 0;
         if (poll(&pf, 1, wait_ms) < 0) continue;
 
         if (pf.revents & POLLOUT) {
@@ -199,6 +214,15 @@ static int run_watch(int flood)
                 last_frame = now;
                 frames++;
                 total_frames++;
+                if (h.type == MSG_FRAME && (h.flags & FRAME_FAST)) {       /* 서버가 남은 시간을 빨리 감는 중이다 */
+                    if (fast == 0) fast_at = now;
+                    fast++;
+                }
+                if (h.type == MSG_FRAME && (h.flags & FRAME_AUTO_MASK)) {  /* 저절로 빨리 감기까지 남은 초를 세는 중이다 */
+                    long secs = (h.flags & FRAME_AUTO_MASK) >> FRAME_AUTO_SHIFT;
+                    if (secs > auto_max) auto_max = secs;
+                    autos++;
+                }
                 bytes += (long)h.len;
                 continue;
             }
@@ -242,8 +266,19 @@ static int run_watch(int flood)
                 printf("PROBE round=%d sent=%ld got=%d title=%s\n", ph.round, probed, (int)ph.score[ph.me], ph.title);
                 probed = 0;
             }
+            if (flood == 3 && ph.phase == PH_VERDICT) {
+                printf("SKIP round=%d sent=%ld frames=%ld fast=%ld fast_ms=%lld auto=%ld auto_max=%ld play_ms=%lld\n",
+                       ph.round, probed, frames, fast, (long long)(fast > 0 && play_at > 0 ? fast_at - play_at : -1),
+                       autos, auto_max, (long long)(play_at > 0 ? now - play_at : -1));
+                probed = 0;
+            }
+            if (flood == 3 && ph.phase == PH_CARD) put_key(fd, ' ');    /* 규칙 설명을 건너뛴다(모두 누르면 넘어간다) */
+            if (ph.phase == PH_PLAY) play_at = now;
             int was = last_phase;
             frames = 0;
+            fast = 0;
+            autos = 0;
+            auto_max = 0;
             gap = 0;
             bytes = 0;
             last_phase = ph.phase;
@@ -469,9 +504,12 @@ static void stage_put(int wfd, uint8_t type, const void *body, uint32_t len)
 /* 서버가 build/dev/stage_t_<종류>라는 이름으로 띄운다. 종류마다 한 가지씩 잘못 군다. */
 static int run_stage(const char *kind, int rfd, int wfd)
 {
-    int count = strcmp(kind, "count") == 0;
+    int count = strcmp(kind, "count") == 0, down = strcmp(kind, "down") == 0, out = down || strcmp(kind, "out") == 0;
     int ticks = strcmp(kind, "win") == 0 ? 60 : (count ? 150 : 1), big = strcmp(kind, "bigscore") == 0;
+    int n_panes = stage_players < 1 ? 1 : (stage_players > PROTO_PANES ? PROTO_PANES : stage_players);
     int32_t got[PROTO_PANES] = { 0 };
+    uint8_t skip[PROTO_PANES] = { 0 };                           /* out: 스페이스를 누른 참가자 */
+    if (out) ticks = stage_ticks > 0 && stage_ticks <= 60000 ? stage_ticks : 120;
     uint8_t head[64];
     info_msg_t info;
     result_msg_t res;
@@ -493,9 +531,21 @@ static int run_stage(const char *kind, int rfd, int wfd)
             input_msg_t in;
             memcpy(&in, head, sizeof in);
             if (in.player < PROTO_PANES && got[in.player] < 999999) got[in.player]++;
+            if (in.player < PROTO_PANES && in.kind == 1 && in.code == SK_ACT) skip[in.player] = 1;
         }
         if (h.type != MSG_TICK) continue;
-        stage_put(wfd, MSG_FRAME, "abcd", 4);
+        if (out) {                                               /* 모두 탈락해 있다. 누른 사람은 넘기기를 켠다 */
+            frame_head_t fh;
+            memset(&fh, 0, sizeof fh);
+            fh.tick = (uint16_t)t;
+            fh.n_ticks = (uint16_t)ticks;
+            fh.n_panes = (uint8_t)n_panes;
+            for (int p = 0; p < n_panes; p++)
+                fh.state[p] = (uint8_t)((down ? STAGE_DOWN : STAGE_DONE) | (skip[p] ? FRAME_SKIP : 0));
+            stage_put(wfd, MSG_FRAME, &fh, sizeof fh);
+        } else {
+            stage_put(wfd, MSG_FRAME, "abcd", 4);
+        }
         t++;
     }
     memset(&res, 0, sizeof res);
@@ -515,12 +565,15 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);
     for (int i = 1; i < argc; i++) {
-        /* 서버가 스테이지로 띄웠다. 종류는 실행 파일 이름에서 안다. 다른 옵션은 보지 않는다 */
-        if (sscanf(argv[i], "--pipe=%d,%d", &pipe_r, &pipe_w) == 2) {
-            const char *base = strrchr(argv[0], '/');
-            base = base ? base + 1 : argv[0];
-            return run_stage(strncmp(base, "stage_t_", 8) == 0 ? base + 8 : base, pipe_r, pipe_w);
-        }
+        /* 서버가 스테이지로 띄웠다. 종류는 실행 파일 이름에서 안다. 옵션은 --players와 --ticks만 본다 */
+        if (strncmp(argv[i], "--players=", 10) == 0) stage_players = atoi(argv[i] + 10);
+        else if (strncmp(argv[i], "--ticks=", 8) == 0) stage_ticks = atoi(argv[i] + 8);
+        else (void)sscanf(argv[i], "--pipe=%d,%d", &pipe_r, &pipe_w);
+    }
+    if (pipe_r >= 0 && pipe_w >= 0) {
+        const char *base = strrchr(argv[0], '/');
+        base = base ? base + 1 : argv[0];
+        return run_stage(strncmp(base, "stage_t_", 8) == 0 ? base + 8 : base, pipe_r, pipe_w);
     }
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -532,14 +585,16 @@ int main(int argc, char **argv)
         else if (strncmp(a, "--rcvbuf=", 9) == 0)  rcvbuf = atoi(a + 9);
         else if (strncmp(a, "--until=", 8) == 0)   until = a + 8;
         else if (strncmp(a, "--after=", 8) == 0)   after_ms = atoi(a + 8);
+        else if (strcmp(a, "--bot") == 0)          as_bot = 1;
         else { printf("모르는 옵션: %s\n", a); return 2; }
     }
     if (strcmp(mode, "watch") == 0) return run_watch(0);
     if (strcmp(mode, "flood") == 0) return run_watch(1);
     if (strcmp(mode, "probe") == 0) return run_watch(2);
+    if (strcmp(mode, "skip") == 0)  return run_watch(3);
     if (strcmp(mode, "fill") == 0)  return run_fill();
     if (strcmp(mode, "drip") == 0)  return run_drip();
     int r = run_bad();
-    if (r == 2) printf("--mode=watch|flood|probe|slow|stuck|silent|idle|version|hugelen|garbage|late|half|cut|fill|drip 을 주세요\n");
+    if (r == 2) printf("--mode=watch|flood|probe|skip|slow|stuck|silent|idle|version|hugelen|garbage|late|half|cut|fill|drip 을 주세요\n");
     return r;
 }

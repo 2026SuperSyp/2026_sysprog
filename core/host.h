@@ -19,11 +19,15 @@ typedef struct {
 typedef struct host_frontend {
     /* 이번 틱 전에 들어온 입력을 out에 채우고 개수를 돌려준다. */
     int  (*inputs)(struct host_frontend *fe, int tick, host_input_t *out, int max);
-    /* 한 틱의 그림과 점수. panes[i]는 참가자 i의 칸이다. 이펙트는 이미 입혀져 있다. */
+    /* 한 틱의 그림과 점수. panes[i]는 참가자 i의 칸이다. 이펙트는 이미 입혀져 있다.
+     * state[i]는 참가자 i의 상태다: 아래 두 비트가 STAGE_*이고, HOST_SKIP이 켜져 있으면 "넘기기"를 눌렀다. */
     void (*frame)(struct host_frontend *fe, int tick, const canvas_t *fly,
-                  canvas_t *const panes[], const stage_result_t *res);
+                  canvas_t *const panes[], const stage_result_t *res, const uint8_t *state);
     void *self;
 } host_frontend_t;
+
+#define HOST_STATE_MASK 0x03
+#define HOST_SKIP       0x80     /* 뛰는 중이 아닌 참가자가 스페이스를 눌렀다(남은 시간 넘기기). 다시 뛰게 되면 꺼진다 */
 
 typedef struct {
     const char  *stage_dir;      /* 예: "stages/example". 설정과 그림을 여기서 찾는다 */

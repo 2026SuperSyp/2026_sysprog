@@ -89,6 +89,7 @@ static pthread_mutex_t sock_mu = PTHREAD_MUTEX_INITIALIZER;
 static const char *srv_host = "127.0.0.1";
 static int srv_port = PROTO_PORT;
 static char my_name[PROTO_NAME_LEN];
+static int my_bot;                       /* 사람이 아니다(--bot). 서버에 알려서 "남은 시간 넘기기"를 막지 않게 한다 */
 static uint64_t my_token;            /* 서버가 준 세션 토큰. 다시 붙을 때 댄다 */
 static int rejoin_count;
 static int view_scale = 1;           /* --scale. 화면을 몇 배로 키워 터미널에 그리는가 */
@@ -107,6 +108,8 @@ static struct {
     int64_t phase_at;                /* 이 단계 메시지를 받은 시각(ms) */
     frame_head_t head;
     int have_frame;
+    int frame_fast;                  /* 마지막 화면에 FRAME_FAST가 있었다: 서버가 남은 시간을 빨리 감는 중이다 */
+    int frame_auto;                  /* 저절로 빨리 감기까지 남은 초(FRAME_AUTO_MASK). 세고 있지 않으면 0 */
     canvas_t *fly, *panes[PROTO_PANES];
     frame_map_t fm;
     top_msg_t top;                   /* 서버가 마지막으로 보낸 역대 순위 */
@@ -197,7 +200,7 @@ static int rejoin(void)
         pthread_mutex_unlock(&S.mu);
         if (quit) break;
         int fd = connect_to(srv_host, srv_port);
-        hello_msg_t hello = { .version = PROTO_VERSION, .token = my_token };
+        hello_msg_t hello = { .version = PROTO_VERSION, .bot = (uint8_t)my_bot, .token = my_token };
         memcpy(hello.name, my_name, sizeof hello.name);
         if (fd >= 0 && msg_send(fd, MSG_HELLO, 0, 0, &hello, sizeof hello) == 0) {
             pthread_mutex_lock(&sock_mu);
@@ -269,7 +272,11 @@ static void *recv_main(void *arg)
             pthread_mutex_unlock(&S.mu);
         } else if (h.type == MSG_FRAME) {
             pthread_mutex_lock(&S.mu);
-            if (frame_unpack(body, h.len, h.flags, &S.head, S.fly, S.panes, &S.fm) == 0) S.have_frame = 1;
+            if (frame_unpack(body, h.len, h.flags, &S.head, S.fly, S.panes, &S.fm) == 0) {
+                S.have_frame = 1;
+                S.frame_fast = (h.flags & FRAME_FAST) != 0;
+                S.frame_auto = (h.flags & FRAME_AUTO_MASK) >> FRAME_AUTO_SHIFT;
+            }
             S.dirty = 1;
             pthread_cond_broadcast(&S.cv);
             pthread_mutex_unlock(&S.mu);
@@ -969,9 +976,17 @@ static void draw(canvas_t *full)
         note_update(&S.head, hud.my_score, hud.fly_score);
         if (S.head.tick - note.flip_tick < FLIP_TICKS) hud.flip = note.flip;
         if (note.say >= 0 && S.head.tick - note.say_tick < SAY_TICKS) hud.fly_say = say_text[note.say];
-        /* 뛰는 사람이 가만히 있으면 할 일과 조작 키를 다시 띄운다. 관전 중에는 띄우지 않는다 */
+        /* 뛰는 사람이 가만히 있으면 할 일과 조작 키를 다시 띄운다. 관전 중에는 띄우지 않는다.
+         * 탈락했거나 더 할 일이 없는 사람에게는 그 대신 되살아나는 키와 남은 시간을 넘기는 키를 알린다 */
         int64_t idle = now_ms() - S.input_at;
-        if (ph->me >= 0 && ph->pane_of[ph->me] >= 0 && idle >= IDLE_MS) hud.hint = (int)((idle - IDLE_MS) / 50) + 1;
+        int playing = ph->me >= 0 && ph->pane_of[ph->me] >= 0;
+        if (playing) {
+            hud.out = S.head.state[view] & FRAME_STATE_MASK;
+            hud.skip = (S.head.state[view] & FRAME_SKIP) != 0;
+        }
+        hud.fast = S.frame_fast;
+        hud.auto_secs = S.frame_auto;
+        if (playing && !hud.out && !hud.fast && idle >= IDLE_MS) hud.hint = (int)((idle - IDLE_MS) / 50) + 1;
         compose_stage_frame(full, S.fly, S.panes, n, view, &hud);
         if (ph->me < 0 || ph->pane_of[ph->me] < 0) {                 /* 관전 중 */
             spectate_state_t sp = { .t = t };
@@ -1541,7 +1556,8 @@ int main(int argc, char **argv)
         return 1;
     }
     boss_cfg_load(&boss_cfg, "boss/config.ini");     /* 뛰어오르기를 서버와 같은 수치로 그린다 */
-    hello_msg_t hello = { .version = PROTO_VERSION };
+    my_bot = bot;
+    hello_msg_t hello = { .version = PROTO_VERSION, .bot = (uint8_t)bot };
     utf8_copy(hello.name, sizeof hello.name, name);
     srv_host = host;
     srv_port = port;

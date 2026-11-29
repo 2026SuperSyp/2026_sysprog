@@ -10,6 +10,9 @@
  * 3. 플레이어 번호와 결과 배열의 범위 검사
  *
  * 초파리의 점프 여부와 방향은 실제 뇌 출력에 따른다.
+ *
+ * 생명이 0이 되면 탈락한다. 탈락한 참가자는 R을 누르면 그 자리에서
+ * 생명 1로 되살아나고 revive_penalty만큼 감점된다. 초파리는 되살아나지 않는다.
  */
 
 #include "stage.h"
@@ -34,6 +37,7 @@ typedef struct {
     int dodges;     /* 피한 파리채 수 */
     int pop_tick;   /* 결과 글자를 띄운 틱 */
     int pop_kind;   /* POP_* */
+    int revive_tick;   /* R로 되살아난 틱. 그 틱의 타격 판정은 건너뛴다 */
     float score;
 } side_t;
 
@@ -55,7 +59,7 @@ static int pop_t, mark_t;
 static int hint_n;   /* 피할 쪽 화살표를 띄우는 처음 파리채 수 */
 
 static float head_w, body_w, step;
-static float hit_penalty, score_per_dodge;
+static float hit_penalty, score_per_dodge, revive_penalty;
 static float near_px, near_bonus;
 static float loom_gain, warn_level, fly_hop;
 static float wall_gain, wall_range, sense_margin;
@@ -134,6 +138,9 @@ void stage_start(const stage_ctx_t *ctx)
     score_per_dodge =
         cfg_get("score_per_dodge", 6.5f);
 
+    revive_penalty =
+        cfg_get("revive_penalty", 5.0f);
+
     near_px = cfg_get("near_px", 8.0f);
     near_bonus = cfg_get("near_bonus", 2.0f);
 
@@ -209,6 +216,10 @@ void stage_start(const stage_ctx_t *ctx)
     if (hit_penalty < 0.0f)
         hit_penalty = 0.0f;
 
+    /* NaN도 0으로 둔다. 되살아나서 점수가 오르면 안 된다 */
+    if (!(revive_penalty >= 0.0f))
+        revive_penalty = 0.0f;
+
     /* Generate attacks using the shared seed. */
     stage_rng_t rng;
     stage_rng_seed(&rng, ctx->seed);
@@ -245,6 +256,7 @@ void stage_start(const stage_ctx_t *ctx)
             .x = PANE_W / 2.0f,
             .last_move = -100,
             .pop_tick = -1000,
+            .revive_tick = -1000,
             .lives = max_lives
         };
     }
@@ -253,6 +265,7 @@ void stage_start(const stage_ctx_t *ctx)
         .x = PANE_W / 2.0f,
         .last_move = -100,
         .pop_tick = -1000,
+        .revive_tick = -1000,
         .lives = max_lives
     };
 
@@ -268,8 +281,21 @@ void stage_input(int player, int key, double t)
 
     side_t *s = &pl[player];
 
-    if (s->lives <= 0)
+    /* 탈락한 쪽은 R만 받는다. 그 자리에서 생명 1로 되살아나고 감점된다.
+     * 멈춤(stun_until)은 그대로 둔다. 뛰는 중에 온 R은 아래에서 아무 일도 하지 않는다 */
+    if (s->lives <= 0) {
+        if (key == SK_REVIVE) {
+            s->lives = 1;
+            s->score = clampf(
+                s->score - revive_penalty,
+                0.0f, 1.0e9f
+            );
+            s->revive_tick = tick_no;
+
+            fx_flash(player, C_GOOD, 50);
+        }
         return;
+    }
 
     if (tick_no < s->stun_until)
         return;
@@ -481,6 +507,11 @@ static void judge_hit(
 )
 {
     if (s->lives <= 0)
+        return;
+
+    /* 파리채가 닿는 틱에 그 밑에서 되살아났으면 이번 판정은 없던 것으로 한다.
+     * 멈춤은 맞는 것을 막지 못하고 움직임만 막아서 이 경우에 맞지 않는다 */
+    if (s->revive_tick == tick_no)
         return;
 
     float dist = absf(swat_x - s->x);
@@ -950,6 +981,15 @@ void stage_draw(
             me, &pl[player], 0
         );
     }
+}
+
+int stage_state(int player)
+{
+    if (player < 0 || player >= n_players)
+        return STAGE_PLAYING;
+
+    return pl[player].lives <= 0
+        ? STAGE_DOWN : STAGE_PLAYING;
 }
 
 void stage_result(stage_result_t *out)

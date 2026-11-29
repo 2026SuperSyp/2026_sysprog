@@ -60,7 +60,15 @@ enum {
     SK_LEFT, SK_RIGHT, SK_UP, SK_DOWN,   /* 방향키 또는 A, D, W, S */
     SK_ACT,                              /* 스페이스(주 행동) */
     SK_SUB,                              /* F(보조 행동) */
-    SK_1, SK_2, SK_3, SK_4, SK_5, SK_6, SK_7, SK_8, SK_9
+    SK_1, SK_2, SK_3, SK_4, SK_5, SK_6, SK_7, SK_8, SK_9,
+    SK_REVIVE                            /* R(부활). 탈락한 참가자가 누른다. 부활이 없는 스테이지는 무시하면 된다 */
+};
+
+/* 참가자의 지금 상태(stage_state가 돌려준다) */
+enum {
+    STAGE_PLAYING = 0,                   /* 뛰는 중 */
+    STAGE_DONE,                          /* 이번 판에 더 할 일이 없다(완주, 협동 실패, 부활이 없는 탈락) */
+    STAGE_DOWN                           /* 탈락했다. R(SK_REVIVE)을 누르면 그 자리에서 되살아난다 */
 };
 
 const stage_info_t *stage_info(void);
@@ -76,6 +84,17 @@ void stage_pointer(int player, int x, int y, int pressed);
 void stage_tick   (double dt);
 void stage_draw   (int player, canvas_t *fly, canvas_t *me);   /* fly와 me는 NULL이 아니다. 매번 전부 그린다 */
 void stage_result (stage_result_t *out);                       /* 지금까지의 점수를 채우기만 한다 */
+
+/* 참가자가 지금 뛰는 중인지 알려 준다(STAGE_*). 상태를 바꾸지 않는다. 탈락이 없는 스테이지는 만들지 않아도 된다
+ * (그때는 모두가 판 내내 뛰는 중인 것으로 친다).
+ * 뛰는 중이 아닌 참가자에게는 코어가 할 수 있는 일을 내 칸에 알려 준다.
+ *   STAGE_DOWN  "R 부활"과 "SPACE 넘기기". R은 SK_REVIVE로 stage_input에 온다. 되살리는 것은 스테이지의 일이다
+ *   STAGE_DONE  누를 것이 없다. 다른 사람을 기다리는 중임을 알린다
+ * 사람 참가자가 모두 뛰지 않게 되면 코어가 남은 틱을 빠르게 돌린다(남은 시간 넘기기). 모두 STAGE_DONE이면 바로,
+ * STAGE_DOWN인 사람이 있으면 3초를 기다린 뒤다. 그 3초 안에 되살아나면 없던 일이 되고, 탈락한 사람의 스페이스는
+ * "기다리지 않고 넘기기"다. 그래서 뛰는 중이 아닌 참가자의 스페이스(SK_ACT)는 stage_input에 오지 않는다.
+ * 빨리 돌릴 때도 stage_tick은 n_ticks번을 다 불린다. */
+int  stage_state  (int player);
 
 /* 설정. stages/이름/config.ini에서 읽는다. 없는 키는 fallback을 주고 로그에 경고를 남긴다 */
 float cfg_get(const char *key, float fallback);

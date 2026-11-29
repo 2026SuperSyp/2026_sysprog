@@ -627,6 +627,12 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
     draw_mirror(me, r, view);
 }
 
+/* 물린 사람은 더 할 일이 없다(되살아나지 않는다). 사람 참가자가 모두 물리면 코어가 남은 시간을 빨리 돌린다 */
+int stage_state(int player)
+{
+    return pl[player].alive ? STAGE_PLAYING : STAGE_DONE;
+}
+
 void stage_result(stage_result_t *out)
 {
     /* 끝까지 달아나면 100, 물리면 버틴 시간만큼(99 이하). 초파리는 한 명이라도 물었으면 100, 아니면 가장 가까이

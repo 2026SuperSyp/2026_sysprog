@@ -10,7 +10,8 @@
 
 int host_bot_inputs(uint32_t seed, int stream, int player, int tick, host_input_t *out, int max)
 {
-    static const int keys[] = { SK_LEFT, SK_RIGHT, SK_UP, SK_DOWN, SK_ACT, SK_SUB, SK_1, SK_2, SK_3 };
+    /* SK_REVIVE도 섞는다. 탈락한 봇이 되살아나는 길과, 탈락한 채 스페이스를 누르는(넘기기) 길이 같이 검사된다 */
+    static const int keys[] = { SK_LEFT, SK_RIGHT, SK_UP, SK_DOWN, SK_ACT, SK_SUB, SK_1, SK_2, SK_3, SK_REVIVE };
     const int n_keys = (int)(sizeof keys / sizeof keys[0]);
     stage_rng_t r;
     int n = 0;

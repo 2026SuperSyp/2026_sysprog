@@ -71,6 +71,8 @@
 #define MAX_ORDER    8
 #define TICK_MS      50
 #define STAGE_WAIT_MS 2000       /* 스테이지가 이만큼 답하지 않으면 죽인다 */
+#define FAST_TICK_MS 10          /* 남은 시간을 빨리 감을 때의 틱 간격(5배속). 진짜 뇌의 한 틱 계산(평균 5ms쯤)보다는 길게 둔다 */
+#define AUTO_SKIP_TICKS 60       /* 사람 참가자가 모두 탈락한 뒤 이만큼(3초) 아무도 되살아나지 않으면 저절로 빨리 감는다 */
 #define HELLO_WAIT_MS 3000       /* 접속하고 이만큼 HELLO가 오지 않으면 끊는다 */
 #define SEND_WAIT_MS  3000       /* 접속자가 이만큼 하나도 받아 가지 않으면 끊는다 */
 #define REJOIN_WAIT_MS 10000     /* 게임 도중에 접속이 끊긴 사람의 자리를 이만큼 남겨 둔다. 그 안에 다시 들어오면 이어서 한다 */
@@ -112,6 +114,7 @@ enum { EV_JOIN, EV_LEAVE, EV_INPUT, EV_SIGNAL, EV_BRAIN, EV_CTL };
 typedef struct {
     int type, slot, gen, signo;
     uint64_t token, claim;           /* EV_JOIN: 이 접속에 준 세션 토큰, 접속자가 댄 옛 토큰(없으면 0) */
+    int bot;                         /* EV_JOIN: 사람이 아니다(client --bot) */
     char name[PROTO_NAME_LEN];
     input_msg_t in;
 } event_t;
@@ -342,7 +345,8 @@ static void *reader_main(void *arg)
 
     welcome_msg_t wm = { PROTO_VERSION, (uint16_t)slot, { 0 }, new_token() };
     conn_post(slot, gen, MSG_WELCOME, 0, &wm, sizeof wm, 0);
-    event_t join = { .type = EV_JOIN, .slot = slot, .gen = gen, .token = wm.token, .claim = hello.token };
+    event_t join = { .type = EV_JOIN, .slot = slot, .gen = gen, .token = wm.token, .claim = hello.token,
+                     .bot = hello.bot != 0 };
     snprintf(join.name, sizeof join.name, "%s", hello.name[0] ? hello.name : "PLAYER");
     ev_push(&join);
 
@@ -575,6 +579,9 @@ static struct {
     info_msg_t info;
     result_msg_t result;
     int ticks_sent, awaiting;        /* awaiting: 틱을 보내고 화면을 기다리는 중 */
+    int fast;                        /* 남은 시간을 빨리 감는 중이다(아래 "남은 시간 넘기기") */
+    int out_since;                   /* 사람 참가자가 모두 뛰지 않게 된 틱 + 1. 누가 뛰고 있으면 0 */
+    int auto_secs;                   /* 저절로 빨리 감기까지 남은 초(1~3). 세고 있지 않으면 0 */
     int64_t wait_since;
     msg_part_t part;                 /* 스테이지에서 받는 중인 메시지 */
 } st = { .to = -1, .from = -1 };
@@ -668,6 +675,7 @@ static int stage_spawn(const char *name, uint32_t seed, int n_players)
 typedef struct {
     int used, conn, gen, connected, ready, lives, total, pane, passed, score;
     int skip;                        /* 규칙 설명에서 스페이스를 눌렀다(다 읽었다) */
+    int bot;                         /* 사람이 아니다(client --bot). "남은 시간 넘기기"에서 세지 않는다 */
     int revived;                     /* 기회 0으로 이번 라운드를 뛰어(부활전) 이겼다. 기회 1개로 돌아왔다(판정 단계) */
     long join_no;
     uint64_t token;                  /* 이 자리의 세션 토큰. 다시 들어오는 접속이 이것을 대면 자리를 돌려준다 */
@@ -675,7 +683,7 @@ typedef struct {
     char name[PROTO_NAME_LEN];
 } seat_t;
 
-static struct { int in, gen, seat; long join_no; uint64_t token; char name[PROTO_NAME_LEN]; } members[MAX_CONN];
+static struct { int in, gen, seat, bot; long join_no; uint64_t token; char name[PROTO_NAME_LEN]; } members[MAX_CONN];
 static seat_t seats[PROTO_SEATS];
 static int phase = PH_LOBBY, round_no, void_count, fly_score;
 static boss_state_t boss;                    /* 보스전의 상태(아래 "보스전") */
@@ -795,6 +803,7 @@ static void fill_seats(void)
         seats[s].gen = members[pick].gen;
         seats[s].join_no = members[pick].join_no;
         seats[s].token = members[pick].token;
+        seats[s].bot = members[pick].bot;
         seats[s].pane = -1;
         memcpy(seats[s].name, members[pick].name, PROTO_NAME_LEN);
         members[pick].seat = s;
@@ -1110,6 +1119,41 @@ static void boss_step(void)
         start_phase2();
 }
 
+/* ---- 남은 시간 넘기기 -----------------------------------------------------------
+ * 스테이지 안에서 탈락했거나 일찍 끝낸 사람은 판이 끝날 때까지 할 일이 없다. 스테이지 실행기가 참가자마다 뛰는 중인지와
+ * 넘기기(스페이스)를 눌렀는지를 화면 메시지의 state에 적어 보낸다(core/stage_host.c). 여기서는 그것만 본다: 접속해 있는
+ * 사람 참가자가 모두 뛰는 중이 아니면 남은 틱을 FAST_TICK_MS 간격으로 빠르게 보낸다.
+ *  - 모두 더 할 일이 없으면(STAGE_DONE: 완주, 보트가 잡힘, 물림) 바로 빨리 감는다. 누를 것이 없다.
+ *  - 되살아날 수 있는 사람(STAGE_DOWN)이 있으면 AUTO_SKIP_TICKS(3초)를 기다린다. 그 안에 누가 되살아나면 없던 일이
+ *    되고, 그 사람들이 모두 넘기기를 누르면 기다리지 않고 바로 빨리 감는다.
+ *  - 틱을 건너뛰지 않는다. 스테이지는 n_ticks번을 다 돌고 결과도 평소처럼 보낸다. 초파리는 끝까지 계산되므로
+ *    점수는 기다렸을 때와 같다.
+ *  - 봇(client --bot)과 접속이 끊긴 사람은 세지 않는다. 한 사람이라도 아직 뛰고 있으면 넘기지 않는다.
+ *  - 한 번 빨리 감기 시작하면 그 판이 끝날 때까지다. 그동안의 입력은 버린다(되살아나 5배속으로 뛰게 되지 않게). */
+static void skip_check(const frame_head_t *fh)
+{
+    int humans = 0, thinking = 0;
+    st.auto_secs = 0;
+    if (phase != PH_PLAY || st.fast) return;
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        if (!seats[s].used || !seats[s].connected || seats[s].bot) continue;
+        if (seats[s].pane < 0 || seats[s].pane >= fh->n_panes || seats[s].pane >= PROTO_PANES) continue;
+        uint8_t v = fh->state[seats[s].pane];
+        if ((v & FRAME_STATE_MASK) == STAGE_PLAYING) { st.out_since = 0; return; }    /* 아직 뛰는 사람이 있다 */
+        if ((v & FRAME_STATE_MASK) == STAGE_DOWN && !(v & FRAME_SKIP)) thinking++;    /* 되살아날지 넘길지 아직 고르지 않았다 */
+        humans++;
+    }
+    if (humans == 0) return;
+    if (thinking > 0) {
+        if (!st.out_since) st.out_since = fh->tick + 1;
+        int left = AUTO_SKIP_TICKS - (fh->tick + 1 - st.out_since);
+        if (left > 0) { st.auto_secs = (left + 19) / 20; return; }
+    }
+    st.fast = 1;
+    deadline = now_ms();
+    fprintf(stderr, "서버: 사람 참가자가 모두 탈락했거나 끝냈습니다. 남은 %d틱을 빨리 감습니다\n", st.info.n_ticks - st.ticks_sent);
+}
+
 static void on_stage_readable(void)
 {
     msg_hdr_t h;
@@ -1128,8 +1172,14 @@ static void on_stage_readable(void)
         send_phase();
     } else if (h.type == MSG_FRAME) {
         st.awaiting = 0;
+        if (h.len >= sizeof(frame_head_t)) {
+            frame_head_t fh;
+            memcpy(&fh, stage_buf, sizeof fh);
+            skip_check(&fh);
+        }
+        uint8_t flags = (uint8_t)(h.flags | (st.fast ? FRAME_FAST : 0) | ((st.auto_secs << FRAME_AUTO_SHIFT) & FRAME_AUTO_MASK));
         for (int i = 0; i < MAX_CONN; i++)
-            if (members[i].in) conn_post(i, members[i].gen, MSG_FRAME, h.flags, stage_buf, h.len, 1);
+            if (members[i].in) conn_post(i, members[i].gen, MSG_FRAME, flags, stage_buf, h.len, 1);
         if (opt.fast && !opt.tick_ms && phase == PH_PLAY) deadline = now_ms();   /* 검사용: 기다리지 않고 다음 틱 */
     } else if (h.type == MSG_RESULT && h.len == sizeof st.result) {
         memcpy(&st.result, stage_buf, sizeof st.result);
@@ -1183,7 +1233,9 @@ static void on_deadline(void)
             stage_failed("결과를 보내지 않습니다");
             return;
         }
-        if (opt.tick_ms > 0 || opt.fast) deadline = opt.tick_ms > 0 ? now + opt.tick_ms : now + 5;
+        /* 빨리 감는 중이면 FAST_TICK_MS 간격으로 보낸다. 검사용 옵션으로 이미 그보다 빠르게 돌고 있으면 그대로 둔다 */
+        if (st.fast && (opt.tick_ms > 0 ? opt.tick_ms : (opt.fast ? 5 : TICK_MS)) > FAST_TICK_MS) deadline = now + FAST_TICK_MS;
+        else if (opt.tick_ms > 0 || opt.fast) deadline = opt.tick_ms > 0 ? now + opt.tick_ms : now + 5;
         else tick_by_timer(now);
         break;
     case PH_VERDICT: {
@@ -1223,6 +1275,7 @@ static void on_join(const event_t *e)
     members[e->slot].seat = -1;
     members[e->slot].join_no = ++join_counter;
     members[e->slot].token = e->token;
+    members[e->slot].bot = e->bot;
     memcpy(members[e->slot].name, e->name, PROTO_NAME_LEN);
     /* 재접속: 게임 도중에 끊긴 사람이 옛 토큰을 대고 들어왔다. 앉아 있던 자리를 돌려준다(점수, 남은 기회, 이번 라운드의
      * 칸이 그대로다). 서버가 옛 접속이 끊긴 것을 아직 모를 수도 있다(상대의 네트워크만 바뀐 경우). 그때는 옛 접속을 끊는다 */
@@ -1245,6 +1298,7 @@ static void on_join(const event_t *e)
         seats[s].connected = 1;
         seats[s].away_until = 0;
         seats[s].token = e->token;
+        seats[s].bot = e->bot;
         members[e->slot].seat = s;
         memcpy(members[e->slot].name, seats[s].name, PROTO_NAME_LEN);
         fprintf(stderr, "서버: %s 님이 다시 접속했습니다(자리 %d)\n", seats[s].name, s);
@@ -1347,6 +1401,7 @@ static void on_input(const event_t *e)
             if (seats[k].used && seats[k].connected && seats[k].pane >= 0 && !seats[k].skip) all = 0;
         if (all) deadline = now_ms();
     } else if (phase == PH_PLAY && seats[s].pane >= 0 && st.open) {
+        if (st.fast) return;                         /* 남은 시간을 빨리 감는 중이다. 누른 것을 쓰지 않는다 */
         input_msg_t out = { .kind = ie.kind, .flags = ie.flags, .player = (uint8_t)seats[s].pane };
         if (ie.kind == IN_KEY) {
             int key = input_stage_key(&ie);

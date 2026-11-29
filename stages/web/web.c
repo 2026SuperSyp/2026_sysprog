@@ -13,6 +13,11 @@
  *
  * Existing movement, brain, camera, collision,
  * progress and scoring rules are preserved.
+ *
+ * A player with no lives left can press R to come
+ * back on the spot with 1 life. Each revive costs
+ * revive_penalty, and the lost lives stay counted.
+ * The fly never revives.
  */
 
 #include "stage.h"
@@ -43,6 +48,9 @@ typedef struct {
 
     /* Player only: was ahead of the fly last tick. */
     int ahead;
+
+    /* Player only: times revived with R (fly stays 0). */
+    int revives;
 } actor_t;
 
 /* Original map, unchanged. */
@@ -129,6 +137,7 @@ static float finish_base;
 static float time_bonus;
 static float climb_max;
 static float hit_penalty;
+static float revive_penalty;
 
 static float fly_goal;
 static int fly_escape_last_tick;
@@ -461,6 +470,11 @@ void stage_start(const stage_ctx_t *ctx)
         0.0f, 50.0f
     );
 
+    revive_penalty = limit(
+        cfg_get("revive_penalty", 5.0f),
+        0.0f, 50.0f
+    );
+
     stim_side = 0;
     stim_level = 0.0f;
     walk_now = 0.0f;
@@ -501,6 +515,29 @@ void stage_input(int player, int key, double t)
         return;
 
     actor_t *a = &players[player];
+
+    /*
+     * R brings a player with no lives back on the
+     * spot with 1 life. No stun, so the player can move
+     * at once; the grace window keeps webs from taking
+     * that life right away. Does nothing otherwise.
+     */
+    if (key == SK_REVIVE) {
+        if (a->lives <= 0 && !a->finished) {
+            a->lives = 1;
+            a->revives++;
+
+            if (a->stun_until > tick_no)
+                a->stun_until = tick_no;
+
+            if (a->safe_until < tick_no + grace_ticks)
+                a->safe_until = tick_no + grace_ticks;
+
+            fx_flash(player, C_GOOD, 70);
+        }
+
+        return;
+    }
 
     if (tick_no - a->last_move < step_gap)
         return;
@@ -1145,9 +1182,16 @@ static float score(const actor_t *a)
         s = a->best * climb_max;
     }
 
-    /* Every web hit costs points, so clean climbs win. */
+    /*
+     * Every web hit costs points, so clean climbs win.
+     * A revive gives back 1 life, so lives lost before it
+     * are counted through revives and stay paid, and each
+     * revive costs revive_penalty on top.
+     */
     s -= hit_penalty *
-        (float)(lives_max - a->lives);
+        (float)(lives_max - a->lives + a->revives);
+
+    s -= revive_penalty * (float)a->revives;
 
     return s > 0.0f ? s : 0.0f;
 }
@@ -1165,4 +1209,26 @@ void stage_result(stage_result_t *out)
     }
 
     out->fly_score = score(&fly);
+}
+
+/* ---------- Player State ---------- */
+
+/*
+ * Reached the goal: done. No lives left: down until R.
+ * Read only.
+ */
+int stage_state(int player)
+{
+    if (player < 0 || player >= n_players)
+        return STAGE_PLAYING;
+
+    const actor_t *a = &players[player];
+
+    if (a->finished)
+        return STAGE_DONE;
+
+    if (a->lives <= 0)
+        return STAGE_DOWN;
+
+    return STAGE_PLAYING;
 }

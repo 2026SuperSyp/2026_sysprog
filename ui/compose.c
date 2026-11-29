@@ -202,6 +202,8 @@ int compose_shout(canvas_t *c, int cx, int y, int max_w, const char *s, color_t 
 #define HINT_BLINK 8          /* 가만히 있는 사람에게 띄우는 안내가 깜빡이는 간격(틱) */
 #define LAST_TICKS 60         /* 판이 끝나기 전 이만큼(3초)은 남은 초를 크게 세고 내 칸의 테두리를 깜빡인다 */
 #define TUG_RANGE  40         /* 줄다리기 막대가 한쪽 끝까지 가는 점수 차이 */
+#define OUT_NOTE_Y 15         /* 뛰는 중이 아닌 사람에게 띄우는 안내의 위치(내 칸의 위에서부터). 스테이지가 칸 맨 위에 그리는
+                                 생명과 점수 아래, 가운데의 "탈락" 글자 위다. 맨 아래의 내 몸은 가리지 않는다 */
 
 /* 내 칸의 가로 가운데, 위 y에 글자 한 줄을 작은 검은 상자에 담아 놓는다. 상자의 높이를 돌려준다 */
 static int pane_note(canvas_t *c, int y, const char *s, color_t col)
@@ -306,7 +308,7 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
         compose_shout(full, ME_X + PANE_W / 2, TOP_H + (PANE_H - h) / 2, PANE_W - 4, hud->verb, C_YELLOW);
     }
     /* 마지막 3초: 남은 초를 내 칸 위쪽에 크게 센다. 초마다 앞의 반 초만 보여서 게임 그림을 오래 가리지 않는다 */
-    if (last && hud->ticks_left > 0 && hud->hint == 0 && hud->ticks_left % 20 >= 10) {
+    if (last && hud->ticks_left > 0 && hud->hint == 0 && !hud->out && !hud->fast && hud->ticks_left % 20 >= 10) {
         snprintf(buf, sizeof buf, "%d", hud->ticks_left / 20 + 1);
         compose_shout(full, ME_X + PANE_W / 2, TOP_H + 18, PANE_W - 4, buf, C_RED);
     }
@@ -315,6 +317,19 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
         int y = TOP_H + 2;
         if (hud->verb && hud->verb[0]) y += pane_note(full, y, hud->verb, blink ? C_YELLOW : C_WHITE);
         if (keys && ui_text_w(hud->controls) + 6 <= PANE_W) pane_note(full, y, hud->controls, blink ? C_CYAN : C_WHITE);
+    }
+    /* 뛰는 중이 아닌 사람에게: 내 칸 아래쪽에 지금 할 수 있는 일을 알린다. 탈락했으면 되살아나는 키와 남은 시간을
+     * 넘기는 키, 더 할 일이 없으면(완주 등) 다른 사람을 기다리는 중임을. 사람 참가자가 모두 뛰지 않게 되면 저절로
+     * 빨리 감는데, 되살아날 수 있는 사람이 있으면 몇 초를 기다리므로 남은 초를 같이 쓴다. 빨리 감는 동안에는 그것만 알린다 */
+    if (hud->fast) {
+        pane_note(full, TOP_H + OUT_NOTE_Y, "빨리 감기", C_YELLOW);
+    } else if (hud->out) {
+        int down = hud->out == 2 && !hud->skip;
+        if (hud->auto_secs > 0) snprintf(buf, sizeof buf, "%s %d", down ? "SPACE 넘기기" : "곧 넘어감", hud->auto_secs);
+        else snprintf(buf, sizeof buf, "%s", down ? "SPACE 넘기기" : "다른 사람 대기");
+        int y = TOP_H + OUT_NOTE_Y;
+        if (down) y += pane_note(full, y, "R 부활", C_GOOD);
+        pane_note(full, y, buf, down ? C_WHITE : C_GRAY3);
     }
 }
 
