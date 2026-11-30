@@ -8,6 +8,9 @@
 #include <stdint.h>
 #include "ui.h"
 
+/* 안내의 자판 그림이 빛나게 할 키(keycap.c). 비트마다 키 하나: A~Z 0~25, 0~9 26~35, 스페이스 36, 마우스 37, TAB 38 */
+typedef struct { uint64_t down, tried; } keycap_press_t;     /* down: 지금 눌려 있다, tried: 이 화면에서 눌러 봤다 */
+
 /* ---- 캔버스 (canvas.c) ---- */
 struct canvas {
     int w, h;
@@ -108,6 +111,7 @@ typedef struct {
     int fly_score;               /* 아래 띠 */
     int lives;                   /* 아래 띠: 남은 기회. 0이면 "부활전", 음수이면 쓰지 않는다(관전) */
     const char *controls;        /* 위 띠: 조작 키 한 줄. 있으면 게임 이름 자리에 판 내내 보여 준다. 없으면 NULL */
+    const keycap_press_t *keys;  /* 있으면 위 띠의 조작 키를 낮은 자판 그림으로 그리고, 지금 누른 키를 눌린 모양으로 보인다 */
     int watch;                   /* 오른쪽 위에 보여 줄 다른 참가자. 없으면 -1, 키보드 치는 초파리는 WATCH_FLY */
     const float *brain_stim;     /* 오른쪽 아래 뇌 표시: 집단별 자극(BRAIN_GROUP_COUNT개). 없으면 NULL */
     const float *brain_rate;     /* 오른쪽 아래 뇌 표시: 집단별 반응 */
@@ -155,12 +159,22 @@ int  compose_shout(canvas_t *c, int cx, int y, int max_w, const char *s, color_t
 #define KEY_BIT_CLICK 37             /* 마우스 왼쪽 버튼 */
 #define KEY_BIT_TAB   38
 #define KEYCAP_H      17             /* 자판 한 줄의 높이(옆면 포함). 영문 자판은 이 안에서 아래에 맞춘다 */
-typedef struct { uint64_t down, tried; } keycap_press_t;     /* down: 지금 눌려 있다, tried: 이 화면에서 눌러 봤다 */
+/* keycap_press_t는 이 파일 위쪽(합성의 hud_t도 쓴다) */
 int keycap_bit(const char *label);   /* 자판 글자("A", "7", "SPACE", "스페이스", "클릭", "마우스", "TAB")의 비트. 모르면 -1 */
 int keycap_code_bit(int code);       /* 입력 코드(글자, ' ', '\t')의 비트. 모르면 -1 */
 int ui_keycap_w(const char *label);
 /* (x, y)에 자판 하나를 그리고 너비를 돌려준다. press가 NULL이면 늘 눌리지 않은 모양이다 */
 int ui_keycap(canvas_t *c, int x, int y, const char *label, const keycap_press_t *press);
+/* 낮은 자판(높이 KEYCAP_MINI_H, 영문 글자만). 게임 화면의 위 띠에 놓는다. 눌린 동안 노랗게 내려앉는다 */
+#define KEYCAP_MINI_H 11
+int ui_keycap_mini_w(const char *label);
+int ui_keycap_mini(canvas_t *c, int x, int y, const char *label, const keycap_press_t *press);
+/* 조작 글("A D 젓기 W 물튀김", "스페이스 또는 W")을 묶음(키 몇 개와 하는 일)으로 나눈다. 묶음 수를 돌려준다.
+ * 하는 일이 없는 묶음은 키를 보고 채우고(A D는 "좌우 이동", W A S D는 "이동"), 그 밖에는 verb에서 느낌표를 뗀 것 */
+#define KEYCAP_GROUPS     4
+#define KEYCAP_GROUP_KEYS 5
+typedef struct { int n; char key[KEYCAP_GROUP_KEYS][16]; char what[40]; } keycap_group_t;
+int keycap_parse(const char *controls, const char *verb, keycap_group_t g[KEYCAP_GROUPS]);
 
 /* ---- 표시 (present.c) ---- */
 typedef struct present_state present_state_t;
