@@ -15,9 +15,10 @@ int  scene_bubble_h(const char *text);
  * 키보드 자판 그림으로 늘어놓고(controls를 "키 키 할일 키 할일" 꼴로 읽는다. "또는"은 같은 묶음), 맨 아래에 할 일
  * 한 마디(verb, 없으면 NULL)를 두 배로 크게 쓴다. press가 있으면(이 장면에서 누른 키, ui_internal.h) 누른 자판이
  * 빛나고 시프봇 아래에 "눌러 봐요!" 또는 "좋아요!"가 뜬다. NULL이면 자판만 그린다.
- * tick은 이 장면이 뜬 뒤 지난 틱 수다(입 모양이 움직인다). */
+ * tick은 이 장면이 뜬 뒤 지난 틱 수다(입 모양이 움직인다). prompt가 있으면 맨 아래 띠에 prompt_col 색으로 쓴다
+ * ("준비되면 SPACE를 눌러 주세요" 같은 안내). NULL이면 띠가 없다. */
 void scene_card(canvas_t *full, const char *title, const char *rule, const char *controls, const char *verb, int tick,
-                const keycap_press_t *press);
+                const keycap_press_t *press, const char *prompt, color_t prompt_col);
 /* 카운트다운: tick 0~9는 3, 10~19는 2, 20~29는 1, 그 뒤는 GO! 시프봇 그림이 크게 나온다.
  * GO 때는 그 아래에 할 일 한 마디(verb, 없으면 NULL)를 크게 쓴다 */
 void scene_count(canvas_t *full, int tick, const char *verb);

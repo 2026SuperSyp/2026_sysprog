@@ -196,8 +196,10 @@ static int card_keys(canvas_t *c, const keycap_group_t *g, int n, int top, const
 #define CARD_KEYS_X   94       /* 자판을 놓는 곳의 왼쪽 끝. 시프봇(x 36~85)의 오른쪽 */
 #define CARD_KEYS_R   (SCREEN_W - 4)
 
+#define CARD_PROMPT_H 14       /* 맨 아래 안내 띠의 높이 */
+
 void scene_card(canvas_t *full, const char *title, const char *rule, const char *controls, const char *verb, int tick,
-                const keycap_press_t *press)
+                const keycap_press_t *press, const char *prompt, color_t prompt_col)
 {
     static sprite_id_t talk = SPR_MISSING;
     static const int talk_frames[] = { 0, 1, 2, 1 };        /* 말하는 입 모양: 1 > 2 > 3 > 2 */
@@ -223,15 +225,24 @@ void scene_card(canvas_t *full, const char *title, const char *rule, const char 
     card_keys(full, g, n, top, press, &shown);
 
     /* 할 일 한 마디: 자판 밑에 자리가 있으면 두 배로 크게 외치고, 자판이 두 줄이라 모자라면 보통 크기로 쓴다 */
+    int floor_y = SCREEN_H - (prompt ? CARD_PROMPT_H : 0);   /* 안내 띠가 있으면 그 위까지 쓴다 */
     int cx = (CARD_KEYS_X + CARD_KEYS_R) / 2, vmax = 2 * (CARD_KEYS_R - cx), vh = compose_shout(NULL, 0, 0, vmax, verb, C_YELLOW);
-    if (SCREEN_H - 1 - vh >= bottom + 2) compose_shout(full, cx, SCREEN_H - 1 - vh, vmax, verb, C_YELLOW);
+    if (floor_y - 1 - vh >= bottom + 2) compose_shout(full, cx, floor_y - 1 - vh, vmax, verb, C_YELLOW);
     else if (verb && verb[0]) ui_text(full, cx - ui_text_w(verb) / 2, bottom + 4, verb, C_YELLOW);
 
     /* 시프봇 아래: 눌러 보라는 말. 나온 키를 다 눌러 봤으면 칭찬한다 */
     if (press && shown) {
         int done = (press->tried & shown) == shown;
         const char *s = done ? "좋아요!" : "눌러 봐요!";
-        ui_text(full, 60 - ui_text_w(s) / 2, cat_y + ui_sprite_h(cat), s, done ? C_GOOD : C_TEXT);
+        int sy = cat_y + ui_sprite_h(cat);
+        if (!prompt || sy + UI_KFONT_H <= floor_y) ui_text(full, 60 - ui_text_w(s) / 2, sy, s, done ? C_GOOD : C_TEXT);
+    }
+
+    /* 맨 아래 안내 띠: "준비되면 SPACE를 눌러 주세요" 같은 말을 가운데에 */
+    if (prompt) {
+        ui_rect(full, 0, floor_y, SCREEN_W, CARD_PROMPT_H, C_BLACK);
+        ui_line(full, 0, floor_y, SCREEN_W - 1, floor_y, prompt_col);
+        ui_text(full, (SCREEN_W - ui_text_w(prompt)) / 2, floor_y + 2, prompt, prompt_col);
     }
 }
 

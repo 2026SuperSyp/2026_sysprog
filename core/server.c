@@ -744,7 +744,9 @@ static void send_phase(void)
         m.seated[s] = (uint8_t)(seats[s].used && seats[s].connected);
         if (m.seated[s]) m.n_seats++;
         m.pane_of[s] = (int8_t)(seats[s].used ? seats[s].pane : -1);
-        m.ready[s] = (uint8_t)seats[s].ready;
+        /* 규칙 설명에서는 "다 읽었다(스페이스, 봇은 처음부터)"를 싣는다. 로비에서는 준비 */
+        m.ready[s] = (uint8_t)(phase == PH_CARD ? (seats[s].used && seats[s].pane >= 0 && (seats[s].skip || seats[s].bot))
+                                                : seats[s].ready);
         m.lives[s] = (uint8_t)(seats[s].lives < 0 ? 0 : seats[s].lives);
         m.passed[s] = (uint8_t)seats[s].passed;
         m.revived[s] = (uint8_t)seats[s].revived;
@@ -879,6 +881,41 @@ static void stage_failed(const char *why)
     else start_round();
 }
 
+/* ---- 규칙 설명(PH_CARD) ----
+ * 정해진 시간이 지나면 넘어가던 것을, 이번 판에 뛰는 사람이 모두 스페이스를 눌러야 넘어가게 했다(다 읽기 전에 시작해
+ * 버리지 않게). 봇은 처음부터 누른 것으로 친다. 사람이 아무도 없거나 검사용 빠른 모드(--fast)면 전처럼 opt.card_ms가
+ * 지나면 넘어간다. 자리를 비운 사람 때문에 멈추지 않게 CARD_WAIT_MS가 지나면 넘어간다. 앞 판에서 누르던 스페이스가
+ * 그대로 들어오지 않게 처음 CARD_MIN_MS 동안 누른 것은 세지 않는다 */
+#define CARD_WAIT_MS  60000
+#define CARD_MIN_MS   800
+static int64_t card_at;                      /* 규칙 설명이 뜬 때 */
+
+static int card_done(int s)                  /* 이 자리는 넘어가도 된다고 했다(눌렀거나, 봇이거나, 이번 판에 안 뛴다) */
+{
+    return !seats[s].used || !seats[s].connected || seats[s].pane < 0 || seats[s].bot || seats[s].skip;
+}
+
+static void start_card(void)
+{
+    int humans = 0;
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        seats[s].skip = 0;
+        humans += seats[s].used && seats[s].connected && seats[s].pane >= 0 && !seats[s].bot;
+    }
+    phase = PH_CARD;
+    card_at = now_ms();
+    deadline = card_at + (humans > 0 && !opt.fast ? CARD_WAIT_MS : opt.card_ms);
+    send_phase();
+}
+
+/* 모두 눌렀으면 바로 넘어간다. 누가 누르거나 나갈 때 부른다 */
+static void card_check(void)
+{
+    if (phase != PH_CARD) return;
+    for (int s = 0; s < PROTO_SEATS; s++) if (!card_done(s)) return;
+    deadline = now_ms();
+}
+
 static void start_round(void)
 {
     int n = 0;
@@ -894,10 +931,7 @@ static void start_round(void)
         return;
     }
     fly_score = 0;
-    for (int s = 0; s < PROTO_SEATS; s++) seats[s].skip = 0;
-    phase = PH_CARD;
-    deadline = now_ms() + opt.card_ms;
-    send_phase();
+    start_card();
 }
 
 static int skip_to_boss;                     /* 이번 판은 미니게임 없이 바로 보스전으로 간다(방장의 B) */
@@ -1131,13 +1165,9 @@ static void start_phase2(void)
     fprintf(stderr, "서버: 보스전 2페이즈 시작 (참가자 %d명, 초파리 체력 %d/%d)\n", n, boss.fly.hp, boss.fly.hp_max);
     phase2_on = 1;
     fly_score = 0;
-    for (int s = 0; s < PROTO_SEATS; s++) {
-        seats[s].skip = 0;
+    for (int s = 0; s < PROTO_SEATS; s++)
         combo_reset(&seats[s].combo);                    /* 2페이즈에는 보너스가 없다. 지난 라운드의 콤보만 지워 둔다 */
-    }
-    phase = PH_CARD;
-    deadline = now_ms() + opt.card_ms;
-    send_phase();
+    start_card();
 }
 
 /* 2페이즈의 판정이 끝났다. 보스전의 승패로 옮긴다 */
@@ -1395,6 +1425,7 @@ static void on_leave(const event_t *e)
             /* 랭킹 화면에서 나간 것은 기다리지 않는다. 판이 이미 끝났다 */
             seats[s].away_until = (opt.rejoin_ms > 0 && phase != PH_RANK) ? now_ms() + opt.rejoin_ms : 0;
             fprintf(stderr, "서버: %s 님의 접속이 끊겼습니다(자리 %d). %d초 기다립니다\n", seats[s].name, s, opt.rejoin_ms / 1000);
+            card_check();                                /* 규칙 설명 중이면 나간 사람을 기다리지 않는다 */
         }
         if (phase == PH_BOSS && seats[s].pane >= 0 && !present(s))   /* 보스전에서 나간 사람은 쓰러진 것으로 한다 */
             boss.p[seats[s].pane].alive = boss.p[seats[s].pane].hp = 0;
@@ -1464,13 +1495,12 @@ static void on_input(const event_t *e)
             if (all) start_game();
         }
     } else if (phase == PH_CARD && ie.kind == IN_KEY && seats[s].pane >= 0 && input_stage_key(&ie) == SK_ACT) {
-        /* 규칙 설명 건너뛰기: 이번 판에 뛰는 사람(접속해 있는 사람)이 모두 스페이스를 누르면 바로 준비로 넘어간다.
-         * 한 사람이라도 아직 읽고 있으면 정해진 시간을 다 기다린다 */
+        /* 규칙 설명: 이번 판에 뛰는 사람(접속해 있는 사람)이 모두 스페이스를 누르면 준비로 넘어간다(start_card).
+         * 누른 것을 모두에게 알려 "준비 완료 2/3"이 오르게 한다 */
+        if (now_ms() - card_at < CARD_MIN_MS || seats[s].skip) return;
         seats[s].skip = 1;
-        int all = 1;
-        for (int k = 0; k < PROTO_SEATS; k++)
-            if (seats[k].used && seats[k].connected && seats[k].pane >= 0 && !seats[k].skip) all = 0;
-        if (all) deadline = now_ms();
+        send_phase();
+        card_check();
     } else if (phase == PH_PLAY && seats[s].pane >= 0 && st.open) {
         if (st.fast) return;                         /* 남은 시간을 빨리 감는 중이다. 누른 것을 쓰지 않는다 */
         input_msg_t out = { .kind = ie.kind, .flags = ie.flags, .player = (uint8_t)seats[s].pane };

@@ -1070,11 +1070,24 @@ static void draw(canvas_t *full)
     }
     case PH_CARD: {
         keycap_press_t press = keys_now();
-        scene_card(full, ph->title, ph->rule, ph->controls, ph->verb, (int)(t * 20.0), &press);
-        if (ph->me >= 0 && ph->pane_of[ph->me] >= 0) {               /* 이번 판에 뛰는 사람에게만 알린다(오른쪽 위) */
-            static const char skip[] = "SPACE 넘기기";
-            ui_text(full, SCREEN_W - 3 - ui_text_w(skip), 3, skip, C_GRAY3);
+        /* 맨 아래 띠: 뛰는 사람이 모두 스페이스를 눌러야 게임이 시작한다(서버의 start_card). 몇 명이 눌렀는지 보여 준다.
+         * 이 단계에서 ready[]는 "다 읽었다"이다 */
+        int n_play = 0, n_done = 0, mine = ph->me >= 0 && ph->pane_of[ph->me] >= 0;
+        for (int s = 0; s < PROTO_SEATS; s++)
+            if (ph->seated[s] && ph->pane_of[s] >= 0) { n_play++; n_done += ph->ready[s] != 0; }
+        char prompt[96];
+        color_t pcol;
+        if (mine && !ph->ready[ph->me]) {
+            snprintf(prompt, sizeof prompt, "준비되면 SPACE를 눌러 주세요");
+            pcol = ((int)(t * 2.0) & 1) ? C_WHITE : C_YELLOW;
+        } else if (mine) {
+            snprintf(prompt, sizeof prompt, "준비 완료! 다른 사람을 기다려요 %d/%d", n_done, n_play);
+            pcol = C_GOOD;
+        } else {
+            snprintf(prompt, sizeof prompt, "참가자가 읽는 중 %d/%d", n_done, n_play);
+            pcol = C_GRAY3;
         }
+        scene_card(full, ph->title, ph->rule, ph->controls, ph->verb, (int)(t * 20.0), &press, prompt, pcol);
         break;
     }
     case PH_READY:
