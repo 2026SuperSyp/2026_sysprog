@@ -850,6 +850,8 @@ static void to_lobby(void)
 }
 
 /* 판이 끝났다. 랭킹으로 간다. */
+static int rank_gate;            /* 1이면 이번 랭킹 앞에 "보스전 실패" 갈림길이 붙는다(GATE_MS만큼 랭킹을 늘린다) */
+
 static void finish_game(void)
 {
     stage_kill();
@@ -857,7 +859,8 @@ static void finish_game(void)
     save_ranking();
     log_rusage();
     phase = PH_RANK;
-    deadline = now_ms() + opt.rank_ms;
+    deadline = now_ms() + opt.rank_ms + (rank_gate && !opt.fast ? GATE_MS : 0);
+    rank_gate = 0;
     send_phase();
 }
 
@@ -1078,8 +1081,9 @@ static void start_boss(void)
     fly_score = boss.fly.hp;
     fprintf(stderr, "서버: 보스전 시작 (참가자 %d명, %d틱, 초파리 체력 %d)\n", n, c.ticks, boss.fly.hp);
     phase = PH_BOSS;
-    /* 첫 틱을 BOSS_INTRO_MS 뒤로 미룬다. 그 전에 처음 상태(tick 0)를 보내 두면 클라이언트가 키 안내를 띄운다 */
-    deadline = now_ms() + (opt.fast ? 100 : BOSS_INTRO_MS);
+    /* 첫 틱을 갈림길("보스전 진출!", GATE_MS)과 BOSS_INTRO_MS 뒤로 미룬다. 그 전에 처음 상태(tick 0)를 보내 두면
+     * 클라이언트가 갈림길, 등장 컷, 키 안내를 차례로 띄운다 */
+    deadline = now_ms() + (opt.fast ? 100 : GATE_MS + BOSS_INTRO_MS);
     send_phase();
     boss_send(NULL, NULL);
 }
@@ -1315,7 +1319,7 @@ static void on_deadline(void)
             if (present(s) && seats[s].lives > 0) alive++;
         if (round_no < opt.n_rounds) start_round();
         else if (alive > 0 && opt.boss_sec != 0) start_boss();
-        else finish_game();
+        else { rank_gate = alive == 0 && opt.boss_sec != 0; finish_game(); }
         break;
     }
     case PH_BOSS:

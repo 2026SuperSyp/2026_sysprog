@@ -24,6 +24,11 @@ void scene_count(canvas_t *full, int tick, const char *verb);
 /* 입장 화면: 파티장 앞에서 시프봇이 인사한다. 아래에 메뉴 셋(입장, 지난 랭킹, 나가기)이 있고
  * selected(0~2)가 고른 것이다. tick으로 불빛과 시프봇이 움직인다. */
 void scene_title(canvas_t *full, int tick, int selected);
+/* 보스전 갈림길(protocol.h의 GATE_MS): 위에 크게 title(col 색), 시프봇이 말풍선으로 까닭(say, '\n'에서 나눈다, 4줄까지)을
+ * 말하고, 시프봇 오른쪽에 참가자마다 이름과 진출 여부(go[i]가 1이면 "진출", 0이면 "탈락")를 n줄 적는다. me는 내 줄(없으면 -1).
+ * tick은 이 장면이 뜬 뒤 지난 틱 수다 */
+void scene_gate(canvas_t *full, int tick, const char *title, color_t col, const char *say,
+                const char *const name[], const int go[], int n, int me);
 /* 가운데에 한 줄 */
 void scene_message(canvas_t *full, const char *line, color_t col);
 

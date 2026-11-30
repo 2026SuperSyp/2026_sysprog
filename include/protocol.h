@@ -68,6 +68,11 @@ typedef struct {
 /* 단계. 게임 마스터의 상태 기계와 같다. */
 enum { PH_LOBBY = 0, PH_CARD, PH_READY, PH_PLAY, PH_VERDICT, PH_BOSS, PH_RANK };
 
+/* 보스전 갈림길: 마지막 라운드의 판정 뒤에 GATE_MS 동안 "보스전 진출!"(기회가 남은 사람이 있다) 또는 "보스전 실패"(아무도
+ * 없다. 랭킹을 거쳐 처음으로 돌아간다)를 알린다. 단계를 따로 두지 않고 보스전과 랭킹의 앞부분을 쓴다: 서버는 그만큼
+ * 보스전의 첫 틱과 랭킹의 끝을 늦추고, 클라이언트는 그동안 갈림길 화면을 그린다. 통신 내용은 그대로다 */
+#define GATE_MS          3000
+
 typedef struct {
     uint16_t version;                  /* PROTO_VERSION */
     uint16_t peek;                     /* 1이면 역대 순위(MSG_TOP)만 받고 끊는다. 자리에 앉지 않는다 */
