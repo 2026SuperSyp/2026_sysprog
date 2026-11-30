@@ -395,6 +395,34 @@ static void test_juice(void)
     T_EQ_INT(v.fly_age, JUICE_NEVER);
 }
 
+/* 판정 한 마디(ui/juice.c): 처음 득점은 좋아, 1.2초 안의 다음 득점은 새로 고르지 않음, 초파리와 붙어 있으면 아슬,
+ * 평균보다 훨씬 크면 PERFECT, 피버 중이면 PERFECT */
+static void test_judge(void)
+{
+    juice_reset();
+    juice_step(0, 0, 0, P);
+    T_EQ_INT(juice_view().judge, JUDGE_NONE);
+    juice_step(1, 1, 10, P);                          /* 첫 득점, 초파리와 9점 차 */
+    juice_view_t v = juice_view();
+    T_EQ_INT(v.judge, JUDGE_GOOD);
+    T_EQ_INT(v.judge_age, 0);
+    juice_step(11, 2, 10, P);                         /* 콤보 숫자는 오르지만 판정은 쉬는 중 */
+    v = juice_view();
+    T_EQ_INT(v.judge, JUDGE_GOOD);
+    T_EQ_INT(v.judge_age, 10);
+    juice_step(35, 3, 3, P);                          /* 초파리와 같은 점수 */
+    T_EQ_INT(juice_view().judge, JUDGE_CLOSE);
+    juice_step(60, 13, 0, P);                         /* 평균 1점일 때 10점 */
+    T_EQ_INT(juice_view().judge, JUDGE_PERFECT);
+    juice_step(85, 14, 0, P);                         /* 작은 득점이라도 콤보 5(피버)면 PERFECT */
+    v = juice_view();
+    T_EQ_INT(v.combo, 5);
+    T_EQ_INT(v.judge, JUDGE_PERFECT);
+    T_EQ_INT(v.judge_age, 0);
+    juice_step(90, 10, 0, P);                         /* 실점은 판정하지 않는다 */
+    T_EQ_INT(juice_view().judge_age, 5);
+}
+
 int main(void)
 {
     test_basic();
@@ -408,5 +436,6 @@ int main(void)
     test_backwards();
     test_bonus();
     test_juice();
+    test_judge();
     T_DONE();
 }

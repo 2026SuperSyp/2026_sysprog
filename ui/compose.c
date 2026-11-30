@@ -227,6 +227,8 @@ static int pane_note(canvas_t *c, int y, const char *s, color_t col)
  *   피버(콤보 FEVER_AT 이상): 테두리에 무지개가 돌고 불꽃이 계속 오른다. 피버가 시작되고 1초 동안 딱지에 "FEVER!"
  *   실점: 테두리가 잠깐 빨강이 된다. 콤보 3 이상이 끊겼으면 딱지 자리에 잠깐 "끊김"
  *   초파리의 득점: 초파리 칸의 테두리가 잠깐 빨강이 된다
+ *   판정 한 마디: 득점 때 "PERFECT", "좋아!", "아슬!"을 내 칸의 위쪽 가운데에 0.6초만 띄운다(칸 안에 쓰는 유일한 글자라
+ *         짧게, 검은 테두리를 둘러서). 고르는 규칙은 juice.c에 있다
  * 앞뒤가 바뀐 순간("역전!", "추월당함!"이 막대 자리에 뜬다)에는 딱지를 그리지 않는다.
  * 불꽃의 자리는 틱 번호를 섞은 수로 정한다(그림을 그릴 때마다 같은 틱이면 같은 자리다). */
 #define PULSE_TICKS 4         /* 득점, 실점 때 테두리의 색이 바뀌어 있는 틱(앞의 2틱은 안쪽 줄까지 두 줄) */
@@ -237,6 +239,29 @@ static int pane_note(canvas_t *c, int y, const char *s, color_t col)
 #define FEVER_SHOUT 20        /* 피버가 시작된 뒤 딱지에 "FEVER!"를 쓰는 틱. 그 뒤에는 숫자만 쓴다(오래 깜빡이면 시끄럽다) */
 #define SPARK_TOP   14        /* 불꽃은 내 칸의 위에서 이만큼 아래에서 사라진다(스테이지가 맨 위에 그리는 줄) */
 #define SPARK_LOW   20        /* 불꽃은 내 칸의 아래에서 이만큼 위에서부터 떠오른다(스테이지가 맨 아래에 그리는 줄) */
+#define JUDGE_TICKS 12        /* 판정 한 마디가 떠 있는 틱(0.6초) */
+#define JUDGE_Y     34        /* 판정 한 마디가 처음 뜨는 높이(내 칸의 위에서부터). 위쪽의 안내 줄들 아래다 */
+
+/* 판정 한 마디: 내 칸의 위쪽 가운데에 튀어나왔다가 떠오르며 사라진다. 처음 2틱은 두 배로 크게, 그 뒤는 보통 크기로
+ * 검은 테두리를 둘러 쓴다(게임 그림 위에서도 읽힌다). 칸 안을 잠깐 가리므로 짧게만 띄운다 */
+static void draw_judge(canvas_t *c, const juice_view_t *j)
+{
+    static const char *const word[] = { "", "PERFECT", "좋아!", "아슬!" };     /* PERFECT는 두 배로 키워도 칸에 들어가게 느낌표를 뺀다 */
+    static const color_t col[] = { C_TEXT, C_YELLOW, C_GOOD, C_ORANGE };
+    if (j->judge <= JUDGE_NONE || j->judge > JUDGE_CLOSE || j->judge_age >= JUDGE_TICKS) return;
+    const char *s = word[j->judge];
+    int cx = ME_X + PANE_W / 2, a = j->judge_age;
+    color_t ink = a >= JUDGE_TICKS - 3 ? C_GRAY3 : col[j->judge];          /* 사라지기 직전에는 흐리게 */
+    if (a < 2 && compose_shout(NULL, 0, 0, PANE_W - 4, s, ink) <= 2 * UI_KFONT_H + 4) {
+        compose_shout(c, cx, TOP_H + JUDGE_Y - 6, PANE_W - 4, s, ink);
+        return;
+    }
+    int w = ui_text_w(s), x = cx - w / 2, y = TOP_H + JUDGE_Y - (a - 2) / 2;
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+            if (dx || dy) ui_text(c, x + dx, y + dy, s, C_BLACK);
+    ui_text(c, x, y, s, ink);
+}
 
 static const color_t rainbow[] = { C_RED, C_ORANGE, C_YELLOW, C_GREEN, C_CYAN, C_BLUE, C_PURPLE, C_PINK };
 #define RAINBOW_N ((int)(sizeof rainbow / sizeof rainbow[0]))
@@ -421,6 +446,7 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
     if (hud->flip) frame_rect(full, ME_X, TOP_H, PANE_W, PANE_H, edge);
     else if (j->on) draw_juice_edge(full, j, last);
     if (j->on) draw_sparks(full, j);
+    if (j->on && !hud->out && !hud->fast && !hud->verb_big) draw_judge(full, j);
 
     /* 오른쪽 위: 다른 참가자 한 명을 절반 크기로, 또는 키보드 치는 초파리. hud->watch가 정한다 */
     frame_rect(full, OTHER_X - 1, TOP_H - 1, OTHER_W + 1, OTHER_H + 1, C_GRAY2);
