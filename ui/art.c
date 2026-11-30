@@ -362,7 +362,7 @@ static void art_bubble(image_t *im, float u, const char *state, double t)
     ui_sprite_pixels(ui_sprite_load("sipbot_idle"), 0, &sw, &sh);
     float head = stage.bot_y - (float)sh * (ART_H / ROWS);           /* 시프봇 그림의 위 끝 */
     float k = 1.0f * s, tw = hd_text_w(msg, 12.0f * k), pad = 9.0f * s;
-    float bw = tw + 2.0f * pad, bh = 12.0f * k + 2.0f * 6.0f * s, tail = 10.0f * s;
+    float bw = tw + 2.0f * pad + 9.0f * s, bh = 12.0f * k + 2.0f * 6.0f * s, tail = 10.0f * s;   /* 오른쪽에 ▼ 자리 */
     float tip_x = stage.bot_x - 6.0f, tip_y = head - 4.0f;
     float bx = stage.bot_x - bw * 0.5f, by = tip_y - tail - bh;
     if (bx + bw > 540.0f) bx = 540.0f - bw;          /* 오른쪽 글자 판에 닿지 않게 */
@@ -374,6 +374,20 @@ static void art_bubble(image_t *im, float u, const char *state, double t)
     hd_rrect(im, bx * u, by * u, bw * u, bh * u, 7.0f * u, fill, 1.0f);
     tail_tri(im, u, stage.bot_x, by + bh - 2.0f, 6.0f * s, tail, tip_x, fill);
     text(im, u, bx + pad, by + 7.0f * s, msg, (turn & 1) ? sky : ink, k, 1.0f);
+
+    /* NPC라는 표시: 게임 속 대화창처럼 왼쪽 위 테두리에 이름표(노란 "NPC" 딱지와 "시프봇")를 걸고, 오른쪽 끝에 ▼를
+     * 깜빡인다. 이름표는 말이 바뀌어도 그대로이고 ▼는 0.5초마다 켜고 꺼서 터미널로 다시 보내는 양이 작다 */
+    const float nk = 0.8f, nh = 13.5f, ny = by - nh + 2.0f, nx = bx + 7.0f;
+    float w1 = hd_text_w("NPC", 12.0f * nk) + 7.0f, w2 = hd_text_w("시프봇", 12.0f * nk) + 8.0f;
+    hd_rrect(im, (nx - 1.0f) * u, (ny - 1.0f) * u, (w1 + w2 + 2.0f) * u, (nh + 2.0f) * u, 4.0f * u, line, 1.0f);
+    hd_rrect(im, nx * u, ny * u, (w1 + w2) * u, nh * u, 3.5f * u, fill, 1.0f);
+    hd_rrect(im, nx * u, ny * u, w1 * u, nh * u, 3.5f * u, key, 1.0f);
+    text(im, u, nx + 3.5f, ny + 2.2f, "NPC", hd_rgb(20, 20, 30), nk, 1.0f);
+    text(im, u, nx + w1 + 4.0f, ny + 2.2f, "시프봇", key, nk, 1.0f);
+    if (((int)(t * 2.0) & 1) == 0) {
+        float mx = bx + bw - pad - 2.0f, my = by + bh * 0.5f - 1.5f;
+        tail_tri(im, u, mx, my, 3.2f * s, 4.0f * s, mx, key);
+    }
 }
 
 /* 로비: 참가자, 안내, 역대 순위. 글자는 작게 */

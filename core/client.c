@@ -1017,26 +1017,26 @@ static void draw_gate(canvas_t *full, double t)
     char say[192];
     const char *title;
     color_t col;
+    int lost = rounds - won > 0 ? rounds - won : 0;
     if (S.gate == 2) {
         title = "보스전 실패";
         col = C_BAD;
         if (me >= 0)
-            snprintf(say, sizeof say, "미니게임 %d판 중 %d판을 이겼지만\n모두 기회를 다 잃어서\n보스전에 못 가요. 처음으로 돌아가요", rounds, won);
+            snprintf(say, sizeof say, "미니게임 %d개를 져서\n보스전에 갈 수 없어요\n보스전을 하려면 재시도해야 합니다", lost);
         else
-            snprintf(say, sizeof say, "아무도 기회를 지키지 못해서\n보스전에 못 가요\n처음으로 돌아가요");
+            snprintf(say, sizeof say, "모두 미니게임에서 져서\n보스전에 갈 수 없어요\n보스전을 하려면 재시도해야 합니다");
     } else if (me >= 0 && ph->pane_of[me] >= 0) {
         title = "보스전 진출!";
         col = C_GOOD;
-        snprintf(say, sizeof say, "미니게임 %d판 중 %d판을 이기고\n기회 %d개를 지켜서 보스전에 가요!\n이제 거대 초파리와 싸워요", rounds, won,
-                 ph->lives[me]);
+        snprintf(say, sizeof say, "미니게임 %d개 중 %d개에서 초파리를 이겨\n대왕 초파리와의 보스전으로\n이동합니다", rounds, won);
     } else if (me >= 0) {
         title = "보스전 탈락";
         col = C_BAD;
-        snprintf(say, sizeof say, "미니게임 %d판 중 %d판을 이겼지만\n기회를 다 잃어서 보스전에 못 가요\n관전하고 끝나면 처음으로 돌아가요", rounds, won);
+        snprintf(say, sizeof say, "미니게임 %d개를 져서\n이번 보스전은 관전해요\n보스전을 하려면 재시도해야 합니다", lost);
     } else {
         title = "보스전 진출!";
         col = C_GOOD;
-        snprintf(say, sizeof say, "기회를 지킨 %d명이\n보스전에 나가요", going);
+        snprintf(say, sizeof say, "초파리를 이겨 낸 %d명이\n대왕 초파리와의 보스전으로\n이동합니다", going);
     }
     scene_gate(full, (int)(t * 20.0), title, col, say, name, go, n, row_me);
 }
