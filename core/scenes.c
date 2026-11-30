@@ -235,6 +235,28 @@ void scene_card(canvas_t *full, const char *title, const char *rule, const char 
     }
 }
 
+/* 보스전 갈림길. 위에서부터 크게 쓴 제목, 말풍선(까닭), 왼쪽 아래 시프봇과 그 오른쪽의 참가자 줄들 */
+void scene_gate(canvas_t *full, int tick, const char *title, color_t col, const char *say,
+                const char *const name[], const int go[], int n, int me)
+{
+    static sprite_id_t talk = SPR_MISSING;
+    static const int talk_frames[] = { 0, 1, 2, 1 };
+    ui_clear(full, C_BG);
+    int th = compose_shout(full, SCREEN_W / 2, 2, SCREEN_W - 8, title, col);
+    int bw = scene_bubble_w(say), bh = scene_bubble_h(say), bx = (SCREEN_W - bw) / 2, by = 2 + th + 3;
+    int cat_y = by + bh + 3, tail_x = bx + 14 < 36 ? 36 : bx + 14;
+    bubble(full, bx, by, say, C_TEXT, tail_x, -1, C_TEXT);
+    sprite_id_t cat = sipbot("sipbot_talk", &talk);
+    ui_sprite(full, cat, 10, cat_y, tick < 40 ? talk_frames[(tick / 4) % 4] : 0);    /* 2초 동안 말하고 다문다 */
+    for (int i = 0; i < n; i++) {
+        int y = cat_y + 2 + i * 13, x = 72;                          /* 내 이름은 노랗게 */
+        if (y + 12 > SCREEN_H) break;
+        ui_text(full, x, y, name[i] ? name[i] : "", i == me ? C_YELLOW : C_GRAY3);
+        const char *tag = go[i] ? "진출" : "탈락";
+        ui_text(full, SCREEN_W - 8 - ui_text_w(tag), y, tag, go[i] ? C_GOOD : C_BAD);
+    }
+}
+
 static int card_keys(canvas_t *c, const keycap_group_t *g, int n, int top, const keycap_press_t *press, uint64_t *shown)
 {
     int x = CARD_KEYS_X, y = top;

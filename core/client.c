@@ -129,6 +129,9 @@ static struct {
     int64_t boss_hit_at, boss_hurt_at, boss_wave_at;     /* 내 공격이 맞은 때, 내가 맞은 때, 날갯짓이 있던 때(ms) */
     int64_t boss_block_at, boss_dodge_at;        /* 내가 돌진을 막은 때, 뛰어넘은 때 */
     int64_t boss_end_at;                         /* 보스전의 승패가 난 것을 처음 본 때(끝 연출). 아직이면 0 */
+    /* 보스전 갈림길(protocol.h의 GATE_MS). gate: 0 없음, 1 보스전 앞(진출), 2 랭킹 앞(아무도 못 감).
+     * 까닭을 말하려고 이번 판에서 자리마다 이긴 라운드 수와 본 판정 수를 센다(로비와 1라운드에서 0으로) */
+    int gate, boss_seen, wins[PROTO_SEATS], rounds_seen;
     int64_t jump_at, jump_done_at;   /* 내가 뛰어오른 때(뛰는 중이 아니면 0), 그 뜀이 화면에서 끝난 때 */
     int jump_queued;                 /* 내려서기 직전에 또 눌렀다: 내려서자마자 다시 뛴다 */
     int watch;                       /* 오른쪽 위에 볼 칸. WATCH_FLY이면 키보드 치는 초파리 */
@@ -275,6 +278,23 @@ static void *recv_main(void *arg)
                 S.keys_tried = S.keys_held = 0;
                 memset(S.key_at, 0, sizeof S.key_at);
                 if (S.ph.phase == PH_CARD) S.watch = -1;         /* 새 라운드: 볼 칸을 다시 고른다 */
+                if (S.ph.phase == PH_LOBBY || (S.ph.phase == PH_CARD && S.ph.round == 1 && !S.boss_seen)) {
+                    memset(S.wins, 0, sizeof S.wins);
+                    S.rounds_seen = S.boss_seen = 0;
+                }
+                if (S.ph.phase == PH_VERDICT && !S.boss_seen) {   /* 미니게임 판정(보스전 2페이즈의 판정은 세지 않는다) */
+                    for (int s = 0; s < PROTO_SEATS; s++) S.wins[s] += S.ph.passed[s] != 0;
+                    S.rounds_seen++;
+                }
+                S.gate = 0;
+                if (S.ph.phase == PH_BOSS && !S.boss_seen) {
+                    S.boss_seen = 1;
+                    S.gate = 1;
+                } else if (S.ph.phase == PH_RANK && was == PH_VERDICT && !S.boss_seen && S.ph.round >= S.ph.n_rounds) {
+                    int alive = 0;                               /* 기회가 남은 사람이 없어 보스전 없이 끝났다 */
+                    for (int s = 0; s < PROTO_SEATS; s++) alive += S.ph.seated[s] && S.ph.lives[s] > 0;
+                    if (!alive) S.gate = 2;
+                }
                 if (S.ph.phase == PH_PLAY) S.input_at = S.phase_at;
             }
             S.dirty = 1;
@@ -929,6 +949,8 @@ static uint16_t shown_look(void)
     return (uint16_t)(long long)S.look_shown;
 }
 
+static int gate_shift(void);
+
 /* 보스전을 그릴 때 그리는 쪽에 넘길 것들을 채운다. S.mu를 잡은 채로 부른다 */
 static boss_view_t boss_view(const phase_msg_t *ph)
 {
@@ -940,7 +962,7 @@ static boss_view_t boss_view(const phase_msg_t *ph)
                       .wave_ms = ms_since(S.boss_wave_at), .block_ms = ms_since(S.boss_block_at),
                       .dodge_ms = ms_since(S.boss_dodge_at),
                       .watch = S.boss_watch, .help = S.boss_help, .keys = keys_now(),
-                      .age_ms = (int)(now_ms() - S.phase_at),
+                      .age_ms = (int)(now_ms() - S.phase_at) - gate_shift(),    /* 갈림길이 끝난 때부터 */
                       .look_on = S.have_look, .look_ang = S.have_look ? shown_look() : 0 };
     if (S.have_boss_brain) {
         v.brain_stim = S.boss_stim;
@@ -965,6 +987,60 @@ static void draw_boss(canvas_t *full, const phase_msg_t *ph)
     boss_view_draw(full, &S.boss, &v);
 }
 
+/* 보스전 갈림길을 띄울 때인가. 보스전 쪽은 싸움이 시작되면(검사처럼 서버가 빨리 돌 때) 바로 그친다. S.mu를 잡은 채로 부른다 */
+static int gate_on(void)
+{
+    if (!S.gate || S.rejoining || now_ms() - S.phase_at >= GATE_MS) return 0;
+    return S.gate == 2 || !S.have_boss || (S.boss.tick == 0 && S.boss.outcome == BOSS_GOING);
+}
+
+/* 보스전 단계에서 갈림길이 차지한 시간(ms). 등장 컷과 키 안내는 그 뒤부터 센다 */
+static int gate_shift(void)
+{
+    return S.gate == 1 ? GATE_MS : 0;
+}
+
+/* 보스전 갈림길: 왜 보스전에 가는지(못 가는지) 시프봇이 말한다. S.mu를 잡은 채로 부른다 */
+static void draw_gate(canvas_t *full, double t)
+{
+    const phase_msg_t *ph = &S.ph;
+    int me = ph->me >= 0 && ph->me < PROTO_SEATS ? ph->me : -1, n = 0, row_me = -1, going = 0, go[PROTO_SEATS];
+    const char *name[PROTO_SEATS];
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        if (!ph->seated[s]) continue;
+        if (s == me) row_me = n;
+        name[n] = ph->name[s];
+        go[n] = S.gate == 1 && ph->pane_of[s] >= 0;
+        going += go[n++];
+    }
+    int rounds = S.rounds_seen > 0 ? S.rounds_seen : ph->n_rounds, won = me >= 0 ? S.wins[me] : 0;
+    char say[192];
+    const char *title;
+    color_t col;
+    if (S.gate == 2) {
+        title = "보스전 실패";
+        col = C_BAD;
+        if (me >= 0)
+            snprintf(say, sizeof say, "미니게임 %d판 중 %d판을 이겼지만\n모두 기회를 다 잃어서\n보스전에 못 가요. 처음으로 돌아가요", rounds, won);
+        else
+            snprintf(say, sizeof say, "아무도 기회를 지키지 못해서\n보스전에 못 가요\n처음으로 돌아가요");
+    } else if (me >= 0 && ph->pane_of[me] >= 0) {
+        title = "보스전 진출!";
+        col = C_GOOD;
+        snprintf(say, sizeof say, "미니게임 %d판 중 %d판을 이기고\n기회 %d개를 지켜서 보스전에 가요!\n이제 거대 초파리와 싸워요", rounds, won,
+                 ph->lives[me]);
+    } else if (me >= 0) {
+        title = "보스전 탈락";
+        col = C_BAD;
+        snprintf(say, sizeof say, "미니게임 %d판 중 %d판을 이겼지만\n기회를 다 잃어서 보스전에 못 가요\n관전하고 끝나면 처음으로 돌아가요", rounds, won);
+    } else {
+        title = "보스전 진출!";
+        col = C_GOOD;
+        snprintf(say, sizeof say, "기회를 지킨 %d명이\n보스전에 나가요", going);
+    }
+    scene_gate(full, (int)(t * 20.0), title, col, say, name, go, n, row_me);
+}
+
 /* 지금 상태를 전체 화면에 그린다. S.mu를 잡은 채로 부른다. */
 static void draw(canvas_t *full)
 {
@@ -972,6 +1048,7 @@ static void draw(canvas_t *full)
     double t = (double)(now_ms() - S.phase_at) / 1000.0;
     if (!S.have_phase) { scene_message(full, "CONNECTING...", C_TEXT); return; }
     if (S.rejoining) { scene_message(full, "RECONNECTING...", C_YELLOW); return; }
+    if (gate_on()) { draw_gate(full, t); return; }
 
     switch (ph->phase) {
     case PH_LOBBY: {
@@ -1103,7 +1180,7 @@ static void draw(canvas_t *full)
         break;
     }
     case PH_RANK: {
-        ranking_t rk = { .me = -1, .t = t };
+        ranking_t rk = { .me = -1, .t = S.gate == 2 ? (t - GATE_MS / 1000.0 > 0.0 ? t - GATE_MS / 1000.0 : 0.0) : t };   /* 갈림길 뒤부터 */
         int order[PROTO_SEATS], n = 0;
         for (int s = 0; s < PROTO_SEATS; s++) if (ph->name[s][0]) order[n++] = s;
         for (int i = 1; i < n; i++)                                  /* 점수가 큰 순서로 */
@@ -1462,15 +1539,18 @@ static int run_screen(void)
         const ui_text_item_t *items = NULL;
         int hd = gfx_sixel && hd_prepare(), n_items = 0, boss = S.have_phase && S.ph.phase == PH_BOSS && S.have_boss;
         /* 보스전에서 싸우는 화면인가(시프봇의 키 안내가 떠 있지 않다). 그 화면은 큰 그림에 바로 그린다 */
-        int fight = boss && !(S.boss.outcome == BOSS_GOING && (S.boss_help || S.boss.tick == 0));
+        int gate = gate_on();                                    /* 보스전 갈림길은 캔버스에 그려 키운다 */
+        int fight = boss && !gate && !(S.boss.outcome == BOSS_GOING && (S.boss_help || S.boss.tick == 0));
         int lobby = S.have_phase && S.ph.phase == PH_LOBBY;      /* 로비도 큰 그림에 바로 그린다 */
-        /* 보스전이 시작하기 전 처음 2초: 등장 컷도 큰 그림에 바로 그린다 */
-        int warn = boss && S.boss.outcome == BOSS_GOING && S.boss.tick == 0 && !S.boss_help &&
-                   now_ms() - S.phase_at < BOSS_VIEW_WARN_MS;
-        int rank = S.have_phase && S.ph.phase == PH_RANK && !S.rejoining;    /* 랭킹은 오로라 위에 얹는다 */
-        double rank_t = (double)(now_ms() - S.phase_at) / 1000.0, wipe = wipe_progress();
+        /* 보스전이 시작하기 전(갈림길 뒤) 처음 2초: 등장 컷도 큰 그림에 바로 그린다 */
+        int warn_age = (int)(now_ms() - S.phase_at) - gate_shift();
+        int warn = boss && !gate && S.boss.outcome == BOSS_GOING && S.boss.tick == 0 && !S.boss_help &&
+                   warn_age >= 0 && warn_age < BOSS_VIEW_WARN_MS;
+        int rank = S.have_phase && S.ph.phase == PH_RANK && !S.rejoining && !gate;    /* 랭킹은 오로라 위에 얹는다 */
+        double rank_t = (double)(now_ms() - S.phase_at - (S.gate == 2 ? GATE_MS : 0)) / 1000.0, wipe = wipe_progress();
+        if (rank_t < 0.0) rank_t = 0.0;
         if (hd && warn) {
-            boss_view_warning_hd(hd_img, (int)(now_ms() - S.phase_at), S.boss.fly.hp);
+            boss_view_warning_hd(hd_img, warn_age, S.boss.fly.hp);
         } else if (hd && fight) {
             boss_view_t v = boss_view(&S.ph);
             boss_view_draw_hd(hd_img, &S.boss, &v);
