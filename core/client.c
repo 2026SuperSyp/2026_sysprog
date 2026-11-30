@@ -1475,7 +1475,7 @@ static int run_bot(int wait_players, int drop_at)
             if (!ph.ready[ph.me] && !sent_ready) { send_key(' '); sent_ready = 1; }
             int all = 1;
             for (int s = 0; s < PROTO_SEATS; s++) if (ph.seated[s] && !ph.ready[s]) all = 0;
-            if (ph.me == ph.host && all && ph.n_seats >= wait_players && !sent_start) { send_key('f'); sent_start = 1; }
+            if (ph.me == ph.host && all && ph.n_seats >= wait_players && !sent_start) { send_key('r'); sent_start = 1; }
         } else if (ph.phase == PH_RANK) {
             printf("BOT rounds=%d frames=%d me=%d total=%d bonus=%d top=%d boss=%d\n", rounds, frames, ph.me,
                    ph.me >= 0 ? ph.total[ph.me] : 0, bonus, top_n, boss_seen);

@@ -1451,8 +1451,8 @@ static void on_input(const event_t *e)
         if (key == SK_ACT) {
             seats[s].ready = !seats[s].ready;
             send_phase();
-        } else if (key == SK_SUB && s == host_seat()) {
-            /* 방장이 누르면 시작한다. 앉아 있는 사람이 모두 준비해야 한다 */
+        } else if (key == SK_REVIVE && s == host_seat()) {
+            /* 방장이 R을 누르면 시작한다. 앉아 있는 사람이 모두 준비해야 한다 */
             int all = 1;
             for (int k = 0; k < PROTO_SEATS; k++)
                 if (seats[k].used && seats[k].connected && !seats[k].ready) all = 0;
