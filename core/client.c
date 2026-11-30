@@ -132,6 +132,10 @@ static struct {
     int jump_queued;                 /* 내려서기 직전에 또 눌렀다: 내려서자마자 다시 뛴다 */
     int watch;                       /* 오른쪽 위에 볼 칸. WATCH_FLY이면 키보드 치는 초파리 */
     int64_t input_at;                /* 게임 도중에 내가 마지막으로 키나 마우스를 쓴 때(ms). 게임이 시작할 때로 채운다 */
+    /* 이 단계(규칙 설명, 보스전 안내)에서 눌러 본 키와 키마다 마지막으로 누른 때(ms). 안내의 자판 그림을 빛낸다.
+     * 단계가 바뀌면 지운다 */
+    uint64_t keys_tried;
+    int64_t key_at[64];
     int dirty, quit;
     int rejoining;                   /* 접속이 끊겨 다시 붙는 중이다 */
     char why[96];                    /* 끝난 이유 */
@@ -267,6 +271,8 @@ static void *recv_main(void *arg)
                     S.jump_queued = 0;
                 }
                 S.boss_help = 0;
+                S.keys_tried = 0;
+                memset(S.key_at, 0, sizeof S.key_at);
                 if (S.ph.phase == PH_CARD) S.watch = -1;         /* 새 라운드: 볼 칸을 다시 고른다 */
                 if (S.ph.phase == PH_PLAY) S.input_at = S.phase_at;
             }
@@ -387,6 +393,42 @@ static void note_update(const frame_head_t *h, int my, int fly)
 
 /* ---- 입력 스레드 ------------------------------------------------------------- */
 /* 게임 도중에 키나 마우스를 썼다. 가만히 있는 사람에게 띄운 안내를 거둔다 */
+/* 키를 눌렀다: 안내의 자판 그림이 빛나게 적어 둔다. 방향키는 같은 일을 하는 W A S D로 친다 */
+#define KEY_LIT_MS 220               /* 누른 자판이 눌린 모양으로 남아 있는 시간 */
+static void keys_note(int bit)
+{
+    if (bit < 0 || bit >= 64) return;
+    pthread_mutex_lock(&S.mu);
+    S.keys_tried |= (uint64_t)1 << bit;
+    S.key_at[bit] = now_ms();
+    S.dirty = 1;
+    pthread_cond_broadcast(&S.cv);
+    pthread_mutex_unlock(&S.mu);
+}
+
+static void keys_note_event(const in_event_t *ev)
+{
+    if (ev->kind == IN_POINTER) { if (ev->flags & IN_F_CLICK) keys_note(KEY_BIT_CLICK); return; }
+    if (ev->kind != IN_KEY || (ev->flags & IN_F_REPEAT)) return;
+    switch (ev->code) {
+    case IN_K_LEFT:  keys_note(keycap_code_bit('A')); return;
+    case IN_K_RIGHT: keys_note(keycap_code_bit('D')); return;
+    case IN_K_UP:    keys_note(keycap_code_bit('W')); return;
+    case IN_K_DOWN:  keys_note(keycap_code_bit('S')); return;
+    }
+    keys_note(keycap_code_bit(ev->code));
+}
+
+/* 지금 눌려 있는 것으로 그릴 키와 눌러 본 키. S.mu를 잡은 채로 부른다 */
+static keycap_press_t keys_now(void)
+{
+    keycap_press_t p = { 0, S.keys_tried };
+    int64_t now = now_ms();
+    for (int b = 0; b < 64; b++)
+        if (S.key_at[b] && now - S.key_at[b] < KEY_LIT_MS) p.down |= (uint64_t)1 << b;
+    return p;
+}
+
 static void note_input(void)
 {
     pthread_mutex_lock(&S.mu);
@@ -753,6 +795,7 @@ static void *input_main(void *arg)
             len -= used;
             if (ev.kind == IN_BLUR) { memset(&held, 0, sizeof held); continue; }       /* 창이 뒤로 갔다: 모두 뗀 것으로 친다 */
             if (ev.kind == IN_KEY_UP) { held_set(ev.code, 0, 0); continue; }
+            keys_note_event(&ev);
             if (ev.kind == IN_KEY && (ev.code == 'q' || ev.code == 'Q' || ev.code == 3)) { quit_with(""); return NULL; }
             if (ev.kind == IN_KEY && ev.code == '\t') { next_watch(); continue; }
             if (ev.kind == IN_KEY && (ev.code == 'h' || ev.code == 'H') && toggle_boss_help()) continue;
@@ -890,7 +933,7 @@ static boss_view_t boss_view(const phase_msg_t *ph)
                       .hit_ms = ms_since(S.boss_hit_at), .hurt_ms = ms_since(S.boss_hurt_at),
                       .wave_ms = ms_since(S.boss_wave_at), .block_ms = ms_since(S.boss_block_at),
                       .dodge_ms = ms_since(S.boss_dodge_at),
-                      .watch = S.boss_watch, .help = S.boss_help,
+                      .watch = S.boss_watch, .help = S.boss_help, .keys = keys_now(),
                       .age_ms = (int)(now_ms() - S.phase_at),
                       .look_on = S.have_look, .look_ang = S.have_look ? shown_look() : 0 };
     if (S.have_boss_brain) {
@@ -937,13 +980,15 @@ static void draw(canvas_t *full)
         if (default_screen_drew()) toplist_draw(full, &S.top, TOPLIST_LOBBY_Y0, TOPLIST_LOBBY_Y1, 0);
         break;
     }
-    case PH_CARD:
-        scene_card(full, ph->title, ph->rule, ph->controls, ph->verb, (int)(t * 20.0));
-        if (ph->me >= 0 && ph->pane_of[ph->me] >= 0) {               /* 이번 판에 뛰는 사람에게만 알린다 */
-            static const char skip[] = "스페이스: 건너뛰기";
-            ui_text(full, SCREEN_W - 4 - ui_text_w(skip), SCREEN_H - 14, skip, C_GRAY3);
+    case PH_CARD: {
+        keycap_press_t press = keys_now();
+        scene_card(full, ph->title, ph->rule, ph->controls, ph->verb, (int)(t * 20.0), &press);
+        if (ph->me >= 0 && ph->pane_of[ph->me] >= 0) {               /* 이번 판에 뛰는 사람에게만 알린다(왼쪽 아래) */
+            static const char skip[] = "SPACE 건너뛰기";
+            ui_text(full, 4, SCREEN_H - 12, skip, C_GRAY3);
         }
         break;
+    }
     case PH_READY:
         scene_count(full, (int)(t * 20.0), ph->verb);
         break;

@@ -148,6 +148,20 @@ int  compose_big_h(const char *s, int scale);
  * 차지한 높이를 돌려준다. s가 없거나 비었으면 아무것도 그리지 않고 0 */
 int  compose_shout(canvas_t *c, int cx, int y, int max_w, const char *s, color_t col);
 
+/* ---- 키보드 자판 그림 (keycap.c) ---- */
+/* 규칙 설명과 보스전 안내에서 키를 자판 모양으로 그린다. 그 화면에서 지금 누른 키는 눌린 모양(노랑)으로, 한 번이라도
+ * 눌러 본 키는 초록으로 칠해 미리 손에 익히게 한다. 키마다 비트 하나다: A~Z 0~25, 0~9 26~35, 그리고 아래 셋 */
+#define KEY_BIT_SPACE 36
+#define KEY_BIT_CLICK 37             /* 마우스 왼쪽 버튼 */
+#define KEY_BIT_TAB   38
+#define KEYCAP_H      17             /* 자판 한 줄의 높이(옆면 포함). 영문 자판은 이 안에서 아래에 맞춘다 */
+typedef struct { uint64_t down, tried; } keycap_press_t;     /* down: 지금 눌려 있다, tried: 이 화면에서 눌러 봤다 */
+int keycap_bit(const char *label);   /* 자판 글자("A", "7", "SPACE", "스페이스", "클릭", "마우스", "TAB")의 비트. 모르면 -1 */
+int keycap_code_bit(int code);       /* 입력 코드(글자, ' ', '\t')의 비트. 모르면 -1 */
+int ui_keycap_w(const char *label);
+/* (x, y)에 자판 하나를 그리고 너비를 돌려준다. press가 NULL이면 늘 눌리지 않은 모양이다 */
+int ui_keycap(canvas_t *c, int x, int y, const char *label, const keycap_press_t *press);
+
 /* ---- 표시 (present.c) ---- */
 typedef struct present_state present_state_t;
 present_state_t *present_new(void);
