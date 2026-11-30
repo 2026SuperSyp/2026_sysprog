@@ -20,6 +20,7 @@
 #include "stage.h"
 #include "brain.h"
 
+#include <math.h>
 #include <stdio.h>
 
 #define MAX_FOODS   64
@@ -160,7 +161,7 @@ static int    fly_react_until, fly_react_ok;   /* 이 틱까지 "!"(반응해서
 
 static const stage_info_t info = {
     .title    = "음식 골라 먹기",
-    .rule     = "+ [단 것]만 먹기\n- [쓴 것, 짠 것, 물건] 피하기\n! 나쁜 걸 피해도 점수",
+    .rule     = "+ [반짝이는 단 것]만 먹기\n- [쓴 것, 짠 것, 물건] 피하기\n! 피해도 점수",   /* 통신 규격상 95바이트까지 */
     .controls = "A D",
     .verb     = "골라 먹어!",
 };
@@ -510,10 +511,43 @@ void stage_tick(double dt)
 
 /* ---- 그리기 ---- */
 
+/* 단 음식의 표시: 그림 둘레를 도는 분홍 점선 고리와 반짝이는 별 둘. 음식이 28가지라 그림만으로는 떨어지는 동안
+ * 알아보기 어려워서, 먹어도 되는 7가지에만 같은 표시를 붙여 "반짝이면 먹는다"로 한눈에 고르게 한다.
+ * 그리는 것만 바뀐다(초파리는 여전히 다리로 맛을 보고 정한다). 그림 바로 뒤에 그린다 */
+#define GLOW_DOTS 20
+static void draw_glow_ring(canvas_t *c, int cx, int cy)
+{
+    for (int k = 0; k < GLOW_DOTS; k++) {
+        if ((k + tick_no / 2) % 3 == 0) continue;            /* 빈 점이 돌아서 고리가 도는 것처럼 보인다 */
+        float a = 6.2831853f * (float)k / GLOW_DOTS;
+        ui_px(c, cx + (int)lroundf(cosf(a) * 11.0f), cy + (int)lroundf(sinf(a) * 8.0f), C_PINK);
+    }
+}
+
+static void draw_sparkles(canvas_t *c, int cx, int cy)
+{
+    for (int s = 0; s < 2; s++) {
+        float a = (float)tick_no * 0.12f + 3.14159f * (float)s;
+        int sx = cx + (int)lroundf(cosf(a) * 10.0f), sy = cy + (int)lroundf(sinf(a) * 7.0f);
+        int big = ((tick_no / 3) + s) % 2;                   /* 번갈아 커졌다 작아진다 */
+        ui_px(c, sx, sy, C_WHITE);
+        ui_px(c, sx - 1, sy, C_YELLOW); ui_px(c, sx + 1, sy, C_YELLOW);
+        ui_px(c, sx, sy - 1, C_YELLOW); ui_px(c, sx, sy + 1, C_YELLOW);
+        if (big) { ui_px(c, sx - 2, sy, C_PINK); ui_px(c, sx + 2, sy, C_PINK); ui_px(c, sx, sy - 2, C_PINK); ui_px(c, sx, sy + 2, C_PINK); }
+    }
+}
+
 static void draw_food(canvas_t *c, int kind, int x, int y)   /* (x, y): 그림의 아래 가운데 */
 {
     sprite_id_t id = spr_food[kind];
+    int cy = y - 5;                                          /* 음식 그림은 16x16의 아래쪽 10줄에 있다 */
+    if (KIND[kind].good) draw_glow_ring(c, x, cy);
     ui_sprite(c, id, x - ui_sprite_w(id) / 2, y - ui_sprite_h(id), 0);
+    if (KIND[kind].good) draw_sparkles(c, x, cy);
+    if (kind == F_CARAMEL) {                                 /* 단짠: 사탕처럼 생겼지만 짠맛 색(하늘색)의 소금 알갱이가 박혀 있다 */
+        ui_px(c, x - 2, y - 8, C_CYAN); ui_px(c, x + 1, y - 6, C_CYAN);
+        ui_px(c, x - 1, y - 4, C_CYAN); ui_px(c, x + 2, y - 9, C_CYAN);
+    }
 }
 
 /* 배경과 바닥. 예제(돌 피하기)와 같은 어두운 톤 */
