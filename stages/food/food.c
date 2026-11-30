@@ -742,7 +742,7 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
         int bob = (tick_no / 4) % 2;
         ui_sprite(c, id, x - ui_sprite_w(id) / 2, hy + bob, tick_no / 3);
         ui_rect(c, x - 4, fy - 2, 8, 1, C_GRAY1);              /* 그림자 */
-    } else {                                                    /* 사람 (assets/person.spr) */
+    } else {                                                    /* 사람 (ui/assets/person.spr, 모든 미니게임이 같이 쓴다) */
         int frame = (yuck || is_out(s)) ? 2 : (chew ? 1 : (running(s) ? 3 + (tick_no / 2) % 2 : 0));
         if (s->face_left) frame += 5;
         ui_sprite(c, spr_person, x - ui_sprite_w(spr_person) / 2, fy - ui_sprite_h(spr_person), frame);

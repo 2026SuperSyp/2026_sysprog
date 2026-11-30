@@ -252,6 +252,7 @@ static void glyph_rows(int from, int to, void *arg)
  * 배경은 1초에 BG_FPS장만 바뀐다. 화면 전체가 바뀌는 장면이라 장마다 다시 보내면 터미널이 따라오지 못한다(초파리는
  * 제 줄만 바뀌므로 그대로 매 장 움직인다) */
 #define BG_FPS 4.0
+static art_stage_t stage;            /* 마지막으로 그린 장면의 자리(로비의 말풍선이 시프봇 자리를 본다) */
 static float art_draw(image_t *im, int bg, double t, int panel)
 {
     if (!im || im->w < 400) return 0.0f;
@@ -268,6 +269,7 @@ static float art_draw(image_t *im, int bg, double t, int panel)
     if (bg == BG_FOREST) art_bg_forest(bt, &st);
     else if (bg == BG_ROOM) art_bg_room(bt, &st);
     else art_bg_aurora(bt, &st);
+    stage = st;
 
     if (panel) draw_cat(st.bot_x * u, st.bot_y * u, t);
 
@@ -324,19 +326,70 @@ static void art_top(image_t *im, float u, float y, const char *const top[], int 
     for (int i = 0; i < n_top && i < max; i++) text(im, u, x, y + 18.0f + 14.0f * (float)i, top[i], i == 0 ? ink : dim, 0.75f, 1.0f);
 }
 
+/* ---- 로비의 말풍선 ---- */
+/* 아래로 좁아지는 세모(말풍선의 꼬리). 윗변의 가운데 cx, 반폭 hw, 높이 h, 끝 tipx. 단위 좌표다 */
+static void tail_tri(image_t *im, float u, float cx, float top, float hw, float h, float tipx, rgb_t c)
+{
+    int y0 = (int)floorf(top * u), y1 = (int)ceilf((top + h) * u);
+    for (int py = y0; py < y1; py++) {
+        float f = ((float)py + 0.5f - top * u) / (h * u);
+        if (f < 0.0f || f > 1.0f) continue;
+        float l = art_mix(cx - hw, tipx, f), r = art_mix(cx + hw, tipx, f);
+        hd_rect(im, l * u, (float)py, (r - l) * u, 1.0f, c, 1.0f);
+    }
+}
+
+/* 시프봇 머리 위의 말풍선. 4초마다 상태에 맞는 한 마디와 잡담을 번갈아 한다.
+ * 말이 바뀌는 처음 0.3초만 살짝 커졌다 돌아오고, 그 밖에는 그대로라 Sixel로 다시 보낼 것이 없다 */
+#define TALK_SEC 4.0
+static void art_bubble(image_t *im, float u, const char *state, double t)
+{
+    static const char *const chat[3] = { "초파리 뇌는 진짜 배선이에요", "보스전까지 살아남아요!", "초파리가 제 머리 위를 돌아요" };
+    static char last[64];
+    static double changed = -1e9;                    /* 상태가 바뀌어 말이 바뀐 시각 */
+    long turn = (long)floor(t / TALK_SEC);
+    const char *msg = (turn & 1) ? chat[(turn / 2) % 3] : state;
+    if (t < changed) changed = -1e9;                 /* 화면이 다시 열렸다 */
+    if (strcmp(msg, last) != 0) {
+        if (last[0] && !(turn & 1)) changed = t;
+        snprintf(last, sizeof last, "%s", msg);
+    }
+    double age = fmin(t - (double)turn * TALK_SEC, t - changed);
+    float s = 1.0f;
+    if (age < 0.3) { float p = (float)(age / 0.3); s = 0.88f + 0.12f * p + 0.06f * sinf(3.14159f * p); }
+
+    int sw = 0, sh = 0;
+    ui_sprite_pixels(ui_sprite_load("sipbot_idle"), 0, &sw, &sh);
+    float head = stage.bot_y - (float)sh * (ART_H / ROWS);           /* 시프봇 그림의 위 끝 */
+    float k = 1.0f * s, tw = hd_text_w(msg, 12.0f * k), pad = 9.0f * s;
+    float bw = tw + 2.0f * pad, bh = 12.0f * k + 2.0f * 6.0f * s, tail = 10.0f * s;
+    float tip_x = stage.bot_x - 6.0f, tip_y = head - 4.0f;
+    float bx = stage.bot_x - bw * 0.5f, by = tip_y - tail - bh;
+    if (bx + bw > 540.0f) bx = 540.0f - bw;          /* 오른쪽 글자 판에 닿지 않게 */
+    if (bx < 8.0f) bx = 8.0f;
+    rgb_t line = hd_rgb(140, 150, 186), fill = hd_rgb(12, 14, 26);
+
+    hd_rrect(im, (bx - 1.2f) * u, (by - 1.2f) * u, (bw + 2.4f) * u, (bh + 2.4f) * u, 8.2f * u, line, 1.0f);
+    tail_tri(im, u, stage.bot_x, by + bh - 1.0f, 7.6f * s, tail + 2.4f, tip_x, line);
+    hd_rrect(im, bx * u, by * u, bw * u, bh * u, 7.0f * u, fill, 1.0f);
+    tail_tri(im, u, stage.bot_x, by + bh - 2.0f, 6.0f * s, tail, tip_x, fill);
+    text(im, u, bx + pad, by + 7.0f * s, msg, (turn & 1) ? sky : ink, k, 1.0f);
+}
+
 /* 로비: 참가자, 안내, 역대 순위. 글자는 작게 */
 void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *const top[], int n_top, double t)
 {
     float u = art_scene(im, BG_ROOM, t);
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "LOBBY");
-    int ready = 0, me_host = 0;
+    int ready = 0, me_host = 0, me_wait = 0;
     char line[64];
     for (int i = 0; i < n_seats; i++) {
         const art_seat_t *s = &seat[i];
         rgb_t c = s->me ? sky : ink;
         ready += s->ready;
         me_host |= s->me && s->host;
+        me_wait |= s->me && !s->ready;
         snprintf(line, sizeof line, "%d", i + 1);
         text(im, u, x, y, line, dim, 0.9f, 1.0f);
         text(im, u, x + 16.0f, y, s->name ? s->name : "", c, 0.9f, 1.0f);
@@ -362,6 +415,12 @@ void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *con
         y += 16.0f;
     }
     if (n_top > 0) art_top(im, u, y + 36.0f, top, n_top, 6);
+
+    const char *say = n_seats == 0 ? "어서 와요!"
+                    : me_wait ? "SPACE로 준비해요!"
+                    : ready < n_seats ? "다들 준비되면 시작해요"
+                    : me_host ? "R을 눌러 시작해요!" : "방장이 R을 누르면 시작!";
+    art_bubble(im, u, say, t);
 }
 
 /* 입장 화면: 고를 것 셋. sel은 고른 줄이다(0 입장, 1 지난 랭킹, 2 나가기) */

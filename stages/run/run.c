@@ -372,20 +372,39 @@ static void draw_runner(canvas_t *cv, const cam_t *c, const runner_t *r, int who
 {
     float dz = r->z - c->z;
     if (dz < 0.6f || dz > VIEW_FAR) return;
+    /* 모든 게임이 같이 쓰는 사람을 뒤에서 본 모습: 회색 머리, 티(참가자 색), 파란 바지, 검은 신발 */
     float y0 = jump_z(r), x = r->x;
     color_t body = BODY[who % 3];
-    if (tick_no <= r->stumble_until && (tick_no / 2) % 2) body = C_BAD;
+    int hurt = tick_no <= r->stumble_until;
+    if (hurt && (tick_no / 2) % 2) body = C_BAD;                                 /* 비틀거리면 티가 깜빡인다 */
     box(cv, c, x - 0.3f, x + 0.3f, -0.02f, 0.02f, dz, C_BLACK);                  /* 그림자 */
+    if (hurt) x += (tick_no / 2) % 2 ? 0.06f : -0.06f;                           /* 좌우로 휘청 */
     if (sliding(r)) {                                                            /* 미끄러지는 중: 납작하다 */
-        box(cv, c, x - 0.3f, x + 0.3f, 0.05f, 0.5f, dz, body);
-        box(cv, c, x - 0.18f, x + 0.18f, 0.5f, 0.75f, dz, C_WHITE);
+        box(cv, c, x - 0.22f, x + 0.22f, 0.04f, 0.16f, dz, C_BLUE);
+        box(cv, c, x - 0.3f, x + 0.3f, 0.12f, 0.46f, dz, body);
+        box(cv, c, x - 0.38f, x - 0.3f, 0.12f, 0.22f, dz, C_TEXT);              /* 바닥을 짚은 손 */
+        box(cv, c, x + 0.3f, x + 0.38f, 0.12f, 0.22f, dz, C_TEXT);
+        box(cv, c, x - 0.09f, x + 0.09f, 0.44f, 0.5f, dz, C_TEXT);
+        box(cv, c, x - 0.22f, x + 0.22f, 0.5f, 0.8f, dz, C_GRAY2);
+        box(cv, c, x + 0.14f, x + 0.22f, 0.5f, 0.8f, dz, C_GRAY1);
         return;
     }
-    int step = (tick_no / 2) % 2;                                                /* 다리를 번갈아 든다 */
-    box(cv, c, x - 0.22f, x - 0.05f, y0 + (step ? 0.12f : 0.0f), y0 + 0.45f, dz, C_GRAY1);
-    box(cv, c, x + 0.05f, x + 0.22f, y0 + (step ? 0.0f : 0.12f), y0 + 0.45f, dz, C_GRAY1);
-    box(cv, c, x - 0.3f, x + 0.3f, y0 + 0.45f, y0 + 1.05f, dz, body);
-    box(cv, c, x - 0.22f, x + 0.22f, y0 + 1.08f, y0 + 1.45f, dz, C_WHITE);
+    int step = (tick_no / 2) % 2;                                                /* 다리와 팔을 번갈아 든다 */
+    float ll = step ? 0.12f : 0.0f, rl = step ? 0.0f : 0.12f;
+    box(cv, c, x - 0.22f, x - 0.04f, y0 + ll, y0 + ll + 0.07f, dz, C_BLACK);     /* 신발 */
+    box(cv, c, x + 0.04f, x + 0.22f, y0 + rl, y0 + rl + 0.07f, dz, C_BLACK);
+    box(cv, c, x - 0.22f, x - 0.04f, y0 + ll + 0.07f, y0 + 0.48f, dz, C_BLUE);  /* 바지 */
+    box(cv, c, x + 0.04f, x + 0.22f, y0 + rl + 0.07f, y0 + 0.48f, dz, C_BLUE);
+    float la = hurt ? 0.25f : rl * 0.5f, ra = hurt ? 0.25f : ll * 0.5f;          /* 다리와 반대로 팔을 흔든다. 휘청이면 둘 다 든다 */
+    box(cv, c, x - 0.38f, x - 0.3f, y0 + 0.62f + la, y0 + 0.94f + la, dz, body);  /* 소매 */
+    box(cv, c, x + 0.3f, x + 0.38f, y0 + 0.62f + ra, y0 + 0.94f + ra, dz, body);
+    box(cv, c, x - 0.38f, x - 0.3f, y0 + 0.52f + la, y0 + 0.62f + la, dz, C_TEXT); /* 손 */
+    box(cv, c, x + 0.3f, x + 0.38f, y0 + 0.52f + ra, y0 + 0.62f + ra, dz, C_TEXT);
+    box(cv, c, x - 0.3f, x + 0.3f, y0 + 0.46f, y0 + 0.98f, dz, body);            /* 티 */
+    box(cv, c, x - 0.09f, x + 0.09f, y0 + 0.96f, y0 + 1.03f, dz, C_TEXT);        /* 목 */
+    box(cv, c, x - 0.3f, x + 0.3f, y0 + 1.1f, y0 + 1.22f, dz, C_TEXT);           /* 귀 */
+    box(cv, c, x - 0.26f, x + 0.26f, y0 + 1.02f, y0 + 1.5f, dz, C_GRAY2);        /* 뒤통수 */
+    box(cv, c, x + 0.18f, x + 0.26f, y0 + 1.02f, y0 + 1.42f, dz, C_GRAY1);       /* 머리 그림자 */
 }
 
 /* 뒤에서 본 초파리(내 앞으로 지나간 경우에 보인다) */
