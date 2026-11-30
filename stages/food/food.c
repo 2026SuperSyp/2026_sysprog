@@ -160,7 +160,7 @@ static int    fly_react_until, fly_react_ok;   /* 이 틱까지 "!"(반응해서
 
 static const stage_info_t info = {
     .title    = "음식 골라 먹기",
-    .rule     = "단 것만 받아먹기\n쓴 것, 짠 것, 물건은 피하기!",
+    .rule     = "+ [단 것]만 먹기\n- [쓴 것, 짠 것, 물건] 피하기\n! 나쁜 걸 피해도 점수",
     .controls = "A D",
     .verb     = "골라 먹어!",
 };

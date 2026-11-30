@@ -71,7 +71,7 @@ static int fly_mark_blocked;           /* 1이면 켜졌는데 막혀서 못 뛰
 
 static const stage_info_t info = {
     .title = "파리채 피하기",
-    .rule = "그림자 자리를 피하세요\n바로 옆에서 피하면 보너스",
+    .rule = "+ [그림자] 밖으로 피하기\n- 맞으면 감점\n! [바로 옆]에서 피하면 보너스",
     .controls = "A D 좌우 이동",
     .verb = "피해!",
 };
