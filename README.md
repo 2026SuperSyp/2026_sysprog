@@ -45,6 +45,8 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 서버는 한 사람만 띄우고 나머지는 그 서버에 접속한다. 참가자 자리는 3개이고 그 뒤로 들어온 사람은 관전한다. 자세한 것은 [`docs/network.md`](docs/network.md)에 있다.
 
+리눅스에서만 돈다. 윈도우는 WSL 안의 우분투에서, 맥은 가상 머신 안의 우분투에서 한다(윈도우나 맥의 터미널에서 바로 빌드할 수는 없다).
+
 | 순서 | 누가 | 할 것 |
 |---|---|---|
 | 0 | 모두 | 같은 Wi-Fi(또는 같은 휴대폰 핫스팟)에 붙는다 |
@@ -67,6 +69,12 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
    cd 2026_sysprog && make release
    ```
 4. 서버를 띄우는 사람만 뇌 자료를 받는다(`make brain-data`, 130MB쯤).
+
+전에 받아 둔 사람은 1~3 대신 새 버전만 받아 다시 빌드한다. 서버와 버전이 다르면 접속이 거절되므로 모이기 전에 모두 한다.
+
+```sh
+cd 2026_sysprog && git pull && make release
+```
 
 **2. 서버를 띄우는 사람**
 
@@ -100,6 +108,11 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 1. 로비에 모두 보이면 각자 `스페이스`를 누른다(준비).
 2. 로비에 방장으로 표시된 사람이 `F`를 누른다(시작).
 3. 나갈 때는 `Q`를 누른다. 서버는 띄운 창에서 `Ctrl` + `C`로 끈다.
+4. 다 끝나면 서버를 띄운 사람은 "터미널(관리자)"에서 열어 둔 포트를 닫는다.
+   ```powershell
+   netsh interface portproxy delete v4tov4 listenport=4620 listenaddress=0.0.0.0
+   Remove-NetFirewallRule -DisplayName "Super Syp Party"
+   ```
 
 **5. 막힐 때**
 
