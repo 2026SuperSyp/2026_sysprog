@@ -45,11 +45,12 @@
 1. **관리자 권한** 파워셸에서:
 
    ```
-   netsh interface portproxy add v4tov4 listenport=4620 listenaddress=0.0.0.0 connectport=4620 connectaddress=(wsl hostname -I)
+   $ip = (wsl hostname -I).Trim().Split(' ')[0]
+   netsh interface portproxy add v4tov4 listenport=4620 listenaddress=0.0.0.0 connectport=4620 connectaddress=$ip
    New-NetFirewallRule -DisplayName "Super Syp Party" -Direction Inbound -Protocol TCP -LocalPort 4620 -Action Allow
    ```
 
-   `wsl hostname -I`가 주소를 여러 개 내놓으면 첫 번째 것을 직접 적는다.
+   첫 줄은 WSL의 주소를 꺼낸다(여러 개면 첫 번째 것).
 
 2. 우분투에서 `make server`를 띄운다.
 

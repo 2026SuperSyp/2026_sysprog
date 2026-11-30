@@ -37,18 +37,50 @@ make test                 # 자동 검사
 make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 ```
 
-여러 대로 할 때(자세한 것은 [`docs/network.md`](docs/network.md)):
-
-```sh
-make release                                  # 발표용 빌드 (build/release)
-make server MODE=release BRAIN=real           # 서버 컴퓨터에서
-build/release/client --host=auto --name=이름   # 같은 공유기 안이면 서버를 스스로 찾는다
-build/release/client --host=서버주소 --name=이름
-```
-
 - **터미널 크기는 240칸 x 67줄 이상**이어야 한다. 전체 화면으로 하고 `Ctrl` + `-`로 글자를 줄인다.
 - **진짜 뇌**(`BRAIN=real`)는 자료가 필요하다. `make brain-data`를 한 번 돌리면 공개 자료를 받아 `data/`에 준비한다(파이썬 3 필요, 수 분). 자료가 없으면 규칙으로 만든 가짜 뇌(`BRAIN=fast`)로 돈다.
 - 명령의 전체 목록은 `Makefile` 맨 위에 있다.
+
+### 여러 명이 같이 하기
+
+서버는 한 사람만 띄우고 나머지는 그 서버에 접속한다. 모두 같은 Wi-Fi(또는 같은 휴대폰 핫스팟)에 있어야 하고, 같은 버전을 받아야 한다. 자세한 것과 안 될 때 볼 것은 [`docs/network.md`](docs/network.md)에 있다.
+
+**1. 모두: 설치** (윈도우 11이면 관리자 파워셸에서 `wsl --install -d Ubuntu-24.04`를 먼저 한다)
+
+```sh
+sudo apt update && sudo apt install -y gcc make git
+git clone https://github.com/2026SuperSyp/2026_sysprog.git
+cd 2026_sysprog && make release
+```
+
+뇌 자료(`make brain-data`)는 서버를 띄우는 사람만 받으면 된다.
+
+**2. 서버를 띄우는 사람**
+
+WSL은 윈도우 뒤에 숨어 있어서 다른 컴퓨터가 바로 들어오지 못한다. 관리자 파워셸에서 포트 4620을 열어 준다(컴퓨터를 다시 켜면 다시 해야 한다. 한 번만 해 두는 방법은 `docs/network.md`의 방법 1).
+
+```powershell
+$ip = (wsl hostname -I).Trim().Split(' ')[0]
+netsh interface portproxy add v4tov4 listenport=4620 listenaddress=0.0.0.0 connectport=4620 connectaddress=$ip
+New-NetFirewallRule -DisplayName "Super Syp Party" -Direction Inbound -Protocol TCP -LocalPort 4620 -Action Allow
+```
+
+우분투 창 두 개를 열어 하나에는 서버를, 다른 하나에는 자기 클라이언트를 띄운다.
+
+```sh
+make server MODE=release BRAIN=real     # 창 1
+make client MODE=release NAME=이름      # 창 2
+```
+
+그리고 윈도우 파워셸에서 `ipconfig`를 쳐서 Wi-Fi의 "IPv4 주소"(예: 192.168.0.12)를 다른 사람에게 알려 준다.
+
+**3. 접속하는 사람**
+
+```sh
+make client MODE=release HOST=192.168.0.12 NAME=이름
+```
+
+모두 로비에 들어오면 각자 `스페이스`로 준비하고 방장이 `F`로 시작한다. 학교나 카페의 Wi-Fi는 기기끼리의 접속을 막는 경우가 많다. 안 되면 휴대폰 핫스팟에 모두 붙여서 다시 해 본다.
 
 ### 터미널과 뇌 자료가 없을 때
 
