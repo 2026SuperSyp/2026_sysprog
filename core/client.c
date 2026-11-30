@@ -1207,6 +1207,21 @@ static void hd_from_canvas(const canvas_t *full, const ui_text_item_t *items, in
     hd_items(hd_img, items, n_items, k, ox, oy);
 }
 
+/* 랭킹: 오로라(ui/art.c)를 화면 가득 깔고 그 위에 캔버스를 얹는다. 캔버스에서 바탕색인 픽셀은 건너뛰어 오로라가
+ * 비치고, 글자가 읽히게 캔버스가 놓이는 자리는 어둡게 누른다. 그림이 작아 오로라를 그리지 못하면 다른 화면과 같다.
+ * t는 랭킹이 뜬 뒤 흐른 초다 */
+static void hd_rank_from_canvas(const canvas_t *full, const ui_text_item_t *items, int n_items, double t)
+{
+    int k, ox, oy;
+    if (!art_backdrop(hd_img, t)) { hd_from_canvas(full, items, n_items); return; }
+    canvas_place(hd_img->w / SCREEN_W, &k, &ox, &oy);
+    float pad = 6.0f * (float)k;
+    hd_rrect(hd_img, (float)ox - pad, (float)oy - pad, (float)(SCREEN_W * k) + 2.0f * pad, (float)(SCREEN_H * k) + 2.0f * pad,
+             5.0f * (float)k, hd_rgb(5, 8, 18), 0.66f);
+    hd_canvas_over(hd_img, ox, oy, full, k, C_BG);
+    hd_items(hd_img, items, n_items, k, ox, oy);
+}
+
 /* 역대 순위를 한 줄씩 글자열로 만든다(픽셀 그림의 입장 화면과 로비에 적는다). 만든 줄 수를 돌려준다 */
 static int top_lines(const top_msg_t *m, const char *out[], int max)
 {
@@ -1360,6 +1375,8 @@ static int run_screen(void)
         /* 보스전에서 싸우는 화면인가(시프봇의 키 안내가 떠 있지 않다). 그 화면은 큰 그림에 바로 그린다 */
         int fight = boss && !(S.boss.outcome == BOSS_GOING && (S.boss_help || S.boss.tick == 0));
         int lobby = S.have_phase && S.ph.phase == PH_LOBBY;      /* 로비도 큰 그림에 바로 그린다 */
+        int rank = S.have_phase && S.ph.phase == PH_RANK && !S.rejoining;    /* 랭킹은 오로라 위에 얹는다 */
+        double rank_t = (double)(now_ms() - S.phase_at) / 1000.0;
         if (hd && fight) {
             boss_view_t v = boss_view(&S.ph);
             boss_view_draw_hd(hd_img, &S.boss, &v);
@@ -1378,7 +1395,8 @@ static int run_screen(void)
         pthread_mutex_unlock(&S.mu);
 
         if (hd) {
-            if (!fight && !lobby) hd_from_canvas(full, items, n_items);
+            if (rank && !fight) hd_rank_from_canvas(full, items, n_items, rank_t);
+            else if (!fight && !lobby) hd_from_canvas(full, items, n_items);
             show_hd();
         } else {
             show(shown);
