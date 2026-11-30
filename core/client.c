@@ -16,6 +16,7 @@
  *   build/dev/client --airpods=블루투스주소 --airpods-test       게임 없이 5초 동안 센서 값을 찍어 본다
  *   build/dev/client --bot [--wait=N] [...]   화면 없이 접속해 준비하고 무작위로 누른다(검사용).
  *                                             방장이면 참가자가 N명 이상일 때 시작한다
+ *   build/dev/client --bot --bot-sec=초       봇이 스스로 끝나기까지의 시간(기본 120초). 시연처럼 한 판을 끝까지 같이 할 때 늘린다
  *
  * 스레드
  *   입력 스레드   키와 마우스를 읽어 서버로 올린다. 소켓에 쓰는 스레드는 이것 하나다
@@ -1612,6 +1613,8 @@ static void send_key(uint16_t code)
     net_send(MSG_INPUT, 0, 0, &m, sizeof m);
 }
 
+static int bot_sec = 120;            /* --bot-sec: 봇이 스스로 끝나기까지의 초 */
+
 static int run_bot(int wait_players, int drop_at)
 {
     static uint8_t body[PROTO_MAX_LEN];
@@ -1619,7 +1622,7 @@ static int run_bot(int wait_players, int drop_at)
     static const uint16_t boss_keys[] = { 'w', IN_K_LEFT, 'e', 'w', '2', 'e', IN_K_RIGHT, 'W', '3', 'e', '1', ' ', 's', 'r' };
     int frames = 0, sent_ready = 0, sent_start = 0, rounds = 0, last_phase = -1, top_n = -1, boss_seen = 0, boss_n = 0;
     int bonus = 0;                                   /* 판정마다 받은 보너스의 합(누적 점수에 이미 들어 있다) */
-    alarm(120);                                      /* 멈춰 버리면 검사가 끝나지 않으므로 */
+    alarm((unsigned)bot_sec);                        /* 멈춰 버리면 검사가 끝나지 않으므로(--bot-sec, 기본 120초) */
     for (;;) {
         /* 올 것이 없으면 1초마다 PING을 보낸다(서버가 말 없는 접속을 끊는다) */
         struct pollfd pf = { sock, POLLIN, 0 };
@@ -1725,6 +1728,7 @@ int main(int argc, char **argv)
         else if (strncmp(a, "--port=", 7) == 0)   port = atoi(a + 7);
         else if (strncmp(a, "--name=", 7) == 0)   name = a + 7;
         else if (strncmp(a, "--wait=", 7) == 0)   wait_players = atoi(a + 7);
+        else if (strncmp(a, "--bot-sec=", 10) == 0) bot_sec = atoi(a + 10) > 0 ? atoi(a + 10) : 120;
         else if (strcmp(a, "--bot") == 0)         bot = 1;
         else if (strncmp(a, "--drop-at=", 10) == 0) drop_at = atoi(a + 10);
         else if (strncmp(a, "--mouse-dev=", 12) == 0) mouse_dev = a + 12;

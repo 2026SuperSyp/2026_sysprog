@@ -2,6 +2,7 @@
  *
  *   build/dev/server [--port=N] [--order=이름,이름,...] [--rounds=N] [--seed=N]
  *                    [--brain=fast|slow|real] [--fast] [--once] [--brain-inproc] [--brain-strict] [--boss=초] [--phase2=비율]
+ *                    [--lives=N]   처음 기회 수(기본 3). 시연 녹화처럼 끝까지 보여 줘야 할 때 늘린다
  *   검사용: [--tick-ms=N] 틱 사이를 N ms로 한다(--fast여도 지킨다), [--ticks=N] 한 판을 N틱으로 한다,
  *           [--idle-ms=N] 말이 없는 접속을 N ms 뒤에 끊는다(기본 10초)
  *
@@ -102,7 +103,8 @@ static struct {
     float phase2;                    /* 2페이즈로 넘어가는 초파리 체력의 비율. 음수이면 boss/config.ini의 값(phase2_hp), 0이면 2페이즈가 없다 */
     int idle_ms;                     /* 말이 없는 접속을 끊는 시간. 검사에서 --idle-ms=N 으로 줄인다 */
     int rejoin_ms;                   /* 끊긴 사람의 자리를 남겨 두는 시간. 0이면 끊기는 즉시 나간 것으로 한다(--rejoin-ms=N) */
-} opt = { PROTO_PORT, 4, 0, 0, 0, "fast", {{0}}, 0, 3000, 2000, 3000, 6000, 0, 0, -1, -1.0f, IDLE_WAIT_MS, REJOIN_WAIT_MS };
+    int lives;                       /* 처음 기회 수(--lives=N). 기본 3 */
+} opt = { PROTO_PORT, 4, 0, 0, 0, "fast", {{0}}, 0, 3000, 2000, 3000, 6000, 0, 0, -1, -1.0f, IDLE_WAIT_MS, REJOIN_WAIT_MS, 3 };
 /* 판정은 3초다. 판정 화면이 점수를 세고, 승패를 띄우고, 보너스를 한 줄씩 보여 준 뒤 마지막 1초는 가만히 둔다 */
 
 static int64_t now_ms(void)
@@ -956,7 +958,7 @@ static void start_game(void)
     game_seed = opt.seed ? opt.seed : (uint32_t)now_ms();
     round_no = void_count = 0;
     for (int s = 0; s < PROTO_SEATS; s++) {
-        seats[s].lives = 3;
+        seats[s].lives = opt.lives;
         seats[s].total = seats[s].streak = 0;
     }
     /* 스테이지 순서를 섞는다 */
@@ -1612,6 +1614,7 @@ int main(int argc, char **argv)
         const char *a = argv[i];
         if (strncmp(a, "--port=", 7) == 0)         opt.port = atoi(a + 7);
         else if (strncmp(a, "--rounds=", 9) == 0)  opt.n_rounds = atoi(a + 9);
+        else if (strncmp(a, "--lives=", 8) == 0)   opt.lives = atoi(a + 8);
         else if (strncmp(a, "--seed=", 7) == 0)    opt.seed = (uint32_t)strtoul(a + 7, NULL, 10);
         else if (strncmp(a, "--ranking=", 10) == 0) ranking_path = a + 10;
         else if (strncmp(a, "--brain=", 8) == 0)   opt.brain = a + 8;
@@ -1647,6 +1650,7 @@ int main(int argc, char **argv)
         for (size_t i = 0; i < sizeof usual / sizeof usual[0]; i++) snprintf(opt.order[opt.n_order++], 32, "%s", usual[i]);
     }
     if (opt.n_rounds < 1) opt.n_rounds = 1;
+    if (opt.lives < 1 || opt.lives > 9) opt.lives = 3;     /* 주지 않았거나 이상하면 기본 3 */
     if (opt.fast) opt.card_ms = opt.ready_ms = opt.verdict_ms = opt.rank_ms = 100;
 
     /* 데몬으로 뜨는 것은 스레드와 자식을 만들기 전에 한다(fork는 부른 스레드만 복사한다) */
