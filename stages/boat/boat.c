@@ -39,6 +39,7 @@
 #define PI_F       3.14159265f
 
 enum { MSG_NONE, MSG_GOOD, MSG_EARLY, MSG_PASS, MSG_TIMEOUT, MSG_ROCK, MSG_BANK, MSG_SPLASH, MSG_BITTER, MSG_SPIT, MSG_STARTLE, MSG_RAPID };
+enum { OOPS_SIDE, OOPS_EARLY, OOPS_TURN };   /* 잘못 누른 까닭: 반대쪽 노, 너무 빨리, 내 차례가 아님 */
 
 /* 보트와 초파리. 방향은 0이 상류(화면 위쪽)이고 오른쪽으로 돌수록 커진다. y는 상류로 갈수록 커진다. */
 static float bx, by, bh, bv;
@@ -49,6 +50,9 @@ static int   fly_moving;
 static int   turn_no, turn_start, last_stroke, last_side;
 static int   last_wrong[STAGE_MAX_PLAYERS];  /* 참가자마다 차례가 아닌데 눌러 감속된 틱 */
 static int   last_early = -1000;             /* 엇박으로 감속된 틱 */
+/* 그리기용: 참가자마다 마지막으로 잘못 누른 틱, 그 까닭(OOPS_*), 그때 맞는 노(반대쪽일 때) 또는 차례인 참가자(차례가 아닐 때),
+ * 그때의 차례 번호(차례가 넘어가면 지난 안내라 지운다) */
+static int   oops_at[STAGE_MAX_PLAYERS], oops_kind[STAGE_MAX_PLAYERS], oops_arg[STAGE_MAX_PLAYERS], oops_turn[STAGE_MAX_PLAYERS];
 static int   caught, caught_tick, hit_rock = -1;
 static int   touching, touch_ticks;          /* 초파리가 보트에 닿아 있다, 닿은 뒤 지난 틱 */
 static float feed_now;                       /* 이번 틱의 먹기 반응(그리기용) */
@@ -173,7 +177,16 @@ void stage_start(const stage_ctx_t *ctx)
     bitter_left = bitter_count;
     bitter_until = -1;
     splash_until = -1;
-    for (int p = 0; p < STAGE_MAX_PLAYERS; p++) last_wrong[p] = -1000;
+    for (int p = 0; p < STAGE_MAX_PLAYERS; p++) last_wrong[p] = oops_at[p] = -1000;
+}
+
+/* 잘못 누른 까닭을 적어 둔다. 안내 글자만 바꾸고 판정에는 쓰지 않는다 */
+static void oops(int player, int kind, int arg)
+{
+    oops_at[player] = tick_no;
+    oops_kind[player] = kind;
+    oops_arg[player] = arg;
+    oops_turn[player] = turn_no;
 }
 
 static int in_rapid(float y) { return rapid_len > 0.0f && y >= rapid_at && y < rapid_at + rapid_len; }
@@ -220,6 +233,8 @@ void stage_input(int player, int key, double t)
     if (player != rower || (key == SK_RIGHT) != (side == 1)) {
         /* 차례가 아니거나 반대쪽 노다. 키를 누르고 있어도 한 번씩만 깎이게 간격을 둔다.
          * 안내는 누른 사람의 칸에만 띄운다(다른 사람의 안내를 지우지 않는다). */
+        if (player != rower) oops(player, OOPS_TURN, rower);
+        else                 oops(player, OOPS_SIDE, side);
         if (tick_no - last_wrong[player] >= wrong_gap_ticks) {
             bv *= wrong_keep;
             last_wrong[player] = tick_no;
@@ -228,6 +243,7 @@ void stage_input(int player, int key, double t)
         return;
     }
     if (tick_no - last_stroke < cooldown_ticks) {    /* 엇박: 너무 빨리 저었다. 위와 같이 한 번씩만 깎는다 */
+        oops(player, OOPS_EARLY, 0);
         if (tick_no - last_early >= wrong_gap_ticks) {
             bv *= early_keep;
             last_early = tick_no;
@@ -489,6 +505,58 @@ static void draw_boat(canvas_t *c, int cx, int cy)
     ui_rect(c, cx + (int)lroundf(px * 1.5f) - 1, cy + (int)lroundf(py * 1.5f) - 1, 2, 2, C_PINK);
 }
 
+/* 자판 위의 큰 글자(5x7칸). 두 배로 키워 그린다 */
+static const char *const big_a[7] = { ".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#" };
+static const char *const big_d[7] = { "####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####." };
+
+/* 차례인 노 끝 바깥에 큰 자판을 그린다. 왼쪽 노면 A, 오른쪽 노면 D.
+ * 아직 저을 수 없으면(지금 저으면 엇박) 회색이고, 저을 수 있으면 노랗게 한 칸 커지며 깜빡이고 위에 "지금!"이 뜬다.
+ * 강둑에 막혀 노 옆에 자리가 없으면 그 쪽 위로 올리고 "지금!"은 강 가운데 쪽 옆에 둔다(자판 위에 자리가 없을 때도 옆에 둔다).
+ * quiet가 1이면 "지금!"을 띄우지 않는다(잘못 누른 까닭이 같은 자리에 뜬다) */
+static void draw_key(canvas_t *c, int cx, int cy, int side, int quiet)
+{
+    int ready = tick_no - last_stroke >= cooldown_ticks;
+    int g = ready ? 1 : 0;                           /* 저을 수 있으면 사방으로 한 칸 커진다 */
+    int w = 14 + 2 * g, h = 20 + 2 * g, lip = 3;     /* 자판 크기, 아래쪽 옆면의 두께 */
+    float sg = side == 0 ? -1.0f : 1.0f;
+    /* 노 끝(10칸)에서 두 칸 떨어지게. 보트가 옆으로 돌아 있으면 자판의 높이만큼 더 띄운다 */
+    float dist = 12.0f + fabsf(cosf(bh)) * (float)w / 2.0f + fabsf(sinf(bh)) * (float)h / 2.0f;
+    int kx = cx + (int)lroundf(cosf(bh) * sg * dist), ky = cy + (int)lroundf(sinf(bh) * sg * dist);
+    int lo = BANK_W + 1 + w / 2, hi = PANE_W - BANK_W - 1 - (w + 1) / 2;
+    int up = kx < lo || kx > hi;
+    if (up) {
+        kx = kx < lo ? lo : hi;
+        ky = cy - 22;
+    }
+    ky = (int)clampf((float)ky, (float)(HUD_H + 2 + h / 2), (float)(PANE_H - 2 - (h + 1) / 2));
+    int x0 = kx - w / 2, y0 = ky - h / 2;
+
+    color_t face = ready ? ready_color() : C_GRAY2;
+    color_t ink  = ready ? C_BLACK : C_TEXT;        /* 기다릴 때도 어느 키인지는 잘 보이게 밝은 글자 */
+    ui_rect(c, x0 - 1, y0, w + 2, h, C_BLACK);       /* 테두리(모서리는 둥글게 뺀다) */
+    ui_rect(c, x0, y0 - 1, w, h + 2, C_BLACK);
+    ui_rect(c, x0, y0, w, h, ready ? C_ORANGE : C_GRAY1);   /* 아래쪽 옆면 */
+    ui_rect(c, x0, y0, w, h - lip, face);
+    const char *const *bits = side == 0 ? big_a : big_d;
+    int lx = kx - 5, ly = y0 + (h - lip - 14) / 2;
+    for (int r = 0; r < 7; r++)
+        for (int k = 0; k < 5; k++)
+            if (bits[r][k] == '#') ui_rect(c, lx + 2 * k, ly + 2 * r, 2, 2, ink);
+
+    if (!ready || quiet) return;
+    const char *now = "지금!";
+    int tw = ui_text_w(now), tx, ty;
+    if (up || y0 - 2 - UI_KFONT_H < HUD_H + 1) {   /* 위에 자리가 없으면(위 띠에 가려진다) 옆에 둔다 */
+        tx = kx < PANE_W / 2 ? x0 + w + 3 : x0 - 3 - tw;
+        ty = y0 + h - UI_KFONT_H;                    /* 자판 아래 끝에 맞춘다(위쪽 안내 "좋아요!" 자리를 비킨다) */
+    } else {
+        tx = kx - tw / 2;
+        ty = y0 - 2 - UI_KFONT_H;
+    }
+    tx = (int)clampf((float)tx, (float)BANK_W, (float)(PANE_W - BANK_W - tw));
+    ui_text(c, tx, ty, now, C_YELLOW);
+}
+
 static void draw_fly(canvas_t *c, int cx, int cy)
 {
     sprite_id_t id = caught ? SPR_FLY_EAT
@@ -558,6 +626,12 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
         ui_text(me, (int)clampf(fx - 12.0f, BANK_W, PANE_W - BANK_W - 30), PANE_H - 9, buf, C_RED);
     }
     draw_boat(me, (int)bx, BOAT_ROW);
+    /* 내가 잘못 누른 지 얼마 안 됐다. 그 까닭은 아래에서 내 칸에만 띄운다.
+     * 차례가 넘어갔으면 지난 안내라 지우고, 너무 빨랐던 것은 이제 저을 수 있으면 지운다("지금!"이 대신 뜬다) */
+    int oops_on = !caught && tick_no - oops_at[player] < 14 && oops_turn[player] == turn_no
+               && !(oops_kind[player] == OOPS_EARLY && tick_no - last_stroke >= cooldown_ticks);
+    if (!caught && turn_no % n_players == player)    /* 내 차례: 저을 노 옆에 큰 자판 */
+        draw_key(me, (int)bx, BOAT_ROW, turn_no % 2, oops_on);
 
     ui_rect(me, 0, 0, PANE_W, HUD_H, C_BLACK);
     if (caught) {
@@ -595,8 +669,12 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
                     : (msg == MSG_PASS || msg == MSG_SPLASH ? C_TEXT : (msg == MSG_BITTER ? C_PURPLE : (msg == MSG_RAPID ? C_CYAN : C_WARN)));
         ui_text(me, (PANE_W - ui_text_w(text[msg])) / 2, HUD_H + 2, text[msg], col);
     }
-    if (!caught && tick_no - last_wrong[player] < 14)    /* 내가 차례가 아닌데 눌렀다. 내 칸에만 띄운다 */
-        ui_text(me, (PANE_W - ui_text_w("차례 아님!")) / 2, HUD_H + 16, "차례 아님!", C_WARN);
+    if (oops_on) {                                   /* 내가 잘못 눌렀다. 까닭을 내 칸에만 띄운다 */
+        if (oops_kind[player] == OOPS_SIDE)       snprintf(buf, sizeof buf, "반대! %s", oops_arg[player] == 0 ? "A" : "D");
+        else if (oops_kind[player] == OOPS_EARLY) snprintf(buf, sizeof buf, "조금 늦게!");
+        else                                      snprintf(buf, sizeof buf, "P%d 차례", oops_arg[player] + 1);
+        ui_text(me, (PANE_W - ui_text_w(buf)) / 2, HUD_H + 16, buf, C_WARN);
+    }
 }
 
 /* 초파리에게 잡힌 뒤에는 더 할 일이 없다(협동이라 모두 같다). 코어가 남은 시간을 빨리 돌린다 */
