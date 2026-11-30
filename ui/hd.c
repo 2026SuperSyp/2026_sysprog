@@ -486,6 +486,23 @@ void hd_canvas(image_t *im, int dx, int dy, const canvas_t *src, int n)
     }
 }
 
+void hd_canvas_over(image_t *im, int dx, int dy, const canvas_t *src, int n, color_t clear)
+{
+    if (!im || !src || src->w < 1 || src->h < 1 || n < 1) return;
+    for (int sy = 0; sy < src->h; sy++)
+        for (int sx = 0; sx < src->w; sx++) {
+            color_t c = src->px[(size_t)sy * (size_t)src->w + (size_t)sx];
+            if (c == clear) continue;
+            uint8_t rgb[3];
+            ui_palette_rgb(c, rgb);
+            for (int y = dy + sy * n; y < dy + (sy + 1) * n; y++) {
+                if (y < 0 || y >= im->h) continue;
+                for (int x = dx + sx * n; x < dx + (sx + 1) * n; x++)
+                    if (x >= 0 && x < im->w) memcpy(im->px + ((size_t)y * (size_t)im->w + (size_t)x) * 3, rgb, 3);
+            }
+        }
+}
+
 void hd_upscale(image_t *im, const canvas_t *src)
 {
     if (!im || !src || src->w < 1) return;

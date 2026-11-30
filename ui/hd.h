@@ -54,15 +54,17 @@ static inline void hd_blend(image_t *im, int x, int y, rgb_t c, float a)
 void  hd_text(image_t *im, float x, float y, const char *s, rgb_t c, float cell, float a);
 float hd_text_w(const char *s, float cell);
 
-/* 입장 화면, 지난 랭킹, 로비를 글자로 찍은 그림으로 그린다(art.c): 유리 돔 안의 시프봇과 그 위를 도는 초파리, 내리는
- * 색종이. 세 화면이 같은 그림을 쓰고 오른쪽의 글자만 다르다. t는 그 화면이 뜬 뒤 흐른 초다.
- *   art_title  고를 것 셋(sel: 0 입장, 1 지난 랭킹, 2 나가기)
- *   art_past   역대 순위(top: 한 줄씩 다 만든 글자열). ok가 0이면 서버에 닿지 못했다
- *   art_lobby  참가자(seat)와 안내와 역대 순위 */
+/* 입장 화면, 지난 랭킹, 로비를 글자로 찍은 그림으로 그린다(art.c): 화면마다 다른 배경 장면 위에 시프봇이 서 있고
+ * 그 둘레를 초파리가 돈다. 오른쪽에 글자를 적는다. t는 그 화면이 뜬 뒤 흐른 초다.
+ *   art_title     숲의 햇살. 고를 것 셋(sel: 0 입장, 1 지난 랭킹, 2 나가기)
+ *   art_past      언 호수 위의 오로라. 역대 순위(top: 한 줄씩 다 만든 글자열). ok가 0이면 서버에 닿지 못했다
+ *   art_lobby     눈 오는 밤의 방. 참가자(seat)와 안내와 역대 순위
+ *   art_backdrop  오로라만 화면 가득(랭킹의 배경. 글자는 부르는 쪽이 그 위에 그린다). 그림이 너무 작아 못 그리면 0 */
 typedef struct { const char *name; int ready, host, me; } art_seat_t;
 void art_title(image_t *im, int sel, double t);
 void art_past(image_t *im, const char *const top[], int n_top, int ok, double t);
 void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *const top[], int n_top, double t);
+int  art_backdrop(image_t *im, double t);
 
 /* 받아 둔 것들(ui_text_capture_end가 준 목록: 글자, 말풍선 상자, 시프봇)을 실제 해상도로 그린다(hd_art.c).
  * 캔버스를 n배로 키워 (ox, oy)에 놓았을 때의 자리에 그린다. 받아 둔 순서대로 그린다 */
@@ -70,6 +72,8 @@ void hd_items(image_t *im, const ui_text_item_t *items, int n_items, int n, int 
 
 /* 캔버스를 n배로 키워 (dx, dy)에 놓는다. 픽셀 하나가 n x n이 된다. 그림 밖은 잘라낸다 */
 void hd_canvas(image_t *im, int dx, int dy, const canvas_t *src, int n);
+/* hd_canvas와 같되 색이 clear인 픽셀은 건너뛴다(그 자리에 먼저 그린 것이 비친다) */
+void hd_canvas_over(image_t *im, int dx, int dy, const canvas_t *src, int n, color_t clear);
 /* 캔버스를 그림 전체에 키워 놓는다. 그림의 크기는 캔버스의 정수배여야 한다(아니면 아무것도 하지 않는다) */
 void hd_upscale(image_t *im, const canvas_t *src);
 

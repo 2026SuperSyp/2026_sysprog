@@ -1,52 +1,57 @@
-/* 글자로 찍는 그림: 입장 화면, 지난 랭킹, 로비(픽셀 그림으로 보낼 때). 세 화면이 같은 그림을 쓰고 오른쪽의 글자만 다르다.
+/* 글자로 찍는 그림: 입장 화면, 지난 랭킹, 로비, 랭킹의 배경(픽셀 그림으로 보낼 때).
  *
  * 화면을 작은 글자 칸(가로 400, 세로 134)으로 나누고, 칸마다 "얼마나 밝은가"와 색을 정한 뒤 밝기에 맞는 글자를
  * 그 색으로 찍는다. 밝은 곳에는 획이 많은 글자(@, #)가, 어두운 곳에는 점(. :)이 찍혀서 멀리서 보면 명암이 있는
  * 그림이 되고 가까이서 보면 글자다. 터미널에서 글자만으로 그리는 그림(코드 아트)의 방식이다.
  *
- * 그리는 것: 받침 위의 유리 돔. 돔 안에는 진행자 시프봇이 서 있고(그림 파일의 픽셀 하나를 글자 두 칸으로 옮긴다),
- * 그 둘레를 초파리가 돈다(상자 몇 개로 된 모형의 겉을 점으로 찍는다). 돔 안팎으로 색종이가 눈처럼 내린다.
- * 칸마다 깊이를 적어 두어 초파리가 시프봇의 뒤로 돌아가면 가려진다. 오른쪽에는 참가자와 안내를 작은 글자로 적는다.
+ * 그리는 것: 화면마다 다른 배경 장면(입장 화면은 숲의 햇살 art_forest.c, 로비는 눈 오는 밤의 방 art_room.c, 랭킹은
+ * 언 호수 위의 오로라 art_aurora.c)을 깔고, 그 위에 진행자 시프봇이 서 있고(그림 파일의 픽셀 하나를 글자 두 칸으로
+ * 옮긴다), 그 둘레를 초파리가 돈다(상자 몇 개로 된 모형의 겉을 점으로 찍는다). 칸마다 깊이를 적어 두어 초파리가
+ * 시프봇의 뒤로 돌아가면 가려진다. 오른쪽에는 참가자와 안내를 작은 글자로 적는다(그 뒤의 배경은 어둡게 한다).
  * 움직임은 모두 시각 t의 식이라 상태를 들고 있지 않다. */
 #include "ui/hd.h"
+#include "ui/art_grid.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#define COLS 400
-#define ROWS 134
-#define FAR  (-1e9f)
+#define COLS ART_COLS
+#define ROWS ART_ROWS
 
-typedef struct { float r, g, b, lum, z; } acell_t;
-
-static acell_t grid[ROWS][COLS];
+art_cell_t art_grid[ROWS][COLS];
 static float GW, GH;                 /* 글자 칸의 크기(픽셀) */
 
-static inline float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
-static inline float smooth(float a, float b, float v) { float t = clamp01((v - a) / (b - a)); return t * t * (3.0f - 2.0f * t); }
-
-/* 수 둘을 고르게 섞은 0~1의 값 */
-static float hash2(int a, int b)
+float art_noise(float x, float y)
 {
-    uint32_t h = (uint32_t)a * 374761393u + (uint32_t)b * 668265263u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return (float)((h ^ (h >> 16)) & 0xffffu) / 65535.0f;
+    float fx = floorf(x), fy = floorf(y), tx = x - fx, ty = y - fy;
+    int ix = (int)fx, iy = (int)fy;
+    tx = tx * tx * (3.0f - 2.0f * tx);
+    ty = ty * ty * (3.0f - 2.0f * ty);
+    float top = art_mix(art_hash2(ix, iy), art_hash2(ix + 1, iy), tx);
+    float bot = art_mix(art_hash2(ix, iy + 1), art_hash2(ix + 1, iy + 1), tx);
+    return art_mix(top, bot, ty);
 }
 
-/* 칸 하나를 칠한다. z가 더 가까운(큰) 것이 남는다 */
-static inline void put(int col, int row, float z, float r, float g, float b, float lum)
+float art_cloud(float x, float y, int oct)
 {
-    if (col < 0 || row < 0 || col >= COLS || row >= ROWS) return;
-    acell_t *c = &grid[row][col];
-    if (z < c->z) return;
-    *c = (acell_t){ r, g, b, lum, z };
+    float sum = 0.0f, amp = 0.5f, all = 0.0f;
+    for (int i = 0; i < oct; i++) {
+        sum += amp * art_noise(x, y);
+        all += amp;
+        x = x * 2.03f + 17.1f;
+        y = y * 2.03f + 9.7f;
+        amp *= 0.5f;
+    }
+    return all > 0.0f ? sum / all : 0.0f;
 }
 
-/* 화면의 점(픽셀)을 칠한다 */
+/* 화면의 점(픽셀)이 든 칸을 칠한다 */
+static inline void put(int col, int row, float z, float r, float g, float b, float lum) { art_put(col, row, z, r, g, b, lum); }
 static inline void put_px(float x, float y, float z, float r, float g, float b, float lum)
 {
-    put((int)floorf(x / GW), (int)floorf(y / GH), z, r, g, b, lum);
+    art_put((int)floorf(x / GW), (int)floorf(y / GH), z, r, g, b, lum);
 }
 
 /* ---- 초파리 ------------------------------------------------------------------------- */
@@ -65,7 +70,7 @@ static void fly_box(const float c[3], const float h[3], float roll, float ox, fl
             n[ax] = (float)sg;
             float ny = cr * n[1] - sr * n[2], nz = sr * n[1] + cr * n[2];
             float wx = n[0] * cy - ny * sy, wd = n[0] * sy + ny * cy;      /* 화면의 오른쪽, 화면 쪽(가까운 쪽) */
-            float lum = 0.42f + 0.58f * clamp01(-0.35f * wx + 0.62f * nz + 0.55f * wd);
+            float lum = 0.42f + 0.58f * art_clamp01(-0.35f * wx + 0.62f * nz + 0.55f * wd);
             for (float u = -h[ua]; u <= h[ua]; u += step)
                 for (float v = -h[va]; v <= h[va]; v += step) {
                     float p[3];
@@ -138,13 +143,13 @@ static void draw_cat(float cx, float by, double t)
                 int edge = outside[y * w + x] || x == 0 || y == 0 || x == w - 1 || y == h - 1;
                 for (int q = 0; q < 9 && !edge; q++) edge = outside[(y + q / 3 - 1) * w + x + q % 3 - 1];
                 if (!edge)
-                    for (int d = 0; d < 2; d++) put(c0 + x * 2 + d, r0 + y, 0.0f, 196, 204, 226, 0.22f + 0.08f * hash2(x * 2 + d, y));
+                    for (int d = 0; d < 2; d++) put(c0 + x * 2 + d, r0 + y, 0.0f, 196, 204, 226, 0.22f + 0.08f * art_hash2(x * 2 + d, y));
                 continue;
             }
             rgb_t k = hd_color(c);
             float lum = c == C_WHITE ? 1.0f : (c == C_GRAY3 ? 0.78f : 0.86f);
             for (int d = 0; d < 2; d++)
-                put(c0 + x * 2 + d, r0 + y, 0.0f, (float)k.r, (float)k.g, (float)k.b, lum * (0.9f + 0.1f * hash2(x * 2 + d, y)));
+                put(c0 + x * 2 + d, r0 + y, 0.0f, (float)k.r, (float)k.g, (float)k.b, lum * (0.9f + 0.1f * art_hash2(x * 2 + d, y)));
         }
 }
 
@@ -152,123 +157,144 @@ static void draw_cat(float cx, float by, double t)
 static const rgb_t ink = { 226, 228, 236 }, dim = { 120, 126, 146 }, key = { 250, 215, 70 }, sky = { 70, 200, 220 }, good = { 110, 220, 150 };
 #define PANEL_X 600.0f               /* 오른쪽 글자들의 왼쪽 끝(화면을 960으로 본 단위) */
 
+enum { BG_FOREST, BG_ROOM, BG_AURORA };
+
 static void text(image_t *im, float u, float x, float y, const char *s, rgb_t c, float k, float a)
 {
     hd_text(im, x * u, y * u, s, c, 12.0f * k * u, a);
 }
 
-/* 가운데 그림(유리 돔)과 돔 아래의 한 줄을 그린다. 화면을 960으로 본 단위의 픽셀 수를 돌려준다. 그리지 못했으면 0 */
-static float art_scene(image_t *im, double t)
+/* ---- 글자 찍기 ---- */
+/* 밝기의 단계마다 글자 하나. 글자의 모양(덮는 정도)은 크기가 바뀔 때 한 번만 구해 두고 칸마다 그대로 옮겨 찍는다 */
+static const char ramp[] = " .':-~=+*xo%#8@";
+#define LEVELS ((int)sizeof ramp - 1)
+#define MASK_PAD 3
+static struct { int w, h; uint8_t *a; } mask[sizeof ramp];
+static float mask_cell;
+
+static int masks_build(float cell)
 {
-    static const char ramp[] = " .':-~=+*xo%#8@";
-    static const float confetti[5][3] = { { 236, 238, 244 }, { 250, 215, 70 }, { 245, 130, 180 }, { 70, 200, 220 }, { 150, 230, 190 } };
-    static float gw_of[sizeof ramp], cell_of;
-    const int levels = (int)sizeof ramp - 1;
+    int w = (int)ceilf(cell * 0.5f) + 2 * MASK_PAD, h = (int)ceilf(cell) + 2 * MASK_PAD;
+    image_t *tmp = image_new(w, h);
+    if (!tmp) return 0;
+    for (int i = 1; i < LEVELS; i++) {
+        const char s[2] = { ramp[i], '\0' };
+        uint8_t *a = realloc(mask[i].a, (size_t)w * (size_t)h);
+        if (!a) { image_free(tmp); return 0; }
+        hd_fill(tmp, hd_rgb(0, 0, 0));
+        hd_text(tmp, (float)MASK_PAD, (float)MASK_PAD, s, hd_rgb(255, 255, 255), cell, 1.0f);
+        for (int k = 0; k < w * h; k++) a[k] = tmp->px[(size_t)k * 3];
+        mask[i].w = w; mask[i].h = h; mask[i].a = a;
+    }
+    image_free(tmp);
+    mask_cell = cell;
+    return 1;
+}
+
+typedef struct { image_t *im; float cell; int beat; } glyph_job_t;
+
+/* 글자 칸의 줄 from부터 to 앞까지가 차지하는 픽셀 줄들을 그린다. 글자는 칸보다 조금 커서 위아래 줄로 넘어가므로
+ * 이웃한 줄의 글자도 찍되 자기 픽셀 줄만 건드린다(여러 스레드가 같은 픽셀을 쓰지 않는다) */
+static void glyph_rows(int from, int to, void *arg)
+{
+    const glyph_job_t *job = arg;
+    image_t *im = job->im;
+    int y_lo = (int)floorf((float)from * GH), y_hi = to >= ROWS ? im->h : (int)floorf((float)to * GH);
+    /* 칸의 바탕: 밝은 칸은 그 색으로 옅게 물들인다. 글자 사이가 메워져서 빛이 번진 것처럼 보인다 */
+    for (int r = from; r < to; r++) {
+        int ya = (int)floorf((float)r * GH), yb = (int)floorf((float)(r + 1) * GH);
+        if (yb > y_hi) yb = y_hi;
+        for (int c = 0; c < COLS; c++) {
+            const art_cell_t *g = &art_grid[r][c];
+            float k = g->lum * g->lum * 0.34f;
+            if (k < 0.012f) continue;
+            int xa = (int)floorf((float)c * GW), xb = (int)floorf((float)(c + 1) * GW);
+            uint8_t v[3] = { (uint8_t)fminf(g->r * k, 255.0f), (uint8_t)fminf(g->g * k, 255.0f), (uint8_t)fminf(g->b * k, 255.0f) };
+            for (int y = ya; y < yb; y++) {
+                uint8_t *p = im->px + ((size_t)y * (size_t)im->w + (size_t)xa) * 3;
+                for (int x = xa; x < xb && x < im->w; x++, p += 3) { p[0] = v[0]; p[1] = v[1]; p[2] = v[2]; }
+            }
+        }
+    }
+    for (int r = from > 0 ? from - 1 : 0; r <= to && r < ROWS; r++)
+        for (int c = 0; c < COLS; c++) {
+            const art_cell_t *g = &art_grid[r][c];
+            if (g->lum < 0.04f) continue;
+            int i = (int)(g->lum * (float)(LEVELS - 1) + 0.5f + (art_hash2(c * 31 + job->beat, r) - 0.5f) * 1.6f);
+            i = i < 1 ? 1 : (i >= LEVELS ? LEVELS - 1 : i);
+            float k = 0.45f + 0.55f * g->lum;
+            int cr = (int)fminf(g->r * k, 255.0f), cg = (int)fminf(g->g * k, 255.0f), cb = (int)fminf(g->b * k, 255.0f);
+            int bx = (int)floorf(((float)c + 0.5f) * GW - job->cell * 0.25f + 0.5f) - MASK_PAD;
+            int by = (int)floorf(((float)r + 0.5f) * GH - job->cell * 7.0f / 12.0f + 0.5f) - MASK_PAD;
+            int w = mask[i].w, h = mask[i].h;
+            int py0 = by < y_lo ? y_lo - by : 0, py1 = by + h > y_hi ? y_hi - by : h;
+            for (int py = py0; py < py1; py++) {
+                const uint8_t *row = mask[i].a + (size_t)py * (size_t)w;
+                for (int px = 0; px < w; px++) {
+                    int a = row[px], x = bx + px;
+                    if (!a || x < 0 || x >= im->w) continue;
+                    uint8_t *p = im->px + ((size_t)(by + py) * (size_t)im->w + (size_t)x) * 3;
+                    p[0] = (uint8_t)(p[0] + (cr - p[0]) * a / 255);
+                    p[1] = (uint8_t)(p[1] + (cg - p[1]) * a / 255);
+                    p[2] = (uint8_t)(p[2] + (cb - p[2]) * a / 255);
+                }
+            }
+        }
+}
+
+/* 배경 장면을 격자에 적고 글자로 찍는다. panel이 1이면 시프봇과 초파리를 더하고 오른쪽 글자 자리를 어둡게 한다.
+ * 화면을 960으로 본 단위의 픽셀 수를 돌려준다. 그리지 못했으면 0.
+ * 배경은 1초에 BG_FPS장만 바뀐다. 화면 전체가 바뀌는 장면이라 장마다 다시 보내면 터미널이 따라오지 못한다(초파리는
+ * 제 줄만 바뀌므로 그대로 매 장 움직인다) */
+#define BG_FPS 10.0
+static float art_draw(image_t *im, int bg, double t, int panel)
+{
     if (!im || im->w < 400) return 0.0f;
     GW = (float)im->w / COLS;
     GH = (float)im->h / ROWS;
-    float W = (float)im->w, H = (float)im->h, u = W / 960.0f;
-    float gx = W * 0.31f, gy = H * 0.43f, R = H * 0.33f;                /* 돔의 가운데와 반지름 */
-    float floor_y = gy + 0.62f * R, spin = (float)t * 0.5f;
+    float u = (float)im->w / ART_W;
 
-    hd_fill(im, hd_rgb(5, 7, 14));
-    for (int k = 0; k < 6; k++)                                         /* 돔 뒤의 옅은 빛 */
-        hd_ellipse(im, gx, gy, R * (1.9f - 0.2f * (float)k), R * (1.7f - 0.18f * (float)k), hd_rgb(40, 60, 120), 0.035f);
+    hd_fill(im, hd_rgb(4, 5, 10));
     for (int r = 0; r < ROWS; r++)
-        for (int c = 0; c < COLS; c++) grid[r][c] = (acell_t){ 0, 0, 0, 0, FAR };
+        for (int c = 0; c < COLS; c++) art_grid[r][c] = (art_cell_t){ 0, 0, 0, 0, ART_FAR };
 
-    /* 받침: 위가 좁은 둥근 통. 가운데에 금빛 띠 */
-    for (int r = (int)((gy + 0.80f * R) / GH); r <= (int)((gy + 1.44f * R) / GH); r++)
-        for (int c = (int)((gx - 0.9f * R) / GW); c <= (int)((gx + 0.9f * R) / GW); c++) {
-            float x = ((float)c + 0.5f) * GW - gx, y = ((float)r + 0.5f) * GH - gy, v = (y - 0.86f * R) / (0.5f * R);
-            float half = (0.60f + 0.20f * clamp01(v)) * R, nx = x / half;
-            float top_e = 0.86f * R - 0.07f * R * sqrtf(clamp01(1.0f - nx * nx));       /* 윗면의 둥근 앞 가장자리 */
-            float bot_e = 1.36f * R + 0.08f * R * sqrtf(clamp01(1.0f - nx * nx));
-            if (fabsf(nx) >= 1.0f || y < top_e || y > bot_e) continue;
-            float lum = 0.30f + 0.62f * powf(1.0f - fabsf(nx + 0.25f) / 1.25f, 1.6f);
-            int band = v > 0.36f && v < 0.52f;
-            if (band) put(c, r, -R, 250, 205, 70, clamp01(lum + 0.25f));
-            else put(c, r, -R, 92, 84, 206, lum);
-        }
+    art_stage_t st = { 300.0f, 420.0f, 300.0f, 210.0f, 92.0f, 0.0f };
+    double bt = floor(t * BG_FPS) / BG_FPS;
+    if (bg == BG_FOREST) art_bg_forest(bt, &st);
+    else if (bg == BG_ROOM) art_bg_room(bt, &st);
+    else art_bg_aurora(bt, &st);
 
-    /* 돔 안의 바닥: 색종이가 쌓인 둔덕 */
-    for (int r = (int)((floor_y - 0.2f * R) / GH); r <= (int)((gy + 0.86f * R) / GH); r++)
-        for (int c = (int)((gx - R) / GW); c <= (int)((gx + R) / GW); c++) {
-            float x = ((float)c + 0.5f) * GW - gx, y = ((float)r + 0.5f) * GH - gy;
-            float hill = floor_y - gy - 0.07f * R * cosf(x / R * 2.2f) - 0.04f * R * hash2(c / 3, 7);
-            if (x * x + y * y > 0.93f * 0.93f * R * R || y < hill) continue;
-            float d = (y - hill) / (0.3f * R);
-            int k = hash2(c, r) > 0.86f ? 1 + (int)(hash2(r, c) * 3.99f) : 0;
-            put(c, r, -0.5f * R, confetti[k][0], confetti[k][1], confetti[k][2], 0.86f - 0.5f * clamp01(d));
-        }
+    if (panel) draw_cat(st.bot_x * u, st.bot_y * u, t);
 
-    draw_cat(gx - 0.06f * R, floor_y + 0.02f * R, t);
+    /* 초파리: 장면이 정한 자리를 돌고 위아래로 흔들린다. 가는 쪽을 본다 */
+    float fa = (float)t * 0.85f, fr = st.fly_r * u, fs = (st.fly_size > 0.0f ? st.fly_size : 53.0f) * u;
+    if (panel) draw_fly(st.fly_x * u + cosf(fa) * fr, st.fly_y * u + sinf((float)t * 2.3f) * 0.13f * fs - sinf(fa) * fr * 0.22f, sinf(fa) * fr,
+                        fa + 1.5708f, fs, t);
 
-    /* 초파리: 시프봇의 머리 위를 돌고 위아래로 흔들린다. 가는 쪽을 본다 */
-    float fa = (float)t * 0.85f, fr = 0.52f * R;
-    draw_fly(gx + cosf(fa) * fr, gy - 0.50f * R + sinf((float)t * 2.3f) * 0.04f * R - sinf(fa) * fr * 0.22f, sinf(fa) * fr,
-             fa + 1.5708f, 0.30f * R, t);
-
-    /* 돔 안에 내리는 색종이. 돔과 함께 천천히 돈다 */
-    for (int i = 0; i < 420; i++) {
-        float a = hash2(i, 1) * 6.2832f + spin, rad = sqrtf(hash2(i, 2)) * 0.9f * R, span = 1.5f * R;
-        float fall = fmodf(hash2(i, 3) * span + (float)t * (0.10f + 0.12f * hash2(i, 4)) * R, span);
-        float x = cosf(a) * rad + sinf((float)t * 1.3f + (float)i) * 0.02f * R, z = sinf(a) * rad, y = -0.9f * R + fall;
-        if (x * x + y * y + z * z > 0.9f * 0.9f * R * R || y > floor_y - gy) continue;
-        int k = hash2(i, 5) > 0.6f ? 1 + (int)(hash2(i, 6) * 3.99f) : 0;
-        put_px(gx + x, gy + y + 0.22f * z * 0.3f, z - 3.0f * R, confetti[k][0], confetti[k][1], confetti[k][2], 0.35f + 0.6f * hash2(i, 8));
-    }
-
-    /* 유리: 가장자리로 갈수록 밝고, 왼쪽 위에 빛이 맺힌다. 안의 것을 가리지 않고 밝기만 더한다 */
-    for (int r = (int)((gy - R) / GH); r <= (int)((gy + R) / GH); r++)
-        for (int c = (int)((gx - R) / GW); c <= (int)((gx + R) / GW); c++) {
-            if (c < 0 || r < 0 || c >= COLS || r >= ROWS) continue;
-            float x = ((float)c + 0.5f) * GW - gx, y = ((float)r + 0.5f) * GH - gy, d = sqrtf(x * x + y * y) / R;
-            if (d > 1.0f) continue;
-            /* 맺힌 빛: 왼쪽 위(각도 -135도 둘레)에서 가장자리를 따라 휜 띠 */
-            float ang = atan2f(y, x) + 2.356f, arc = clamp01(1.0f - fabsf(ang) / 0.55f) * clamp01(1.0f - fabsf(d - 0.78f) / 0.07f);
-            float lum = 0.75f * smooth(0.90f, 1.0f, d) + 0.10f * smooth(0.6f, 0.95f, d) * hash2(c, r) + 0.7f * arc;
-            acell_t *g = &grid[r][c];
-            if (lum < 0.06f || lum < g->lum * 0.8f) continue;
-            if (g->lum > 0.0f && d < 0.9f) { g->lum = clamp01(g->lum + lum * 0.5f); continue; }
-            *g = (acell_t){ 214, 226, 244, lum, g->z };
-        }
-
-    /* 돔 밖에 흩날리는 것들 */
-    for (int i = 0; i < 150; i++) {
-        float x = fmodf(hash2(i, 11) * W + sinf((float)t * 0.4f + (float)i) * 12.0f * u + W, W);
-        float y = fmodf(hash2(i, 12) * H + (float)t * (6.0f + 16.0f * hash2(i, 13)) * u, H);
-        int c = (int)(x / GW), r = (int)(y / GH), k = hash2(i, 14) > 0.75f ? 1 + (int)(hash2(i, 15) * 3.99f) : 0;
-        if (c < 0 || r < 0 || c >= COLS || r >= ROWS || grid[r][c].lum > 0.0f) continue;
-        grid[r][c] = (acell_t){ confetti[k][0], confetti[k][1], confetti[k][2], 0.12f + 0.3f * hash2(i, 16), FAR };
-    }
+    /* 오른쪽 글자 뒤의 배경은 어둡게 눌러서 글자가 읽히게 한다 */
+    if (panel)
+        for (int r = 0; r < ROWS; r++)
+            for (int c = (int)(540.0f * COLS / ART_W); c < COLS; c++)
+                art_grid[r][c].lum *= 1.0f - 0.74f * art_smooth(548.0f, PANEL_X - 6.0f, ART_X(c));
 
     /* 칸마다 밝기에 맞는 글자를 찍는다. 글자가 조금씩 바뀌어 살아 있는 것처럼 보인다 */
     float cell = GH * 1.2f;
-    if (cell != cell_of) {
-        for (int i = 0; i < levels; i++) { const char s[2] = { ramp[i], '\0' }; gw_of[i] = hd_text_w(s, cell); }
-        cell_of = cell;
-    }
-    int beat = (int)(t * 6.0);
-    for (int r = 0; r < ROWS; r++)
-        for (int c = 0; c < COLS; c++) {
-            const acell_t *g = &grid[r][c];
-            if (g->lum < 0.04f) continue;
-            int i = (int)(g->lum * (float)(levels - 1) + 0.5f + (hash2(c * 31 + beat, r) - 0.5f) * 1.6f);
-            i = i < 1 ? 1 : (i >= levels ? levels - 1 : i);
-            const char s[2] = { ramp[i], '\0' };
-            float k = 0.45f + 0.55f * g->lum;
-            hd_text(im, ((float)c + 0.5f) * GW - gw_of[i] * 0.5f, ((float)r + 0.5f) * GH - cell * 7.0f / 12.0f, s,
-                    hd_rgb((int)(g->r * k), (int)(g->g * k), (int)(g->b * k)), cell, 1.0f);
-        }
+    if (cell != mask_cell && !masks_build(cell)) return 0.0f;
+    glyph_job_t job = { im, cell, (int)(bt * BG_FPS) / 2 };
+    par_for(ROWS, 6, glyph_rows, &job);
+    return u;
+}
 
-    /* 돔 아래의 한 줄: 터미널에서 돌리는 프로그램이라는 표시 */
-    float bx = gx / u - 150.0f, by = H / u - 34.0f;
+/* 입장 화면, 지난 랭킹, 로비: 배경 위에 터미널에서 돌리는 프로그램이라는 표시 한 줄을 더한다 */
+static float art_scene(image_t *im, int bg, double t)
+{
+    float u = art_draw(im, bg, t, 1);
+    if (u <= 0.0f) return 0.0f;
+    float bx = 138.0f, by = (float)im->h / u - 34.0f;
     text(im, u, bx, by, "$ ./client", ink, 0.8f, 0.9f);
     if (((int)(t * 2.0) & 1) == 0) hd_rect(im, (bx + 54.0f) * u, (by + 2.0f) * u, 4.0f * u, 8.0f * u, ink, 0.9f);
     hd_ellipse(im, (bx + 232.0f) * u, (by + 6.0f) * u, 2.4f * u, 2.4f * u, good, 1.0f);
     text(im, u, bx + 239.0f, by, "running", dim, 0.8f, 1.0f);
-
     return u;
 }
 
@@ -295,7 +321,7 @@ static void art_top(image_t *im, float u, float y, const char *const top[], int 
 /* 로비: 참가자, 안내, 역대 순위. 글자는 작게 */
 void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *const top[], int n_top, double t)
 {
-    float u = art_scene(im, t);
+    float u = art_scene(im, BG_ROOM, t);
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "LOBBY");
     int ready = 0, me_host = 0;
@@ -336,7 +362,7 @@ void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *con
 void art_title(image_t *im, int sel, double t)
 {
     static const char *const item[3] = { "입장", "지난 랭킹", "나가기" };
-    float u = art_scene(im, t);
+    float u = art_scene(im, BG_FOREST, t);
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "WELCOME") + 4.0f;
     for (int i = 0; i < 3; i++, y += 26.0f) {
@@ -359,7 +385,7 @@ void art_title(image_t *im, int sel, double t)
 /* 지난 랭킹: 순위를 적는다. ok가 0이면 서버에 닿지 못했다 */
 void art_past(image_t *im, const char *const top[], int n_top, int ok, double t)
 {
-    float u = art_scene(im, t);
+    float u = art_scene(im, BG_AURORA, t);
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "RANKING");
     if (!ok) {
@@ -371,4 +397,10 @@ void art_past(image_t *im, const char *const top[], int n_top, int ok, double t)
         art_top(im, u, y, top, n_top, 10);
     }
     text(im, u, x, 372.0f, "아무 키나 누르면 돌아가요", sky, 0.8f, 1.0f);
+}
+
+/* 랭킹의 배경: 오로라만 화면 가득 그린다(글자는 부르는 쪽이 그 위에 그린다). 그리지 못했으면 0 */
+int art_backdrop(image_t *im, double t)
+{
+    return art_draw(im, BG_AURORA, t, 0) > 0.0f;
 }
