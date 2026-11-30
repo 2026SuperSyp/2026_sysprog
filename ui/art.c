@@ -346,7 +346,7 @@ void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *con
     y += 22.0f;
     text(im, u, x, y, "SPACE", key, 0.8f, 1.0f);
     text(im, u, x + 34.0f, y, "준비", ink, 0.8f, 1.0f);
-    text(im, u, x + 70.0f, y, "F", key, 0.8f, 1.0f);
+    text(im, u, x + 70.0f, y, "R", key, 0.8f, 1.0f);
     text(im, u, x + 80.0f, y, me_host ? "시작" : "시작(방장)", ink, 0.8f, 1.0f);
     text(im, u, x + 150.0f, y, "Q", key, 0.8f, 1.0f);
     text(im, u, x + 160.0f, y, "나가기", ink, 0.8f, 1.0f);
