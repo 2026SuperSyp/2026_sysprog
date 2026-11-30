@@ -400,7 +400,7 @@ static int draw_brain_box(canvas_t *c, const boss_snap_t *b, const boss_view_t *
  * 아래로 내려오는 꼬리). boss/는 core/를 쓰지 않으므로 여기서 따로 그린다 */
 static void speech_box(canvas_t *c, int x, int y, int w, int h, int tail_x)
 {
-    if (ui_capture_note(c, UI_HD_BUBBLE, x, y, w, h, tail_x, NULL)) return;     /* 픽셀 그림으로 보낼 때는 다시 그린다 */
+    /* 픽셀 그림으로 보낼 때도 캔버스에 그린다(실제 해상도로 다시 그리는 말풍선은 안에 그린 자판 그림을 덮는다) */
     ui_rect(c, x + 1, y, w - 2, h, C_BLACK);
     ui_rect(c, x, y + 1, w, h - 2, C_BLACK);
     ui_line(c, x + 2, y, x + w - 3, y, C_WHITE);
@@ -419,34 +419,54 @@ static void speech_box(canvas_t *c, int x, int y, int w, int h, int tail_x)
 }
 
 /* 시프봇의 키 안내. 240x134 한 장을 다 쓴다. 보스전이 시작하기 전(서버가 잠깐 기다려 준다)과 H를 눌렀을 때 띄운다.
- * 진행자 시프봇이 말풍선으로 키를 전부 알려 주고, 옆에 한마디(살금살금 다가가라)를 덧붙인다.
+ * 키를 하는 일에 따라 세 묶음(이동, 공격, 피하기)으로 나눠 키보드 자판 그림으로 보여 주고, 자주 쓰지 않는 키는 아래에
+ * 따로 둔다. 안내가 떠 있는 동안 누른 키는 자판이 빛난다(ui/keycap.c). 시프봇이 옆에서 가장 중요한 한마디를 한다.
  * 조작이 바뀌면 여기와 draw_legend, 상태 줄의 숫자, docs/guide.md의 "보스전 조작"을 같이 고친다 */
-static void draw_guide(canvas_t *c, int intro, int age_ms)
+typedef struct { const char *keys[4]; const char *what; } guide_item_t;
+
+/* 자판들과 그 오른쪽에 하는 일. 오른쪽 끝을 돌려준다 */
+static int guide_item(canvas_t *c, int x, int y, const guide_item_t *it, color_t ink, const keycap_press_t *p)
+{
+    for (int k = 0; k < 4 && it->keys[k]; k++) x += ui_keycap(c, x, y, it->keys[k], p) + 2;
+    return x + 1 + put_text(c, x + 1, y + KEYCAP_H - UI_KFONT_H - 1, it->what ? it->what : "", ink);
+}
+
+static void draw_guide(canvas_t *c, int intro, int age_ms, const keycap_press_t *p)
 {
     static sprite_id_t cat = SPR_MISSING;
-    static const key_hint_t rows[][5] = {             /* 줄마다 끝에 빈 칸(NULL)이 있어야 한다 */
-        { { "W S", "앞뒤" }, { "A D", "옆걸음" }, { "마우스", "시선" }, { NULL, NULL } },
-        { { "클릭/E", "쓰기" }, { "SPACE", "점프" }, { "R", "막기" }, { NULL, NULL } },
-        { { "1", "파리채" }, { "2", "스프레이" }, { "3", "끈끈이" }, { "4", "먹이" }, { NULL, NULL } },
-        { { "F/휠", "다음 무기" }, { "C", "살금살금" }, { "H", "안내" }, { NULL, NULL } },
-        { { "TAB", "쓰러진 뒤 다른 사람 보기" }, { "Q", "나가기" }, { NULL, NULL } },
+    static const char *const head[3] = { "이동", "공격", "피하기" };
+    static const int col_x[3] = { 9, 80, 165 };
+    /* 이동의 첫 줄은 W 하나를 S 위에 둔다(자판의 생김새대로) */
+    static const guide_item_t items[3][3] = {
+        { { { "W" }, NULL }, { { "A", "S", "D" }, "걷기" }, { { "마우스" }, "시선" } },
+        { { { "클릭" }, "쓰기" }, { { "1", "2", "3", "4" }, "무기" }, { { "F" }, "다음 무기" } },
+        { { { "SPACE" }, "점프" }, { { "R" }, "막기" }, { { "C" }, "살금살금" } },
     };
-    const int n = (int)(sizeof rows / sizeof rows[0]), bx = 6, by = 18, bw = 228, bh = 10 + n * 13;
+    static const guide_item_t misc[3] = { { { "H" }, "안내" }, { { "TAB" }, "관전" }, { { "Q" }, "나가기" } };
+    const int bx = 4, by = 14, bw = SCREEN_W - 8, bh = 77, row0 = by + 16, pitch = KEYCAP_H + 2;
     const char *right = intro ? "곧 시작해요" : "H 닫기";
     if (cat == SPR_MISSING) cat = ui_sprite_load("sipbot_guide");
 
     ui_rect(c, 0, 0, SCREEN_W, SCREEN_H, C_BG);
-    put_text(c, 8, 3, "보스전 조작", C_YELLOW);
-    put_text(c, SCREEN_W - 8 - ui_text_w(right), 3, right, C_CYAN);
+    put_text(c, 8, 1, "보스전 조작", C_YELLOW);
+    put_text(c, SCREEN_W - 8 - ui_text_w(right), 1, right, C_CYAN);
 
-    speech_box(c, bx, by, bw, bh, 34);
-    for (int i = 0; i < n; i++) put_hints(c, bx + 8, by + 5 + i * 13, rows[i], 8, -1);
+    speech_box(c, bx, by, bw, bh, 30);
+    for (int g = 0; g < 3; g++) {
+        put_text(c, col_x[g], by + 3, head[g], C_YELLOW);
+        for (int r = 0; r < 3; r++) {
+            int x = col_x[g];
+            if (g == 0 && r == 0) x += ui_keycap_w("A") + 2;
+            guide_item(c, x, row0 + r * pitch, &items[g][r], C_TEXT, p);
+        }
+    }
 
-    /* 시프봇은 말풍선 아래 왼쪽에 서고, 그 옆에 가장 중요한 한마디를 둔다 */
-    int cy = SCREEN_H - ui_sprite_h(cat), frames = ui_sprite_frames(cat);
+    /* 시프봇은 말풍선 아래 왼쪽에 서고, 그 옆에 덜 쓰는 키와 가장 중요한 한마디를 둔다 */
+    int cy = SCREEN_H - ui_sprite_h(cat), frames = ui_sprite_frames(cat), x = 64, ty = by + bh + 1;
     ui_sprite(c, cat, 10, cy, frames > 0 ? (age_ms < 0 ? 0 : age_ms / 300) % frames : 0);
-    put_text(c, 72, by + bh + 8, "먹이(4)를 놓으면 와서 먹어요", C_TEXT);
-    put_text(c, 72, by + bh + 22, "먹을 때 C로 살금살금 다가가요", C_CYAN);
+    for (int i = 0; i < 3; i++) x = guide_item(c, x, ty, &misc[i], C_GRAY3, p) + 10;
+    put_text(c, 64, ty + KEYCAP_H + 1, "먹이(4)를 놓으면 와서 먹어요", C_TEXT);
+    put_text(c, 64, ty + KEYCAP_H + 13, "먹을 때 C로 살금살금 다가가요", C_CYAN);
 }
 
 /* 싸우는 동안 3D 화면의 왼쪽 아래에 늘 보이는 짧은 안내. 무기를 고르는 숫자 키는 아래 상태 줄에 적혀 있다.
@@ -579,10 +599,10 @@ void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v)
 
     /* 시프봇의 키 안내는 다른 장면들처럼 240x134 한 장을 화면 크기로 키워 보여 준다. tick 0: 아직 시작하지 않았다 */
     if (b->outcome == BOSS_GOING && (v->help || b->tick == 0)) {
-        if (scale == 1) { draw_guide(full, b->tick == 0, v->age_ms); return; }
+        if (scale == 1) { draw_guide(full, b->tick == 0, v->age_ms, &v->keys); return; }
         if (!card) card = canvas_new(SCREEN_W, SCREEN_H);
         if (!card) return;
-        draw_guide(card, b->tick == 0, v->age_ms);
+        draw_guide(card, b->tick == 0, v->age_ms, &v->keys);
         canvas_blit_scaled(full, 0, 0, card, scale);
         return;
     }
