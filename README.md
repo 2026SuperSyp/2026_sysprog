@@ -43,46 +43,65 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 ### 여러 명이 같이 하기
 
-서버는 한 사람만 띄우고 나머지는 그 서버에 접속한다. 모두 같은 Wi-Fi(또는 같은 휴대폰 핫스팟)에 있어야 하고, 같은 버전을 받아야 한다. 자세한 것과 안 될 때 볼 것은 [`docs/network.md`](docs/network.md)에 있다.
+서버는 한 사람만 띄우고 나머지는 그 서버에 접속한다. 참가자 자리는 3개이고 그 뒤로 들어온 사람은 관전한다. 자세한 것은 [`docs/network.md`](docs/network.md)에 있다.
 
-**1. 모두: 설치** (윈도우 11이면 관리자 파워셸에서 `wsl --install -d Ubuntu-24.04`를 먼저 한다)
+| 순서 | 누가 | 할 것 |
+|---|---|---|
+| 0 | 모두 | 같은 Wi-Fi(또는 같은 휴대폰 핫스팟)에 붙는다 |
+| 1 | 모두 | 설치와 빌드(처음 한 번) |
+| 2 | 서버를 띄우는 사람 | 포트 열기, 주소 확인, 서버 띄우기, 자기도 입장 |
+| 3 | 접속하는 사람 | 받은 주소로 입장 |
+| 4 | 모두 | 준비하고 시작 |
 
-```sh
-sudo apt update && sudo apt install -y gcc make git
-git clone https://github.com/2026SuperSyp/2026_sysprog.git
-cd 2026_sysprog && make release
-```
+**1. 모두: 설치와 빌드 (처음 한 번)**
 
-뇌 자료(`make brain-data`)는 서버를 띄우는 사람만 받으면 된다.
+1. 윈도우라면 시작 버튼을 우클릭해 "터미널(관리자)"을 열고 아래를 친다. 재부팅하라고 나오면 재부팅한다.
+   ```
+   wsl --install -d Ubuntu-24.04
+   ```
+2. 우분투가 사용자 이름과 비밀번호를 물으면 정한다. 비밀번호는 칠 때 화면에 보이지 않는다.
+3. 우분투 창에서 받고 빌드한다.
+   ```sh
+   sudo apt update && sudo apt install -y gcc make git
+   git clone https://github.com/2026SuperSyp/2026_sysprog.git
+   cd 2026_sysprog && make release
+   ```
+4. 서버를 띄우는 사람만 뇌 자료를 받는다(`make brain-data`, 130MB쯤).
 
 **2. 서버를 띄우는 사람**
 
-WSL은 윈도우 뒤에 숨어 있어서 다른 컴퓨터가 바로 들어오지 못한다. 관리자 파워셸에서 포트 4620을 열어 준다(컴퓨터를 다시 켜면 다시 해야 한다. 한 번만 해 두는 방법은 `docs/network.md`의 방법 1).
-
-```powershell
-$ip = (wsl hostname -I).Trim().Split(' ')[0]
-netsh interface portproxy add v4tov4 listenport=4620 listenaddress=0.0.0.0 connectport=4620 connectaddress=$ip
-New-NetFirewallRule -DisplayName "Super Syp Party" -Direction Inbound -Protocol TCP -LocalPort 4620 -Action Allow
-```
-
-우분투 창 두 개를 열어 하나에는 서버를, 다른 하나에는 자기 클라이언트를 띄운다.
-
-```sh
-make server MODE=release BRAIN=real     # 창 1
-make client MODE=release NAME=이름      # 창 2
-```
-
-그리고 윈도우 파워셸에서 `ipconfig`를 쳐서 Wi-Fi의 "IPv4 주소"(예: 192.168.0.12)를 다른 사람에게 알려 준다.
+1. "터미널(관리자)"에서 포트 4620을 연다. WSL은 윈도우 뒤에 숨어 있어서 이렇게 해야 다른 컴퓨터가 들어온다(컴퓨터를 다시 켜면 다시 해야 한다. 한 번만 해 두는 방법은 `docs/network.md`의 방법 1).
+   ```powershell
+   $ip = (wsl hostname -I).Trim().Split(' ')[0]
+   netsh interface portproxy add v4tov4 listenport=4620 listenaddress=0.0.0.0 connectport=4620 connectaddress=$ip
+   New-NetFirewallRule -DisplayName "Super Syp Party" -Direction Inbound -Protocol TCP -LocalPort 4620 -Action Allow
+   ```
+2. 같은 창에서 `ipconfig`를 치고 "무선 LAN 어댑터 Wi-Fi"의 IPv4 주소(예: 192.168.0.12)를 적어 둔다. "vEthernet (WSL)"의 주소는 쓰지 않는다.
+3. 우분투 창 하나에 서버를 띄운다. 이 창은 끄지 않고 둔다.
+   ```sh
+   cd 2026_sysprog && make server MODE=release BRAIN=real
+   ```
+4. 우분투 창을 하나 더 열어 `F11`로 전체 화면을 만들고 자기도 입장한다.
+   ```sh
+   cd 2026_sysprog && make client MODE=release NAME=이름
+   ```
+5. 2번에서 적은 주소를 다른 사람에게 알려 준다.
 
 **3. 접속하는 사람**
 
-```sh
-make client MODE=release HOST=192.168.0.12 NAME=이름
-```
+1. 우분투 창을 `F11`로 전체 화면으로 만든다.
+2. 받은 주소를 `HOST=`에 넣어 입장한다.
+   ```sh
+   cd 2026_sysprog && make client MODE=release HOST=192.168.0.12 NAME=이름
+   ```
 
-모두 로비에 들어오면 각자 `스페이스`로 준비하고 방장이 `F`로 시작한다. 나갈 때는 `Q`를 누른다.
+**4. 모두: 시작**
 
-**4. 막힐 때**
+1. 로비에 모두 보이면 각자 `스페이스`를 누른다(준비).
+2. 로비에 방장으로 표시된 사람이 `F`를 누른다(시작).
+3. 나갈 때는 `Q`를 누른다. 서버는 띄운 창에서 `Ctrl` + `C`로 끈다.
+
+**5. 막힐 때**
 
 | 증상 | 까닭 | 할 것 |
 |---|---|---|
