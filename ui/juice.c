@@ -6,11 +6,22 @@
 
 #define FLY_GAP COMBO_STEP_GAP   /* 초파리 칸의 테두리는 이만큼(틱)에 한 번까지만 깜빡인다(점수가 매 틱 오르는 스테이지) */
 
+/* 판정 한 마디: 콤보 숫자가 오르는 득점마다 하나를 고른다.
+ *   PERFECT   피버 중이거나, 이번 판에서 그때까지의 득점 평균보다 1.6배 이상 크게 얻었다
+ *   아슬!     얻은 뒤에도 초파리와 CLOSE_GAP점 안쪽으로 붙어 있다(엎치락뒤치락)
+ *   좋아!     그 밖
+ * 점수가 매 틱 오르는 스테이지에서 쉴 새 없이 뜨지 않게 JUDGE_GAP틱에 한 번까지만 고른다 */
+#define JUDGE_GAP 24
+#define CLOSE_GAP 2
+
 static struct {
     combo_t c;
     int fly_have, fly_last;      /* 초파리의 지난 점수 */
     int fly_tick;                /* 초파리 칸의 테두리를 마지막으로 깜빡인 틱 */
     int fever_tick;              /* 피버가 시작된 틱 */
+    int judge, judge_tick;       /* 마지막 판정 한 마디와 그 틱 */
+    long gain_sum;               /* 이번 판의 득점(콤보 숫자가 오른 때의 점수)을 더한 것과 그 수 */
+    int gain_n;
 } J;
 
 void juice_reset(void)
@@ -18,7 +29,24 @@ void juice_reset(void)
     combo_reset(&J.c);
     J.fly_have = 0;
     J.fly_last = 0;
-    J.fly_tick = J.fever_tick = COMBO_NEVER;
+    J.fly_tick = J.fever_tick = J.judge_tick = COMBO_NEVER;
+    J.judge = JUDGE_NONE;
+    J.gain_sum = 0;
+    J.gain_n = 0;
+}
+
+/* 콤보 숫자가 오른 득점의 판정 */
+static void judge_gain(int tick, int gain, int my_score, int fly_score)
+{
+    int pick = tick - J.judge_tick >= JUDGE_GAP, d = my_score - fly_score;
+    if (pick) {
+        if (combo_fever(&J.c) || (J.gain_n >= 2 && (long)gain * 10 * J.gain_n >= J.gain_sum * 16)) J.judge = JUDGE_PERFECT;
+        else if (d <= CLOSE_GAP && d >= -CLOSE_GAP) J.judge = JUDGE_CLOSE;
+        else J.judge = JUDGE_GOOD;
+        J.judge_tick = tick;
+    }
+    J.gain_sum += gain;
+    J.gain_n++;
 }
 
 void juice_step(int tick, int my_score, int fly_score, int state)
@@ -28,8 +56,9 @@ void juice_step(int tick, int my_score, int fly_score, int state)
     else if (tick == J.c.tick) return;
 
     int was_fever = combo_fever(&J.c);
-    combo_step(&J.c, tick, my_score, fly_score, state);
+    int ev = combo_step(&J.c, tick, my_score, fly_score, state);
     if (!was_fever && combo_fever(&J.c)) J.fever_tick = tick;
+    if ((ev & COMBO_EV_STEP) && J.c.step_gain > 0) judge_gain(tick, J.c.step_gain, my_score, fly_score);
 
     if (J.fly_have && fly_score > J.fly_last && tick - J.fly_tick >= FLY_GAP) J.fly_tick = tick;
     J.fly_have = 1;
@@ -59,5 +88,7 @@ juice_view_t juice_view(void)
     v.break_age = age(c->tick, c->break_tick);
     v.broken = c->broken;
     v.fly_age = age(c->tick, J.fly_tick);
+    v.judge = J.judge;
+    v.judge_age = age(c->tick, J.judge_tick);
     return v;
 }

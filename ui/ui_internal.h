@@ -95,7 +95,9 @@ typedef struct {
     int loss_age;                /* 마지막 실점 뒤 지난 틱 */
     int break_age, broken;       /* 콤보가 실점으로 끊긴 뒤 지난 틱과 끊긴 숫자 */
     int fly_age;                 /* 초파리가 마지막으로 득점한(테두리를 깜빡인) 뒤 지난 틱 */
+    int judge, judge_age;        /* 마지막 판정 한 마디(JUDGE_*, 없으면 0)와 그 뒤 지난 틱 */
 } juice_view_t;
+enum { JUDGE_NONE, JUDGE_PERFECT, JUDGE_GOOD, JUDGE_CLOSE };       /* PERFECT, 좋아!, 아슬! */
 void juice_reset(void);
 /* tick의 내 점수, 초파리 점수(반올림한 정수)와 내 상태(STAGE_*) */
 void juice_step(int tick, int my_score, int fly_score, int state);
