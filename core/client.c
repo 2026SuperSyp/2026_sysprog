@@ -983,9 +983,9 @@ static void draw(canvas_t *full)
     case PH_CARD: {
         keycap_press_t press = keys_now();
         scene_card(full, ph->title, ph->rule, ph->controls, ph->verb, (int)(t * 20.0), &press);
-        if (ph->me >= 0 && ph->pane_of[ph->me] >= 0) {               /* 이번 판에 뛰는 사람에게만 알린다(왼쪽 아래) */
-            static const char skip[] = "SPACE 건너뛰기";
-            ui_text(full, 4, SCREEN_H - 12, skip, C_GRAY3);
+        if (ph->me >= 0 && ph->pane_of[ph->me] >= 0) {               /* 이번 판에 뛰는 사람에게만 알린다(오른쪽 위) */
+            static const char skip[] = "SPACE 넘기기";
+            ui_text(full, SCREEN_W - 3 - ui_text_w(skip), 3, skip, C_GRAY3);
         }
         break;
     }

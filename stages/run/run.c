@@ -65,7 +65,7 @@ static float hint_dist;              /* 장애물이 이 거리 안으로 오면
 
 static const stage_info_t info = {
     .title    = "초파리 추격",
-    .rule     = "장애물을 피해 달려요\n초파리에게 물리면 탈락",
+    .rule     = "+ 장애물 피해 [달리기]\n- 초파리에 [물리면] 탈락\n! 한 명만 살아도 승리",
     .controls = "A D 차선 W 점프 S 슬라이드",
     .verb     = "달려!",
 };

@@ -78,7 +78,7 @@ static int   rapid_limit_ticks, rapid_dir, was_in_rapid;   /* rapid_dir: 밀리�
 
 static const stage_info_t info = {
     .title    = "보트 탈출",
-    .rule     = "차례대로 노를 저어 도망쳐요\n닿으면 물려요 스페이스 넘김",
+    .rule     = "+ 차례대로 [노 젓기]\n- 초파리에 닿으면 물림\n! [멀리] 갈수록 고득점",
     .controls = "A D 젓기 W 물튀김 F 열매",
     .verb     = "저어!",
 };

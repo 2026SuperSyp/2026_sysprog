@@ -162,7 +162,7 @@ static int escape_miss_tick;   /* escape fired but a web blocked it */
 
 static const stage_info_t info = {
     .title = "거미줄 탈출",
-    .rule = "거미줄을 피해 위로 탈출\n닿으면 감점, 빠를수록 고득점",
+    .rule = "+ 거미줄 피해 [위로] 탈출\n- 거미줄에 닿으면 감점\n! [빠를수록] 고득점",
     .controls = "W A S D 이동",
     .verb = "올라가!"
 };

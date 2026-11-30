@@ -73,7 +73,7 @@ static int   pipe_every, flap_gap, respawn_ticks, invul_ticks, fly_flap_cooldown
 
 static const stage_info_t info = {
     .title    = "플래핑 플라이",
-    .rule     = "스페이스로 날갯짓\n거미줄과 파리지옥 사이로 통과!",
+    .rule     = "+ 스페이스로 [날갯짓]\n- 거미줄, 파리지옥 피하기\n! [연속] 통과 점수 업",
     .controls = "스페이스 또는 W",
     .verb     = "날아!",
 };
