@@ -31,6 +31,7 @@ typedef struct {
     float target_x;            /* 마우스가 가리킨 x */
     int   has_target;          /* 1이면 target_x로 가는 중 */
     float score;
+    int   face_left;           /* 1이면 왼쪽을 본다. 그리기에만 쓴다 */
 } side_t;
 
 static side_t pl[STAGE_MAX_PLAYERS];   /* 유저별 상태 */
@@ -39,7 +40,7 @@ static int    rock_x[MAX_ROCKS];       /* 문제: 돌이 떨어지는 자리. �
 static float  rock_v[MAX_ROCKS];       /* 문제: 그 돌이 한 틱에 떨어지는 픽셀 수 */
 static float  rock_from[MAX_ROCKS];    /* 문제: 그 돌이 나타나는 높이. 낮게 나타날수록 빨리 닿는다 */
 static int    n_players, tick_no;
-static sprite_id_t spr_rock;
+static sprite_id_t spr_rock, spr_person;
 
 /* 초파리 칸의 뇌 표시. stage_tick에서 적고 그리기는 읽기만 한다. */
 static int    stim_side;               /* 이번 틱에 준 다가옴 자극의 쪽. -1 왼쪽, 1 오른쪽, 0 없음 */
@@ -100,11 +101,13 @@ void stage_start(const stage_ctx_t *ctx)
     fly = (side_t){ .x = PANE_W / 2.0f, .rock_y = rock_from[0], .last_move = -100 };
 
     spr_rock = ui_sprite_load("rock");
+    spr_person = ui_sprite_load("person");     /* 모든 미니게임이 같이 쓰는 사람 (ui/assets) */
 }
 
 static void move_side(side_t *s, float dx)
 {
     s->x = clampf(s->x + dx, BODY_W / 2.0f, PANE_W - BODY_W / 2.0f);
+    if (dx != 0) s->face_left = dx < 0;
 }
 
 void stage_input(int player, int key, double t)
@@ -235,9 +238,13 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
         if (tick_no - react_tick <= 6)
             ui_text(c, (int)s->x - 3, FLOOR_Y - 10, react_moved ? "!" : "?", react_moved ? C_WARN : C_GRAY3);
     } else {
-        ui_rect(c, (int)s->x - BODY_W / 2, FLOOR_Y, BODY_W, 12, hit ? C_BAD : C_GOOD);
-        ui_rect(c, (int)s->x - 4, FLOOR_Y + 3, 2, 2, C_BLACK);
-        ui_rect(c, (int)s->x + 2, FLOOR_Y + 3, 2, 2, C_BLACK);
+        /* 사람 (ui/assets/person.spr). 발은 바닥 줄에 닿는다.
+         * 맞으면 웩 모습으로 깜빡이고, 막 움직였으면 달린다. */
+        int frame = hit ? 2 : (tick_no - s->last_move < 4 ? 3 + (tick_no / 2) % 2 : 0);
+        if (s->face_left) frame += 5;
+        if (!hit || tick_no % 2 == 0)
+            ui_sprite(c, spr_person, (int)s->x - ui_sprite_w(spr_person) / 2,
+                      FLOOR_Y + 12 - ui_sprite_h(spr_person), frame);
     }
 
     if (tick_no < s->near_until) {                                             /* 아슬하게 피했다 */

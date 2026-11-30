@@ -216,20 +216,108 @@ static void draw_fly(canvas_t *c, const boss_snap_t *b, const thing_t *t, float 
     }
 }
 
-static void draw_player(canvas_t *c, const boss_snap_t *b, const thing_t *t)
+/* ---- 다른 참가자 ---------------------------------------------------------------------- */
+/* 모든 미니게임이 같이 쓰는 사람(ui/assets/person.spr)을 세운 모습이다. 회색 머리, 참가자 색 티, 파란 바지, 검은 신발.
+ * 보낸 것에는 맞았는지와 걷는지가 없어서, 사건과 자리의 변화로 짐작해 적어 둔다 */
+#define OUCH_TICKS 16                /* 맞은 뒤 이만큼 찡그리고 깜빡인다(0.8초) */
+
+static struct { int hit, moved; int16_t x, y; } memo[BOSS_PLAYERS];
+static int memo_tick = -1;
+
+static void remember_players(const boss_snap_t *b)
+{
+    int tick = (int)b->tick;
+    if (tick == memo_tick) return;
+    if (memo_tick < 0 || tick < memo_tick)           /* 새 판 */
+        for (int i = 0; i < BOSS_PLAYERS; i++) { memo[i].hit = memo[i].moved = -1000; memo[i].x = b->p[i].x; memo[i].y = b->p[i].y; }
+    for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
+        if (b->ev[k].kind == BOSS_EV_HIT_PLAYER && b->ev[k].who < BOSS_PLAYERS) memo[b->ev[k].who].hit = tick;
+    for (int i = 0; i < BOSS_PLAYERS; i++) {
+        if (b->p[i].x != memo[i].x || b->p[i].y != memo[i].y) memo[i].moved = tick;
+        memo[i].x = b->p[i].x;
+        memo[i].y = b->p[i].y;
+    }
+    memo_tick = tick;
+}
+
+/* 점과 선분 사이 거리의 제곱 */
+static float seg_d2(float u, float w, float ax, float ay, float bx, float by)
+{
+    float vx = bx - ax, vy = by - ay, wx = u - ax, wy = w - ay, len2 = vx * vx + vy * vy;
+    float k = len2 > 1e-9f ? clamp01((wx * vx + wy * vy) / len2) : 0.0f;
+    float ex = wx - vx * k, ey = wy - vy * k;
+    return ex * ex + ey * ey;
+}
+
+static int in_oval(float u, float w, float cx, float cy, float rx, float ry)
+{
+    float nx = (u - cx) / rx, ny = (w - cy) / ry;
+    return nx * nx + ny * ny <= 1.0f;
+}
+
+/* 서 있는 사람의 한 점. u는 오른쪽, w는 아래가 +(칸, 발밑이 0). 색이 없으면 C_NONE.
+ * fs, fc: 얼굴이 화면 오른쪽으로 돈 정도와 나를 향한 정도(-1~1). step: 든 발(-1 왼발, 1 오른발, 0 서 있음). ouch: 웩 */
+static color_t person_pixel(float u, float w, float fs, float fc, int step, int ouch, color_t tee)
+{
+    if (in_oval(u, w, 0.0f, -0.92f, 0.17f, 0.16f)) {                             /* 머리 */
+        if (fc > -0.3f) {
+            for (int sd = -1; sd <= 1; sd += 2) {                                  /* 눈: 얼굴에서 양옆으로 비켜 있다 */
+                float es = fs * 0.88f + (float)sd * fc * 0.48f, ec = fc * 0.88f - (float)sd * fs * 0.48f, eu = 0.155f * es;
+                if (ec < 0.2f) continue;
+                if (ouch ? fabsf(w + 0.9f) < 0.018f && fabsf(u - eu) < 0.035f : in_oval(u, w, eu, -0.9f, 0.026f, 0.03f)) return C_BLACK;
+            }
+            if (fc > 0.3f && (ouch ? in_oval(u, w, 0.15f * fs, -0.815f, 0.05f, 0.035f) : in_oval(u, w, 0.15f * fs, -0.815f, 0.04f, 0.02f)))
+                return ouch ? C_GOOD : C_PINK;
+            if (in_oval(u, w, 0.11f * fs, -0.865f, 0.13f * (0.6f + 0.4f * fabsf(fc)), 0.105f)) return C_TEXT;   /* 얼굴 */
+        }
+        int back = (fabsf(fs) > 0.4f && u * fs < -0.06f) || (fc < -0.3f && w > -0.86f);   /* 뒤통수 쪽은 그늘 */
+        return back ? C_GRAY1 : C_GRAY2;
+    }
+    if (seg_d2(u, w, 0.0f, -0.47f, 0.0f, -0.64f) <= 0.16f * 0.16f) return tee;    /* 몸통 */
+    for (int sd = -1; sd <= 1; sd += 2)                                            /* 팔: 위는 소매, 아래는 맨팔 */
+        if (seg_d2(u, w, (float)sd * 0.19f, -0.7f, (float)sd * 0.215f, -0.42f) <= 0.05f * 0.05f) return w < -0.6f ? tee : C_TEXT;
+    for (int sd = -1; sd <= 1; sd += 2) {                                          /* 다리와 신발. 든 발은 짧다 */
+        float lift = step == sd ? 0.07f : 0.0f;
+        if (in_oval(u, w, (float)sd * 0.085f, -0.035f - lift, 0.075f, 0.04f)) return C_BLACK;
+        if (seg_d2(u, w, (float)sd * 0.075f, -0.36f, (float)sd * 0.075f, -0.06f - lift) <= 0.06f * 0.06f) return C_BLUE;
+    }
+    if (seg_d2(u, w, -0.07f, -0.37f, 0.07f, -0.37f) <= 0.075f * 0.075f) return C_BLUE;
+    return C_NONE;
+}
+
+/* 쓰러진 사람: 바닥에 누웠다. 머리가 왼쪽 */
+static color_t down_pixel(float u, float w, color_t tee)
+{
+    if (in_oval(u, w, -0.34f, -0.075f, 0.12f, 0.075f)) return in_oval(u, w, -0.3f, -0.045f, 0.07f, 0.04f) ? C_TEXT : C_GRAY2;
+    if (seg_d2(u, w, -0.18f, -0.065f, 0.04f, -0.065f) <= 0.065f * 0.065f) return tee;
+    if (in_oval(u, w, 0.39f, -0.06f, 0.045f, 0.055f)) return C_BLACK;
+    if (seg_d2(u, w, 0.06f, -0.05f, 0.34f, -0.05f) <= 0.05f * 0.05f) return C_BLUE;
+    return C_NONE;
+}
+
+static void draw_player(canvas_t *c, const boss_snap_t *b, const thing_t *t, float eye_x, float eye_y)
 {
     float scale = UNIT / t->depth;
+    int i = t->idx, alive = b->p[i].alive, tick = (int)b->tick;
     int cx = (int)((float)VW / 2.0f * (1.0f + t->side / t->depth)), floor_y = VY + VH / 2 + (int)(EZ * scale);
-    int w = (int)(0.4f * scale), h = (int)(0.8f * scale), head = (int)(0.13f * scale);
-    if (b->p[t->idx].alive) floor_y -= (int)((float)b->p[t->idx].z / 100.0f * scale);     /* 뛰어올랐으면 그만큼 위에 */
-    color_t col = pcol[t->idx % BOSS_PLAYERS];
-    if (w < 2) w = 2;
-    if (!b->p[t->idx].alive) { h = (int)(0.1f * scale) + 1; col = C_GRAY2; head = 0; }   /* 쓰러졌다 */
-    for (int x = cx - w / 2; x <= cx + w / 2; x++) {
+    if (alive) floor_y -= (int)((float)b->p[i].z / 100.0f * scale);                /* 뛰어올랐으면 그만큼 위에 */
+    color_t tee = pcol[i % BOSS_PLAYERS];
+    /* 얼굴이 어느 쪽을 보는가: 나에게서 그 사람으로 가는 방향에 견준다 */
+    float pa = (float)b->p[i].ang * TWO_PI / 65536.0f, hx = cosf(pa), hy = sinf(pa);
+    float vx = t->x - eye_x, vy = t->y - eye_y, len = sqrtf(vx * vx + vy * vy);
+    float fs = len > 1e-4f ? (vx * hy - vy * hx) / len : 0.0f, fc = len > 1e-4f ? -(vx * hx + vy * hy) / len : 1.0f;
+    int ago = tick - memo[i].hit, ouch = alive && ago >= 0 && ago < OUCH_TICKS, blink = ouch && (ago / 2) % 2;
+    int step = alive && tick - memo[i].moved < 4 ? ((tick / 3) % 2 ? 1 : -1) : 0;
+    int half = (int)(0.5f * scale) + 1, top = (int)(1.12f * scale) + 1;
+    for (int x = cx - half; x <= cx + half; x++) {
         if (x < 0 || x >= VW || t->depth >= zbuf[x]) continue;
-        for (int y = floor_y - h; y < floor_y; y++) px_view(c, x, y, col);
-        for (int y = floor_y - h - 2 * head; y < floor_y - h; y++)
-            if ((x - cx) * (x - cx) + (y - (floor_y - h - head)) * (y - (floor_y - h - head)) <= head * head) px_view(c, x, y, CX_TAN);
+        float u = ((float)x + 0.5f - (float)cx) / scale;
+        for (int y = floor_y - top; y < floor_y; y++) {
+            if (blink && ((x + y) & 1)) continue;                                  /* 맞았다: 반쯤 비친다 */
+            float w = ((float)y + 0.5f - (float)floor_y) / scale;
+            color_t col = alive ? person_pixel(u, w, fs, fc, step, ouch, tee) : down_pixel(u, w, tee);
+            if (col != C_NONE) px_view(c, x, y, col);
+        }
     }
 }
 
@@ -279,10 +367,11 @@ static void draw_things(canvas_t *c, const boss_snap_t *b, int eye, float px, fl
         for (int j = i; j > 0 && list[j].depth > list[j - 1].depth; j--) {
             thing_t tmp = list[j]; list[j] = list[j - 1]; list[j - 1] = tmp;
         }
+    remember_players(b);
     for (int i = 0; i < n; i++) {
         if (list[i].depth < 0.2f) continue;          /* 등 뒤에 있다 */
         if (list[i].kind == 0) draw_fly(c, b, &list[i], px, py);
-        else if (list[i].kind == 1) draw_player(c, b, &list[i]);
+        else if (list[i].kind == 1) draw_player(c, b, &list[i], px, py);
         else if (list[i].kind == 2) draw_trap(c, &list[i]);
         else draw_bait(c, &list[i]);
     }

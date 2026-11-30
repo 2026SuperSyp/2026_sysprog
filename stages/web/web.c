@@ -51,6 +51,9 @@ typedef struct {
 
     /* Player only: times revived with R (fly stays 0). */
     int revives;
+
+    /* Player only: last looked left. Drawing only. */
+    int face_left;
 } actor_t;
 
 /* Original map, unchanged. */
@@ -125,6 +128,9 @@ static float goal_y;
 
 static float body_w;
 static float move_px;
+
+/* Shared person picture (ui/assets/person.spr). */
+static sprite_id_t spr_person;
 static float fly_speed;
 
 static float sense_range;
@@ -481,6 +487,8 @@ void stage_start(const stage_ctx_t *ctx)
     escape_act_tick = -100;
     escape_miss_tick = -100;
 
+    spr_person = ui_sprite_load("person");
+
     float cam = world_h - PANE_H;
 
     for (int p = 0; p < STAGE_MAX_PLAYERS; p++) {
@@ -555,6 +563,12 @@ void stage_input(int player, int key, double t)
         dy = move_px;
     else
         return;
+
+    /* Which way the picture looks. */
+    if (dx < 0.0f)
+        a->face_left = 1;
+    else if (dx > 0.0f)
+        a->face_left = 0;
 
     step_actor(a, player, dx, dy);
     a->last_move = tick_no;
@@ -910,42 +924,40 @@ static void draw_actor(
         );
     }
     else {
-        int l = (int)(
-            a->x - body_w / 2.0f
-        );
+        /*
+         * Shared person picture, centered on the body.
+         * Frames: 0 stand, 2 yuck (hit), 3-4 run,
+         * +5 when looking left.
+         */
+        int frame;
 
-        if (blink) {
-            int t = sy - BODY_H / 2;
-            int w = (int)body_w;
+        if (hit)
+            frame = 2;
+        else if (tick_no - a->last_move < 3)
+            frame = 3 + (tick_no / 2) % 2;
+        else
+            frame = 0;
 
-            ui_rect(c, l, t, w, 1, C_WHITE);
-            ui_rect(c, l, t + BODY_H - 1, w, 1, C_WHITE);
-            ui_rect(c, l, t, 1, BODY_H, C_WHITE);
-            ui_rect(c, l + w - 1, t, 1, BODY_H, C_WHITE);
+        if (a->face_left)
+            frame += 5;
+
+        /* Stunned: blink fast so the hit stands out. */
+        if (hit &&
+            a->lives > 0 &&
+            tick_no % 2 != 0) {
             return;
         }
 
-        ui_rect(
-            c,
-            l,
-            sy - BODY_H / 2,
-            (int)body_w,
-            BODY_H,
-            hit ? C_BAD : C_GOOD
-        );
+        if (blink)
+            return;
 
-        ui_px(
+        ui_sprite(
             c,
-            (int)a->x - 2,
-            sy - 1,
-            C_BLACK
-        );
-
-        ui_px(
-            c,
-            (int)a->x + 2,
-            sy - 1,
-            C_BLACK
+            spr_person,
+            (int)a->x -
+                ui_sprite_w(spr_person) / 2,
+            sy - ui_sprite_h(spr_person) / 2,
+            frame
         );
     }
 }

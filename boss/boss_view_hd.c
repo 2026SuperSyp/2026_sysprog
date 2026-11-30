@@ -848,18 +848,59 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     if (job.x1 > job.x0 && job.y1 > job.y0) par_for(job.y1 - job.y0, 8, fly_rows, &job);
 }
 
-/* 다른 참가자: 색 옷을 입은 둥근 기둥에 머리. 쓰러졌으면 바닥에 납작하게 */
-static void draw_player(image_t *im, const boss_snap_t *b, const thing_t *t)
+/* ---- 다른 참가자 ---------------------------------------------------------------------- */
+/* 모든 미니게임이 같이 쓰는 사람(ui/assets/person.spr)을 세운 모습이다. 회색 머리, 참가자 색 티, 파란 바지, 검은 신발.
+ * 보낸 것에는 맞았는지와 걷는지가 없어서, 사건과 자리의 변화로 짐작해 적어 둔다 */
+#define OUCH_TICKS 16                /* 맞은 뒤 이만큼 찡그리고 깜빡인다(0.8초) */
+
+static struct { int hit, moved; int16_t x, y; } memo[BOSS_PLAYERS];
+static int memo_tick = -1;
+
+static void remember_players(const boss_snap_t *b)
 {
-    static const col_t skin = { 235, 188, 140 }, down = { 110, 115, 130 };
+    int tick = (int)b->tick;
+    if (tick == memo_tick) return;
+    if (memo_tick < 0 || tick < memo_tick)           /* 새 판 */
+        for (int i = 0; i < BOSS_PLAYERS; i++) { memo[i].hit = memo[i].moved = -1000; memo[i].x = b->p[i].x; memo[i].y = b->p[i].y; }
+    for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
+        if (b->ev[k].kind == BOSS_EV_HIT_PLAYER && b->ev[k].who < BOSS_PLAYERS) memo[b->ev[k].who].hit = tick;
+    for (int i = 0; i < BOSS_PLAYERS; i++) {
+        if (b->p[i].x != memo[i].x || b->p[i].y != memo[i].y) memo[i].moved = tick;
+        memo[i].x = b->p[i].x;
+        memo[i].y = b->p[i].y;
+    }
+    memo_tick = tick;
+}
+
+/* 둥근 덩어리 하나를 빛을 받게 칠한다. (nx, ny)는 덩어리 안의 자리(-1~1), shine은 번쩍임의 세기 */
+static void blob(acc_t *o, col_t c, float cov, float nx, float ny, float shine)
+{
+    if (cov <= 0.0f) return;
+    float spec;
+    c = cmul(c, lit(nx, ny, &spec));
+    c.r += spec * shine; c.g += spec * shine; c.b += spec * shine;
+    over(o, c, cov);
+}
+
+static void draw_player(image_t *im, const boss_snap_t *b, const thing_t *t, float eye_x, float eye_y)
+{
+    static const col_t skin = { 235, 235, 225 }, hair = { 110, 115, 130 }, jeans = { 60, 110, 220 }, shoe = { 36, 36, 44 };
+    static const col_t ink = { 22, 22, 28 }, lip = { 245, 130, 180 }, sick = { 85, 200, 120 };
     float scale = UNIT / t->depth, cx = (float)VW * 0.5f * (1.0f + t->side / t->depth), fy = MID + EZ * scale;
-    int alive = b->p[t->idx].alive;
-    float by = fy - (alive ? (float)b->p[t->idx].z / 100.0f : 0.0f) * scale;        /* 뛰어올랐으면 그만큼 위에 그린다 */
-    rgb_t pc = PCOL[t->idx % BOSS_PLAYERS];
+    int i = t->idx, alive = b->p[i].alive, tick = (int)b->tick;
+    float by = fy - (alive ? (float)b->p[i].z / 100.0f : 0.0f) * scale;          /* 뛰어올랐으면 그만큼 위에 그린다 */
+    rgb_t pc = PCOL[i % BOSS_PLAYERS];
     col_t cloth = { (float)pc.r, (float)pc.g, (float)pc.b };
+    /* 얼굴이 어느 쪽을 보는가(fs: 화면 오른쪽으로 돈 정도, fc: 나를 향한 정도). 나에게서 그 사람으로 가는 방향에 견준다 */
+    float pa = (float)b->p[i].ang * TWO_PI / 65536.0f, hx = cosf(pa), hy = sinf(pa);
+    float vx = t->x - eye_x, vy = t->y - eye_y, len = sqrtf(vx * vx + vy * vy);
+    float fs = len > 1e-4f ? (vx * hy - vy * hx) / len : 0.0f, fc = len > 1e-4f ? -(vx * hx + vy * hy) / len : 1.0f;
+    int ago = tick - memo[i].hit, ouch = alive && ago >= 0 && ago < OUCH_TICKS, blink = ouch && (ago / 2) % 2;
+    int step = alive && tick - memo[i].moved < 4 ? ((tick / 3) % 2 ? 1 : -1) : 0;      /* 든 발 */
+    float face = smooth(-0.45f, -0.15f, fc), frx = 0.13f * (0.6f + 0.4f * fabsf(fc));
     shadow(im, t, cx, fy, 0.3f * scale, 0.45f);
-    int x0 = (int)floorf(cx - 0.45f * scale), x1 = (int)ceilf(cx + 0.45f * scale);
-    int y0 = (int)floorf(by - 1.1f * scale), y1 = (int)ceilf(fy + 1.0f);
+    int x0 = (int)floorf(cx - 0.5f * scale), x1 = (int)ceilf(cx + 0.5f * scale);
+    int y0 = (int)floorf(by - 1.12f * scale), y1 = (int)ceilf(fy + 1.0f);
     if (x0 < 0) x0 = 0;
     if (x1 > VW) x1 = VW;
     if (y0 < VY) y0 = VY;
@@ -868,27 +909,54 @@ static void draw_player(image_t *im, const boss_snap_t *b, const thing_t *t)
         if (t->depth >= zbuf[x]) continue;
         float u = ((float)x + 0.5f - cx) / scale;                    /* 칸 단위. 발밑이 (0, 0)이고 위가 음수다 */
         for (int y = y0; y < y1; y++) {
-            float w = ((float)y + 0.5f - by) / scale, spec;
+            float w = ((float)y + 0.5f - by) / scale;
             acc_t o = { 0, 0, 0, 0 };
             if (!alive) {
-                float cov = in_ell(u, w, 0.0f, -0.07f, 0.4f, 0.07f, scale);
-                if (cov > 0.0f) over(&o, cmul(down, lit(u / 0.4f, (w + 0.07f) / 0.07f, NULL)), cov);
+                /* 쓰러졌다: 바닥에 누웠다(머리가 왼쪽). 조금 어둡다 */
+                blob(&o, cmul(jeans, 0.8f), in_seg(u, w, 0.06f, -0.05f, 0.34f, -0.05f, 0.05f, scale), 0.0f, (w + 0.05f) / 0.05f, 0.0f);
+                blob(&o, shoe, in_ell(u, w, 0.39f, -0.06f, 0.045f, 0.055f, scale), (u - 0.39f) / 0.045f, (w + 0.06f) / 0.055f, 30.0f);
+                blob(&o, cmul(cloth, 0.8f), in_seg(u, w, -0.18f, -0.065f, 0.04f, -0.065f, 0.065f, scale), 0.0f, (w + 0.065f) / 0.065f, 30.0f);
+                float hc = in_ell(u, w, -0.34f, -0.075f, 0.12f, 0.075f, scale);
+                if (hc > 0.0f)
+                    blob(&o, cmul(cmix(hair, skin, in_ell(u, w, -0.3f, -0.045f, 0.07f, 0.04f, scale)), 0.85f), hc,
+                         (u + 0.34f) / 0.12f, (w + 0.075f) / 0.075f, 30.0f);
             } else {
-                /* 몸통: 위아래가 둥근 기둥 = 굵은 선분 */
-                float cov = in_seg(u, w, 0.0f, -0.2f, 0.0f, -0.6f, 0.2f, scale);
-                if (cov > 0.0f) {
-                    float light = lit(u / 0.2f, 0.0f, &spec);
-                    col_t c = cmul(cloth, light * (1.05f + 0.25f * (w + 0.4f)));
-                    c.r += spec * 60.0f; c.g += spec * 60.0f; c.b += spec * 60.0f;
-                    over(&o, c, cov);
+                /* 다리(바지)와 신발. 걸을 때는 든 발이 짧다 */
+                for (int sd = -1; sd <= 1; sd += 2) {
+                    float lu = (float)sd * 0.075f, lift = step == sd ? 0.07f : 0.0f;
+                    blob(&o, cmul(jeans, 1.0f + 0.2f * (w + 0.2f)), in_seg(u, w, lu, -0.36f, lu, -0.06f - lift, 0.06f, scale), (u - lu) / 0.06f, 0.0f, 30.0f);
+                    blob(&o, shoe, in_ell(u, w, (float)sd * 0.085f, -0.035f - lift, 0.075f, 0.04f, scale),
+                         (u - (float)sd * 0.085f) / 0.075f, (w + 0.035f + lift) / 0.04f, 60.0f);
                 }
-                cov = in_ell(u, w, 0.0f, -0.93f, 0.14f, 0.14f, scale);
-                if (cov > 0.0f) {
-                    col_t c = cmul(skin, lit(u / 0.14f, (w + 0.93f) / 0.14f, &spec));
-                    c.r += spec * 50.0f; c.g += spec * 50.0f; c.b += spec * 50.0f;
-                    over(&o, c, cov);
+                blob(&o, jeans, in_seg(u, w, -0.07f, -0.37f, 0.07f, -0.37f, 0.075f, scale), u / 0.145f, (w + 0.37f) / 0.075f, 30.0f);
+                /* 팔: 어깨에서 내려온다. 위는 소매, 아래는 맨팔 */
+                for (int sd = -1; sd <= 1; sd += 2) {
+                    float au = (float)sd * (0.19f + 0.025f * clamp01((w + 0.7f) / 0.28f));
+                    col_t arm = cmix(skin, cloth, smooth(-0.57f, -0.62f, w));
+                    blob(&o, arm, in_seg(u, w, (float)sd * 0.19f, -0.7f, (float)sd * 0.215f, -0.42f, 0.05f, scale), (u - au) / 0.05f, 0.0f, 40.0f);
+                }
+                /* 몸통: 티. 위아래가 둥근 기둥 = 굵은 선분 */
+                blob(&o, cmul(cloth, 1.05f + 0.25f * (w + 0.555f)), in_seg(u, w, 0.0f, -0.47f, 0.0f, -0.64f, 0.16f, scale), u / 0.16f, 0.0f, 60.0f);
+                /* 머리: 위와 뒤는 머리카락, 앞쪽 아래는 얼굴 */
+                float hc = in_ell(u, w, 0.0f, -0.92f, 0.17f, 0.16f, scale);
+                if (hc > 0.0f) {
+                    col_t c = cmix(hair, skin, face * in_ell(u, w, 0.11f * fs, -0.865f, frx, 0.105f, scale));
+                    for (int sd = -1; sd <= 1; sd += 2) {                  /* 눈: 얼굴에서 양옆으로 비켜 있다. 웩 하면 질끈 감는다 */
+                        float es = fs * 0.88f + (float)sd * fc * 0.48f, ec = fc * 0.88f - (float)sd * fs * 0.48f, eu = 0.155f * es;
+                        float see = smooth(0.15f, 0.35f, ec);
+                        if (see <= 0.0f) continue;
+                        float ec2 = ouch ? in_seg(u, w, eu - 0.03f * ec, -0.9f, eu + 0.03f * ec, -0.9f, 0.013f, scale)
+                                         : in_ell(u, w, eu, -0.9f, 0.026f * (0.4f + 0.6f * ec), 0.03f, scale);
+                        c = cmix(c, ink, see * ec2);
+                    }
+                    float ms = smooth(0.25f, 0.45f, fc), mu = 0.15f * fs;     /* 입. 웩 하면 크게 벌리고 초록빛 */
+                    if (ms > 0.0f)
+                        c = cmix(c, ouch ? sick : lip, ms * (ouch ? in_ell(u, w, mu, -0.815f, 0.05f, 0.035f, scale)
+                                                                 : in_ell(u, w, mu, -0.815f, 0.04f * (0.5f + 0.5f * fc), 0.02f, scale)));
+                    blob(&o, c, hc, u / 0.17f, (w + 0.92f) / 0.16f, 40.0f);
                 }
             }
+            if (blink) { o.r *= 0.35f; o.g *= 0.35f; o.b *= 0.35f; o.a *= 0.35f; }     /* 맞았다: 반쯤 비친다 */
             px_over(im, x, y, &o);
         }
     }
@@ -965,10 +1033,11 @@ static void draw_things(image_t *im, const boss_snap_t *b, const boss_view_t *v,
         for (int j = i; j > 0 && list[j].depth > list[j - 1].depth; j--) {
             thing_t tmp = list[j]; list[j] = list[j - 1]; list[j - 1] = tmp;
         }
+    remember_players(b);
     for (int i = 0; i < n; i++) {
         if (list[i].depth < 0.2f) continue;          /* 등 뒤에 있다 */
         if (list[i].kind == 0) draw_fly(im, b, v, &list[i], px, py);
-        else if (list[i].kind == 1) draw_player(im, b, &list[i]);
+        else if (list[i].kind == 1) draw_player(im, b, &list[i], px, py);
         else if (list[i].kind == 2) draw_trap(im, &list[i]);
         else draw_bait(im, b, &list[i]);
     }

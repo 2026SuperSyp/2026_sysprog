@@ -24,7 +24,7 @@
 #define FLOOR_Y   (PANE_H - 14)
 #define BODY_H    12
 #define HEAD_H    14
-#define POP_Y     (FLOOR_Y - 26)   /* 결과 글자의 윗줄 */
+#define POP_Y     (FLOOR_Y - 36)   /* 결과 글자의 윗줄. 사람 머리와 그 위 화살표보다 위 */
 
 /* 파리채가 닿은 틱에 캐릭터 위에 띄우는 결과 글자의 종류 */
 enum { POP_NONE, POP_DODGE, POP_NEAR, POP_HIT };
@@ -38,6 +38,7 @@ typedef struct {
     int pop_tick;   /* 결과 글자를 띄운 틱 */
     int pop_kind;   /* POP_* */
     int revive_tick;   /* R로 되살아난 틱. 그 틱의 타격 판정은 건너뛴다 */
+    int face_left;     /* 마지막으로 왼쪽으로 갔으면 1. 그릴 때만 쓴다 */
     float score;
 } side_t;
 
@@ -57,6 +58,8 @@ static int warn_t, appr_t, slam_t, lift_t;
 static int stun_t, move_gap, hop_cooldown;
 static int pop_t, mark_t;
 static int hint_n;   /* 피할 쪽 화살표를 띄우는 처음 파리채 수 */
+
+static sprite_id_t spr_person;   /* ui/assets/person.spr, 모든 미니게임이 같이 쓴다 */
 
 static float head_w, body_w, step;
 static float hit_penalty, score_per_dodge, revive_penalty;
@@ -93,6 +96,9 @@ static float absf(float v)
 
 static void move_side(side_t *s, float dx)
 {
+    if (dx != 0.0f)
+        s->face_left = dx < 0.0f;
+
     s->x = clampf(
         s->x + dx,
         body_w / 2.0f,
@@ -165,6 +171,8 @@ void stage_start(const stage_ctx_t *ctx)
 
     sense_margin =
         cfg_get("sense_margin", 4.0f);
+
+    spr_person = ui_sprite_load("person");
 
     int first_delay =
         (int)cfg_get("first_delay_ticks", 20.0f);
@@ -697,32 +705,35 @@ static void draw_swatter(canvas_t *c)
     }
 }
 
-static void draw_player(
-    canvas_t *c,
-    int cx,
-    int top,
-    int hit
-)
+/* 공통 사람 그림을 맞는 폭의 가운데, 바닥에 세운다(그림은 11x22 그대로).
+ * 움직이면 달리기, 맞아서 멈춘 동안은 웩 그림이 깜빡이고, 탈락하면 웩으로 서 있다 */
+static void draw_player(canvas_t *c, const side_t *s)
 {
-    ui_rect(
-        c,
-        cx - (int)body_w / 2,
-        top,
-        (int)body_w,
-        BODY_H,
-        hit ? C_BAD : C_GOOD
-    );
+    int stunned = tick_no < s->stun_until;
+    int out = s->lives <= 0;
 
-    ui_rect(
-        c,
-        cx - 4, top + 3,
-        2, 2, C_BLACK
-    );
+    /* 맞은 틱부터 셈. 처음 두 번은 보이고, 그 뒤로 두 번씩 꺼졌다 켜진다 */
+    int since = tick_no - 1 - (s->stun_until - stun_t);
 
-    ui_rect(
+    if (stunned && !out && (since / 2) % 2)
+        return;
+
+    int frame = 0;
+
+    if (stunned || out)
+        frame = 2;
+    else if (tick_no - s->last_move < 4)
+        frame = 3 + (tick_no / 2) % 2;
+
+    if (s->face_left)
+        frame += 5;
+
+    ui_sprite(
         c,
-        cx + 2, top + 3,
-        2, 2, C_BLACK
+        spr_person,
+        (int)s->x - ui_sprite_w(spr_person) / 2,
+        FLOOR_Y + BODY_H - ui_sprite_h(spr_person),
+        frame
     );
 }
 
@@ -846,15 +857,20 @@ static void draw_hint(canvas_t *c, const side_t *s)
 
     /* 화살표는 가로 8, 세로 7칸이다. 캐릭터의 그 쪽 옆,
      * 그림자(바닥 위 4줄)보다 위에 둔다. 옆에 자리가 없으면
-     * 캐릭터 위, 결과 글자보다 아래에 둔다. */
+     * 사람 머리 위, 결과 글자보다 아래에 둔다. */
     int cx = (int)s->x;
     int half = (int)body_w / 2;
     int cy = FLOOR_Y + 4;
+
+    /* 맞는 폭이 사람 그림보다 좁으면 그림 옆에 붙인다 */
+    if (half < ui_sprite_w(spr_person) / 2 + 1)
+        half = ui_sprite_w(spr_person) / 2 + 1;
+
     int x0 = dir > 0 ? cx + half + 2 : cx - half - 3 - 7;
 
     if (x0 < 0 || x0 + 7 > PANE_W - 1) {
         x0 = cx - 4;
-        cy = FLOOR_Y - 6;
+        cy = FLOOR_Y + BODY_H - ui_sprite_h(spr_person) - 6;
     }
 
     /* 꼬리 쪽 4칸은 굵기 3, 그 뒤로 끝을 향해 좁아진다 */
@@ -917,12 +933,7 @@ static void draw_side(
         );
     }
     else {
-        draw_player(
-            c,
-            (int)s->x,
-            FLOOR_Y,
-            hit
-        );
+        draw_player(c, s);
     }
 
     if (is_fly)
