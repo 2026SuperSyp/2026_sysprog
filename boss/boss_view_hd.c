@@ -1226,17 +1226,129 @@ static void draw_hint(image_t *im)
     }
 }
 
-/* 보스전이 끝났으면 가운데에 결과를 알린다 */
-static void draw_outcome(image_t *im, const boss_snap_t *b)
+
+/* ---- 끝 연출과 등장 컷의 공용 수 ----
+ * 폭죽: FW_BURSTS발이 FW_GAP초 간격으로 터진다. 한 발은 FW_PARTS개의 불티가 둥글게 퍼지며 떨어지고 FW_LIFE초에 꺼진다.
+ * 자리와 색은 발 번호로 정한다(그릴 때마다 같다).
+ * "死": 붓 획 여섯을 글자 상자(0~1)의 좌표로 적었다. 획마다 DEATH_STROKE초에 걸쳐 그어지고 다음 획이 DEATH_GAP초 뒤에 시작한다 */
+#define FW_BURSTS 9
+#define FW_GAP    0.32f
+#define FW_PARTS  28
+#define FW_LIFE   1.1f
+#define DEATH_START  0.35f
+#define DEATH_STROKE 0.12f
+#define DEATH_GAP    0.09f
+
+static float fx_hash(int a, int b)
+{
+    uint32_t h = (uint32_t)a * 374761393u + (uint32_t)b * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return (float)((h ^ (h >> 16)) & 0xffffu) / 65535.0f;
+}
+
+/* 획: 꺾인 선(점 셋까지, 쓰지 않는 점은 음수)과 굵기 */
+typedef struct { float x[3], y[3]; float w; } fx_stroke_t;
+static const fx_stroke_t death_glyph[] = {
+    { { 0.02f, 0.98f, -1.0f }, { 0.12f, 0.09f, -1.0f }, 0.085f },     /* 맨 위의 가로획(오른쪽이 살짝 올라간다) */
+    { { 0.34f, 0.12f, -1.0f }, { 0.16f, 0.46f, -1.0f }, 0.075f },     /* 왼쪽 위에서 내려 긋는 삐침 */
+    { { 0.21f, 0.43f, 0.04f }, { 0.31f, 0.30f, 0.94f }, 0.085f },     /* 짧은 가로에서 왼쪽 아래로 길게 삐친다 */
+    { { 0.19f, 0.31f, -1.0f }, { 0.50f, 0.62f, -1.0f }, 0.07f },      /* 점 */
+    { { 0.86f, 0.58f, -1.0f }, { 0.30f, 0.52f, -1.0f }, 0.07f },      /* 오른쪽의 짧은 삐침 */
+    { { 0.60f, 0.62f, 0.98f }, { 0.22f, 0.86f, 0.74f }, 0.085f },     /* 세로로 내려와 오른쪽으로 꺾어 올린다 */
+};
+#define DEATH_STROKES ((int)(sizeof death_glyph / sizeof death_glyph[0]))
+
+/* 획 i를 t초에 얼마나 그었나(0~1) */
+static float death_part(int i, float t)
+{
+    float a = (t - DEATH_START - (float)i * (DEATH_STROKE + DEATH_GAP)) / DEATH_STROKE;
+    return a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
+}
+
+/* 폭죽(이겼을 때). t는 승패가 난 뒤 지난 초 */
+static void draw_fireworks(image_t *im, float t)
+{
+    static const rgb_t pal[5] = { { 255, 215, 80 }, { 255, 120, 160 }, { 120, 220, 255 }, { 150, 255, 150 }, { 255, 255, 255 } };
+    for (int k = 0; k < FW_BURSTS; k++) {
+        float tau = t - (float)k * FW_GAP;
+        if (tau < 0.0f || tau > FW_LIFE) continue;
+        float cx = HW * (0.12f + 0.76f * fx_hash(k, 1)), cy = HH * (0.10f + 0.36f * fx_hash(k, 2)), sp = 150.0f + 90.0f * fx_hash(k, 3);
+        rgb_t c = pal[(int)(fx_hash(k, 4) * 4.99f)];
+        float fade = 1.0f - tau / FW_LIFE;
+        if (tau < 0.12f) hd_ellipse(im, cx * U, cy * U, (26.0f - tau * 120.0f) * U, (26.0f - tau * 120.0f) * U, hd_rgb(255, 250, 220), 0.8f);
+        for (int i = 0; i < FW_PARTS; i++) {
+            float a = TWO_PI * (float)i / FW_PARTS + fx_hash(k, i + 10) * 0.2f, v = sp * (0.75f + 0.25f * fx_hash(k, i + 50));
+            float d = v * tau * (1.0f - 0.35f * tau), x = cx + cosf(a) * d, y = cy + sinf(a) * d + 70.0f * tau * tau;
+            float d0 = v * maxf(tau - 0.08f, 0.0f) * (1.0f - 0.35f * maxf(tau - 0.08f, 0.0f));
+            float x0 = cx + cosf(a) * d0, y0 = cy + sinf(a) * d0 + 70.0f * (tau - 0.08f) * (tau - 0.08f);
+            hd_line(im, x0 * U, y0 * U, x * U, y * U, 2.2f * U * fade + 0.5f, c, 0.9f * fade);
+            hd_ellipse(im, x * U, y * U, 2.6f * U * fade + 0.6f, 2.6f * U * fade + 0.6f, hd_rgb(255, 255, 235), fade);
+        }
+    }
+}
+
+/* 붉은 화면과 "死"(졌을 때). t는 승패가 난 뒤 지난 초 */
+static void draw_death(image_t *im, float t)
+{
+    float tint = t < 0.6f ? t / 0.6f : 1.0f;
+    hd_rect(im, 0.0f, 0.0f, (float)im->w, (float)im->h, hd_rgb(120, 0, 0), 0.55f * tint);
+    for (int k = 0; k < 6; k++) {                    /* 가장자리를 어둡게(위아래 띠) */
+        float h = HH * 0.05f * (float)(k + 1);
+        hd_rect(im, 0.0f, 0.0f, (float)im->w, h * U, hd_rgb(20, 0, 0), 0.10f * tint);
+        hd_rect(im, 0.0f, (HH - h) * U, (float)im->w, h * U, hd_rgb(20, 0, 0), 0.10f * tint);
+    }
+    float size = 250.0f, gx = (HW - size) * 0.5f, gy = HH * 0.40f - size * 0.5f;
+    for (int pass = 0; pass < 2; pass++)             /* 그림자 먼저, 그다음 붉은 먹 */
+        for (int i = 0; i < DEATH_STROKES; i++) {
+            float part = death_part(i, t);
+            if (part <= 0.0f) continue;
+            const fx_stroke_t *s = &death_glyph[i];
+            int n = s->x[2] < 0.0f ? 2 : 3;
+            float len = 0.0f, seg[2];
+            for (int k = 0; k + 1 < n; k++) { seg[k] = hypotf(s->x[k + 1] - s->x[k], s->y[k + 1] - s->y[k]); len += seg[k]; }
+            float left = len * part, off = pass ? 0.0f : 5.0f;
+            rgb_t ink = pass ? hd_rgb(190, 12, 16) : hd_rgb(15, 0, 0);
+            /* 붓: 획을 잘게 나눠 그으며 끝으로 갈수록 가늘게 한다(누르고 시작해서 빼며 끝난다).
+             * 바깥선을 다 그은 뒤 안쪽의 밝은 선을 긋는다(번갈아 그으면 다음 조각이 앞 조각의 안쪽을 덮어 얼룩진다) */
+            float total = left;
+            for (int layer = 0; layer < (pass ? 2 : 1); layer++) {
+            float done = 0.0f;
+            left = total;
+            for (int k = 0; k + 1 < n && left > 0.0f; k++) {
+                float f = left < seg[k] ? left / seg[k] : 1.0f;
+                for (int q = 0; q < 10; q++) {
+                    float a0 = f * (float)q / 10.0f, a1 = f * (float)(q + 1) / 10.0f;
+                    float along = (done + seg[k] * a1) / len, w = s->w * size * (1.15f - 0.75f * along * along);
+                    float x0 = gx + (s->x[k] + (s->x[k + 1] - s->x[k]) * a0) * size + off, y0 = gy + (s->y[k] + (s->y[k + 1] - s->y[k]) * a0) * size + off;
+                    float x1 = gx + (s->x[k] + (s->x[k + 1] - s->x[k]) * a1) * size + off, y1 = gy + (s->y[k] + (s->y[k + 1] - s->y[k]) * a1) * size + off;
+                    if (layer == 0) hd_line(im, x0 * U, y0 * U, x1 * U, y1 * U, w * U, ink, 1.0f);
+                    else hd_line(im, x0 * U, y0 * U, x1 * U, y1 * U, w * 0.4f * U, hd_rgb(212, 28, 30), 1.0f);
+                }
+                done += seg[k] * f;
+                left -= seg[k];
+            }
+            }
+        }
+}
+
+/* 보스전이 끝났으면 결과를 알린다: 이기면 폭죽과 금빛 띠, 지면 붉은 화면과 "死". end_ms는 승패가 난 뒤 지난 시간 */
+static void draw_outcome(image_t *im, const boss_snap_t *b, int end_ms)
 {
     if (b->outcome == BOSS_GOING) return;
+    float t = end_ms < 0 ? 0.0f : (float)end_ms / 1000.0f;
     int win = b->outcome == BOSS_PLAYERS_WIN, alive = 0;
+    if (win) draw_fireworks(im, t);
+    else { draw_death(im, t); }
     for (int i = 0; i < b->n_players && i < BOSS_PLAYERS; i++) alive += b->p[i].alive;
     const char *head = win ? "초파리를 잡았다!" : (alive ? "시간이 다 됐다" : "모두 쓰러졌다");
     const char *sub  = win ? "살아남은 사람은 점수를 더 받아요" : "초파리가 이겼어요";
     rgb_t col = win ? hd_rgb(85, 200, 120) : hd_rgb(230, 80, 80);
     float hw = (float)ui_text_w(head) * 2.2f, sw = (float)ui_text_w(sub);
-    float bw = maxf(hw, sw) + 48.0f, bh = 66.0f, bx = (HW - bw) * 0.5f, by = HH * 0.5f + 18.0f;
+    float bw = maxf(hw, sw) + 48.0f, bh = 66.0f, bx = (HW - bw) * 0.5f, by = win ? HH * 0.5f + 18.0f : HH * 0.74f;
+    if (win) {                                       /* 금빛 띠가 화면을 가로질러 펼쳐진다 */
+        float wide = HW * (t < 0.35f ? t / 0.35f : 1.0f);
+        hd_rect(im, (HW - wide) * 0.5f * U, (by - 12.0f) * U, wide * U, (bh + 24.0f) * U, hd_rgb(250, 200, 60), 0.85f);
+    }
     hd_rrect(im, (bx - 1.5f) * U, (by - 1.5f) * U, (bw + 3.0f) * U, (bh + 3.0f) * U, 9.0f * U, col, 1.0f);
     hd_rrect(im, bx * U, by * U, bw * U, bh * U, 8.0f * U, hd_rgb(8, 9, 16), 1.0f);
     text(im, (HW - hw) * 0.5f, by + 10.0f, head, col, 2.2f, 1.0f);
@@ -1300,7 +1412,59 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
     draw_boss_bar(im, b);
     draw_status(im, b, v, eye);
     if (eye >= 0 && eye == v->me && b->outcome == BOSS_GOING) draw_hint(im);
-    draw_outcome(im, b);
+    draw_outcome(im, b, v->end_ms);
+}
+
+void boss_view_warning_hd(image_t *im, int age_ms, int hp)
+{
+    if (!im || im->w < SCREEN_W) return;
+    U = (float)im->w / HW;
+    float t = (float)age_ms / 1000.0f, pulse = 0.5f + 0.5f * sinf(t * 9.0f);
+    hd_fill(im, hd_rgb(16 + (int)(26.0f * pulse), 3, 7));
+    /* 다가오는 초파리의 그림자: 날개, 몸, 다리, 빨간 겹눈. 처음엔 작고 멀다 */
+    float s = 0.35f + 0.65f * (t < 1.6f ? t / 1.6f : 1.0f), cx = HW * 0.5f, cy = HH * 0.58f;
+    float shake = t > 1.4f && t < 1.7f ? 6.0f * sinf(t * 90.0f) : 0.0f;
+    cx += shake;
+    rgb_t sil = hd_rgb(28, 20, 18);
+    for (int side = -1; side <= 1; side += 2) {
+        hd_ellipse(im, (cx + (float)side * 95.0f * s) * U, (cy - 40.0f * s) * U, 110.0f * s * U, 42.0f * s * U, hd_rgb(150, 165, 185), 0.28f);
+        for (int k = 0; k < 3; k++)                  /* 다리 셋 */
+            hd_line(im, cx * U, (cy + (float)(k * 22 - 10) * s) * U, (cx + (float)side * (80.0f + 14.0f * (float)k) * s) * U,
+                    (cy + (float)(k * 34 + 40) * s) * U, 7.0f * s * U, sil, 1.0f);
+    }
+    hd_ellipse(im, cx * U, (cy + 20.0f * s) * U, 58.0f * s * U, 82.0f * s * U, sil, 1.0f);
+    hd_ellipse(im, cx * U, (cy - 74.0f * s) * U, 50.0f * s * U, 38.0f * s * U, sil, 1.0f);
+    for (int side = -1; side <= 1; side += 2) {
+        float glow = 0.6f + 0.4f * pulse;
+        hd_ellipse(im, (cx + (float)side * 34.0f * s) * U, (cy - 82.0f * s) * U, 24.0f * s * U, 28.0f * s * U,
+                   hd_rgb((int)(220.0f * glow), 24, 24), 1.0f);
+        hd_ellipse(im, (cx + (float)side * 28.0f * s) * U, (cy - 92.0f * s) * U, 6.0f * s * U, 6.0f * s * U, hd_rgb(255, 200, 200), 0.8f);
+    }
+    /* 위아래의 경고 띠: 노랑 바탕에 검은 사선이 흐른다 */
+    for (int band = 0; band < 2; band++) {
+        float by = band ? HH - 58.0f : 18.0f, bh = 34.0f, off = fmodf(t * 150.0f, 56.0f) * (band ? -1.0f : 1.0f);
+        hd_rect(im, 0.0f, by * U, (float)im->w, bh * U, hd_rgb(250, 200, 40), 1.0f);
+        for (float x = -112.0f + off; x < HW + 112.0f; x += 56.0f)
+            hd_line(im, x * U, (by + bh - 3.0f) * U, (x + 22.0f) * U, (by + 3.0f) * U, 12.0f * U, hd_rgb(24, 18, 10), 1.0f);
+        hd_rect(im, 0.0f, (by - 3.0f) * U, (float)im->w, 3.0f * U, hd_rgb(24, 18, 10), 1.0f);
+        hd_rect(im, 0.0f, (by + bh) * U, (float)im->w, 3.0f * U, hd_rgb(24, 18, 10), 1.0f);
+    }
+    /* 깜빡이는 WARNING과 한 줄 */
+    const char *w = "WARNING", *sub = "거대 초파리 출현!";
+    float k = 4.2f, tw = (float)ui_text_w(w) * k;
+    rgb_t wc = ((int)(t * 5.0f) & 1) ? hd_rgb(255, 245, 235) : hd_rgb(255, 50, 40);
+    text(im, (HW - tw) * 0.5f + 3.0f, 66.0f + 3.0f, w, hd_rgb(0, 0, 0), k, 0.7f);
+    text(im, (HW - tw) * 0.5f, 66.0f, w, wc, k, 1.0f);
+    float sw = (float)ui_text_w(sub) * 1.5f;
+    text(im, (HW - sw) * 0.5f, 120.0f, sub, hd_rgb(255, 230, 210), 1.5f, t > 0.3f ? 1.0f : t / 0.3f);
+    /* 초파리 체력 막대가 차오른다 */
+    float fill = t < 0.5f ? 0.0f : (t > 1.7f ? 1.0f : (t - 0.5f) / 1.2f), bw = 420.0f, bx = (HW - bw) * 0.5f, by2 = HH - 94.0f;
+    char line[32];
+    snprintf(line, sizeof line, "초파리 체력 %d", (int)((float)hp * fill + 0.5f));
+    plate(im, bx - 10.0f, by2 - 24.0f, bw + 20.0f, 44.0f, 0.8f);
+    text(im, bx, by2 - 20.0f, line, INK, 1.1f, 1.0f);
+    hd_rrect(im, bx * U, (by2 - 2.0f) * U, bw * U, 14.0f * U, 4.0f * U, hd_rgb(60, 20, 20), 1.0f);
+    if (fill > 0.0f) hd_rrect(im, bx * U, (by2 - 2.0f) * U, bw * fill * U, 14.0f * U, 4.0f * U, hd_rgb(230, 50, 45), 1.0f);
 }
 
 void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)

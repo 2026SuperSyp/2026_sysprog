@@ -13,6 +13,7 @@
 /* 방의 높이. 계산부는 평면에서만 계산하고(뛰어오른 높이만 따로 가진다), 벽이 얼마나 높은가는 그리는 쪽의 일이다 */
 #define BOSS_VIEW_WALL_H   6.0f          /* 벽의 높이(칸). 천장이 이 높이에 있다. 방의 너비가 22칸이라 이보다 낮으면 납작해 보인다 */
 #define BOSS_VIEW_EYE_H    0.5f          /* 서 있을 때의 눈높이(칸). 뛰어오르면 그만큼 높아진다 */
+#define BOSS_VIEW_WARN_MS  2000          /* 보스전이 시작하기 전 등장 컷("WARNING")의 길이. 그 뒤에 키 안내를 띄운다 */
 
 struct brain_map;                        /* brain/brain_host.h */
 struct image;                            /* ui/hd.h */
@@ -32,6 +33,7 @@ typedef struct {
     int help;                            /* 1이면 시프봇의 키 안내를 띄운다(H로 켜고 끈다). 시작하기 전에는 이것과 무관하게 띄운다 */
     keycap_press_t keys;                 /* 키 안내가 떠 있는 동안 누른 키. 안내의 자판 그림이 빛난다 */
     int age_ms;                          /* 보스전 단계에 들어온 뒤 지난 시간(ms). 시프봇이 움직이는 데 쓴다 */
+    int end_ms;                          /* 승패가 난 뒤 지난 시간(ms). 아직이면 음수. 끝 연출(폭죽, 붉은 화면)에 쓴다 */
     /* 내 눈의 방향. look_on이 1이면 상태에 든 내 방향 대신 look_ang(0..65535가 한 바퀴)으로 그린다.
      * 마우스로 돌린 방향은 서버를 거쳐 돌아오기 전에 화면에 먼저 보여야 해서 클라이언트가 따로 넘긴다 */
     int look_on;
@@ -54,5 +56,10 @@ float boss_view_fly_lift(const boss_snap_t *b);
  * 벽과 바닥에 무늬와 명암을 넣고 가장자리를 부드럽게 그린다. 그림의 크기는 240x134의 정수배여야 한다.
  * 시프봇의 키 안내는 그리지 않는다(그때는 boss_view_draw로 240x134에 그린 것을 키워 쓴다). */
 void boss_view_draw_hd(struct image *im, const boss_snap_t *b, const boss_view_t *v);
+
+/* 보스전이 시작하기 전의 등장 컷을 픽셀 그림에 그린다(boss_view_hd.c): 붉게 맥박 치는 바탕, 위아래로 흐르는 경고 띠,
+ * 깜빡이는 "WARNING", 다가오는 큰 초파리의 그림자, 차오르는 체력 막대. age_ms는 보스전 단계에 들어온 뒤 지난 시간,
+ * hp는 초파리의 체력이다. 글자 칸으로 보낼 때는 boss_view_draw가 같은 컷을 240x134에 그린다 */
+void boss_view_warning_hd(struct image *im, int age_ms, int hp);
 
 #endif
