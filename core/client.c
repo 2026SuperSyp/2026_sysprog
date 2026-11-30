@@ -134,7 +134,7 @@ static struct {
     int64_t input_at;                /* 게임 도중에 내가 마지막으로 키나 마우스를 쓴 때(ms). 게임이 시작할 때로 채운다 */
     /* 이 단계(규칙 설명, 보스전 안내)에서 눌러 본 키와 키마다 마지막으로 누른 때(ms). 안내의 자판 그림을 빛낸다.
      * 단계가 바뀌면 지운다 */
-    uint64_t keys_tried;
+    uint64_t keys_tried, keys_held;                  /* 눌러 본 키, 지금 누르고 있는 키(뗀 것을 알려 주는 터미널만) */
     int64_t key_at[64];
     int dirty, quit;
     int rejoining;                   /* 접속이 끊겨 다시 붙는 중이다 */
@@ -271,7 +271,7 @@ static void *recv_main(void *arg)
                     S.jump_queued = 0;
                 }
                 S.boss_help = 0;
-                S.keys_tried = 0;
+                S.keys_tried = S.keys_held = 0;
                 memset(S.key_at, 0, sizeof S.key_at);
                 if (S.ph.phase == PH_CARD) S.watch = -1;         /* 새 라운드: 볼 칸을 다시 고른다 */
                 if (S.ph.phase == PH_PLAY) S.input_at = S.phase_at;
@@ -395,12 +395,15 @@ static void note_update(const frame_head_t *h, int my, int fly)
 /* 게임 도중에 키나 마우스를 썼다. 가만히 있는 사람에게 띄운 안내를 거둔다 */
 /* 키를 눌렀다: 안내의 자판 그림이 빛나게 적어 둔다. 방향키는 같은 일을 하는 W A S D로 친다 */
 #define KEY_LIT_MS 220               /* 누른 자판이 눌린 모양으로 남아 있는 시간 */
-static void keys_note(int bit)
+static void keys_note(int bit, int held)
 {
     if (bit < 0 || bit >= 64) return;
     pthread_mutex_lock(&S.mu);
+    if (held < 0) { S.keys_held &= ~((uint64_t)1 << bit); goto done; }   /* 뗐다 */
+    if (held) S.keys_held |= (uint64_t)1 << bit;
     S.keys_tried |= (uint64_t)1 << bit;
     S.key_at[bit] = now_ms();
+done:
     S.dirty = 1;
     pthread_cond_broadcast(&S.cv);
     pthread_mutex_unlock(&S.mu);
@@ -408,21 +411,23 @@ static void keys_note(int bit)
 
 static void keys_note_event(const in_event_t *ev)
 {
-    if (ev->kind == IN_POINTER) { if (ev->flags & IN_F_CLICK) keys_note(KEY_BIT_CLICK); return; }
-    if (ev->kind != IN_KEY || (ev->flags & IN_F_REPEAT)) return;
-    switch (ev->code) {
-    case IN_K_LEFT:  keys_note(keycap_code_bit('A')); return;
-    case IN_K_RIGHT: keys_note(keycap_code_bit('D')); return;
-    case IN_K_UP:    keys_note(keycap_code_bit('W')); return;
-    case IN_K_DOWN:  keys_note(keycap_code_bit('S')); return;
+    if (ev->kind == IN_POINTER) { if (ev->flags & IN_F_CLICK) keys_note(KEY_BIT_CLICK, 0); return; }
+    if (ev->kind != IN_KEY && ev->kind != IN_KEY_UP) return;
+    /* 되풀이(누르고 있음)도 받아서 눌린 모양을 이어 간다. 뗀 것을 알려 주는 터미널은 누르는 동안 내내 빛난다 */
+    int held = ev->kind == IN_KEY_UP ? -1 : ((ev->flags & IN_F_HELD) != 0), code = ev->code;
+    switch (code) {
+    case IN_K_LEFT:  code = 'A'; break;
+    case IN_K_RIGHT: code = 'D'; break;
+    case IN_K_UP:    code = 'W'; break;
+    case IN_K_DOWN:  code = 'S'; break;
     }
-    keys_note(keycap_code_bit(ev->code));
+    keys_note(keycap_code_bit(code), held);
 }
 
 /* 지금 눌려 있는 것으로 그릴 키와 눌러 본 키. S.mu를 잡은 채로 부른다 */
 static keycap_press_t keys_now(void)
 {
-    keycap_press_t p = { 0, S.keys_tried };
+    keycap_press_t p = { S.keys_held, S.keys_tried };
     int64_t now = now_ms();
     for (int b = 0; b < 64; b++)
         if (S.key_at[b] && now - S.key_at[b] < KEY_LIT_MS) p.down |= (uint64_t)1 << b;
@@ -794,8 +799,8 @@ static void *input_main(void *arg)
             memmove(buf, buf + used, len - used);
             len -= used;
             if (ev.kind == IN_BLUR) { memset(&held, 0, sizeof held); continue; }       /* 창이 뒤로 갔다: 모두 뗀 것으로 친다 */
-            if (ev.kind == IN_KEY_UP) { held_set(ev.code, 0, 0); continue; }
             keys_note_event(&ev);
+            if (ev.kind == IN_KEY_UP) { held_set(ev.code, 0, 0); continue; }
             if (ev.kind == IN_KEY && (ev.code == 'q' || ev.code == 'Q' || ev.code == 3)) { quit_with(""); return NULL; }
             if (ev.kind == IN_KEY && ev.code == '\t') { next_watch(); continue; }
             if (ev.kind == IN_KEY && (ev.code == 'h' || ev.code == 'H') && toggle_boss_help()) continue;
@@ -1005,8 +1010,12 @@ static void draw(canvas_t *full)
             stim[g] = (float)S.head.stim[g] / 255.0f;
             rate[g] = (float)S.head.rate[g] / 255.0f;
         }
+        keycap_press_t play_keys = keys_now();                   /* 위 띠의 자판: 지금 누른 키만 빛낸다 */
+        play_keys.tried = 0;
+        int playing = ph->me >= 0 && ph->pane_of[ph->me] >= 0;
         hud_t hud = {
             .title = ph->title,
+            .keys = playing ? &play_keys : NULL,
             .ticks_left = S.head.n_ticks - S.head.tick - 1,
             .round = ph->round,
             .my_score = S.head.score[view],
@@ -1041,7 +1050,6 @@ static void draw(canvas_t *full)
         /* 뛰는 사람이 가만히 있으면 할 일과 조작 키를 다시 띄운다. 관전 중에는 띄우지 않는다.
          * 탈락했거나 더 할 일이 없는 사람에게는 그 대신 되살아나는 키와 남은 시간을 넘기는 키를 알린다 */
         int64_t idle = now_ms() - S.input_at;
-        int playing = ph->me >= 0 && ph->pane_of[ph->me] >= 0;
         if (playing) {
             hud.out = S.head.state[view] & FRAME_STATE_MASK;
             hud.skip = (S.head.state[view] & FRAME_SKIP) != 0;

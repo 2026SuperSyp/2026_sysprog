@@ -95,66 +95,6 @@ void scene_bubble(canvas_t *c, int x, int y, const char *text, color_t ink, int 
     bubble(c, x, y, text, ink, tail_x, -1, ink);
 }
 
-/* ---- 규칙 설명의 조작법 ---- */
-/* 조작법 글("A D 젓기 W 물튀김 F 열매", "스페이스 또는 W")을 묶음으로 나눈다. 묶음은 키 몇 개와 그 키로 하는 일이다.
- * 키는 영문 한 글자, 숫자 한 글자, "스페이스"/"SPACE", "마우스"/"클릭"이고, 그 밖의 낱말은 앞의 키들이 하는 일이다.
- * "또는"은 앞뒤의 키를 한 묶음으로 둔다. 하는 일이 적혀 있지 않은 묶음은 키를 보고 채운다(A D는 "좌우 이동" 등) */
-#define KG_MAX   4
-#define KG_KEYS  5
-typedef struct { int n; char key[KG_KEYS][16]; char what[40]; } kgroup_t;
-
-static int key_token(char *t)
-{
-    if (!strcmp(t, "스페이스") || !strcmp(t, "SPACE")) { strcpy(t, "SPACE"); return 1; }
-    if (!strcmp(t, "마우스") || !strcmp(t, "클릭")) return 1;
-    if (t[0] && !t[1] && ((t[0] >= 'A' && t[0] <= 'Z') || (t[0] >= 'a' && t[0] <= 'z') || (t[0] >= '0' && t[0] <= '9'))) {
-        if (t[0] >= 'a') t[0] = (char)(t[0] - ('a' - 'A'));
-        return 1;
-    }
-    return 0;
-}
-
-static int parse_controls(const char *controls, const char *verb, kgroup_t g[KG_MAX])
-{
-    char buf[128];
-    int n = 0;
-    snprintf(buf, sizeof buf, "%s", controls ? controls : "");
-    memset(g, 0, sizeof(kgroup_t) * KG_MAX);
-    for (char *save = NULL, *t = strtok_r(buf, " ", &save); t; t = strtok_r(NULL, " ", &save)) {
-        if (!strcmp(t, "또는")) continue;
-        if (key_token(t)) {
-            if (n == 0 || g[n - 1].what[0]) {                    /* 하는 일까지 적힌 묶음 뒤의 키: 새 묶음 */
-                if (n == KG_MAX) break;
-                n++;
-            }
-            kgroup_t *k = &g[n - 1];
-            if (k->n < KG_KEYS) snprintf(k->key[k->n++], sizeof k->key[0], "%s", t);
-        } else if (n > 0) {
-            kgroup_t *k = &g[n - 1];
-            size_t len = strlen(k->what);
-            snprintf(k->what + len, sizeof k->what - len, "%s%s", len ? " " : "", t);
-        }
-    }
-    for (int i = 0; i < n; i++) {
-        if (g[i].what[0]) continue;
-        int ad = 0, ws = 0, other = 0;
-        for (int k = 0; k < g[i].n; k++) {
-            const char *s = g[i].key[k];
-            if (!strcmp(s, "A") || !strcmp(s, "D")) ad++;
-            else if (!strcmp(s, "W") || !strcmp(s, "S")) ws++;
-            else if (strcmp(s, "마우스") && strcmp(s, "클릭")) other++;
-        }
-        if (ad && ws && !other) snprintf(g[i].what, sizeof g[i].what, "이동");
-        else if (ad && !ws && !other) snprintf(g[i].what, sizeof g[i].what, "좌우 이동");
-        else {                                                   /* 할 일 한 마디에서 느낌표를 뗀 것 */
-            snprintf(g[i].what, sizeof g[i].what, "%s", verb ? verb : "");
-            size_t len = strlen(g[i].what);
-            while (len > 0 && (g[i].what[len - 1] == '!' || g[i].what[len - 1] == ' ')) g[i].what[--len] = '\0';
-        }
-    }
-    return n;
-}
-
 /* ---- 규칙 설명의 규칙 ---- */
 /* 규칙 글의 줄이 "+ ", "- ", "! "로 시작하면 그 줄 앞에 둥근 딱지를 붙인다: 초록 O(할 것), 빨강 X(피할 것), 노랑 !(점수).
  * 줄 안의 [ ]로 싼 낱말은 그 딱지의 색으로 쓴다(괄호는 그리지 않는다). 딱지가 있는 줄은 왼쪽에 맞춰 늘어놓는다 */
@@ -238,7 +178,7 @@ static int rule_bubble(canvas_t *c, const char *rule, int y, int tail_x, int *w_
     return 1;
 }
 
-static int group_w(const kgroup_t *g)
+static int group_w(const keycap_group_t *g)
 {
     int w = 0;
     for (int k = 0; k < g->n; k++) w += ui_keycap_w(g->key[k]) + 2;
@@ -247,7 +187,7 @@ static int group_w(const kgroup_t *g)
 
 /* 조작법의 자판들을 (CARD_KEYS_X, top)부터 늘어놓는다. c가 NULL이면 그리지 않고 재기만 한다. 맨 아래 줄의 바닥을 돌려주고,
  * 그린 키의 비트를 shown에 모은다 */
-static int card_keys(canvas_t *c, const kgroup_t *g, int n, int top, const keycap_press_t *press, uint64_t *shown);
+static int card_keys(canvas_t *c, const keycap_group_t *g, int n, int top, const keycap_press_t *press, uint64_t *shown);
 
 /* 규칙 설명의 배치(240x134). 위에서부터 제목(왼쪽), 말풍선(규칙), 시프봇과 그 오른쪽의 자판들, 오른쪽 맨 아래 할 일 한 마디.
  * 오른쪽 맨 위는 클라이언트가 "SPACE 넘기기"를 쓰는 자리라 비워 둔다 */
@@ -276,8 +216,8 @@ void scene_card(canvas_t *full, const char *title, const char *rule, const char 
 
     /* 조작법: 묶음마다 자판들과 그 오른쪽에 하는 일. 자리가 모자라면 다음 줄로 내린다. 자판들은 시프봇의 머리 높이에서
      * 시작한다. 먼저 몇 줄이 되는지 재고, 그 밑에 할 일 한 마디를 둔다 */
-    kgroup_t g[KG_MAX];
-    int n = parse_controls(controls, verb, g), top = cat_y - 1;
+    keycap_group_t g[KEYCAP_GROUPS];
+    int n = keycap_parse(controls, verb, g), top = cat_y - 1;
     uint64_t shown = 0;
     int bottom = card_keys(NULL, g, n, top, press, &shown);
     card_keys(full, g, n, top, press, &shown);
@@ -295,7 +235,7 @@ void scene_card(canvas_t *full, const char *title, const char *rule, const char 
     }
 }
 
-static int card_keys(canvas_t *c, const kgroup_t *g, int n, int top, const keycap_press_t *press, uint64_t *shown)
+static int card_keys(canvas_t *c, const keycap_group_t *g, int n, int top, const keycap_press_t *press, uint64_t *shown)
 {
     int x = CARD_KEYS_X, y = top;
     for (int i = 0; i < n; i++) {

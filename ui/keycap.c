@@ -6,7 +6,64 @@
  * 실제 해상도로 다시 그려진다. */
 #include "ui/ui_internal.h"
 
+#include <stdio.h>
 #include <string.h>
+
+/* ---- 조작 글 나누기 ---- */
+/* 조작 글("A D 젓기 W 물튀김 F 열매", "스페이스 또는 W")을 묶음으로 나눈다. 묶음은 키 몇 개와 그 키로 하는 일이다.
+ * 키는 영문 한 글자, 숫자 한 글자, "스페이스"/"SPACE", "마우스"/"클릭"이고, 그 밖의 낱말은 앞의 키들이 하는 일이다.
+ * "또는"은 앞뒤의 키를 한 묶음으로 둔다. 하는 일이 적혀 있지 않은 묶음은 키를 보고 채운다(A D는 "좌우 이동" 등) */
+static int key_token(char *t)
+{
+    if (!strcmp(t, "스페이스") || !strcmp(t, "SPACE")) { strcpy(t, "SPACE"); return 1; }
+    if (!strcmp(t, "마우스") || !strcmp(t, "클릭")) return 1;
+    if (t[0] && !t[1] && ((t[0] >= 'A' && t[0] <= 'Z') || (t[0] >= 'a' && t[0] <= 'z') || (t[0] >= '0' && t[0] <= '9'))) {
+        if (t[0] >= 'a') t[0] = (char)(t[0] - ('a' - 'A'));
+        return 1;
+    }
+    return 0;
+}
+
+int keycap_parse(const char *controls, const char *verb, keycap_group_t g[KEYCAP_GROUPS])
+{
+    char buf[128];
+    int n = 0;
+    snprintf(buf, sizeof buf, "%s", controls ? controls : "");
+    memset(g, 0, sizeof(keycap_group_t) * KEYCAP_GROUPS);
+    for (char *save = NULL, *t = strtok_r(buf, " ", &save); t; t = strtok_r(NULL, " ", &save)) {
+        if (!strcmp(t, "또는")) continue;
+        if (key_token(t)) {
+            if (n == 0 || g[n - 1].what[0]) {                    /* 하는 일까지 적힌 묶음 뒤의 키: 새 묶음 */
+                if (n == KEYCAP_GROUPS) break;
+                n++;
+            }
+            keycap_group_t *k = &g[n - 1];
+            if (k->n < KEYCAP_GROUP_KEYS) snprintf(k->key[k->n++], sizeof k->key[0], "%s", t);
+        } else if (n > 0) {
+            keycap_group_t *k = &g[n - 1];
+            size_t len = strlen(k->what);
+            snprintf(k->what + len, sizeof k->what - len, "%s%s", len ? " " : "", t);
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        if (g[i].what[0]) continue;
+        int ad = 0, ws = 0, other = 0;
+        for (int k = 0; k < g[i].n; k++) {
+            const char *s = g[i].key[k];
+            if (!strcmp(s, "A") || !strcmp(s, "D")) ad++;
+            else if (!strcmp(s, "W") || !strcmp(s, "S")) ws++;
+            else if (strcmp(s, "마우스") && strcmp(s, "클릭")) other++;
+        }
+        if (ad && ws && !other) snprintf(g[i].what, sizeof g[i].what, "이동");
+        else if (ad && !ws && !other) snprintf(g[i].what, sizeof g[i].what, "좌우 이동");
+        else {                                                   /* 할 일 한 마디에서 느낌표를 뗀 것 */
+            snprintf(g[i].what, sizeof g[i].what, "%s", verb ? verb : "");
+            size_t len = strlen(g[i].what);
+            while (len > 0 && (g[i].what[len - 1] == '!' || g[i].what[len - 1] == ' ')) g[i].what[--len] = '\0';
+        }
+    }
+    return n;
+}
 
 int keycap_code_bit(int code)
 {
@@ -40,6 +97,32 @@ static void chamfer(canvas_t *c, int x, int y, int w, int h, color_t col)
 {
     ui_rect(c, x + 1, y, w - 2, h, col);
     ui_rect(c, x, y + 1, w, h - 2, col);
+}
+
+/* 낮은 자판(게임 화면의 위 띠용, 높이 KEYCAP_MINI_H). 영문만 쓴다: 한글 자판 이름은 영문으로 바꾼다 */
+static const char *mini_label(const char *label)
+{
+    if (!strcmp(label, "마우스") || !strcmp(label, "클릭")) return "MOUSE";
+    if (!strcmp(label, "스페이스")) return "SPACE";
+    return label;
+}
+
+int ui_keycap_mini_w(const char *label)
+{
+    int w = ui_text_w(mini_label(label ? label : "")) + 4;
+    return w < 9 ? 9 : w;
+}
+
+int ui_keycap_mini(canvas_t *c, int x, int y, const char *label, const keycap_press_t *press)
+{
+    if (!label) return 0;
+    const char *s = mini_label(label);
+    int bit = keycap_bit(label), w = ui_keycap_mini_w(label), down = press && bit >= 0 && ((press->down >> bit) & 1u);
+    int top = y + (down ? 1 : 0);
+    if (!down) chamfer(c, x, top + 1, w, KEYCAP_MINI_H - 1, C_GRAY1);      /* 옆면 1픽셀 */
+    chamfer(c, x, top, w, KEYCAP_MINI_H - 1, down ? C_YELLOW : C_GRAY3);
+    ui_text(c, x + (w - ui_text_w(s)) / 2, top + 1, s, C_BLACK);
+    return w;
 }
 
 int ui_keycap(canvas_t *c, int x, int y, const char *label, const keycap_press_t *press)
