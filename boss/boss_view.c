@@ -614,14 +614,16 @@ static void draw_bars(canvas_t *c, const boss_snap_t *b, const boss_view_t *v, i
 /* ---- 끝 연출과 등장 컷의 공용 수 ----
  * 폭죽: FW_BURSTS발이 FW_GAP초 간격으로 터진다. 한 발은 FW_PARTS개의 불티가 둥글게 퍼지며 떨어지고 FW_LIFE초에 꺼진다.
  * 자리와 색은 발 번호로 정한다(그릴 때마다 같다).
- * "死": 붓 획 여섯을 글자 상자(0~1)의 좌표로 적었다. 획마다 DEATH_STROKE초에 걸쳐 그어지고 다음 획이 DEATH_GAP초 뒤에 시작한다 */
+ * "死": 붓 획 여섯을 글자 상자(0~1)의 좌표로 적었다. 쓰는 것이 아니라 한 번에 "둥" 찍힌다: 화면이 DEATH_HIT초 동안
+ * 어두워진 뒤, 글자 전체가 크게 나타나 DEATH_SLAM초 만에 제자리로 내리꽂히고, 그 순간 번쩍임과 흔들림이 있다.
+ * DEATH_STILL초 뒤에는 움직이는 것이 없다. 픽셀 그림(boss_view_hd.c)과 같은 때를 쓴다 */
 #define FW_BURSTS 9
 #define FW_GAP    0.32f
 #define FW_PARTS  28
 #define FW_LIFE   1.1f
-#define DEATH_START  0.35f
-#define DEATH_STROKE 0.12f
-#define DEATH_GAP    0.09f
+#define DEATH_HIT    0.30f
+#define DEATH_SLAM   0.12f
+#define DEATH_STILL  0.75f
 
 static float fx_hash(int a, int b)
 {
@@ -642,11 +644,23 @@ static const fx_stroke_t death_glyph[] = {
 };
 #define DEATH_STROKES ((int)(sizeof death_glyph / sizeof death_glyph[0]))
 
-/* 획 i를 t초에 얼마나 그었나(0~1) */
-static float death_part(int i, float t)
+/* "死"가 찍히는 모습(boss_view_hd.c의 death_slam과 같다): 아직이면 0, 나타났으면 1을 돌려주고 크기 배율,
+ * 흔들림(글자 크기에 대한 몫), 번쩍임(0~1)을 채운다 */
+typedef struct { float scale, dx, dy, flash; } death_slam_t;
+static int death_slam(float t, death_slam_t *d)
 {
-    float a = (t - DEATH_START - (float)i * (DEATH_STROKE + DEATH_GAP)) / DEATH_STROKE;
-    return a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
+    float tau = t - DEATH_HIT;
+    *d = (death_slam_t){ 1.0f, 0.0f, 0.0f, 0.0f };
+    if (tau < 0.0f) return 0;
+    if (tau < DEATH_SLAM) { float p = tau / DEATH_SLAM; d->scale = 1.0f + 0.45f * (1.0f - p * p); return 1; }
+    float a = tau - DEATH_SLAM;
+    if (a < 0.18f) d->flash = 1.0f - a / 0.18f;
+    if (t < DEATH_STILL) {
+        float amp = 0.035f * expf(-11.0f * a);
+        d->dx = amp * sinf(a * 95.0f);
+        d->dy = amp * 0.6f * cosf(a * 71.0f);
+    }
+    return 1;
 }
 
 /* 폭죽(이겼을 때). 불티를 점으로 찍는다 */
@@ -671,19 +685,24 @@ static void draw_fireworks(canvas_t *c, float t)
 /* 붉은 화면과 "死"(졌을 때). 붉은 화면은 한 칸 건너 하나씩 칠해 아래가 비치게 한다 */
 static void draw_death(canvas_t *c, float t)
 {
-    int dense = t > 0.3f ? 1 : 0;
+    death_slam_t d;
+    int shown = death_slam(t, &d);
+    /* 찍히기 전에는 한 칸 건너 검게(어두워짐), 찍히는 순간 붉은 화면이 되고 처음 잠깐은 밝은 빨강으로 번쩍인다 */
     for (int y = VY; y < VY + VH; y++)
-        for (int x = (y & 1); x < VW; x += 2 - dense) if (((x + y) & 1) == 0 || dense) ui_px(c, x, y, (x + y) & 1 ? C_RED : CX_MAROON);
+        for (int x = (y & 1); x < VW; x += 2 - shown) {
+            if (!shown) { ui_px(c, x, y, C_BLACK); continue; }
+            ui_px(c, x, y, d.flash > 0.5f ? C_RED : ((x + y) & 1 ? C_RED : CX_MAROON));
+        }
+    if (!shown) return;
     /* 글자는 아래쪽의 결과 상자(높이 44) 위에 들어가게 놓는다 */
-    float size = (float)(VH - 52) * 0.9f, gx = ((float)VW - size) * 0.5f, gy = (float)VY + ((float)(VH - 52) - size) * 0.5f;
+    float base = (float)(VH - 52) * 0.9f, size = base * d.scale;
+    float gx = ((float)VW - size) * 0.5f + d.dx * base, gy = (float)VY + ((float)(VH - 52) - size) * 0.5f + d.dy * base;
     for (int i = 0; i < DEATH_STROKES; i++) {
-        float part = death_part(i, t);
-        if (part <= 0.0f) continue;
         const fx_stroke_t *s = &death_glyph[i];
         int n = s->x[2] < 0.0f ? 2 : 3, th = (int)(s->w * size * 0.6f) + 1;
         float len = 0.0f, seg[2];
         for (int k = 0; k + 1 < n; k++) { seg[k] = hypotf(s->x[k + 1] - s->x[k], s->y[k + 1] - s->y[k]); len += seg[k]; }
-        float left = len * part;
+        float left = len;
         for (int k = 0; k + 1 < n && left > 0.0f; k++) {
             float f = left < seg[k] ? left / seg[k] : 1.0f;
             int x0 = (int)(gx + s->x[k] * size), y0 = (int)(gy + s->y[k] * size);

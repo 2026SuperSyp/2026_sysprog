@@ -1299,14 +1299,16 @@ static void draw_hint(image_t *im)
 /* ---- 끝 연출과 등장 컷의 공용 수 ----
  * 폭죽: FW_BURSTS발이 FW_GAP초 간격으로 터진다. 한 발은 FW_PARTS개의 불티가 둥글게 퍼지며 떨어지고 FW_LIFE초에 꺼진다.
  * 자리와 색은 발 번호로 정한다(그릴 때마다 같다).
- * "死": 붓 획 여섯을 글자 상자(0~1)의 좌표로 적었다. 획마다 DEATH_STROKE초에 걸쳐 그어지고 다음 획이 DEATH_GAP초 뒤에 시작한다 */
+ * "死": 붓 획 여섯을 글자 상자(0~1)의 좌표로 적었다. 쓰는 것이 아니라 한 번에 "둥" 찍힌다: 화면이 DEATH_HIT초 동안
+ * 어두워진 뒤, 글자 전체가 크게 나타나 DEATH_SLAM초 만에 제자리로 내리꽂히고, 그 순간 번쩍임과 흔들림이 있다.
+ * DEATH_STILL초 뒤에는 움직이는 것이 없다(Sixel로 다시 보낼 것이 없게) */
 #define FW_BURSTS 9
 #define FW_GAP    0.32f
 #define FW_PARTS  28
 #define FW_LIFE   1.1f
-#define DEATH_START  0.35f
-#define DEATH_STROKE 0.12f
-#define DEATH_GAP    0.09f
+#define DEATH_HIT    0.30f
+#define DEATH_SLAM   0.12f
+#define DEATH_STILL  0.75f
 
 static float fx_hash(int a, int b)
 {
@@ -1327,11 +1329,28 @@ static const fx_stroke_t death_glyph[] = {
 };
 #define DEATH_STROKES ((int)(sizeof death_glyph / sizeof death_glyph[0]))
 
-/* 획 i를 t초에 얼마나 그었나(0~1) */
-static float death_part(int i, float t)
+/* "死"가 찍히는 모습: 아직이면 0, 나타났으면 1을 돌려주고 크기 배율, 흔들림(글자 크기에 대한 몫), 번쩍임(0~1)을 채운다 */
+typedef struct { float scale, dx, dy, flash, alpha; } death_slam_t;
+static int death_slam(float t, death_slam_t *d)
 {
-    float a = (t - DEATH_START - (float)i * (DEATH_STROKE + DEATH_GAP)) / DEATH_STROKE;
-    return a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
+    float tau = t - DEATH_HIT;
+    *d = (death_slam_t){ 1.0f, 0.0f, 0.0f, 0.0f, 1.0f };
+    if (tau < 0.0f) return 0;
+    if (tau < DEATH_SLAM) {                          /* 크게 떠 있다가 빨라지며 내리꽂힌다 */
+        float p = tau / DEATH_SLAM;
+        d->scale = 1.0f + 0.45f * (1.0f - p * p);
+        d->alpha = 1.0f;                             /* 반투명이면 겹친 붓 조각이 구슬처럼 보인다 */
+        return 1;
+    }
+    float a = tau - DEATH_SLAM;
+    if (a < 0.10f) d->scale = 1.0f - 0.05f * sinf(3.14159f * a / 0.10f);   /* 부딪힌 반동으로 살짝 눌린다 */
+    if (a < 0.18f) d->flash = 1.0f - a / 0.18f;
+    if (t < DEATH_STILL) {                           /* 둥: 잦아드는 흔들림 */
+        float amp = 0.035f * expf(-11.0f * a);
+        d->dx = amp * sinf(a * 95.0f);
+        d->dy = amp * 0.6f * cosf(a * 71.0f);
+    }
+    return 1;
 }
 
 /* 폭죽(이겼을 때). t는 승패가 난 뒤 지난 초 */
@@ -1359,23 +1378,46 @@ static void draw_fireworks(image_t *im, float t)
 /* 붉은 화면과 "死"(졌을 때). t는 승패가 난 뒤 지난 초 */
 static void draw_death(image_t *im, float t)
 {
-    float tint = t < 0.6f ? t / 0.6f : 1.0f;
-    hd_rect(im, 0.0f, 0.0f, (float)im->w, (float)im->h, hd_rgb(120, 0, 0), 0.55f * tint);
+    death_slam_t d;
+    int shown = death_slam(t, &d);
+    /* 숨 멈춤: 먼저 어두워지고, 글자가 찍히는 순간 붉어진다 */
+    float dark = t < DEATH_HIT ? t / DEATH_HIT : 1.0f;
+    hd_rect(im, 0.0f, 0.0f, (float)im->w, (float)im->h, hd_rgb(0, 0, 0), 0.5f * dark);
+    if (!shown) return;
+    hd_rect(im, 0.0f, 0.0f, (float)im->w, (float)im->h, hd_rgb(120, 0, 0), 0.5f);
     for (int k = 0; k < 6; k++) {                    /* 가장자리를 어둡게(위아래 띠) */
         float h = HH * 0.05f * (float)(k + 1);
-        hd_rect(im, 0.0f, 0.0f, (float)im->w, h * U, hd_rgb(20, 0, 0), 0.10f * tint);
-        hd_rect(im, 0.0f, (HH - h) * U, (float)im->w, h * U, hd_rgb(20, 0, 0), 0.10f * tint);
+        hd_rect(im, 0.0f, 0.0f, (float)im->w, h * U, hd_rgb(20, 0, 0), 0.10f);
+        hd_rect(im, 0.0f, (HH - h) * U, (float)im->w, h * U, hd_rgb(20, 0, 0), 0.10f);
     }
-    float size = 250.0f, gx = (HW - size) * 0.5f, gy = HH * 0.40f - size * 0.5f;
-    for (int pass = 0; pass < 2; pass++)             /* 그림자 먼저, 그다음 붉은 먹 */
+    const float base = 250.0f, cx = HW * 0.5f, cy = HH * 0.40f;
+    float a = t - DEATH_HIT - DEATH_SLAM;            /* 내리꽂힌 뒤 지난 초. 아직이면 음수 */
+    if (d.flash > 0.0f)                              /* 둥: 찍히는 순간 붉게 번쩍 */
+        hd_rect(im, 0.0f, 0.0f, (float)im->w, (float)im->h, hd_rgb(255, 70, 50), 0.45f * d.flash);
+    if (a >= 0.0f && a < 0.45f) {                    /* 글자에서 퍼져 나가는 충격 고리 */
+        float f = a / 0.45f, r = base * (0.55f + 1.6f * f);
+        for (int k = 0; k < 64; k++) {
+            float a0 = TWO_PI * (float)k / 64.0f, a1 = TWO_PI * (float)(k + 1) / 64.0f;
+            hd_line(im, (cx + cosf(a0) * r) * U, (cy + sinf(a0) * r * 0.8f) * U, (cx + cosf(a1) * r) * U, (cy + sinf(a1) * r * 0.8f) * U,
+                    (7.0f * (1.0f - f) + 1.0f) * U, hd_rgb(255, 110, 80), 0.7f * (1.0f - f));
+        }
+    }
+    if (a >= 0.0f)                                   /* 사방으로 튄 먹물 방울. 0.12초 만에 날아가 그 자리에 남는다 */
+        for (int i = 0; i < 18; i++) {
+            float ang = TWO_PI * fx_hash(i, 61), far = base * (0.62f + 0.55f * fx_hash(i, 62)), p = a < 0.12f ? a / 0.12f : 1.0f;
+            float dist = far * (1.0f - (1.0f - p) * (1.0f - p)), rad = 2.5f + 7.0f * fx_hash(i, 63);
+            float x = cx + cosf(ang) * dist, y = cy + sinf(ang) * dist * 0.8f;
+            hd_ellipse(im, x * U, y * U, rad * U, rad * 0.85f * U, hd_rgb(70, 0, 4), 0.9f);
+            hd_ellipse(im, x * U, y * U, rad * 0.55f * U, rad * 0.45f * U, hd_rgb(170, 10, 14), 0.9f);
+        }
+    float size = base * d.scale, gx = cx - size * 0.5f + d.dx * base, gy = cy - size * 0.5f + d.dy * base;
+    for (int pass = 0; pass < 2; pass++)             /* 그림자 먼저, 그다음 붉은 먹. 획 전체를 한 번에 */
         for (int i = 0; i < DEATH_STROKES; i++) {
-            float part = death_part(i, t);
-            if (part <= 0.0f) continue;
             const fx_stroke_t *s = &death_glyph[i];
             int n = s->x[2] < 0.0f ? 2 : 3;
             float len = 0.0f, seg[2];
             for (int k = 0; k + 1 < n; k++) { seg[k] = hypotf(s->x[k + 1] - s->x[k], s->y[k + 1] - s->y[k]); len += seg[k]; }
-            float left = len * part, off = pass ? 0.0f : 5.0f;
+            float left = len, off = pass ? 0.0f : 5.0f * d.scale;
             rgb_t ink = pass ? hd_rgb(190, 12, 16) : hd_rgb(15, 0, 0);
             /* 붓: 획을 잘게 나눠 그으며 끝으로 갈수록 가늘게 한다(누르고 시작해서 빼며 끝난다).
              * 바깥선을 다 그은 뒤 안쪽의 밝은 선을 긋는다(번갈아 그으면 다음 조각이 앞 조각의 안쪽을 덮어 얼룩진다) */
@@ -1390,8 +1432,8 @@ static void draw_death(image_t *im, float t)
                     float along = (done + seg[k] * a1) / len, w = s->w * size * (1.15f - 0.75f * along * along);
                     float x0 = gx + (s->x[k] + (s->x[k + 1] - s->x[k]) * a0) * size + off, y0 = gy + (s->y[k] + (s->y[k + 1] - s->y[k]) * a0) * size + off;
                     float x1 = gx + (s->x[k] + (s->x[k + 1] - s->x[k]) * a1) * size + off, y1 = gy + (s->y[k] + (s->y[k + 1] - s->y[k]) * a1) * size + off;
-                    if (layer == 0) hd_line(im, x0 * U, y0 * U, x1 * U, y1 * U, w * U, ink, 1.0f);
-                    else hd_line(im, x0 * U, y0 * U, x1 * U, y1 * U, w * 0.4f * U, hd_rgb(212, 28, 30), 1.0f);
+                    if (layer == 0) hd_line(im, x0 * U, y0 * U, x1 * U, y1 * U, w * U, ink, d.alpha);
+                    else hd_line(im, x0 * U, y0 * U, x1 * U, y1 * U, w * 0.4f * U, hd_rgb(212, 28, 30), d.alpha);
                 }
                 done += seg[k] * f;
                 left -= seg[k];
