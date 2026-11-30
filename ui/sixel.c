@@ -9,8 +9,9 @@
  *      많이 쓰인 범위를 거듭 반으로 갈라(중앙값 자르기) 240개의 색을 고른다. 색은 네 픽셀에 하나꼴로만 센다.
  *      픽셀에 색 번호를 매길 때는 자리마다 정해진 값을 더해 흩는다(정렬 디더링). 번지는 명암이 띠로 끊기지 않는다.
  *      자리에만 달려 있어서 멈춘 화면은 프레임마다 같은 결과가 나온다. 한 색으로 칠한 면은 흩지 않는다.
- *   2. 바뀐 줄만 보내기. 그림을 글자 한 줄 높이의 띠로 나눠 지난번과 달라진 띠만 다시 보낸다. 그림은 터미널이
- *      색으로 바꿔 간직하므로, 안 보낸 띠는 지난 프레임의 색 번호표로 그린 그대로 남는다.
+ *   2. 바뀐 곳만 보내기. 그림을 글자 한 줄 높이의 띠로 나눠 지난번과 달라진 띠만, 그 띠에서도 달라진 가로 구간만
+ *      (글자 칸 너비에 맞춰) 잘라 그 자리에 다시 보낸다. 조각마다 그 조각에 쓰인 색만 번호표에 적는다. 그림은 터미널이
+ *      색으로 바꿔 간직하므로, 안 보낸 곳은 지난 프레임의 색 번호표로 그린 그대로 남는다.
  *   3. 한 프레임을 "한꺼번에 갱신" 표시(?2026)로 감싼다. 그리다 만 화면이 보이지 않는다.
  * 색 번호를 매기는 일과 6줄 띠를 적는 일은 줄끼리 서로 무관해서 여러 스레드에 나눠 준다(par_for).
  *
@@ -239,7 +240,7 @@ static int quantize(sixel_state_t *st, const image_t *im, uint8_t pal[SX_COLORS]
 }
 
 /* ---- 그림 한 조각 ------------------------------------------------------------------- */
-typedef struct { sixel_state_t *st; int w, y0, y1; } band_job_t;
+typedef struct { sixel_state_t *st; int w, x0, stride, y0, y1; } band_job_t;   /* 조각은 그림의 x0부터 w픽셀 */
 
 /* 조각의 from번째부터 to번째 앞까지의 6줄 띠를 st->band[]에 적는다. 스레드마다 자기 작업 자리(mask)를 갖는다 */
 static void put_bands(int from, int to, void *arg)
@@ -260,7 +261,7 @@ static void put_bands(int from, int to, void *arg)
         int by = j->y0 + band * 6, n_list = 0;
         b->len = 0;
         for (int k = 0; k < 6 && by + k < j->y1; k++) {
-            const uint8_t *row = j->st->idx + (size_t)(by + k) * (size_t)w;
+            const uint8_t *row = j->st->idx + (size_t)(by + k) * (size_t)j->stride + (size_t)j->x0;
             for (int x = 0; x < w; x++) {
                 int c = row[x];
                 if (!seen[c]) { seen[c] = 1; list[n_list++] = c; }
@@ -287,20 +288,26 @@ static void put_bands(int from, int to, void *arg)
     }
 }
 
-/* y0줄부터 y1줄 앞까지를 지금 커서 자리에 그리는 Sixel 그림 하나 */
-static void put_piece(sixel_state_t *st, const image_t *im, int y0, int y1, uint8_t pal[SX_COLORS][3], int n_pal)
+/* 그림의 x0~x1, y0~y1(끝은 빼고)을 지금 커서 자리에 그리는 Sixel 그림 하나. 번호표에는 이 조각에 쓰인 색만 적는다 */
+static void put_piece(sixel_state_t *st, const image_t *im, int x0, int x1, int y0, int y1, uint8_t pal[SX_COLORS][3], int n_pal)
 {
+    uint8_t in_use[SX_COLORS] = { 0 };
     int n_bands = (y1 - y0 + 5) / 6;
     if (n_bands > SX_BANDS) { n_bands = SX_BANDS; y1 = y0 + n_bands * 6; }
+    for (int y = y0; y < y1; y++) {
+        const uint8_t *row = st->idx + (size_t)y * (size_t)im->w;
+        for (int x = x0; x < x1; x++) in_use[row[x]] = 1;
+    }
     put(&st->out, "\033P0;1;0q", 8);                 /* 가운데 1: 적지 않은 점은 그대로 둔다 */
-    put_num(&st->out, "\"1;1;", im->w, ";");
+    put_num(&st->out, "\"1;1;", x1 - x0, ";");
     put_num(&st->out, "", y1 - y0, "");
     for (int c = 0; c < n_pal; c++) {                /* 색 번호표(0~100) */
         char tmp[48];
+        if (!in_use[c]) continue;
         put(&st->out, tmp, (size_t)snprintf(tmp, sizeof tmp, "#%d;2;%d;%d;%d", c, (pal[c][0] * 100 + 127) / 255,
                                            (pal[c][1] * 100 + 127) / 255, (pal[c][2] * 100 + 127) / 255));
     }
-    band_job_t job = { st, im->w, y0, y1 };
+    band_job_t job = { st, x1 - x0, x0, im->w, y0, y1 };
     par_for(n_bands, 2, put_bands, &job);
     for (int i = 0; i < n_bands; i++) put(&st->out, st->band[i].p, st->band[i].len);
     put(&st->out, "\033\\", 2);
@@ -329,13 +336,25 @@ const char *sixel_encode(sixel_state_t *st, const image_t *im, int cols, int row
         st->valid = 0;
     }
 
-    /* 글자 한 줄 높이의 띠마다 지난번과 같은지 본다 */
+    /* 글자 한 줄 높이의 띠마다 지난번과 달라진 가로 구간(픽셀 lo~hi)을 본다. 같으면 lo > hi다 */
     static uint8_t changed[1024];
+    static int lo[1024], hi[1024];
     int n_strips = ir < (int)sizeof changed ? ir : (int)sizeof changed, any = 0;
     size_t stride = (size_t)im->w * 3;
     for (int s = 0; s < n_strips; s++) {
         int y0 = s * cell_h, y1 = y0 + cell_h < im->h ? y0 + cell_h : im->h;
-        changed[s] = !st->valid || memcmp(im->px + (size_t)y0 * stride, st->prev + (size_t)y0 * stride, (size_t)(y1 - y0) * stride) != 0;
+        lo[s] = st->valid ? im->w : 0;
+        hi[s] = st->valid ? -1 : im->w - 1;
+        for (int y = y0; st->valid && y < y1; y++) {
+            const uint8_t *a = im->px + (size_t)y * stride, *b = st->prev + (size_t)y * stride;
+            if (memcmp(a, b, stride) == 0) continue;
+            int l = 0, r = im->w - 1;
+            while (l < lo[s] && memcmp(a + l * 3, b + l * 3, 3) == 0) l++;
+            while (r > hi[s] && memcmp(a + r * 3, b + r * 3, 3) == 0) r--;
+            if (l < lo[s]) lo[s] = l;
+            if (r > hi[s]) hi[s] = r;
+        }
+        changed[s] = lo[s] <= hi[s];
         any |= changed[s];
     }
     st->out.len = 0;
@@ -346,13 +365,22 @@ const char *sixel_encode(sixel_state_t *st, const image_t *im, int cols, int row
     put(&st->out, "\033[?2026h", 8);
     if (!st->valid) put(&st->out, "\033[0m\033[2J", 8);
     int offx = (cols - ic) / 2, offy = (rows - ir) / 2;
+    /* 이어진 바뀐 띠들을 한 조각으로 묶되, 가로 구간이 서로 많이 다르면(묶으면 안 바뀐 곳까지 보내게 되면) 끊는다.
+     * 조각의 가로는 글자 칸 경계에 맞춘다. 커서는 글자 칸 단위로만 놓을 수 있다 */
     for (int s = 0; s < n_strips; ) {
         if (!changed[s]) { s++; continue; }
-        int e = s;
-        while (e < n_strips && changed[e]) e++;
+        int e = s + 1, l = lo[s], r = hi[s], area = r - l + 1;
+        while (e < n_strips && changed[e]) {
+            int nl = lo[e] < l ? lo[e] : l, nr = hi[e] > r ? hi[e] : r;
+            if ((nr - nl + 1) * (e - s + 1) > 2 * (area + hi[e] - lo[e] + 1)) break;     /* 묶으면 두 배 넘게 보낸다 */
+            l = nl; r = nr; area += hi[e] - lo[e] + 1;
+            e++;
+        }
+        int cx0 = l / cell_w, x0 = cx0 * cell_w, x1 = (r / cell_w + 1) * cell_w;
+        if (x1 > im->w) x1 = im->w;
         char tmp[32];
-        put(&st->out, tmp, (size_t)snprintf(tmp, sizeof tmp, "\033[%d;%dH", offy + s + 1, offx + 1));
-        put_piece(st, im, s * cell_h, e * cell_h < im->h ? e * cell_h : im->h, pal, n_pal);
+        put(&st->out, tmp, (size_t)snprintf(tmp, sizeof tmp, "\033[%d;%dH", offy + s + 1, offx + cx0 + 1));
+        put_piece(st, im, x0, x1, s * cell_h, e * cell_h < im->h ? e * cell_h : im->h, pal, n_pal);
         s = e;
     }
     put(&st->out, "\033[?2026l", 8);
