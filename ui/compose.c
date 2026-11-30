@@ -403,6 +403,26 @@ static int top_keys(canvas_t *full, const hud_t *hud, int blink)
     return x - 6 - 3;
 }
 
+/* 맞았을 때(실점) 내 칸이 흔들리는 양: 실점 뒤 틱마다 가로, 세로 픽셀. 점점 잦아든다 */
+#define SHAKE_TICKS 5
+static const int shake_dx[SHAKE_TICKS] = { 3, -3, 2, -1, 1 }, shake_dy[SHAKE_TICKS] = { -1, 1, 0, 1, 0 };
+
+/* 칸 하나를 (x, y)의 w x h 자리에 dx, dy만큼 밀어서 놓는다. 자리 밖으로 나간 곳은 자르고 비는 곳은 검게 둔다 */
+static void blit_shifted(canvas_t *full, int x, int y, const canvas_t *src, int dx, int dy)
+{
+    ui_rect(full, x, y, src->w, src->h, C_BLACK);
+    for (int sy = 0; sy < src->h; sy++) {
+        int ty = sy + dy;
+        if (ty < 0 || ty >= src->h) continue;
+        for (int sx = 0; sx < src->w; sx++) {
+            int tx = sx + dx;
+            color_t c = src->px[sy * src->w + sx];
+            if (tx < 0 || tx >= src->w || c == C_NONE) continue;
+            full->px[(y + ty) * full->w + x + tx] = c;
+        }
+    }
+}
+
 void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const panes[],
                          int n_players, int me, const hud_t *hud)
 {
@@ -437,9 +457,12 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
     frame_rect(full, FLY_X - 1, TOP_H - 1, PANE_W + 2, PANE_H + 2,
                !j->on || j->fly_age >= 4 ? C_GRAY2 : (j->fly_age < 2 ? C_RED : CX_MAROON));
 
-    /* 내 칸(테두리 강조) */
-    if (me >= 0 && me < n_players)
-        canvas_blit(full, ME_X, TOP_H, panes[me]);
+    /* 내 칸(테두리 강조). 방금 점수를 잃었으면 몇 틱 흔들린다 */
+    if (me >= 0 && me < n_players) {
+        int a = j->on && !hud->fast ? j->loss_age : JUICE_NEVER;
+        if (a >= 0 && a < SHAKE_TICKS) blit_shifted(full, ME_X, TOP_H, panes[me], shake_dx[a], shake_dy[a]);
+        else canvas_blit(full, ME_X, TOP_H, panes[me]);
+    }
     /* 테두리: 앞뒤가 바뀐 순간에는 초록(역전)이나 빨강(추월당함), 마지막 3초에는 빨강과 노랑이 번갈아 깜빡인다 */
     color_t edge = hud->flip > 0 ? C_GOOD : (hud->flip < 0 ? C_RED : (last && (hud->ticks_left / 5) % 2 ? C_RED : C_YELLOW));
     frame_rect(full, ME_X - 1, TOP_H - 1, PANE_W + 2, PANE_H + 2, edge);

@@ -128,6 +128,7 @@ static struct {
     frame_map_t boss_fm;
     int64_t boss_hit_at, boss_hurt_at, boss_wave_at;     /* 내 공격이 맞은 때, 내가 맞은 때, 날갯짓이 있던 때(ms) */
     int64_t boss_block_at, boss_dodge_at;        /* 내가 돌진을 막은 때, 뛰어넘은 때 */
+    int64_t boss_end_at;                         /* 보스전의 승패가 난 것을 처음 본 때(끝 연출). 아직이면 0 */
     int64_t jump_at, jump_done_at;   /* 내가 뛰어오른 때(뛰는 중이 아니면 0), 그 뜀이 화면에서 끝난 때 */
     int jump_queued;                 /* 내려서기 직전에 또 눌렀다: 내려서자마자 다시 뛴다 */
     int watch;                       /* 오른쪽 위에 볼 칸. WATCH_FLY이면 키보드 치는 초파리 */
@@ -266,7 +267,7 @@ static void *recv_main(void *arg)
                 if (S.ph.phase != PH_PLAY) S.have_frame = 0;
                 if (S.ph.phase != PH_BOSS) {
                     S.have_boss = S.have_look = S.have_boss_brain = S.look_shown_ok = 0;
-                    S.boss_hit_at = S.boss_hurt_at = S.boss_wave_at = S.boss_block_at = S.boss_dodge_at = 0;
+                    S.boss_hit_at = S.boss_hurt_at = S.boss_wave_at = S.boss_block_at = S.boss_dodge_at = S.boss_end_at = 0;
                     S.jump_at = S.jump_done_at = 0;
                     S.jump_queued = 0;
                 }
@@ -949,6 +950,11 @@ static boss_view_t boss_view(const phase_msg_t *ph)
     }
     for (int s = 0; s < PROTO_SEATS; s++)
         if (ph->pane_of[s] >= 0 && ph->pane_of[s] < BOSS_PLAYERS) v.name[ph->pane_of[s]] = ph->name[s];
+    v.end_ms = -1;
+    if (S.have_boss && S.boss.outcome != BOSS_GOING) {          /* 승패가 났다: 끝 연출의 시계 */
+        if (!S.boss_end_at) S.boss_end_at = now_ms();
+        v.end_ms = (int)(now_ms() - S.boss_end_at);
+    }
     return v;
 }
 
@@ -1275,6 +1281,36 @@ static void hd_rank_from_canvas(const canvas_t *full, const ui_text_item_t *item
     hd_items(hd_img, items, n_items, k, ox, oy);
 }
 
+/* 라운드 사이의 넘김 효과: 규칙 설명, 판정, 랭킹이 뜰 때 WIPE_MS 동안 화면이 왼쪽부터 드러나고, 드러나는 경계에
+ * 노란 선이 지나간다. 아직 덮인 곳은 검다. 효과가 없으면 -1, 있으면 0~1(드러난 몫)을 돌려준다. S.mu를 잡은 채로 부른다 */
+#define WIPE_MS 320
+static double wipe_progress(void)
+{
+    if (!S.have_phase || S.rejoining) return -1.0;
+    int ph = S.ph.phase;
+    if (ph != PH_CARD && ph != PH_VERDICT && ph != PH_RANK) return -1.0;
+    double a = (double)(now_ms() - S.phase_at) / WIPE_MS;
+    if (a < 0.0 || a >= 1.0) return -1.0;
+    return 1.0 - (1.0 - a) * (1.0 - a);              /* 처음에 빠르고 끝에 느리게 */
+}
+
+/* 캔버스(240x134)에 넘김 효과를 덮는다 */
+static void wipe_canvas(canvas_t *c, double p)
+{
+    int x = (int)(p * SCREEN_W);
+    if (x < SCREEN_W) ui_rect(c, x, 0, SCREEN_W - x, SCREEN_H, C_BLACK);
+    ui_rect(c, x - 2 < 0 ? 0 : x - 2, 0, 3, SCREEN_H, C_YELLOW);
+}
+
+/* 픽셀 그림에 넘김 효과를 덮는다 */
+static void wipe_image(image_t *im, double p)
+{
+    float x = (float)(p * im->w), edge = (float)im->w / 120.0f;
+    hd_rect(im, x, 0.0f, (float)im->w - x, (float)im->h, hd_rgb(0, 0, 0), 1.0f);
+    hd_rect(im, x - edge, 0.0f, edge, (float)im->h, hd_rgb(250, 215, 70), 1.0f);
+    hd_rect(im, x - 4.0f * edge, 0.0f, 3.0f * edge, (float)im->h, hd_rgb(250, 215, 70), 0.25f);
+}
+
 /* 역대 순위를 한 줄씩 글자열로 만든다(픽셀 그림의 입장 화면과 로비에 적는다). 만든 줄 수를 돌려준다 */
 static int top_lines(const top_msg_t *m, const char *out[], int max)
 {
@@ -1428,9 +1464,14 @@ static int run_screen(void)
         /* 보스전에서 싸우는 화면인가(시프봇의 키 안내가 떠 있지 않다). 그 화면은 큰 그림에 바로 그린다 */
         int fight = boss && !(S.boss.outcome == BOSS_GOING && (S.boss_help || S.boss.tick == 0));
         int lobby = S.have_phase && S.ph.phase == PH_LOBBY;      /* 로비도 큰 그림에 바로 그린다 */
+        /* 보스전이 시작하기 전 처음 2초: 등장 컷도 큰 그림에 바로 그린다 */
+        int warn = boss && S.boss.outcome == BOSS_GOING && S.boss.tick == 0 && !S.boss_help &&
+                   now_ms() - S.phase_at < BOSS_VIEW_WARN_MS;
         int rank = S.have_phase && S.ph.phase == PH_RANK && !S.rejoining;    /* 랭킹은 오로라 위에 얹는다 */
-        double rank_t = (double)(now_ms() - S.phase_at) / 1000.0;
-        if (hd && fight) {
+        double rank_t = (double)(now_ms() - S.phase_at) / 1000.0, wipe = wipe_progress();
+        if (hd && warn) {
+            boss_view_warning_hd(hd_img, (int)(now_ms() - S.phase_at), S.boss.fly.hp);
+        } else if (hd && fight) {
             boss_view_t v = boss_view(&S.ph);
             boss_view_draw_hd(hd_img, &S.boss, &v);
         } else if (hd && lobby) {
@@ -1444,12 +1485,14 @@ static int run_screen(void)
             shown = big_canvas;
         } else {
             draw(full);
+            if (wipe >= 0.0) wipe_canvas(full, wipe);
         }
         pthread_mutex_unlock(&S.mu);
 
         if (hd) {
             if (rank && !fight) hd_rank_from_canvas(full, items, n_items, rank_t);
-            else if (!fight && !lobby) hd_from_canvas(full, items, n_items);
+            else if (!fight && !lobby && !warn) hd_from_canvas(full, items, n_items);
+            if (wipe >= 0.0 && !fight && !lobby && !warn) wipe_image(hd_img, wipe);
             show_hd();
         } else {
             show(shown);
