@@ -193,6 +193,10 @@ static int masks_build(float cell)
 
 typedef struct { image_t *im; float cell; int beat; } glyph_job_t;
 
+/* 색을 16단계마다 하나로 묶는다. 글자 그림은 칸마다 색이 조금씩 달라서 그대로 보내면 Sixel의 색 번호가 띠마다 아주
+ * 많아진다(보낼 양은 띠마다 쓰인 색의 수에 비례한다). 묶어도 눈으로는 차이가 거의 없다 */
+static inline uint8_t q16(float v) { int i = (int)(v > 255.0f ? 255.0f : v); return (uint8_t)((i & ~15) | 8); }
+
 /* 글자 칸의 줄 from부터 to 앞까지가 차지하는 픽셀 줄들을 그린다. 글자는 칸보다 조금 커서 위아래 줄로 넘어가므로
  * 이웃한 줄의 글자도 찍되 자기 픽셀 줄만 건드린다(여러 스레드가 같은 픽셀을 쓰지 않는다) */
 static void glyph_rows(int from, int to, void *arg)
@@ -209,7 +213,7 @@ static void glyph_rows(int from, int to, void *arg)
             float k = g->lum * g->lum * 0.34f;
             if (k < 0.012f) continue;
             int xa = (int)floorf((float)c * GW), xb = (int)floorf((float)(c + 1) * GW);
-            uint8_t v[3] = { (uint8_t)fminf(g->r * k, 255.0f), (uint8_t)fminf(g->g * k, 255.0f), (uint8_t)fminf(g->b * k, 255.0f) };
+            uint8_t v[3] = { q16(g->r * k), q16(g->g * k), q16(g->b * k) };
             for (int y = ya; y < yb; y++) {
                 uint8_t *p = im->px + ((size_t)y * (size_t)im->w + (size_t)xa) * 3;
                 for (int x = xa; x < xb && x < im->w; x++, p += 3) { p[0] = v[0]; p[1] = v[1]; p[2] = v[2]; }
@@ -223,7 +227,7 @@ static void glyph_rows(int from, int to, void *arg)
             int i = (int)(g->lum * (float)(LEVELS - 1) + 0.5f + (art_hash2(c * 31 + job->beat, r) - 0.5f) * 1.6f);
             i = i < 1 ? 1 : (i >= LEVELS ? LEVELS - 1 : i);
             float k = 0.45f + 0.55f * g->lum;
-            int cr = (int)fminf(g->r * k, 255.0f), cg = (int)fminf(g->g * k, 255.0f), cb = (int)fminf(g->b * k, 255.0f);
+            int cr = q16(g->r * k), cg = q16(g->g * k), cb = q16(g->b * k);
             int bx = (int)floorf(((float)c + 0.5f) * GW - job->cell * 0.25f + 0.5f) - MASK_PAD;
             int by = (int)floorf(((float)r + 0.5f) * GH - job->cell * 7.0f / 12.0f + 0.5f) - MASK_PAD;
             int w = mask[i].w, h = mask[i].h;
@@ -232,6 +236,7 @@ static void glyph_rows(int from, int to, void *arg)
                 const uint8_t *row = mask[i].a + (size_t)py * (size_t)w;
                 for (int px = 0; px < w; px++) {
                     int a = row[px], x = bx + px;
+                    a = a < 48 ? 0 : (a < 160 ? 128 : 255);        /* 가장자리의 섞임도 세 단계로 묶는다 */
                     if (!a || x < 0 || x >= im->w) continue;
                     uint8_t *p = im->px + ((size_t)(by + py) * (size_t)im->w + (size_t)x) * 3;
                     p[0] = (uint8_t)(p[0] + (cr - p[0]) * a / 255);
@@ -246,7 +251,7 @@ static void glyph_rows(int from, int to, void *arg)
  * 화면을 960으로 본 단위의 픽셀 수를 돌려준다. 그리지 못했으면 0.
  * 배경은 1초에 BG_FPS장만 바뀐다. 화면 전체가 바뀌는 장면이라 장마다 다시 보내면 터미널이 따라오지 못한다(초파리는
  * 제 줄만 바뀌므로 그대로 매 장 움직인다) */
-#define BG_FPS 10.0
+#define BG_FPS 4.0
 static float art_draw(image_t *im, int bg, double t, int panel)
 {
     if (!im || im->w < 400) return 0.0f;
@@ -277,10 +282,11 @@ static float art_draw(image_t *im, int bg, double t, int panel)
             for (int c = (int)(540.0f * COLS / ART_W); c < COLS; c++)
                 art_grid[r][c].lum *= 1.0f - 0.74f * art_smooth(548.0f, PANEL_X - 6.0f, ART_X(c));
 
-    /* 칸마다 밝기에 맞는 글자를 찍는다. 글자가 조금씩 바뀌어 살아 있는 것처럼 보인다 */
+    /* 칸마다 밝기에 맞는 글자를 찍는다. 같은 밝기여도 칸마다 글자를 조금 흩지만 시간에 따라 바꾸지는 않는다.
+     * 움직이지 않는 곳은 프레임마다 똑같아야 터미널에 다시 보내지 않는다(sixel.c는 바뀐 곳만 보낸다) */
     float cell = GH * 1.2f;
     if (cell != mask_cell && !masks_build(cell)) return 0.0f;
-    glyph_job_t job = { im, cell, (int)(bt * BG_FPS) / 2 };
+    glyph_job_t job = { im, cell, 0 };
     par_for(ROWS, 6, glyph_rows, &job);
     return u;
 }
