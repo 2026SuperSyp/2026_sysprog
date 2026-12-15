@@ -10,7 +10,7 @@
  *   flood     watch와 같되 게임 중에 입력을 쉬지 않고 보낸다
  *   probe     watch와 같되 게임 중에 --after(ms)마다 키를 하나 보낸다. 판정 때 "PROBE sent=보낸 수 got=점수"를
  *             찍는다. stage_t_count와 같이 쓰면 점수가 스테이지에 닿은 내 입력의 수다
- *   skip      watch와 같되 규칙 설명 때 스페이스를 한 번 누르고(봇처럼), 게임 중에 --after(ms)마다 스페이스를 누른다
+ *   skip      watch와 같되 규칙 설명 때 넘어갈 때까지 스페이스를 누르고, 게임 중에 --after(ms)마다 스페이스를 누른다
  *             ("남은 시간 넘기기"). --after=0이면 게임 중에는 누르지 않는다. 판정 때
  *             "SKIP round=.. sent=누른 수 frames=받은 화면 수 fast=그 가운데 FRAME_FAST인 수 fast_ms=게임 단계가 시작되고
  *             첫 FRAME_FAST 화면이 오기까지(없으면 -1) auto=FRAME_AUTO_MASK 자리가 0이 아닌 화면 수 auto_max=그 자리의
@@ -168,7 +168,7 @@ static int run_watch(int flood)
     int probing = flood == 2 || (flood == 3 && after_ms > 0);
     uint16_t probe_key = flood == 3 ? ' ' : 'a';
     long frames = 0, total_frames = 0, sent = 0, bytes = 0, probed = 0, fast = 0, autos = 0, auto_max = 0;
-    int64_t t0 = now_ms(), last_frame = 0, gap = 0, next_probe = 0, pinged = 0, play_at = 0, fast_at = 0;
+    int64_t t0 = now_ms(), last_frame = 0, gap = 0, next_probe = 0, pinged = 0, play_at = 0, fast_at = 0, next_card = 0;
     if (fd < 0 || put_hello(fd, PROTO_VERSION) != 0) { printf("END 접속 실패\n"); return 1; }
 
     for (;;) {
@@ -177,6 +177,12 @@ static int run_watch(int flood)
         if (now - pinged >= 1000) {                  /* 서버가 말 없는 접속을 끊으므로 1초마다 알린다 */
             pinged = now;
             put_msg(fd, MSG_PING, NULL, 0);
+        }
+        /* 규칙 설명을 건너뛴다(모두 누르면 넘어간다). 서버는 처음 0.8초(CARD_MIN_MS) 동안 누른 것을 세지 않으므로
+         * 한 번만 누르면 60초를 기다리게 된다. 넘어갈 때까지 0.3초마다 누른다 */
+        if (flood == 3 && last_phase == PH_CARD && now >= next_card) {
+            put_key(fd, ' ');
+            next_card = now + 300;
         }
         if (probing && last_phase == PH_PLAY && now >= next_probe) {
             if (put_key(fd, probe_key) != 0) { printf("END 접속이 끊겼습니다 probed=%ld\n", probed); return 1; }
@@ -272,7 +278,6 @@ static int run_watch(int flood)
                        autos, auto_max, (long long)(play_at > 0 ? now - play_at : -1));
                 probed = 0;
             }
-            if (flood == 3 && ph.phase == PH_CARD) put_key(fd, ' ');    /* 규칙 설명을 건너뛴다(모두 누르면 넘어간다) */
             if (ph.phase == PH_PLAY) play_at = now;
             int was = last_phase;
             frames = 0;

@@ -2,7 +2,7 @@
 #
 #   make                         전부 빌드
 #   make test                    자동 검사
-#   make test-fail               고장 상황 검사 (스테이지 죽이기, 접속 끊기, 잘못된 메시지, 스레드 경합 등 10가지)
+#   make test-fail               고장 상황 검사 (스테이지 죽이기, 접속 끊기, 잘못된 메시지, 스레드 경합 등 11가지)
 #   make run STAGE=이름          스테이지 하나를 3분할 화면으로 실행 (SEED=, PLAYERS=, BRAIN=fast|slow|real)
 #   make bot STAGE=이름          화면 없이 여러 판을 돌려 검사
 #   make screen SCREEN=이름      화면 하나를 예시 상태로 띄움 (CASE=)
@@ -24,6 +24,7 @@
 #
 # 빌드 방식은 두 가지다. 위의 어느 명령에나 MODE=release 를 붙일 수 있다(예: make server MODE=release).
 #   MODE=dev (기본)              build/dev/ 에 만든다. 메모리 검사를 켠다. 만들고 검사할 때 쓴다
+#                                (검사 도구가 없는 컴퓨터에서는 저절로 검사 없이 빌드한다)
 #   MODE=release                 build/release/ 에 만든다. 검사 없이 최적화한다. 발표할 때 쓴다
 #
 # 경로는 전부 상대 경로다. 저장소 폴더 이름에 공백이 있어도 깨지지 않게 하려는 것이다.
@@ -44,10 +45,16 @@ override MODE := $(or $(MODE),dev)
 CC      := gcc
 B       := build/$(MODE)
 ifeq ($(MODE),dev)
-CFLAGS  := -std=gnu11 -Wall -Wextra -g -O1 -fno-omit-frame-pointer \
-           -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+# 메모리 검사 도구(libasan, libubsan)가 깔려 있지 않은 컴퓨터에서도 make 가 되게 한다.
+# 검사를 켠 빈 프로그램이 링크되는지 먼저 보고, 안 되면 검사 없이 빌드한다(알림 한 줄).
+SAN     := -fsanitize=address,undefined -fno-sanitize-recover=undefined
+ifeq ($(shell d=$$(mktemp -d) && printf 'int main(void){return 0;}\n' | $(CC) $(SAN) -x c - -o $$d/a 2>/dev/null && echo ok; rm -rf "$$d"),)
+$(info 알림: 메모리 검사 도구(libasan, libubsan)가 없어 검사 없이 빌드합니다.)
+SAN     :=
+endif
+CFLAGS  := -std=gnu11 -Wall -Wextra -g -O1 -fno-omit-frame-pointer $(SAN) \
            -D_GNU_SOURCE -Iinclude -I. -MMD -MP -pthread
-LDFLAGS := -fsanitize=address,undefined -pthread
+LDFLAGS := $(SAN) -pthread
 else ifeq ($(MODE),release)
 # assert는 남긴다(NDEBUG를 주지 않는다).
 CFLAGS  := -std=gnu11 -Wall -Wextra -g -O2 -D_GNU_SOURCE -Iinclude -I. -MMD -MP -pthread
@@ -224,7 +231,7 @@ demo-local: all brain-check
 	 sleep 0.2; $(B)/client --port=$(or $(PORT),4620) --name=$(or $(NAME),YOU); st=$$?; $(RESTORE); \
 	 kill $$sv $$b1 $$b2 2>/dev/null; exit $$st
 
-# 서버와 클라이언트가 고장 상황을 버티는지 본다. 포트 4720~4729를 쓴다.
+# 서버와 클라이언트가 고장 상황을 버티는지 본다. 포트 4720~4730을 쓴다.
 test-fail: all
 	@SSP_BUILD=$(B) sh tests/fail.sh
 

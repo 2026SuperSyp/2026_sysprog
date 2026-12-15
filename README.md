@@ -1,9 +1,11 @@
 # 슈퍼 시프 파티
 
-2026 시스템프로그래밍(ELEC462) 팀 프로젝트. 터미널에서 여럿이 접속해 하는 파티 게임이다. 참가자는 미니게임에서 **초파리 뇌 시뮬레이터가 움직이는 초파리**와 겨루고, 살아남은 사람들이 3D 화면에서 큰 초파리와 싸운다.
+2026 시스템프로그래밍(ELEC462) 5팀(Team 5) 팀 프로젝트. 터미널에서 여럿이 접속해 하는 파티 게임이다. 참가자는 미니게임에서 **초파리 뇌 시뮬레이터가 움직이는 초파리**와 겨루고, 살아남은 사람들이 3D 화면에서 큰 초파리와 싸운다.
 
-- 언어는 C(gnu11)이고 외부 라이브러리 없이 리눅스 시스템 호출과 pthread만 쓴다. C 코드는 주석과 빈 줄을 빼고 17,000줄쯤이다(검사 코드 2,000줄쯤 포함).
+- 언어는 C(gnu11)이고 외부 라이브러리 없이 리눅스 시스템 호출과 pthread만 쓴다. C 코드는 주석과 빈 줄을 빼고 22,000줄쯤이다(검사 코드 2,800줄쯤 포함). 게임(서버, 클라이언트, 미니게임, 뇌 시뮬레이터)은 전부 C이고, 파이썬과 셸 스크립트는 뇌 자료와 글꼴을 변환하고 검사를 돌리는 도구에만 쓴다.
 - 초파리의 뇌는 공개된 실제 배선 자료(FlyWire v783, 뉴런 138,639개, 연결 약 1,509만 개) 위에서 논문의 식으로 발화를 계산한다. 코드는 전부 직접 썼고, 공개 자료에서는 데이터와 논문의 식만 가져왔다(출처는 아래).
+
+English summary: [below](#english-summary)
 
 | 보스전: 걸어오는 초파리 | 보스전: 벽에 붙은 초파리 |
 |---|---|
@@ -40,7 +42,7 @@
 Ubuntu 24.04(WSL2 포함), `gcc`, `make`가 있으면 된다.
 
 ```sh
-make                      # 전부 빌드 (build/dev, 메모리 검사 켬)
+make                      # 전부 빌드 (build/dev, 메모리 검사 켬. 검사 도구가 없으면 저절로 검사 없이 빌드)
 make test                 # 자동 검사
 make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 ```
@@ -398,11 +400,23 @@ cd 2026_sysprog && git pull && make release
 - 실제로는 비행 중 회피 뉴런과 착지 뉴런이 날 때만 반응한다. 이 뇌 모델은 날고 있는지를 모르므로, 떠 있을 때만 그 뉴런을 읽는 것은 게임 쪽이 한다.
 - 돌진, 날갯짓으로 밀어내기, 가장 오래 떠 있는 시간 같은 것은 연구가 아니라 게임 규칙이다.
 
-## 팀원 공지
+## English summary
 
-**`main`을 받고(`git pull`) [`docs/guide.md`](docs/guide.md) 맨 위의 "바뀐 것"을 읽어 주세요.**
+**Super Syp Party** is the ELEC462 System Programming team project of Team 5: a multiplayer party game that runs entirely in the terminal. Up to three players join one server and play four 20-second mini-games against a fruit fly driven by a whole-brain simulation (FlyWire v783 wiring data, 138,639 neurons, a leaky integrate-and-fire simulator we wrote ourselves). The survivors then fight a giant fly together in a 3D boss stage.
 
-- 올리기 전에 `make test-stage STAGE=내스테이지 BRAIN=real`을 돌려 "통과"를 봅니다.
-- 진짜 뇌는 가짜 뇌와 다르게 반응합니다. 음식 골라 먹기(짠맛, 물), 파리채 피하기, 플래핑 플라이는 수치를 진짜 뇌에서 다시 확인해야 합니다.
-- 스테이지에서 `rand`, `time`, `sleep` 같은 함수를 쓰면 빌드가 멈춥니다. 고치는 방법은 안내에 있습니다.
-- 진짜 뇌를 쓰는 컴퓨터는 받은 뒤 `make brain-groups`를 한 번 돌립니다. 서버와 클라이언트는 같은 커밋으로 다시 빌드합니다.
+- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 22,000 lines without comments and blank lines.
+- Key features and the system programming behind them:
+  - Multi-client lobby over TCP with spectators and reconnection (`socket`, `accept4`, `poll`, `eventfd`, threads, mutexes, condition variables)
+  - Each mini-game runs as its own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)
+  - The fly brain runs as a separate process and talks through shared memory (`shm_open`, `mmap`, semaphores, seqlock); a watchdog thread restarts it when it hangs or dies
+  - Crash-safe ranking file (`flock`, `fsync`, `rename`), UDP server discovery, a FIFO control channel, daemon mode
+- Build and run on Ubuntu 24.04 (WSL2 works) with `gcc` and `make`:
+
+```sh
+make                      # build everything
+make test                 # automated tests
+make demo-local           # server + 2 bots + you, on one machine
+```
+
+- The terminal must be at least 240 x 67 cells: go full screen, then press `Ctrl` + `-` to shrink the font.
+- The real brain needs `make brain-data` once (downloads about 130 MB, needs Python 3). Without it the game runs with a rule-based stand-in brain.
