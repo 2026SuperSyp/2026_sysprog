@@ -300,14 +300,13 @@ cd 2026_sysprog && git pull && make release
 프로세스는 넷으로 나뉘고, 서로 다른 통로로 이야기한다.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph CL["💻 클라이언트 (사람마다 하나)"]
-        c1["수신 스레드"]
-        c2["입력 스레드<br/>(터미널, 마우스)"]
-        c3["그리기 · 내보내기 스레드<br/>+ 그리기 일꾼 스레드들"]
+        direction LR
+        c1["수신 스레드"] ~~~ c2["입력 스레드<br/>(터미널, 마우스)"] ~~~ c3["그리기 · 내보내기 스레드<br/>+ 그리기 일꾼 스레드들"]
     end
     subgraph SV["🖥️ 서버"]
-        gm{"게임 마스터<br/>사건 큐 + poll 하나로 전부 진행"}
+        gm(["게임 마스터<br/>사건 큐 + poll 하나로 전부 진행"])
         acc["접속 받기 스레드"]
         rw["접속마다 읽기 · 쓰기 스레드"]
         sig["시그널 스레드<br/>SIGCHLD · SIGALRM · SIGINT"]
@@ -371,7 +370,7 @@ flowchart LR
 | 터미널과 장치 | `ioctl`(`tcgetattr` `tcsetattr` `isatty`, `TIOCGWINSZ`, `EVIOCGNAME`) |
 | 자원 | `getrusage` `setpriority` `getrandom` |
 
-스레드와 동기화는 pthread(`pthread_create` `pthread_join` `pthread_detach`, mutex, 조건 변수의 `wait` `timedwait` `signal` `broadcast`), POSIX 세마포어(`sem_init` `sem_post` `sem_timedwait`), 원자 연산으로 만든 seqlock을 쓴다.
+스레드와 동기화는 pthread(`pthread_create` `pthread_join` `pthread_detach`, mutex, 조건 변수의 `wait` `timedwait` `signal` `broadcast`), POSIX 세마포어(`sem_init` `sem_post` `sem_clockwait` `sem_getvalue`), 원자 연산으로 만든 seqlock을 쓴다.
 
 **기능별로 쓴 것**
 
