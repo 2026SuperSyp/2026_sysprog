@@ -12,7 +12,7 @@
 
 <sub>실제 게임 화면을 녹화한 것(진짜 뇌). 경고 → 3D 보스전(다가가면 초파리가 뛰어올라 달아난다) → 전멸 → 랭킹</sub>
 
-[과제 요건](#-과제-요건-한눈에-보기) · [게임 소개](#-게임-소개) · [핵심 기능](#-핵심-기능) · [빌드와 실행](#-빌드와-실행) · [조작](#️-조작과-규칙) · [구조](#️-구조) · [시스템 프로그래밍](#-시스템-프로그래밍-요소) · [초파리 뇌](#-초파리-뇌) · [팀](#-팀) · [English](#-english-summary)
+[과제 요건](#-과제-요건-한눈에-보기) · [게임 소개](#-게임-소개) · [핵심 기능](#-핵심-기능) · [빌드와 실행](#-빌드와-실행) · [조작](#️-조작과-규칙) · [구조와 흐름](#️-구조와-흐름) · [시스템 프로그래밍](#-시스템-프로그래밍-요소) · [초파리 뇌](#-초파리-뇌) · [팀](#-팀) · [English](#-english-summary)
 
 </div>
 
@@ -48,8 +48,7 @@ flowchart LR
 
 미니게임 화면. 왼쪽 칸이 초파리, 노란 테두리가 내 칸, 오른쪽 위가 다른 참가자, 오른쪽 아래가 초파리 뇌의 지금 모습이다. 맨 위에 조작 키와 남은 시간, 맨 아래에 점수와 초파리와의 줄다리기 막대가 있다.
 
-<details>
-<summary><b>정지 화면 더 보기</b> (보스전, 미니게임 여섯 가지, 입장 화면·로비·랭킹)</summary>
+### 정지 화면
 
 | 보스전: 걸어오는 초파리 | 보스전: 벽에 붙은 초파리 |
 |---|---|
@@ -71,8 +70,6 @@ flowchart LR
 | ![입장 화면](docs/img/screen_title.png) | ![로비](docs/img/screen_lobby.png) | ![랭킹](docs/img/screen_rank.png) |
 
 - 이름과 점수는 예로 넣은 것이다. 이 배경은 픽셀 그림(Sixel)을 받는 터미널에서만 나온다.
-
-</details>
 
 ## ✨ 핵심 기능
 
@@ -105,8 +102,32 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 - 명령의 전체 목록은 `make help`로 본다(`Makefile` 맨 위에도 있다). 게임이 부르는 시스템 콜의 목록은 `make syscalls`로 본다.
 
-<details>
-<summary><b>여러 명이 같이 하기</b> (여러 컴퓨터에서 접속, 단계별 안내, 막힐 때)</summary>
+### 빌드와 검사의 흐름
+
+```mermaid
+flowchart LR
+    M["make"] --> P{"메모리 검사 도구<br/>(libasan) 있나?"}
+    P -->|예| S1["검사 켜고 컴파일"]
+    P -->|아니오| S2["검사 없이 컴파일"]
+    S1 & S2 --> O["목적 파일 *.o<br/>(-MMD로 헤더 의존성 추적)"]
+    O --> L1["server, client, brain_proc"]
+    O --> L2["stage_이름<br/>stages/ 폴더마다 저절로"]
+    O --> L3["도구<br/>screen_preview, termbench,<br/>brainprobe, bossbot, braintable"]
+    L1 & L2 --> T["make test<br/>단위 검사 + 서버를 띄워 끝까지"]
+    L1 & L2 --> TF["make test-fail<br/>고장 상황 11가지"]
+    O --> SC["make syscalls<br/>시스템 콜 58종"]
+    classDef proc fill:#e8f0fe,stroke:#4a6fd1,color:#111
+    classDef ipc fill:#fff4d6,stroke:#c99a06,color:#111
+    classDef file fill:#eef7ee,stroke:#3c8d40,color:#111
+    classDef core fill:#fde8ef,stroke:#c43b6b,color:#111,font-weight:bold
+    classDef bad fill:#fdecea,stroke:#c62828,color:#111
+    class M core
+    class S1,S2,O ipc
+    class L1,L2,L3 proc
+    class T,TF,SC file
+```
+
+### 여러 명이 같이 하기
 
 서버는 한 사람만 띄우고 나머지는 그 서버에 접속한다. 참가자 자리는 3개이고 그 뒤로 들어온 사람은 관전한다. 자세한 것은 [`docs/network.md`](docs/network.md)에 있다.
 
@@ -120,8 +141,7 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 | 3 | 접속하는 사람 | 받은 주소로 입장 |
 | 4 | 모두 | 준비하고 시작 |
 
-<details>
-<summary><b>단계별 안내 펼치기</b> (설치와 빌드, 서버 띄우기, 접속, 시작, 막힐 때)</summary>
+**단계별 안내**
 
 **1. 모두: 설치와 빌드 (처음 한 번)**
 
@@ -199,12 +219,7 @@ cd 2026_sysprog && git pull && make release
 
 맥의 가상 머신 같은 ARM 컴퓨터에서도 같은 명령으로 빌드된다.
 
-</details>
-
-</details>
-
-<details>
-<summary><b>터미널과 뇌 자료가 없을 때</b> (Sixel 그림과 글자 칸 화면, 가짜 뇌로 바뀌기)</summary>
+### 터미널과 뇌 자료가 없을 때
 
 화면을 터미널에 보내는 방법이 둘이고, 클라이언트가 시작할 때 터미널에 물어보고 고른다.
 
@@ -220,9 +235,9 @@ cd 2026_sysprog && git pull && make release
 - 받는 자료는 130MB쯤이고 저장소에는 들어 있지 않다(`data/`는 올리지 않는다).
 - 프로그램이 죽어도 터미널은 원래대로 돌아온다. 그래도 화면이 이상하면 `reset`을 친다.
 
-</details>
-
 ## 🕹️ 조작과 규칙
+
+### 조작 키
 
 | 단계 | 키 |
 |---|---|
@@ -235,7 +250,7 @@ cd 2026_sysprog && git pull && make release
 | 보스전 2페이즈 (초파리 추격) | `A` `D` 차선, `W` 또는 `스페이스` 점프, `S` 슬라이드. 물리면 탈락. 초파리와 차선이 다르면 물리지 않는다(화면 아래의 뒤 거울이 초파리의 자리를 보여 준다) |
 | 어디서나 | `Tab` 볼 화면 바꾸기(관전), `Q` 나가기 |
 
-**판의 흐름**
+### 판의 흐름
 
 **로비 → 미니게임 4라운드 → 보스전 → 랭킹**
 
@@ -243,9 +258,6 @@ cd 2026_sysprog && git pull && make release
 - 기회를 다 잃어도 남은 라운드를 계속 뛰고(부활전), 그 라운드에서 초파리를 이기면 기회 하나로 돌아온다.
 - 보스전에는 마지막 라운드가 끝났을 때 기회가 남은 사람이 간다.
 - 미니게임은 여섯 개 가운데 네 개가 판마다 섞인 순서로 나온다(`--order`로 정할 수 있다).
-
-<details>
-<summary><b>규칙 더 보기</b> (콤보와 보너스, 부활, 남은 시간 빨리 감기, 보스전 2페이즈)</summary>
 
 ### 콤보, 피버, 보너스
 
@@ -293,68 +305,257 @@ cd 2026_sysprog && git pull && make release
 - 통로를 30초 동안 달려 초파리에게서 달아나고, 한 명이라도 물리지 않으면 참가자가 이긴다.
 - 기준과 길이는 `boss/config.ini`의 `phase2_hp`, `phase2_ticks`다(`phase2_hp = 0`이면 2페이즈가 없다).
 
-</details>
+## 🏗️ 구조와 흐름
 
-## 🏗️ 구조
+그림 여덟 장이다. 1은 전체, 2와 3은 서버 안과 한 틱, 4부터 8은 고장이 났을 때와 데이터가 흐르는 길이다.
 
-프로세스는 넷으로 나뉘고, 서로 다른 통로로 이야기한다.
+### 1. 전체 구성도
+
+```mermaid
+flowchart LR
+    subgraph PC["👥 참가자 컴퓨터 (참가 3명 + 관전)"]
+        C1["💻 client<br/>사람마다 하나"]
+    end
+    subgraph HOST["🖥️ 서버 컴퓨터"]
+        SV["⚙️ server<br/>게임 마스터 + 스레드"]
+        ST["🎲 stage_이름<br/>미니게임 하나 = 프로세스 하나"]
+        BR["🧠 brain_proc<br/>뉴런 138,639개"]
+        SHM[("공유 메모리<br/>/ssp_brain_서버pid<br/>seqlock + 세마포어")]
+        RK[/"📄 랭킹 파일"/]
+        FF[/"관리 창구 FIFO"/]
+        DT[("data/brain.bin<br/>뇌 배선")]
+    end
+    C1 <-->|"TCP<br/>입력 ↑ 화면 ↓"| SV
+    C1 -.->|"UDP 브로드캐스트<br/>서버 찾기"| SV
+    SV ==>|"fork + execv<br/>파이프 두 개"| ST
+    SV ==>|"fork + execv<br/>감시, 다시 띄우기"| BR
+    ST <-->|"미니게임: 자극 ↓ 반응 ↑"| SHM
+    SV <-->|"보스전: 자극 ↓ 반응 ↑"| SHM
+    SHM <--> BR
+    DT -->|mmap| BR
+    SV -->|"flock, fsync, rename"| RK
+    FF -->|"echo boss > ..."| SV
+    classDef proc fill:#e8f0fe,stroke:#4a6fd1,color:#111
+    classDef ipc fill:#fff4d6,stroke:#c99a06,color:#111
+    classDef file fill:#eef7ee,stroke:#3c8d40,color:#111
+    classDef core fill:#fde8ef,stroke:#c43b6b,color:#111,font-weight:bold
+    classDef bad fill:#fdecea,stroke:#c62828,color:#111
+    class C1,SV,ST,BR proc
+    class SHM,FF ipc
+    class RK,DT file
+```
+
+- 프로세스는 넷이다. 클라이언트(사람마다 하나), 서버, 스테이지(라운드마다 새로 띄운다), 뇌.
+- 공유 메모리는 서버가 만들고 지운다. 미니게임 동안은 스테이지가, 보스전 동안은 서버가 뇌와 자극과 반응을 주고받는다.
+
+### 2. 서버 안: 스레드와 사건 큐
 
 ```mermaid
 flowchart TB
-    subgraph CL["💻 클라이언트 (사람마다 하나)"]
+    subgraph IN["사건을 넣기만 하는 스레드들 (게임 상태는 건드리지 않는다)"]
         direction LR
-        c1["수신 스레드"] ~~~ c2["입력 스레드<br/>(터미널, 마우스)"] ~~~ c3["그리기 · 내보내기 스레드<br/>+ 그리기 일꾼 스레드들"]
+        acc["접속 받기<br/>accept4"]
+        rd["접속마다 읽기<br/>recv"]
+        sig["시그널 전담<br/>sigwaitinfo"]
+        fnd["서버 찾기<br/>UDP"]
+        ctl["관리 창구<br/>FIFO"]
+        wd["뇌 감시<br/>심장 박동 확인"]
+        acc ~~~ rd ~~~ sig ~~~ fnd ~~~ ctl ~~~ wd
     end
-    subgraph SV["🖥️ 서버"]
-        gm(["게임 마스터<br/>사건 큐 + poll 하나로 전부 진행"])
-        acc["접속 받기 스레드"]
-        rw["접속마다 읽기 · 쓰기 스레드"]
-        sig["시그널 스레드<br/>SIGCHLD · SIGALRM · SIGINT"]
-        fnd["서버 찾기 스레드"]
-        ctl["관리 창구 스레드"]
-        wd["뇌 감시 스레드"]
-        Q[("사건 큐<br/>(eventfd로 깨움)")]
+    Q[("사건 큐<br/>mutex + eventfd로 깨움")]
+    GM(["🎯 게임 마스터 (하나뿐)<br/>poll 하나로 사건 큐, 스테이지 파이프, 마감 시각을 본다"])
+    subgraph OUT["접속자마다"]
+        direction LR
+        qq["보내기 큐<br/>순서대로 다 가야 하는 것<br/>(로비, 판정, 랭킹)"]
+        lt["최신 화면 한 칸<br/>덮어쓰기<br/>(화면, 보스 상태)"]
+        wr["쓰기 스레드<br/>조건 변수로 기다렸다 send"]
     end
-    ST["🎲 스테이지 프로세스<br/>(미니게임 하나)"]
-    BR["🧠 뇌 프로세스<br/>(뉴런 138,639개)"]
-    FF[/"named pipe (FIFO)"/]
-    CL <-->|TCP| rw
-    CL -.->|"UDP 브로드캐스트 (서버 찾기)"| fnd
-    FF --> ctl
-    acc & rw & sig & fnd & ctl & wd -.-> Q
-    Q --> gm
-    gm <-->|"파이프 두 개: 틱 · 입력 ↓ 화면 ↑"| ST
-    gm <-->|"공유 메모리 + 세마포어: 자극 ↓ 반응 ↑"| BR
-    wd -.->|"멈춤 · 죽음 감시, 다시 띄우기"| BR
+    qq & lt --> wr
+    IN -->|"사건 넣기"| Q --> GM -->|"보낼 것 맡기기"| OUT
+    classDef proc fill:#e8f0fe,stroke:#4a6fd1,color:#111
+    classDef ipc fill:#fff4d6,stroke:#c99a06,color:#111
+    classDef file fill:#eef7ee,stroke:#3c8d40,color:#111
+    classDef core fill:#fde8ef,stroke:#c43b6b,color:#111,font-weight:bold
+    classDef bad fill:#fdecea,stroke:#c62828,color:#111
+    class acc,rd,sig,fnd,ctl,wd proc
+    class Q,qq,lt ipc
+    class GM core
 ```
 
 - **게임 마스터만 게임의 상태를 바꾼다.** 다른 스레드는 일어난 일(접속, 입력, 시그널, 관리 명령)을 사건 큐에 넣고 `eventfd`로 깨우기만 한다. 그래서 게임 상태에는 잠금이 필요 없다.
 - **스테이지와 뇌는 따로 도는 프로세스다.** 미니게임이 죽거나 뇌가 멈춰도 서버는 살아 있고, 그 라운드만 무효로 하거나 뇌를 다시 띄운다.
 - **시그널은 한 스레드만 받는다.** 스레드를 만들기 전에 모두 막아 두고(`pthread_sigmask`) 전담 스레드가 `sigwaitinfo`로 받는다.
 
-<details>
-<summary><b>글자로 그린 구조도</b> (위 그림과 같은 내용)</summary>
+### 3. 한 틱(50ms)이 흐르는 길
 
-```
- 클라이언트 (사람마다 하나)                   서버
- ┌────────────────────────┐   TCP    ┌──────────────────────────────────────────┐
- │ 수신 스레드             │◄────────►│ 접속마다: 읽기 스레드, 쓰기 스레드          │
- │ 입력 스레드(터미널, 마우스)│          │ 접속 받기 스레드                           │
- │ 그리기, 내보내기 스레드   │   UDP    │ 시그널 스레드 (SIGCHLD, SIGALRM, SIGINT 등)│
- └────────────────────────┘◄ ─ ─ ─ ─►│ 서버 찾기 스레드                           │
-                             (찾기)   │ 관리 창구 스레드 ◄── 이름 있는 파이프        │
-                                      │ 뇌 감시 스레드                             │
-                                      │ 게임 마스터 (사건 큐 + poll 하나로 전부 진행) │
-                                      └───────┬──────────────────────┬───────────┘
-                                   파이프 두 개 │                      │ 공유 메모리 + 세마포어
-                                (틱·입력 ↓ 화면 ↑)│                      │ (자극 ↓ 반응 ↑)
-                                      ┌───────▼────────┐      ┌──────▼─────────┐
-                                      │ 스테이지 프로세스 │      │ 뇌 프로세스      │
-                                      │ (미니게임 하나)   │      │ (뉴런 138,639개) │
-                                      └────────────────┘      └────────────────┘
+```mermaid
+sequenceDiagram
+    autonumber
+    participant K as 커널<br/>(setitimer)
+    participant SG as 시그널 스레드
+    participant GM as 게임 마스터
+    participant ST as 스테이지<br/>프로세스
+    participant BR as 뇌 프로세스
+    participant WR as 쓰기 스레드
+    participant CL as 클라이언트
+    CL->>GM: 키 입력 (TCP → 읽기 스레드 → 사건 큐)
+    GM->>ST: MSG_INPUT (파이프, 받자마자 넘김)
+    K->>SG: SIGALRM (50ms마다)
+    SG->>GM: 사건 큐 + eventfd
+    GM->>ST: MSG_TICK (파이프)
+    Note over ST: 입력 처리 → 뇌의 최근 반응 읽기 → stage_tick(0.05)
+    ST->>BR: 이번 틱의 자극 (공유 메모리 + sem_post)
+    Note over BR: LIF 계산 0.1ms × 500스텝<br/>(평균 약 5ms)
+    BR-->>ST: 반응 (공유 메모리 + sem_post)
+    ST->>GM: MSG_FRAME (파이프, RLE 압축 화면)
+    GM->>WR: 접속자마다 최신 화면 칸에 넣기
+    WR->>CL: TCP send
+    Note over CL: 합성 → Sixel 인코딩 → 터미널
 ```
 
-</details>
+- 스테이지는 뇌를 기다리지 않는다. 그 틱의 반응이 아직 오지 않았으면 직전 반응을 쓴다. 그래서 뇌가 느려져도 게임은 멈추지 않는다.
+- 코드: `core/server.c`의 `game_master`, `on_deadline`, `on_stage_readable`, `core/stage_host.c`, `brain/brain_api.c`, `brain/brain_proc.c`
+
+### 4. 미니게임 프로세스의 일생
+
+```mermaid
+flowchart TB
+    A["라운드 시작"] --> B["pipe2(O_CLOEXEC) 두 개"]
+    B --> C{"fork()"}
+    C -->|"자식"| D["시그널 마스크 풀기, SIGPIPE 기본값<br/>prctl(PR_SET_PDEATHSIG): 서버가 죽으면 같이 죽는다<br/>통로 fd 두 개만 exec 뒤에도 남긴다(fcntl)<br/>dup2: 표준 출력과 오류를 로그 파일로"]
+    D --> E["execv(stage_이름)"]
+    C -->|"부모: 게임 마스터"| F["자식 쪽 파이프 끝 닫기<br/>O_NONBLOCK: 스테이지가 멈춰도 서버는 막히지 않는다"]
+    E & F --> G["MSG_INFO: 제목, 규칙, 틱 수"]
+    G --> H["틱 루프<br/>MSG_TICK ↔ MSG_FRAME"]
+    H -->|"정상"| I["MSG_RESULT → 판정"]
+    H -->|"죽음 (kill -9 등)"| J["SIGCHLD → waitpid(WNOHANG)<br/>더 없을 때까지 거둔다"]
+    H -->|"2초 동안 답이 없음"| K["kill(SIGKILL)"]
+    K --> J
+    J --> L["그 라운드만 무효<br/>서버와 다른 참가자는 그대로"]
+    classDef proc fill:#e8f0fe,stroke:#4a6fd1,color:#111
+    classDef ipc fill:#fff4d6,stroke:#c99a06,color:#111
+    classDef file fill:#eef7ee,stroke:#3c8d40,color:#111
+    classDef core fill:#fde8ef,stroke:#c43b6b,color:#111,font-weight:bold
+    classDef bad fill:#fdecea,stroke:#c62828,color:#111
+    class A,E,G,H proc
+    class B,F ipc
+    class I file
+    class J,K,L bad
+```
+
+- 검사: `make test-fail`의 1~3번(스테이지를 `kill -9`로 죽이기, `SIGSTOP`으로 멈추기, 뜨자마자 죽기)
+- 코드: `core/server.c`의 `stage_spawn`, `reap_children`, `on_deadline`
+
+### 5. 뇌 감시와 복구
+
+```mermaid
+stateDiagram-v2
+    state "준비 중" as S1
+    state "도는 중" as S2
+    state "멈춤" as S3
+    state "죽음" as S4
+    state "다시 띄우기" as S5
+    state "가짜 뇌(fast)로 바꿈" as S6
+    [*] --> S1: fork + execv(brain_proc)
+    S1 --> S2: 첫 심장 박동
+    S1 --> S3: 10초 동안 박동 없음
+    S2 --> S3: 박동이 1초 동안 그대로
+    S3 --> S4: 게임 마스터가 SIGKILL
+    S2 --> S4: 스스로 죽음
+    S4 --> S5: SIGCHLD → waitpid
+    S5 --> S1: 재시작 횟수 +1, 뇌 쪽 칸 비우기
+    S5 --> S6: 3번 연달아 실패
+    S6 --> S1
+    note right of S2
+        감시 스레드가 100ms마다
+        공유 메모리의 심장 박동 수를 본다
+    end note
+    note right of S5
+        그동안 게임은 직전 반응 값으로 계속 간다
+    end note
+```
+
+- 검사: `make test`의 fallback 검사(뇌를 죽이면 같은 모델로 다시 띄우기, 자료를 지우고 죽이면 가짜 뇌로 바꾸기)
+- 코드: `core/brain_sup.c`, `brain/brain_shm.c`
+
+### 6. 끊겼다 다시 붙기
+
+```mermaid
+sequenceDiagram
+    participant CL as 클라이언트
+    participant RD as 읽기 스레드
+    participant GM as 게임 마스터
+    CL->>RD: HELLO (이름, 버전)
+    RD-->>CL: WELCOME + 세션 토큰 (getrandom, 64비트)
+    Note over CL,GM: 게임 진행 중
+    CL--xRD: 접속 끊김
+    RD->>GM: 끊김 사건
+    Note over GM: 자리, 점수, 기회를 10초 동안 남겨 둔다<br/>라운드는 계속 간다
+    loop 0.5초 간격, 16번까지
+        CL->>RD: 새 TCP 접속 + HELLO(옛 토큰)
+    end
+    RD->>GM: 접속 사건 (옛 토큰)
+    GM-->>CL: 같은 자리를 돌려준다 (점수, 기회, 이번 라운드의 칸 그대로)
+    Note over GM: 10초 안에 오지 않으면 나간 것으로 한다(보스전이면 쓰러진 것으로)
+```
+
+- 검사: `make test`의 rejoin 검사(`tests/rejoin.sh`)
+- 코드: `core/server.c`의 `on_join`, `on_leave`, `away_check`, `core/client.c`의 `rejoin`
+
+### 7. 화면이 터미널에 닿기까지
+
+```mermaid
+flowchart TB
+    subgraph SVS["⚙️ 서버 컴퓨터"]
+        direction LR
+        A["🎲 스테이지 프로세스<br/>stage_draw: 칸마다 색 번호 격자"] -->|"RLE 압축, 파이프"| B["게임 마스터<br/>접속자마다 최신 화면 한 칸<br/>(느린 접속자는 최신 것만)"]
+        BS["보스 계산 (게임 마스터 안)<br/>초당 20번: 위치, 방향, 체력"] -->|"MSG_BOSS"| B
+        B --> W["접속자마다 쓰기 스레드<br/>send"]
+    end
+    subgraph CLS["💻 클라이언트"]
+        direction LR
+        C["수신 스레드<br/>풀어서 상태에 저장<br/>(mutex)"] --> D["렌더 스레드<br/>합성: 초파리, 나, 다른 참가자, 뇌 지도<br/>보스전은 레이캐스팅 3D"]
+        D --> E["그리기 일꾼 스레드들<br/>줄 단위로 나눠 그린다"]
+        E --> F["Sixel 인코딩<br/>지난 장과 달라진 띠만"]
+        F --> G["내보내기 스레드<br/>write → 터미널"]
+    end
+    SVS ==>|"TCP"| CLS
+    classDef proc fill:#e8f0fe,stroke:#4a6fd1,color:#111
+    classDef ipc fill:#fff4d6,stroke:#c99a06,color:#111
+    classDef file fill:#eef7ee,stroke:#3c8d40,color:#111
+    classDef core fill:#fde8ef,stroke:#c43b6b,color:#111,font-weight:bold
+    classDef bad fill:#fdecea,stroke:#c62828,color:#111
+    class A,B,BS,W,C,D,E,G proc
+    class F ipc
+```
+
+- 코드: `core/frame.c`(RLE), `core/server.c`의 `conn_post`, `writer_main`, `core/client.c`의 `recv_main`, `run_screen`, `writer_main`, `ui/par.c`, `ui/sixel.c`
+
+### 8. 랭킹 파일 저장
+
+```mermaid
+flowchart TB
+    A["판이 끝남"] --> B["open(O_APPEND) + flock(LOCK_EX)<br/>시간 한도를 두고 잠금을 기다린다"]
+    B --> C["이번 판의 기록 줄을 끝에 붙여 write"]
+    C --> D{"fsync<br/>성공?"}
+    D -->|아니오| F["ftruncate로 원래 길이로 되돌림<br/>앞의 기록은 그대로 남는다"]
+    D -->|예| E{"파일이<br/>커졌나?"}
+    E -->|예| G["정리본을 임시 파일에 쓰고 fsync<br/>rename으로 한 번에 바꿔치기<br/>폴더도 fsync"]
+    E -->|아니오| H["끝 (잠금 풀림)"]
+    G --> H
+    classDef proc fill:#e8f0fe,stroke:#4a6fd1,color:#111
+    classDef ipc fill:#fff4d6,stroke:#c99a06,color:#111
+    classDef file fill:#eef7ee,stroke:#3c8d40,color:#111
+    classDef core fill:#fde8ef,stroke:#c43b6b,color:#111,font-weight:bold
+    classDef bad fill:#fdecea,stroke:#c62828,color:#111
+    class B,C proc
+    class G ipc
+    class F bad
+    class H file
+```
+
+- 검사: `tests/test_ranking.c`(`make test`)
+- 코드: `core/ranking.c`의 `ranking_append`, `compact`, `open_locked`
 
 ## 🔧 시스템 프로그래밍 요소
 
@@ -425,6 +626,38 @@ flowchart TB
 - **몸:** 뇌 자료에는 몸의 신경계가 없다. 다리 여섯의 걸음은 공개된 초파리 몸 모형 연구의 식으로 만든 생성기가 내고, 딛는 다리가 용수철로 몸을 민다.
 - **한계:** 날갯짓과 공기의 힘은 계산하지 않는다. 돌진 같은 보스의 공격은 게임 규칙이다. 무엇을 잰 값으로 넣었고 무엇이 가정인지는 [`docs/brain-notes.md`](docs/brain-notes.md)에 항목마다 적었다.
 
+### 뇌가 도는 길
+
+```mermaid
+flowchart LR
+    subgraph PREP["make brain-data (처음 한 번)"]
+        direction TB
+        D1[("Shiu 외 2024 자료<br/>Connectivity_783.parquet<br/>Completeness_783.csv")]
+        D2[("Schlegel 외 2024<br/>annotations.tsv (세포 유형)")]
+        CV["tools/brain_convert.py"]
+        BIN[("data/brain.bin<br/>뉴런 138,639개<br/>연결 15,091,983개")]
+        D1 & D2 --> CV --> BIN
+    end
+    subgraph RUN["게임 중: 틱(50ms)마다"]
+        direction TB
+        S["장면<br/>다가오는 것, 보이는 물체, 맛"]
+        IN["감각 뉴런에 자극<br/>LC4, LPLC2, LC9, LPLC4, 맛 뉴런"]
+        LIF["brain/lif.c<br/>LIF 뉴런 계산<br/>0.1ms × 500스텝"]
+        OUT["명령 뉴런의 발화 읽기<br/>DNp01, DNp09, DNa02, MDN, MN9, DNp06, DNp07"]
+        ACT["초파리 행동<br/>도약, 걷기, 회전, 후진, 먹기, 회피, 착지"]
+        S --> IN --> LIF --> OUT --> ACT
+    end
+    BIN -->|mmap| LIF
+    classDef proc fill:#e8f0fe,stroke:#4a6fd1,color:#111
+    classDef ipc fill:#fff4d6,stroke:#c99a06,color:#111
+    classDef file fill:#eef7ee,stroke:#3c8d40,color:#111
+    classDef core fill:#fde8ef,stroke:#c43b6b,color:#111,font-weight:bold
+    classDef bad fill:#fdecea,stroke:#c62828,color:#111
+    class D1,D2,BIN file
+    class CV,S,IN,OUT,ACT proc
+    class LIF core
+```
+
 ### 뇌가 장식이 아니라는 근거
 
 **배선을 섞으면 초파리가 반응하지 않는다.** 같은 시뮬레이터에 배선만 섞은 뇌를 넣어 비교했다(`make brain-compare`). 뉴런 수, 연결 수, 뉴런마다의 연결 수, 세기와 부호는 그대로 두고 "어느 뉴런으로 가는가"만 뒤섞었다.
@@ -450,9 +683,6 @@ flowchart TB
 
 - 재지 못한 것: 접속자가 모두 같은 컴퓨터에 있었으므로 통신 지연은 재지 않았다.
 - 실험 기록과 그 밖의 결과(맛 뉴런을 하나씩 켠 결과, 폭주 상태, 상수를 바꿔도 반응이 유지되는가)는 [`docs/brain-notes.md`](docs/brain-notes.md)에 있다.
-
-<details>
-<summary><b>인용한 연구와 쓴 방법</b> (배선 자료, 발화 계산, 뉴런 선택, 몸의 수치와 걸음, 뇌 그림 일곱 장)</summary>
 
 ### 인용한 연구와 쓴 방법
 
@@ -524,8 +754,6 @@ flowchart TB
 - 실제로는 비행 중 회피 뉴런과 착지 뉴런이 날 때만 반응한다. 이 뇌 모델은 날고 있는지를 모르므로, 떠 있을 때만 그 뉴런을 읽는 것은 게임 쪽이 한다.
 - 돌진, 날갯짓으로 밀어내기, 가장 오래 떠 있는 시간 같은 것은 연구가 아니라 게임 규칙이다.
 
-</details>
-
 ## 📝 프로포절에서 바뀐 점
 
 프로포절(11월 10일)에서는 "여럿이 하는 터미널 파티 게임"을 만들겠다고 했다. 주제와 뼈대(로비, 프로세스로 떼어 낸 미니게임, 랭킹, 재접속)는 그대로이고, **겨루는 상대를 사람끼리에서 초파리 뇌 시뮬레이터로 바꾼 것**이 가장 큰 변화다. 나머지 변화는 대부분 여기서 따라 나왔다.
@@ -534,8 +762,7 @@ flowchart TB
 - 계획에 없었는데 넣은 것: 초파리 뇌 프로세스와 감시·재시작·가짜 뇌 전환, 3D 보스전과 2페이즈, 관전, 같은 망의 서버 찾기(UDP), 관리 창구(FIFO), 데몬, 타이머 틱, 병렬 자가 대전 훈련. 서버의 스레드는 다섯 종류에서 여덟 종류가 됐다.
 - 넣지 못한 것과 까닭: 한글 채팅, 지연 보정 판정, USB 게임패드(아래 표).
 
-<details>
-<summary><b>항목별 비교 표 펼치기</b> (프로포절의 계획, 실제로 만든 것, 바꾼 이유)</summary>
+**항목별 비교**
 
 | 프로포절의 계획 | 실제로 만든 것 | 바꾼 이유 |
 |---|---|---|
@@ -550,8 +777,6 @@ flowchart TB
 | 시그널 스레드가 종료 때 점수를 저장 | 시그널 스레드(`sigwaitinfo`)는 자식의 종료, 틱의 박자, 끝내기를 받아 게임 마스터에게 넘긴다. 점수는 판이 끝날 때 저장한다 | 순위는 끝난 판의 점수로 매기므로 저장할 것이 판이 끝날 때 생긴다 |
 | `flock`으로 서버가 두 개 뜨는 것을 막음 | 같은 포트는 `bind`가 막는다. `flock`은 랭킹 파일과 데몬의 pid 파일에 쓴다 | 서버를 포트마다 하나씩 띄울 수 있게 했다 |
 | 폴더에 넣으면 게임이 자동으로 추가 | 빌드는 `stages/` 아래 폴더를 자동으로 잡는다. 판에 나올 게임은 `--order`로 정한다 | 시연에서 순서를 정하거나 덜 된 게임을 뺄 수 있어야 했다 |
-
-</details>
 
 ## 📁 폴더와 문서
 
