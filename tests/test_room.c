@@ -777,10 +777,10 @@ static void test_host_wsl_accept(void)
     T_EQ_INT(elevated_script(script, sizeof script), 1);
     T_CHECK(strstr(script, "netsh interface portproxy add v4tov4 listenport=4761 listenaddress=0.0.0.0 connectport=4761 "
                            "connectaddress=") != NULL);
-    T_CHECK(strstr(script, "New-NetFirewallRule -DisplayName 'Super Syp Party' -Direction Inbound -Protocol TCP "
+    T_CHECK(strstr(script, "New-NetFirewallRule -DisplayName 'Super Syp Party (room)' -Direction Inbound -Protocol TCP "
                            "-LocalPort 4761 -Action Allow") != NULL);
     T_CHECK(strstr(script, "netsh interface portproxy delete v4tov4 listenport=4761 listenaddress=0.0.0.0") != NULL);
-    T_CHECK(strstr(script, "Remove-NetFirewallRule -DisplayName 'Super Syp Party'") != NULL);
+    T_CHECK(strstr(script, "Remove-NetFirewallRule -DisplayName 'Super Syp Party (room)'") != NULL);
     T_CHECK(strstr(script, "while (Test-Path") != NULL && strstr(script, "Start-Sleep -Seconds 2") != NULL);
     snprintf(want, sizeof want, "'\\\\wsl.localhost\\Test-Distro%s'", marker_want);
     for (char *p = want; *p; p++) if (*p == '/') *p = '\\';

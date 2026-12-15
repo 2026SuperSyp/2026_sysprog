@@ -57,7 +57,9 @@ _Static_assert(ROOM_NAME_CAP == PROTO_NAME_LEN, "이름의 크기는 통신 규�
 #define NOT_YET         INT64_MIN    /* RH_PORT의 next_at: 창을 아직 띄우지 않았다 */
 #define ASKING          (INT64_MIN + 1)    /* RH_PORT의 next_at: 창을 띄우고 답을 기다린다 */
 
-#define RULE    "Super Syp Party"
+/* 방화벽 규칙의 이름. README의 손으로 하는 법이 넣는 규칙("Super Syp Party")과 다르게 지어서, 사람이 넣어 둔 규칙을
+ * 게임이 지우지 않게 한다(실물에서 같은 이름을 썼더니 전에 넣어 둔 규칙이 게임이 끝날 때 같이 지워졌다) */
+#define RULE    "Super Syp Party (room)"
 #define ADDR_PS "(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } " \
                 "| Select-Object -First 1).IPv4Address.IPAddress"
 
