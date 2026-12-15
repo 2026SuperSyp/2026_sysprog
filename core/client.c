@@ -1,7 +1,7 @@
 /* 클라이언트. 서버에 접속해 화면을 그리고 입력을 올린다.
  *
  *   build/dev/client [--host=주소] [--port=N] [--name=이름] [--no-title] [--scale=N|auto]
- *       입장 화면(입장, 지난 랭킹 보기, 나가기)을 먼저 보여 준다. --no-title이면 바로 접속한다
+ *       입장 화면(입장, 지난 랭킹 보기, 에어팟 연결, 나가기)을 먼저 보여 준다. --no-title이면 바로 접속한다
  *       --scale=N(1~6)이면 화면을 N배로 키워 그린다. 터미널이 240N칸 67N줄 이상이어야 한다(글자를 더 줄인다).
  *       --scale=auto이면 시작할 때의 터미널 크기에 들어가는 가장 큰 배율을 고른다.
  *       보스전의 3D 화면은 그 크기에 맞춰 촘촘하게 그리고, 나머지 화면은 같은 그림을 크게만 보여 준다
@@ -11,8 +11,10 @@
  *   build/dev/client --host=auto              같은 망에서 서버를 찾아(UDP 브로드캐스트) 접속한다
  *   build/dev/client --mouse-dev=/dev/input/eventN [--mouse-turn=N]   보스전의 시선을 마우스 장치에서 직접 읽는다
  *                    (리눅스로 부팅한 컴퓨터, 읽을 권한 필요. N은 한 바퀴 도는 데 드는 마우스 움직임, 기본 2400)
- *   build/dev/client --airpods=블루투스주소 [--airpods-gain=N]   보스전의 시선을 에어팟 프로의 머리 움직임으로 돌린다
- *                    (리눅스에 짝지어 접속해 둔 에어팟. N은 고개가 돈 각도에 곱하는 배율, 기본 3, 음수면 반대로)
+ *   에어팟: 입장 화면의 "에어팟"에서 에어팟 프로를 찾아 연결하면 보스전의 시선이 고개를 따라 돈다(ui/pods_setup.c).
+ *           한 번 연결한 에어팟은 ~/.ssp_airpods 에 적어 두고 다음부터는 실행할 때 스스로 다시 연결한다
+ *   build/dev/client --airpods=블루투스주소 [--airpods-gain=N]   적어 둔 것 대신 이 주소의 에어팟에 연결한다
+ *                    (리눅스에 짝지어 둔 에어팟. N은 고개가 돈 각도에 곱하는 배율, 기본 3, 음수면 반대로)
  *   build/dev/client --airpods=블루투스주소 --airpods-test       게임 없이 5초 동안 센서 값을 찍어 본다
  *   build/dev/client --bot [--wait=N] [...]   화면 없이 접속해 준비하고 무작위로 누른다(검사용).
  *                                             방장이면 참가자가 N명 이상일 때 시작한다
@@ -42,6 +44,7 @@
 #include "stage.h"
 #include "ui/airpods.h"
 #include "ui/hd.h"
+#include "ui/pods_setup.h"
 #include "ui/ui_internal.h"
 
 #include <arpa/inet.h>
@@ -692,14 +695,23 @@ static int mouse_read(int boss)
     return bad;
 }
 
-/* ---- 에어팟의 머리 움직임(--airpods=블루투스 주소) ---------------------------------------------
+/* ---- 에어팟의 머리 움직임 ------------------------------------------------------------------
  * 에어팟 프로의 센서를 블루투스 소켓(L2CAP)으로 직접 읽어(ui/airpods.c), 고개를 좌우로 돌린 만큼 보스전의 시선을
- * 돌린다. 고개는 양쪽으로 60도쯤만 돌아가므로 배율을 곱한다(--airpods-gain=N, 기본 3: 60도를 돌리면 반 바퀴.
- * 음수이면 방향이 뒤집힌다). 마우스와 같이 쓸 수 있다. 입력 스레드가 터미널, 마우스 장치와 같이 poll로 지켜본다.
- * 귀에서 빼면 에어팟이 표본을 멈추고, 다시 꽂으면 이어서 온다 */
+ * 돌린다. 고개는 양쪽으로 60도쯤만 돌아가므로 배율을 곱한다(기본 3: 60도를 돌리면 반 바퀴. --airpods-gain=N으로
+ * 음수를 주면 방향이 뒤집힌다). 마우스와 같이 쓸 수 있다. 입력 스레드가 터미널, 마우스 장치와 같이 poll로 지켜본다.
+ * 귀에서 빼면 에어팟이 표본을 멈추고, 다시 꽂으면 이어서 온다.
+ *
+ * 연결은 입장 화면이 한다(pods: 찾기, 짝짓기, 통로 열기. ui/pods_setup.c). 입장할 때 열린 통로를 pods_fd로 넘겨받고
+ * 그 뒤로는 입력 스레드만 읽는다. 입장 화면 없이 바로 접속할 때(--no-title)와 --airpods-test는 pods_open이 직접 연다 */
 static int pods_fd = -1;
-static double pods_gain = 3.0;
+static double pods_gain = PODS_GAIN_DEFAULT;
 static airpods_yaw_t pods_yaw;
+static pods_setup_t pods;
+static char pods_save[512];              /* 연결한 에어팟을 적어 두는 파일: ~/.ssp_airpods */
+/* 미니게임에서는 고개 움직임을 키로 바꿔 올린다(ui/headkeys.c): 돌리면 A D, 숙이면 S, 들면 W. 스테이지는 키보드로 누른 것과
+ * 구별하지 못한다. 숙인 각도를 재려면 숙이는 쪽을 한 번 배워야 하는데(pods_nod), 그것은 설정 화면에서 한다 */
+static airpods_nod_t pods_nod;
+static headkeys_t pods_keys;
 
 static void pods_close(void)
 {
@@ -725,12 +737,15 @@ static void pods_open(const char *addr)
     atexit(pods_close);
 }
 
-/* 와 있는 패킷을 모두 읽어 고개가 돈 만큼 시선을 돌린다. 보스전이 아닐 때도 읽는다(쌓이지 않게, 그리고 앞 표본의
- * 시각을 알고 있어야 하므로) */
-static void pods_read(int boss)
+/* 와 있는 패킷을 모두 읽는다. 보스전(boss)이면 고개가 돈 만큼 시선을 돌리고, 미니게임을 하는 중(play)이면 고개 움직임을
+ * 키로 바꿔 서버에 올린다. 둘 다 아닐 때도 읽는다(쌓이지 않게, 그리고 앞 표본의 시각을 알고 있어야 하므로).
+ * 서버에 올리지 못했으면 0이 아닌 값을 돌려준다 */
+static int pods_read(int boss, int play)
 {
     uint8_t pkt[AIRPODS_MTU];
     double deg = 0.0;
+    int bad = 0;
+    if (!play) memset(&pods_keys, 0, sizeof pods_keys);  /* 게임이 시작할 때 보고 있는 쪽이 가운데다 */
     for (;;) {
         ssize_t n = recv(pods_fd, pkt, sizeof pkt, 0);
         if (n < 0 && errno == EINTR) continue;
@@ -741,9 +756,21 @@ static void pods_read(int boss)
             break;
         }
         airpods_sample_t s;
-        if (airpods_parse(pkt, (size_t)n, &s)) deg += airpods_yaw(&pods_yaw, &s);
+        if (!airpods_parse(pkt, (size_t)n, &s)) continue;
+        double dt = pods_yaw.have ? (double)(int64_t)(s.t_ns - pods_yaw.last_ns) / 1e9 : 0.0, turn = airpods_yaw(&pods_yaw, &s);
+        double pitch = airpods_nod(&pods_nod, &s);
+        deg += turn;
+        if (!play) continue;
+        uint16_t keys[HEADKEYS_MAX];
+        int n_keys = headkeys_step(&pods_keys, turn, pitch, dt > 0.0 && dt < 0.25 ? dt : 0.0, now_ms(), keys);
+        for (int i = 0; i < n_keys; i++) {
+            input_msg_t m = { .kind = IN_KEY, .code = keys[i] };
+            bad |= net_send(MSG_INPUT, 0, 0, &m, sizeof m);
+            note_input();
+        }
     }
     if (boss && deg != 0.0) look_turn(deg * 65536.0 / 360.0 * pods_gain);
+    return bad;
 }
 
 /* --airpods-test: 게임 없이 5초 동안 받은 것을 찍는다. 처음 연결했을 때 값이 오는지, 어느 쪽이 오른쪽인지 본다 */
@@ -787,7 +814,7 @@ static void *input_main(void *arg)
             if (net_send(MSG_PING, 0, 0, NULL, 0) != 0) { quit_with("서버와의 접속이 끊겼습니다"); return NULL; }
         }
         pthread_mutex_lock(&S.mu);
-        int quit = S.quit, boss = S.have_phase && S.ph.phase == PH_BOSS;
+        int quit = S.quit, boss = S.have_phase && S.ph.phase == PH_BOSS, play = S.have_phase && S.ph.phase == PH_PLAY;
         pthread_mutex_unlock(&S.mu);
         if (quit) return NULL;
         if (!boss) {
@@ -807,9 +834,12 @@ static void *input_main(void *arg)
         }
         /* 장치가 없으면 fd가 -1이라 poll이 건너뛴다 */
         struct pollfd pfs[3] = { pf, { mouse_fd, POLLIN, 0 }, { pods_fd, POLLIN, 0 } };
-        if (poll(pfs, 3, boss ? 15 : 100) <= 0) continue;
+        if (poll(pfs, 3, boss ? 15 : 100) <= 0) {
+            /* 표본이 오지 않아도 돌린 채로 있는 고개의 키는 되풀이돼야 하지만, 표본은 1초에 50번 오므로 따로 챙기지 않는다 */
+            continue;
+        }
         if (mouse_fd >= 0 && pfs[1].revents) mouse_read(boss);
-        if (pods_fd >= 0 && pfs[2].revents) pods_read(boss);
+        if (pods_fd >= 0 && pfs[2].revents && pods_read(boss, play) != 0) { quit_with("서버와의 접속이 끊겼습니다"); return NULL; }
         if (!(pfs[0].revents & POLLIN)) continue;
         ssize_t r = read(STDIN_FILENO, buf + len, sizeof buf - len);
         if (r <= 0) continue;
@@ -1468,24 +1498,32 @@ static int peek_top(const char *host, int port, top_msg_t *top)
     return got;
 }
 
-/* 입장 화면을 돌린다. 1: 입장을 골랐다, 0: 나가기를 골랐다. 아직 서버에는 붙지 않은 상태다. */
+/* 입장 화면을 돌린다. 1: 입장을 골랐다, 0: 나가기를 골랐다. 아직 서버에는 붙지 않은 상태다.
+ * 에어팟 설정(pods)의 걸음도 여기서 밟는다: 실행하자마자 건 조용한 접속이 메뉴를 보는 동안 이어지고,
+ * "에어팟"을 고르면 그 화면에서 찾기와 연결을 한다 */
 static int run_title(const char *host, int port)
 {
     canvas_t *full = full_canvas;
     static top_msg_t top;
     uint8_t buf[256];
     size_t len = 0;
-    int sel = 0, past = 0, past_ok = 0;
+    int sel = 0, past = 0, past_ok = 0, pods_on = 0;
     int64_t began = now_ms();
 
     for (int tick = 0; ; tick++) {
         int hd = gfx_sixel && hd_prepare();
+        pods_view_t pv;
+        pods_setup_tick(&pods, now_ms());
+        if (pods_on) pods_setup_view(&pods, now_ms(), &pv);
         if (hd) {                                    /* 픽셀 그림: 로비와 같은 그림 옆에 적는다(ui/art.c) */
             const char *lines[PROTO_TOP_N];
             double t = (double)(now_ms() - began) / 1000.0;
             if (past) art_past(hd_img, lines, past_ok ? top_lines(&top, lines, 10) : 0, past_ok, t);
-            else art_title(hd_img, sel, t);
+            else if (pods_on) art_pods(hd_img, &pv, t);
+            else art_title(hd_img, sel, pods.stage == PODS_LIVE, t);
             show_hd();
+        } else if (pods_on) {
+            scene_pods(full, tick, &pv);
         } else if (past) {
             /* 지난 랭킹 */
             ui_clear(full, C_BG);
@@ -1495,12 +1533,12 @@ static int run_title(const char *host, int port)
             else scene_bubble(full, 60, 50, "서버에 닿지 않아요\n서버가 켜져 있는지 봐 주세요", C_TEXT, -1);
             ui_text(full, (SCREEN_W - ui_text_w(foot)) / 2, 119, foot, C_CYAN);
         } else {
-            scene_title(full, tick, sel);
+            scene_title(full, tick, sel, pods.stage == PODS_LIVE);
         }
         if (!hd) show(full);
 
         struct pollfd pf = { STDIN_FILENO, POLLIN, 0 };
-        if (poll(&pf, 1, 50) > 0) {
+        if (poll(&pf, 1, pods_on ? 30 : 50) > 0) {       /* 에어팟 화면은 고개를 따라 바늘이 돌므로 조금 더 자주 그린다 */
             ssize_t r = read(STDIN_FILENO, buf + len, sizeof buf - len);
             if (r > 0) len += (size_t)r;
         }
@@ -1510,16 +1548,22 @@ static int run_title(const char *host, int port)
             memmove(buf, buf + used, len - used);
             len -= used;
             if (ev.kind != IN_KEY) continue;
-            if (ev.code == 'q' || ev.code == 'Q' || ev.code == 3) return 0;
+            if (ev.code == 3) return 0;
+            if (pods_on) {                           /* 에어팟 화면의 키는 그쪽이 받는다. Q는 나가기가 아니라 돌아가기다 */
+                if (pods_setup_key(&pods, ev.code, now_ms())) { pods_setup_hide(&pods); pods_on = 0; }
+                continue;
+            }
+            if (ev.code == 'q' || ev.code == 'Q') return 0;
             if (past) { past = 0; continue; }
             int go = 0;
-            if (ev.code == IN_K_UP || ev.code == IN_K_LEFT) sel = (sel + 2) % 3;
-            else if (ev.code == IN_K_DOWN || ev.code == IN_K_RIGHT) sel = (sel + 1) % 3;
-            else if (ev.code >= '1' && ev.code <= '3') { sel = ev.code - '1'; go = 1; }
+            if (ev.code == IN_K_UP || ev.code == IN_K_LEFT) sel = (sel + 3) % 4;
+            else if (ev.code == IN_K_DOWN || ev.code == IN_K_RIGHT) sel = (sel + 1) % 4;
+            else if (ev.code >= '1' && ev.code <= '4') { sel = ev.code - '1'; go = 1; }
             else if (ev.code == ' ' || ev.code == '\r' || ev.code == '\n') go = 1;
             if (!go) continue;
             if (sel == 0) return 1;
-            if (sel == 2) return 0;
+            if (sel == 3) return 0;
+            if (sel == 2) { pods_setup_show(&pods, now_ms()); pods_on = 1; continue; }
             past_ok = peek_top(host, port, &top);
             past = 1;
         }
@@ -1720,7 +1764,7 @@ int main(int argc, char **argv)
     const char *host = "127.0.0.1", *name = "PLAYER";
     int port = PROTO_PORT, bot = 0, wait_players = 1, no_title = 0, auto_scale = 0, scale_given = 0, drop_at = 0;
     const char *gfx = "auto", *mouse_dev = NULL, *pods_addr = NULL;
-    int pods_try = 0;
+    int pods_try = 0, gain_given = 0;
     setvbuf(stdout, NULL, _IOLBF, 0);
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -1734,7 +1778,7 @@ int main(int argc, char **argv)
         else if (strncmp(a, "--mouse-dev=", 12) == 0) mouse_dev = a + 12;
         else if (strncmp(a, "--mouse-turn=", 13) == 0 && atof(a + 13) > 0.0) mouse_gain = 65536.0 / atof(a + 13);
         else if (strncmp(a, "--airpods=", 10) == 0) pods_addr = a + 10;
-        else if (strncmp(a, "--airpods-gain=", 15) == 0 && atof(a + 15) != 0.0) pods_gain = atof(a + 15);
+        else if (strncmp(a, "--airpods-gain=", 15) == 0 && atof(a + 15) != 0.0) { pods_gain = atof(a + 15); gain_given = 1; }
         else if (strcmp(a, "--airpods-test") == 0) pods_try = 1;
         else if (strcmp(a, "--no-title") == 0)    no_title = 1;
         else if (strcmp(a, "--scale=auto") == 0)  auto_scale = 1;
@@ -1752,7 +1796,16 @@ int main(int argc, char **argv)
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
-    if (pods_addr && !bot) pods_open(pods_addr);
+    if (!bot) {
+        /* 적어 둔 에어팟(주소, 배율, 배워 둔 끄덕임)을 읽는다 */
+        const char *home = getenv("HOME");
+        if (home && home[0]) snprintf(pods_save, sizeof pods_save, "%s/.ssp_airpods", home);
+        pods_hooks_t hooks = { .save_path = pods_save[0] ? pods_save : NULL };
+        pods_setup_init(&pods, &hooks);
+        pods_nod = pods.nod;
+    }
+    /* 입장 화면이 있으면 에어팟은 그 화면이 연결한다(아래). 없을 때와 --airpods-test는 여기서 기다리며 연다 */
+    if (pods_addr && !bot && (no_title || pods_try)) pods_open(pods_addr);
     if (pods_try) return pods_addr ? pods_test() : (printf("--airpods=주소 를 같이 주세요\n"), 2);
 
     if (!bot) {
@@ -1788,7 +1841,24 @@ int main(int argc, char **argv)
             printf("메모리가 모자랍니다\n");
             return 1;
         }
-        if (!no_title && !run_title(host, port)) { write_wait(); term_leave(); return 0; }
+        if (!no_title) {
+            /* 적어 둔(또는 옵션으로 준) 에어팟에 조용히 접속을 걸어 두고 입장 화면으로 간다. 입장을 고르면, 걸려 있던
+             * 접속이 끝나기를 잠깐 기다린 뒤 열린 통로를 넘겨받는다. 배율은 화면에서 맞춘 것을 쓴다(옵션으로 줬으면 그것) */
+            pods_setup_auto(&pods, pods_addr, now_ms());
+            int enter = run_title(host, port);
+            for (int64_t until = now_ms() + 2500; enter && (pods.stage == PODS_CONNECT || pods.stage == PODS_START) && now_ms() < until;) {
+                pods_setup_tick(&pods, now_ms());
+                usleep(20000);
+            }
+            pods_fd = enter ? pods_setup_take(&pods) : -1;
+            if (pods_fd >= 0) {
+                if (!gain_given) pods_gain = pods.gain;
+                pods_nod = pods.nod;                 /* 화면에서 배운 끄덕임 */
+                atexit(pods_close);
+            }
+            pods_setup_end(&pods);
+            if (!enter) { write_wait(); term_leave(); return 0; }
+        }
     }
 
     sock = connect_to(host, port);

@@ -55,6 +55,43 @@ static void test_start_order(void)
     close(sv[1]);
 }
 
+/* 한 패킷씩 나눠 보내도(설정 화면이 화면을 멈추지 않으려고 이렇게 한다) 같은 다섯 패킷이 같은 순서로 나간다 */
+static void test_start_steps(void)
+{
+    static const int size[AIRPODS_START_STEPS] = { 16, 14, 10, 27, 27 };
+    int sv[2], waits = 0;
+    uint8_t got[64];
+    T_CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0);
+    for (int k = 0; k < AIRPODS_START_STEPS; k++) {
+        int wait = airpods_start_step(sv[0], k, 20000);
+        T_CHECK(wait >= 0);
+        T_CHECK(k == AIRPODS_START_STEPS - 1 ? wait == 0 : wait >= 50);  /* 마지막 뒤에는 기다릴 것이 없다 */
+        waits += wait;
+        T_EQ_INT(recv(sv[1], got, sizeof got, MSG_DONTWAIT), size[k]);
+    }
+    T_CHECK(got[17] == 16 && got[23] == 0x20 && got[24] == 0x4e);        /* 마지막은 흐름 16을 20000마이크로초로 */
+    T_CHECK(waits >= 300);                                               /* 첫 세 패킷 사이는 0.1초 넘게 띈다 */
+    T_EQ_INT(airpods_start_step(sv[0], AIRPODS_START_STEPS, 20000), -1);
+    close(sv[1]);
+    T_EQ_INT(airpods_start_step(sv[0], 0, 20000), -1);                   /* 상대가 닫았다 */
+    close(sv[0]);
+}
+
+/* 기다리지 않고 여는 통로를 지켜보기: 열렸으면 1, 끊겼으면 -1과 까닭 */
+static void test_open_poll(void)
+{
+    int sv[2];
+    char err[160] = "";
+    T_CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0);
+    T_EQ_INT(airpods_open_poll(sv[0], err, sizeof err), 1);
+    close(sv[1]);
+    T_EQ_INT(airpods_open_poll(sv[0], err, sizeof err), -1);
+    T_CHECK(err[0] != '\0');
+    close(sv[0]);
+    err[0] = '\0';
+    T_CHECK(airpods_open_begin("00:11:22:33:44", err, sizeof err) == -1 && err[0]);
+}
+
 static void put16(uint8_t *p, int v) { p[0] = (uint8_t)v; p[1] = (uint8_t)((unsigned)v >> 8); }
 
 /* 표본 패킷을 만든다. wide이면 일련번호가 두 바이트(81바이트 패킷) */
@@ -161,6 +198,8 @@ int main(void)
 {
     test_request();
     test_start_order();
+    test_start_steps();
+    test_open_poll();
     test_parse();
     test_yaw();
     test_open_errors();

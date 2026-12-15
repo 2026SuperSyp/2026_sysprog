@@ -2,6 +2,7 @@
 #include "core/scenes.h"
 #include "ui/ui_internal.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -312,10 +313,10 @@ void scene_count(canvas_t *full, int tick, const char *verb)
     if (k == 3) compose_shout(full, SCREEN_W / 2, oy + 2 * h, SCREEN_W - 8, verb, C_YELLOW);
 }
 
-void scene_title(canvas_t *full, int tick, int selected)
+void scene_title(canvas_t *full, int tick, int selected, int pods_live)
 {
     static sprite_id_t idle = SPR_MISSING;
-    static const char *const menu[3] = { "1 입장", "2 지난 랭킹", "3 나가기" };
+    static const char *const menu[4] = { "1 입장", "2 지난 랭킹", "3 에어팟", "4 나가기" };
     static const color_t party[] = { C_PINK, C_CYAN, C_GREEN, C_YELLOW, C_ORANGE, C_PURPLE };
     const int n_party = (int)(sizeof party / sizeof party[0]);
     const char *name = "슈퍼 시프 파티";
@@ -349,17 +350,168 @@ void scene_title(canvas_t *full, int tick, int selected)
     scene_bubble(full, 8, 30, hello, C_TEXT, 40);
     ui_sprite(full, sipbot("sipbot_idle", &idle), 30, ground - 40, (tick / 6) % 6);
 
-    /* 메뉴 셋. 고른 것은 노랗게 */
-    for (int i = 0; i < 3; i++) {
-        int bx = 8 + i * 77, bw = 70;
+    /* 메뉴 넷. 상자는 글에 맞춰 좁히고(넷이 한 줄에 들어가게) 2픽셀씩 띄워 가운데에 늘어놓는다. 고른 것은 노랗게.
+     * 에어팟이 연결돼 값이 오고 있으면 "에어팟"을 초록으로 쓴다 */
+    int total = 0;
+    for (int i = 0; i < 4; i++) total += ui_text_w(menu[i]) + 8 + (i ? 2 : 0);
+    for (int i = 0, bx = (SCREEN_W - total) / 2; i < 4; i++) {
+        int bw = ui_text_w(menu[i]) + 8;
         color_t col = i == selected ? C_YELLOW : C_GRAY2;
+        color_t ink = i == 2 && pods_live ? C_GOOD : (i == selected ? C_YELLOW : C_GRAY3);
         ui_rect(full, bx, 118, bw, 15, C_BLACK);
         ui_line(full, bx, 118, bx + bw - 1, 118, col);
         ui_line(full, bx, 132, bx + bw - 1, 132, col);
         ui_line(full, bx, 118, bx, 132, col);
         ui_line(full, bx + bw - 1, 118, bx + bw - 1, 132, col);
-        ui_text(full, bx + (bw - ui_text_w(menu[i])) / 2, 119, menu[i], i == selected ? C_YELLOW : C_GRAY3);
+        ui_text(full, bx + 4, 119, menu[i], ink);
+        bx += bw + 2;
     }
+}
+
+/* ---- 에어팟 설정 ---- */
+/* 배치(240x134). 위에서부터 제목, 왼쪽에 네 단계, 안내와 직전에 안 된 일, 맨 아래 키 안내. 한글 한 줄이 12픽셀이라 줄 간격
+ * 13으로 쌓아야 가장 많은 경우(안내 셋과 안 된 일 하나)가 키 안내 위에 들어간다.
+ * 연결돼 있으면 네 단계의 오른쪽(y 16~66)에 시선 다이얼, 고개가 누르는 W A S D 자판, 세 값(고개, 끄덕, 배율)을 나란히 둔다.
+ * 셋을 나란히 두려면 가로 138픽셀이 들어서 네 단계를 왼쪽 끝 가까이에 붙인다 */
+#define PODS_TITLE_Y 2
+#define PODS_STEP_X  6           /* 네 단계의 표시. 이름은 그 10픽셀 오른쪽(가장 긴 이름이 x 99까지) */
+#define PODS_STEP_Y  16          /* 네 단계의 첫 줄 */
+#define PODS_SAY_Y   69          /* 안내의 첫 줄 */
+#define PODS_PITCH   13
+#define PODS_KEYS_Y  121
+#define PODS_DIAL_X  113         /* 시선 다이얼의 가운데(x 101~125). 높이는 네 단계의 가운데 */
+#define PODS_DIAL_Y  41
+#define PODS_DIAL_R  12
+#define PODS_CAPS_X  129         /* W A S D 자판(x 129~166, y 28~54)의 왼쪽 위 */
+#define PODS_CAPS_Y  28
+#define PODS_VALUE_X 172         /* 세 값. "고개 -123도"까지 화면 안에 들어간다 */
+
+/* 단계의 표시: 모서리를 깎은 6x6 네모. fill이 0이면 테두리만 */
+static void pods_mark(canvas_t *c, int x, int y, int fill, color_t col)
+{
+    if (fill) {
+        ui_rect(c, x + 1, y, 4, 6, col);
+        ui_rect(c, x, y + 1, 6, 4, col);
+        return;
+    }
+    ui_line(c, x + 1, y, x + 4, y, col);
+    ui_line(c, x + 1, y + 5, x + 4, y + 5, col);
+    ui_line(c, x, y + 1, x, y + 4, col);
+    ui_line(c, x + 5, y + 1, x + 5, y + 4, col);
+}
+
+/* 시선 다이얼: 반지름 r의 원과 가운데에서 뻗는 바늘. 바늘은 0도면 위를 가리키고 deg만큼 시계 방향으로 돈다.
+ * 원 위의 짧은 금이 0도(앞)다 */
+static void pods_dial(canvas_t *c, int cx, int cy, int r, double deg, color_t needle)
+{
+    /* 원: 8분의 1을 구해 여덟 군데에 찍는다(중점 원 그리기) */
+    for (int x = 0, y = r, d = 1 - r; x <= y; x++) {
+        const int px[8] = { x, y, y, x, -x, -y, -y, -x }, py[8] = { y, x, -x, -y, -y, -x, x, y };
+        for (int k = 0; k < 8; k++) ui_px(c, cx + px[k], cy + py[k], C_GRAY2);
+        if (d < 0) d += 2 * x + 3;
+        else { d += 2 * (x - y) + 5; y--; }
+    }
+    ui_line(c, cx, cy - r - 2, cx, cy - r - 1, C_GRAY3);
+    double a = fmod(deg, 360.0) * 3.14159265 / 180.0;
+    ui_line(c, cx, cy, cx + (int)lround((r - 2) * sin(a)), cy - (int)lround((r - 2) * cos(a)), needle);
+    ui_rect(c, cx - 1, cy - 1, 3, 3, needle);
+}
+
+/* 고개가 지금 누르고 있는 키(HEADKEY_*): 키보드에서처럼 W를 위에, A S D를 그 아래에 1픽셀씩 띄워 놓는다. (x, y)는 A 자판의
+ * 왼쪽, W 자판의 위. 규칙 설명의 자판 그림(ui_keycap)을 그대로 써서 누르고 있는 키는 노랗게 내려앉는다 */
+static void pods_caps(canvas_t *c, int x, int y, int keys)
+{
+    static const struct { const char *label; int bit, col, row; } cap[4] = {
+        { "W", HEADKEY_W, 1, 0 }, { "A", HEADKEY_A, 0, 1 }, { "S", HEADKEY_S, 1, 1 }, { "D", HEADKEY_D, 2, 1 },
+    };
+    const int lift = KEYCAP_H - 2 - (UI_FONT_H + 3);        /* ui_keycap은 줄의 바닥에 맞춘다: 영문 자판은 그 줄의 아래 13픽셀 */
+    keycap_press_t press = { 0, 0 };
+    for (int i = 0; i < 4; i++)
+        if (keys & cap[i].bit) press.down |= (uint64_t)1 << keycap_bit(cap[i].label);
+    for (int i = 0; i < 4; i++)
+        ui_keycap(c, x + cap[i].col * (ui_keycap_w(cap[i].label) + 1), y - lift + cap[i].row * 14, cap[i].label, &press);
+}
+
+/* "고개 +23도" 꼴의 한 줄. 반올림하고 -0은 +0으로 쓴다 */
+static void pods_deg(char *buf, size_t cap, const char *label, double deg)
+{
+    double d = round(deg);
+    snprintf(buf, cap, "%s %+.0f도", label, d == 0.0 ? 0.0 : d);
+}
+
+typedef struct { const char *key, *what; } pods_key_t;
+
+/* 맨 아래의 키 안내를 가운데에 늘어놓는다: 노란 키 이름과 그 뒤의 할 일 */
+static void pods_keys(canvas_t *c, const pods_key_t *k, int n)
+{
+    int w = 0;
+    for (int i = 0; i < n; i++) w += (i ? 10 : 0) + ui_text_w(k[i].key) + 4 + ui_text_w(k[i].what);
+    for (int i = 0, x = (SCREEN_W - w) / 2; i < n; i++) {
+        ui_text(c, x, PODS_KEYS_Y + UI_KFONT_LATIN_DY, k[i].key, C_YELLOW);     /* 영문만 있는 키 이름은 한글의 가운데 높이로 */
+        x += ui_text_w(k[i].key) + 4;
+        ui_text(c, x, PODS_KEYS_Y, k[i].what, C_TEXT);
+        x += ui_text_w(k[i].what) + 10;
+    }
+}
+
+void scene_pods(canvas_t *full, int tick, const pods_view_t *v)
+{
+    ui_clear(full, C_BG);
+    center_text(full, PODS_TITLE_Y, "에어팟 연결", C_YELLOW);
+
+    /* 네 단계: 할 차례가 아니면 흐리게, 하고 있으면 노란 표시가 1초에 두 번 깜빡이고, 끝났으면 초록, 안 됐으면 빨강 */
+    for (int i = 0; i < PODS_STEPS; i++) {
+        int y = PODS_STEP_Y + i * PODS_PITCH, m = v->mark[i];
+        color_t name = C_GRAY2;
+        if (m == PODS_MARK_DOING) { pods_mark(full, PODS_STEP_X, y + 3, (tick / 5) % 2 == 0, C_YELLOW); name = C_TEXT; }
+        else if (m == PODS_MARK_DONE) { pods_mark(full, PODS_STEP_X, y + 3, 1, C_GOOD); name = C_GRAY3; }
+        else if (m == PODS_MARK_BAD) { pods_mark(full, PODS_STEP_X, y + 3, 1, C_BAD); name = C_TEXT; }
+        else pods_mark(full, PODS_STEP_X, y + 3, 0, C_GRAY2);
+        ui_text(full, PODS_STEP_X + 10, y, pods_step_name[i], name);
+    }
+
+    /* 연결돼 있으면 네 단계의 오른쪽에: 보스전에서 시선이 도는 각도(고개가 돈 각도 x 배율)를 바늘로(최근 1초 안에 값이
+     * 왔으면 노랗고 아니면 회색), 미니게임이 받을 키를 자판으로, 그리고 고개가 돈 각도, 숙인 각도, 배율.
+     * 숙인 각도는 끄덕임을 배운 뒤에만 뜻이 있다. 그 전이나 쉬는 동안은 "끄덕 -"을 흐리게 쓴다 */
+    if (v->stage == PODS_LIVE) {
+        char line[48];
+        int nod_ok = v->nod == PODS_NOD_OK;
+        pods_dial(full, PODS_DIAL_X, PODS_DIAL_Y, PODS_DIAL_R, v->turned * v->gain, v->fresh ? C_YELLOW : C_GRAY3);
+        pods_caps(full, PODS_CAPS_X, PODS_CAPS_Y, v->keys);
+        pods_deg(line, sizeof line, "고개", v->turned);
+        ui_text(full, PODS_VALUE_X, PODS_DIAL_Y - 19, line, C_TEXT);
+        if (nod_ok) pods_deg(line, sizeof line, "끄덕", v->pitch);
+        else snprintf(line, sizeof line, "끄덕 -");
+        ui_text(full, PODS_VALUE_X, PODS_DIAL_Y - 6, line, nod_ok ? C_TEXT : C_GRAY2);
+        snprintf(line, sizeof line, "배율 %.1f", v->gain);
+        ui_text(full, PODS_VALUE_X, PODS_DIAL_Y + 7, line, C_TEXT);
+    }
+
+    /* 안내 세 줄(첫 줄은 밝게, 나머지는 조금 흐리게)과 직전에 안 된 일. 빈 줄은 건너뛰고 쌓는다.
+     * 화면보다 긴 줄은 가운데에 두지 않고 왼쪽에 붙여 쓴다(오른쪽 끝이 잘린다) */
+    for (int i = 0, y = PODS_SAY_Y; i < 4; i++) {
+        const char *s = i < 3 ? v->say[i] : v->note;
+        if (!s[0]) continue;
+        int w = ui_text_w(s);
+        ui_text(full, w > SCREEN_W - 4 ? 2 : (SCREEN_W - w) / 2, y, s, i == 0 ? C_TEXT : (i < 3 ? C_GRAY3 : C_WARN));
+        y += PODS_PITCH;
+    }
+
+    /* 키 안내. 연결돼 있으면 배율 바꾸기, 끄덕임 다시 배우기, 다른 에어팟, 완료(넷이 240픽셀에 들어가게 할 일을 줄여 쓴다).
+     * 아니면 다시 해 볼 수 있을 때 ENTER, 그리고 돌아가기 */
+    pods_key_t k[4];
+    int n = 0;
+    if (v->stage == PODS_LIVE) {
+        k[n++] = (pods_key_t){ "A D", "배율" };
+        k[n++] = (pods_key_t){ "N", "끄덕임" };
+        k[n++] = (pods_key_t){ "R", "다른것" };
+        k[n++] = (pods_key_t){ "ENTER", "완료" };
+    } else {
+        int none = v->stage == PODS_NO_TOOL || v->stage == PODS_NO_DAEMON || v->stage == PODS_NO_ADAPTER;
+        if (none || v->can_retry) k[n++] = (pods_key_t){ "ENTER", none ? "다시 확인" : "다시 연결" };
+        k[n++] = (pods_key_t){ "Q", "돌아가기" };
+    }
+    pods_keys(full, k, n);
 }
 
 void scene_message(canvas_t *full, const char *line, color_t col)

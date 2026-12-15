@@ -1,11 +1,11 @@
-/* 글자로 찍는 그림: 입장 화면, 지난 랭킹, 로비, 랭킹의 배경(픽셀 그림으로 보낼 때).
+/* 글자로 찍는 그림: 입장 화면, 지난 랭킹, 에어팟 설정, 로비, 랭킹의 배경(픽셀 그림으로 보낼 때).
  *
  * 화면을 작은 글자 칸(가로 400, 세로 134)으로 나누고, 칸마다 "얼마나 밝은가"와 색을 정한 뒤 밝기에 맞는 글자를
  * 그 색으로 찍는다. 밝은 곳에는 획이 많은 글자(@, #)가, 어두운 곳에는 점(. :)이 찍혀서 멀리서 보면 명암이 있는
  * 그림이 되고 가까이서 보면 글자다. 터미널에서 글자만으로 그리는 그림(코드 아트)의 방식이다.
  *
- * 그리는 것: 화면마다 다른 배경 장면(입장 화면은 숲의 햇살 art_forest.c, 로비는 눈 오는 밤의 방 art_room.c, 랭킹은
- * 언 호수 위의 오로라 art_aurora.c)을 깔고, 그 위에 진행자 시프봇이 서 있고(그림 파일의 픽셀 하나를 글자 두 칸으로
+ * 그리는 것: 화면마다 다른 배경 장면(입장 화면은 숲의 햇살 art_forest.c, 로비는 눈 오는 밤의 방 art_room.c, 랭킹과
+ * 에어팟 설정은 언 호수 위의 오로라 art_aurora.c)을 깔고, 그 위에 진행자 시프봇이 서 있고(그림 파일의 픽셀 하나를 글자 두 칸으로
  * 옮긴다), 그 둘레를 초파리가 돈다(상자 몇 개로 된 모형의 겉을 점으로 찍는다). 칸마다 깊이를 적어 두어 초파리가
  * 시프봇의 뒤로 돌아가면 가려진다. 오른쪽에는 참가자와 안내를 작은 글자로 적는다(그 뒤의 배경은 어둡게 한다).
  * 움직임은 모두 시각 t의 식이라 상태를 들고 있지 않다. */
@@ -293,7 +293,7 @@ static float art_draw(image_t *im, int bg, double t, int panel)
     return u;
 }
 
-/* 입장 화면, 지난 랭킹, 로비: 배경 위에 터미널에서 돌리는 프로그램이라는 표시 한 줄을 더한다 */
+/* 입장 화면, 지난 랭킹, 에어팟 설정, 로비: 배경 위에 터미널에서 돌리는 프로그램이라는 표시 한 줄을 더한다 */
 static float art_scene(image_t *im, int bg, double t)
 {
     float u = art_draw(im, bg, t, 1);
@@ -437,14 +437,15 @@ void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *con
     art_bubble(im, u, say, t);
 }
 
-/* 입장 화면: 고를 것 셋. sel은 고른 줄이다(0 입장, 1 지난 랭킹, 2 나가기) */
-void art_title(image_t *im, int sel, double t)
+/* 입장 화면: 고를 것 넷. sel은 고른 줄이다(0 입장, 1 지난 랭킹, 2 에어팟, 3 나가기).
+ * pods_live가 1이면 에어팟이 연결돼 값이 오고 있다: 그 줄 옆에 초록 점과 "연결됨" */
+void art_title(image_t *im, int sel, int pods_live, double t)
 {
-    static const char *const item[3] = { "입장", "지난 랭킹", "나가기" };
+    static const char *const item[4] = { "입장", "지난 랭킹", "에어팟", "나가기" };
     float u = art_scene(im, BG_FOREST, t);
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "WELCOME") + 4.0f;
-    for (int i = 0; i < 3; i++, y += 26.0f) {
+    for (int i = 0; i < 4; i++, y += 26.0f) {
         const char num[2] = { (char)('1' + i), '\0' };
         if (i == sel) {                              /* 고른 줄: 옅은 바탕과 왼쪽의 노란 막대 */
             hd_rrect(im, (x - 10.0f) * u, (y - 5.0f) * u, 190.0f * u, 22.0f * u, 6.0f * u, hd_rgb(26, 32, 56), 1.0f);
@@ -452,12 +453,17 @@ void art_title(image_t *im, int sel, double t)
         }
         text(im, u, x, y, num, i == sel ? key : dim, 1.0f, 1.0f);
         text(im, u, x + 18.0f, y, item[i], i == sel ? ink : dim, 1.0f, 1.0f);
+        if (i == 2 && pods_live) {
+            float lx = x + 18.0f + hd_text_w(item[i], 12.0f) + 10.0f;
+            hd_ellipse(im, lx * u, (y + 6.0f) * u, 3.0f * u, 3.0f * u, good, 1.0f);
+            text(im, u, lx + 7.0f, y + 1.5f, "연결됨", good, 0.75f, 1.0f);
+        }
     }
     y += 10.0f;
-    text(im, u, x, y, "1 2 3", key, 0.8f, 1.0f);
-    text(im, u, x + 34.0f, y, "고르기", ink, 0.8f, 1.0f);
-    text(im, u, x + 84.0f, y, "SPACE", key, 0.8f, 1.0f);
-    text(im, u, x + 118.0f, y, "들어가기", ink, 0.8f, 1.0f);
+    text(im, u, x, y, "1 2 3 4", key, 0.8f, 1.0f);
+    text(im, u, x + 44.0f, y, "고르기", ink, 0.8f, 1.0f);
+    text(im, u, x + 94.0f, y, "SPACE", key, 0.8f, 1.0f);
+    text(im, u, x + 128.0f, y, "들어가기", ink, 0.8f, 1.0f);
     text(im, u, x, y + 34.0f, "어서 와요! 파티가 곧 시작돼요", sky, 0.85f, 1.0f);
 }
 
@@ -476,6 +482,130 @@ void art_past(image_t *im, const char *const top[], int n_top, int ok, double t)
         art_top(im, u, y, top, n_top, 10);
     }
     text(im, u, x, 372.0f, "아무 키나 누르면 돌아가요", sky, 0.8f, 1.0f);
+}
+
+/* ---- 에어팟 설정 ---- */
+typedef struct { const char *key, *what; } art_key_t;
+
+/* 키 안내를 (x, y)부터 늘어놓는다: 노란 키 이름과 그 뒤의 할 일(0.8배). 영문만 있는 키 이름은 한글의 가운데 높이로 내린다 */
+static void art_keys(image_t *im, float u, float x, float y, const art_key_t *k, int n)
+{
+    const float s = 0.8f, cell = 12.0f * s;
+    for (int i = 0; i < n; i++) {
+        text(im, u, x, y + (float)UI_KFONT_LATIN_DY * s, k[i].key, key, s, 1.0f);
+        x += hd_text_w(k[i].key, cell) + 5.0f;
+        text(im, u, x, y, k[i].what, ink, s, 1.0f);
+        x += hd_text_w(k[i].what, cell) + 16.0f;
+    }
+}
+
+/* 고개가 지금 누르고 있는 키(HEADKEY_*): 키보드에서처럼 W를 위에, A S D를 그 아래에 놓는다(자판 20, 사이 3).
+ * 누르고 있는 키는 노랗게 채우고 글자를 어둡게, 아닌 키는 흐린 테두리와 흐린 글자. (x, y)는 A 자판의 왼쪽, W 자판의 위 */
+#define CAP_S 20.0f
+#define CAP_GAP 3.0f
+static void art_caps(image_t *im, float u, float x, float y, int keys)
+{
+    static const struct { const char *label; int bit; float col, row; } cap[4] = {
+        { "W", HEADKEY_W, 1, 0 }, { "A", HEADKEY_A, 0, 1 }, { "S", HEADKEY_S, 1, 1 }, { "D", HEADKEY_D, 2, 1 },
+    };
+    const float in = CAP_S - 2.6f;                   /* 테두리(1.3) 안쪽 */
+    for (int i = 0; i < 4; i++) {
+        float cx = x + cap[i].col * (CAP_S + CAP_GAP), cy = y + cap[i].row * (CAP_S + CAP_GAP);
+        int on = (keys & cap[i].bit) != 0;
+        hd_rrect(im, cx * u, cy * u, CAP_S * u, CAP_S * u, 4.0f * u, on ? key : dim, 1.0f);
+        if (!on) hd_rrect(im, (cx + 1.3f) * u, (cy + 1.3f) * u, in * u, in * u, 2.8f * u, hd_rgb(12, 14, 26), 1.0f);
+        /* 영문 한 글자(6 x 8칸)를 가운데에 */
+        text(im, u, cx + 7.5f, cy + 6.5f, cap[i].label, on ? hd_rgb(20, 20, 30) : dim, 1.0f, 1.0f);
+    }
+}
+
+/* "고개 +23도" 꼴의 한 줄. 반올림하고 -0은 +0으로 쓴다 */
+static void art_deg(char *buf, size_t cap, const char *label, double deg)
+{
+    double d = round(deg);
+    snprintf(buf, cap, "%s %+.0f도", label, d == 0.0 ? 0.0 : d);
+}
+
+/* 에어팟 설정: 네 단계, 안내와 직전에 안 된 일, 연결돼 있으면 시선 다이얼과 W A S D 자판과 세 값, 맨 아래 키 안내.
+ * 다이얼 줄은 늘 같은 자리다(안내가 가장 많을 때(셋과 안 된 일)의 아래, 키 안내의 위). 줄 수가 바뀌어도 움직이지 않는다.
+ * 그 줄의 가로: 다이얼 x+3~57, 자판 x+70~136, 값 x+150~ */
+#define DIAL_Y 336.0f
+#define DIAL_R 26.0f
+void art_pods(image_t *im, const pods_view_t *v, double t)
+{
+    float u = art_scene(im, BG_AURORA, t);
+    if (u <= 0.0f) return;
+    float x = PANEL_X, y = art_head(im, u, "AIRPODS");
+    rgb_t bad = hd_rgb(235, 90, 90), soft = hd_mix(dim, ink, 0.5f);
+
+    /* 네 단계: 할 차례가 아니면 빈 동그라미와 흐린 이름, 하고 있으면 노란 테두리 안의 점이 1초에 두 번 깜빡이고,
+     * 끝났으면 초록, 안 됐으면 빨강으로 채운다. 깜빡임은 켜고 끄기만 해서 그사이에는 다시 보낼 것이 없다 */
+    for (int i = 0; i < PODS_STEPS; i++, y += 18.0f) {
+        float cx = (x + 5.0f) * u, cy = (y + 5.5f) * u, r = 4.0f * u;
+        int m = v->mark[i];
+        rgb_t name = dim;
+        if (m == PODS_MARK_DOING) {
+            hd_ring(im, cx, cy, r, 1.3f * u, key, 1.0f);
+            if (((int)(t * 4.0) & 1) == 0) hd_ellipse(im, cx, cy, 2.2f * u, 2.2f * u, key, 1.0f);
+            name = ink;
+        } else if (m == PODS_MARK_DONE || m == PODS_MARK_BAD) {
+            hd_ellipse(im, cx, cy, r + 0.6f * u, r + 0.6f * u, m == PODS_MARK_DONE ? good : bad, 1.0f);
+            name = m == PODS_MARK_DONE ? soft : ink;
+        } else {
+            hd_ring(im, cx, cy, r, 1.1f * u, dim, 1.0f);
+        }
+        text(im, u, x + 16.0f, y, pods_step_name[i], name, 0.9f, 1.0f);
+    }
+
+    /* 안내 세 줄(첫 줄은 조금 크고 밝게)과 직전에 안 된 일. 빈 줄은 건너뛰고 쌓는다 */
+    y += 4.0f;
+    for (int i = 0; i < 3; i++) {
+        if (!v->say[i][0]) continue;
+        text(im, u, x, y, v->say[i], i == 0 ? ink : soft, i == 0 ? 0.8f : 0.75f, 1.0f);
+        y += 15.0f;
+    }
+    if (v->note[0]) text(im, u, x, y + 1.0f, v->note, hd_rgb(240, 170, 80), 0.75f, 1.0f);
+
+    /* 연결돼 있으면 시선 다이얼: 보스전에서 시선이 도는 각도(고개가 돈 각도 x 배율)만큼 바늘이 위에서 시계 방향으로 돈다.
+     * 원 안쪽 위의 짧은 금이 0도(앞)다. 최근 1초 안에 값이 왔으면 바늘이 노랗고 아니면 흐리다.
+     * 그 오른쪽에 미니게임이 받을 키(자판), 고개가 돈 각도, 숙인 각도, 배율. 숙인 각도는 끄덕임을 배운 뒤에만 뜻이 있다.
+     * 그 전이나 쉬는 동안은 "끄덕 -"을 흐리게 쓴다 */
+    if (v->stage == PODS_LIVE) {
+        float cx = (x + 30.0f) * u, cy = DIAL_Y * u, r = DIAL_R * u, len = r - 6.0f * u, tx = x + 150.0f;
+        float a = (float)(fmod(v->turned * v->gain, 360.0) * 3.14159265 / 180.0);
+        rgb_t needle = v->fresh ? key : dim;
+        int nod_ok = v->nod == PODS_NOD_OK;
+        char line[48];
+        hd_ellipse(im, cx, cy, r, r, hd_rgb(12, 14, 26), 0.7f);
+        hd_ring(im, cx, cy, r, 1.5f * u, dim, 1.0f);
+        hd_line(im, cx, cy - r + 2.5f * u, cx, cy - r + 6.5f * u, 1.5f * u, soft, 1.0f);
+        hd_line(im, cx, cy, cx + len * sinf(a), cy - len * cosf(a), 2.6f * u, needle, 1.0f);
+        hd_ellipse(im, cx, cy, 3.2f * u, 3.2f * u, needle, 1.0f);
+        art_caps(im, u, x + 70.0f, DIAL_Y - CAP_S - CAP_GAP * 0.5f, v->keys);
+        art_deg(line, sizeof line, "고개", v->turned);
+        text(im, u, tx, DIAL_Y - 19.0f, line, ink, 0.8f, 1.0f);
+        if (nod_ok) art_deg(line, sizeof line, "끄덕", v->pitch);
+        else snprintf(line, sizeof line, "끄덕 -");
+        text(im, u, tx, DIAL_Y - 5.0f, line, nod_ok ? ink : dim, 0.8f, 1.0f);
+        snprintf(line, sizeof line, "배율 %.1f", v->gain);
+        text(im, u, tx, DIAL_Y + 9.0f, line, soft, 0.8f, 1.0f);
+    }
+
+    /* 맨 아래 키 안내. 연결돼 있으면 배율 바꾸기, 끄덕임 다시 배우기, 다른 에어팟, 완료.
+     * 아니면 다시 해 볼 수 있을 때 ENTER, 그리고 돌아가기 */
+    art_key_t k[4];
+    int n = 0;
+    if (v->stage == PODS_LIVE) {
+        k[n++] = (art_key_t){ "A D", "배율" };
+        k[n++] = (art_key_t){ "N", "끄덕임 다시" };
+        k[n++] = (art_key_t){ "R", "다른 에어팟" };
+        k[n++] = (art_key_t){ "ENTER", "완료" };
+    } else {
+        int none = v->stage == PODS_NO_TOOL || v->stage == PODS_NO_DAEMON || v->stage == PODS_NO_ADAPTER;
+        if (none || v->can_retry) k[n++] = (art_key_t){ "ENTER", none ? "다시 확인" : "다시 연결" };
+        k[n++] = (art_key_t){ "Q", "돌아가기" };
+    }
+    art_keys(im, u, x, 372.0f, k, n);
 }
 
 /* 랭킹의 배경: 오로라만 화면 가득 그린다(글자는 부르는 쪽이 그 위에 그린다). 그리지 못했으면 0 */
