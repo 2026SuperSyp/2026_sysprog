@@ -68,7 +68,7 @@ $out = wsl.exe -d $d --cd ~ -e sh -c 'exec 2>&1; make -s -j$(nproc) -C 2026_sysp
 if ($LASTEXITCODE) { Stop-Play '빌드하지 못했습니다. 위의 내용을 게임을 만든 사람에게 보여 주세요.' $out }
 
 Write-Host '[5/5] 게임 시작 ...'
-$game = "-d $d --cd ~/2026_sysprog -e build/release/client"
+$game = "-d $d --cd ~/2026_sysprog -e sh tools/play.sh"
 if (Get-Command wt.exe -ErrorAction SilentlyContinue) {
     # 그림을 픽셀 그대로 받게 맞춘 프로필(tools/wt_profile.json)을 Windows Terminal 의 조각 설정으로 넣는다. 바뀔 때만 쓴다.
     # 파일 이름은 docs/guide.md 에서 손으로 넣으라고 한 것과 같게 해서 같은 프로필이 두 번 생기지 않게 한다.

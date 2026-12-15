@@ -922,7 +922,16 @@ static void *input_main(void *arg)
             if (ev.kind == IN_BLUR) { memset(&held, 0, sizeof held); continue; }       /* 창이 뒤로 갔다: 모두 뗀 것으로 친다 */
             keys_note_event(&ev);
             if (ev.kind == IN_KEY_UP) { held_set(ev.code, 0, 0); continue; }
-            if (ev.kind == IN_KEY && (ev.code == 'q' || ev.code == 'Q' || ev.code == 3)) { quit_with(""); return NULL; }
+            if (ev.kind == IN_KEY && ev.code == 3) { quit_with(""); return NULL; }
+            if (ev.kind == IN_KEY && (ev.code == 'q' || ev.code == 'Q')) {
+                /* Q는 W, A의 바로 옆이라 게임을 하다가 잘못 누르기 쉽다. 미니게임과 보스전에서는 1.5초 안에 두 번 눌러야
+                 * 나간다. 로비처럼 키를 급하게 누르지 않는 곳에서는 전처럼 한 번에 나간다 */
+                static int64_t q_at;
+                int64_t now = now_ms();
+                if (!(boss || play) || (!(ev.flags & IN_F_REPEAT) && now - q_at <= 1500 && q_at != 0)) { quit_with(""); return NULL; }
+                if (!(ev.flags & IN_F_REPEAT)) q_at = now;
+                continue;
+            }
             if (ev.kind == IN_KEY && ev.code == '\t') { next_watch(); continue; }
             if (ev.kind == IN_KEY && (ev.code == 'h' || ev.code == 'H') && toggle_boss_help()) continue;
             if (boss && ev.kind == IN_POINTER) {
@@ -1639,7 +1648,7 @@ static int run_title(const char **host, int *port)
                 }
                 continue;
             }
-            if (ev.code == 'q' || ev.code == 'Q') return 0;
+            /* 입장 화면에서는 Q로 나가지 않는다: 글자를 치다가 잘못 눌러 게임이 꺼지는 일이 있었다. "5 나가기"로 나간다 */
             if (past) { past = 0; continue; }
             int go = 0;
             if (ev.code == IN_K_UP || ev.code == IN_K_LEFT) sel = (sel + 4) % 5;
