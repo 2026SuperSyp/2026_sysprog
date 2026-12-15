@@ -180,7 +180,11 @@ static int connect_to(const char *host, int port)
     for (ai = res; ai; ai = ai->ai_next) {
         fd = socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC, ai->ai_protocol);
         if (fd < 0) continue;
-        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        /* 그 주소에 아무도 없으면 connect는 2분쯤 기다린다(그동안 화면이 멈춘다). 4초까지만 기다린다:
+         * TCP의 connect는 보내기 한도 시간(SO_SNDTIMEO)을 따른다. 붙은 뒤에는 한도를 없앤다 */
+        struct timeval wait = { .tv_sec = 4 }, none = { 0 };
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
+        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) { setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &none, sizeof none); break; }
         close(fd);
         fd = -1;
     }
@@ -724,6 +728,22 @@ static room_t room;
 static char room_server[4200];           /* 띄울 서버: 이 실행 파일 옆의 server */
 static char room_name_path[512];         /* 이름을 적어 두는 파일: ~/.ssp_name */
 static char room_host[64];               /* 화면에서 고른 서버의 주소 */
+static int room_sock = -1;               /* 입장 화면이 그 서버에 미리 붙어 둔 소켓(없으면 -1). 못 붙으면 화면에 남는다 */
+
+/* 고른 방에 붙어 본다. 붙었으면 1(room_sock에 둔다). 못 붙었으면 방 화면에 알리고 0: 프로그램을 끝내지 않고 그 화면에
+ * 그대로 있다(전에는 여기서 못 붙으면 게임이 꺼졌다) */
+static int room_enter(const char **host, int *port)
+{
+    snprintf(room_host, sizeof room_host, "%s", room.go_host);
+    room_sock = connect_to(room_host, room.go_port);
+    if (room_sock < 0) {
+        snprintf(room.note, sizeof room.note, "그 방에 들어가지 못했어요. 다시 해 봐요");
+        return 0;
+    }
+    *host = room_host;
+    *port = room.go_port;
+    return 1;
+}
 
 static void room_end(void)
 {
@@ -1594,6 +1614,10 @@ static int run_title(const char **host, int *port)
         room_view_t rv;
         pods_setup_tick(&pods, now_ms());
         room_tick(&room, now_ms());
+        if (room_on && room.go) {                    /* 친 방 번호의 주소에 방이 있는 것을 확인했다: 들어간다 */
+            room.go = 0;
+            if (room_enter(host, port)) return 1;
+        }
         if (pods_on) pods_setup_view(&pods, now_ms(), &pv);
         if (room_on) room_view(&room, now_ms(), &rv);
         if (hd) {                                    /* 픽셀 그림: 로비와 같은 그림 옆에 적는다(ui/art.c) */
@@ -1640,12 +1664,7 @@ static int run_title(const char **host, int *port)
             if (room_on) {                           /* 방 화면도 같다. 들어갈 방이 정해지면 입장 화면이 끝난다 */
                 int r = room_key(&room, ev.code, now_ms());
                 if (r == ROOM_BACK) { room_leave(&room); room_on = 0; }
-                if (r == ROOM_GO) {
-                    snprintf(room_host, sizeof room_host, "%s", room.go_host);
-                    *host = room_host;
-                    *port = room.go_port;
-                    return 1;
-                }
+                if (r == ROOM_GO && room_enter(host, port)) return 1;
                 continue;
             }
             /* 입장 화면에서는 Q로 나가지 않는다: 글자를 치다가 잘못 눌러 게임이 꺼지는 일이 있었다. "5 나가기"로 나간다 */
@@ -1962,7 +1981,7 @@ int main(int argc, char **argv)
         }
     }
 
-    sock = connect_to(host, port);
+    sock = room_sock >= 0 ? room_sock : connect_to(host, port);
     if (sock < 0) {
         if (!bot) term_leave();
         printf("%s:%d 에 접속할 수 없습니다\n", host, port);

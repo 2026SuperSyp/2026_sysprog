@@ -986,23 +986,52 @@ static void test_join(void)
     T_CHECK(r.note[0] != '\0');
     erase(&r, 5);
     T_CHECK(r.typed[0] == '\0');
+    /* 친 번호는 곧장 들어가지 않고 먼저 가 본다(없는 주소로 들어가면 화면이 2분쯤 멈췄다). 번호를 고치면 그만둔다 */
     type(&r, "12");
     T_EQ_INT(room_resolve("12", r.my_ip, want, sizeof want), 1);
-    T_EQ_INT(key(&r, '\r'), ROOM_GO);
-    T_CHECK(strcmp(r.go_host, want) == 0);
-    T_EQ_INT(r.go_port, PORT);
+    T_EQ_INT(key(&r, '\r'), ROOM_STAY);
+    T_CHECK(r.probe_fd >= 0 || strstr(r.note, "그 번호의 방이 없어요") != NULL);    /* 망이 곧바로 거절해도 된다 */
+    T_EQ_INT(r.go, 0);
+    key(&r, 0x7f);
+    T_EQ_INT(r.probe_fd, -1);
+    T_CHECK(r.note[0] == '\0');
+    T_CHECK(strcmp(r.typed, "1") == 0);
+    key(&r, '2');
     /* 내 주소를 모르면 앞부분을 채울 수 없다. 네 마디는 된다 */
     char mine[ROOM_IP_CAP];
     snprintf(mine, sizeof mine, "%s", r.my_ip);
     r.my_ip[0] = '\0';
     T_EQ_INT(key(&r, '\r'), ROOM_STAY);
     T_CHECK(r.note[0] != '\0');
+    T_EQ_INT(r.probe_fd, -1);
     erase(&r, 2);
+    /* (a) 서버가 있는 주소: ENTER는 ROOM_STAY, 1초 안에 go가 1이 된다 */
     type(&r, "127.0.0.1");
-    T_EQ_INT(key(&r, '\r'), ROOM_GO);
+    T_EQ_INT(key(&r, '\r'), ROOM_STAY);
+    T_CHECK(r.probe_fd >= 0);
+    T_CHECK(r.note[0] == '\0');
+    T_CHECK(says(&r, "가 보고"));
+    int64_t tv = now_ms();
+    while (!r.go && now_ms() - tv < 1000) { tick(&r); usleep(2000); }
+    T_EQ_INT(r.go, 1);
     T_CHECK(strcmp(r.go_host, "127.0.0.1") == 0);
-    snprintf(r.my_ip, sizeof r.my_ip, "%s", mine);
+    T_EQ_INT(r.go_port, PORT);
+    T_EQ_INT(r.probe_fd, -1);
+    T_CHECK(r.note[0] == '\0');
+    T_CHECK(strcmp(r.typed, "127.0.0.1") == 0);
+    r.go = 0;                                            /* 부른 쪽이 들어가며 되돌린다 */
+    /* 짧은 번호는 내 주소에서 앞부분을 채운 주소로 가 본다 */
+    snprintf(r.my_ip, sizeof r.my_ip, "127.0.0.5");
     erase(&r, 9);
+    type(&r, "1");
+    T_EQ_INT(key(&r, '\r'), ROOM_STAY);
+    tv = now_ms();
+    while (!r.go && now_ms() - tv < 1000) { tick(&r); usleep(2000); }
+    T_EQ_INT(r.go, 1);
+    T_CHECK(strcmp(r.go_host, "127.0.0.1") == 0);
+    r.go = 0;
+    snprintf(r.my_ip, sizeof r.my_ip, "%s", mine);
+    erase(&r, 1);
     type(&r, "1111111111111111111111111");
     T_EQ_INT(strlen(r.typed), ROOM_TYPED - 1);
     erase(&r, ROOM_TYPED);
@@ -1127,10 +1156,11 @@ static void test_join(void)
     T_CHECK(no_children());
 }
 
-/* WSL에서 방 참가: 내 주소는 윈도우에 묻는다. 답이 오기 전에 짧은 번호를 치면 기다리라고 한다 */
+/* WSL에서 방 참가: 내 주소는 윈도우에 묻는다. 답이 오기 전에 짧은 번호를 치면 기다리라고 한다.
+ * 윈도우가 알려 주는 주소를 127.0.0.5로 해서 "1"이 이 컴퓨터의 서버(127.0.0.1)가 되게 한다 */
 static void test_join_wsl(void)
 {
-    scene("accept", "192.168.0.77", "");
+    scene("accept", "127.0.0.5", "");
     room_hooks_t h = hooks(1);
     room_t r;
     room_init(&r, &h);
@@ -1140,19 +1170,25 @@ static void test_join_wsl(void)
     T_CHECK(r.my_ip[0] == '\0');
     T_EQ_INT(r.n_found, 0);                              /* 떠 있는 서버가 없다 */
     T_CHECK(says(&r, "찾고"));
-    type(&r, "12");
+    pid_t fp = foreign_server();
+    type(&r, "1");
     T_EQ_INT(key(&r, '\r'), ROOM_STAY);
     T_CHECK(r.note[0] != '\0');
+    T_EQ_INT(r.probe_fd, -1);
     char waiting[96];
     snprintf(waiting, sizeof waiting, "%s", r.note);
     for (int64_t end = now_ms() + 2000; r.my_ip[0] == '\0' && now_ms() < end; usleep(2000)) tick(&r);
-    T_CHECK(strcmp(r.my_ip, "192.168.0.77") == 0);
+    T_CHECK(strcmp(r.my_ip, "127.0.0.5") == 0);
     T_EQ_INT(r.pid, -1);
-    T_EQ_INT(key(&r, '\r'), ROOM_GO);
-    T_CHECK(strcmp(r.go_host, "192.168.0.12") == 0);
+    T_EQ_INT(key(&r, '\r'), ROOM_STAY);
+    for (int64_t end = now_ms() + 1000; !r.go && now_ms() < end; usleep(2000)) tick(&r);
+    T_EQ_INT(r.go, 1);
+    T_CHECK(strcmp(r.go_host, "127.0.0.1") == 0);
+    T_EQ_INT(r.go_port, PORT);
     T_CHECK(strstr(slurp(log_path), ADDR_CMD) != NULL);
     room_leave(&r);
     T_EQ_INT(r.find_fd, -1);
+    end_server(fp);
     T_CHECK(no_children());
 
     /* 윈도우가 답하지 않는다: 15초 뒤 그만 묻는다. 그 뒤의 알림은 기다리라는 말이 아니다 */
@@ -1175,6 +1211,133 @@ static void test_join_wsl(void)
     skew = 0;
 }
 
+/* 이 프로세스가 연 파일의 수(/proc/self/fd. 세는 동안 연 폴더 하나도 들어 있다: 앞뒤를 견줄 때만 쓴다) */
+static int open_fds(void)
+{
+    DIR *d = opendir("/proc/self/fd");
+    struct dirent *e;
+    int n = 0;
+    if (!d) return -1;
+    while ((e = readdir(d)) != NULL)
+        if (e->d_name[0] != '.') n++;
+    closedir(d);
+    return n;
+}
+
+/* 가 보기가 끝날 때까지(probe_fd가 -1이 될 때까지) 밟는다(ms까지) */
+static void visit_end(room_t *r, int ms)
+{
+    for (int64_t end = now_ms() + ms; r->probe_fd >= 0 && now_ms() < end; usleep(2000)) tick(r);
+}
+
+/* 방 번호를 치고 ENTER: 지금 이 주소에 가 보기를 시작했다 */
+static void visit(room_t *r, const char *typed)
+{
+    erase(r, ROOM_TYPED);
+    type(r, typed);
+    T_EQ_INT(key(r, '\r'), ROOM_STAY);
+}
+
+/* 친 번호에 방이 없다: 거절되면 곧바로, 아무 답이 없으면 2.5초 뒤 알린다. 고치는 키, N, Q, 나가기, 끝내기, 다른 화면을
+ * 열기는 가 보기를 그만둔다(알림 없이, 파일을 남기지 않고) */
+static void test_join_visit(void)
+{
+    scene("accept", "", "");
+    room_hooks_t h = hooks(0);
+    h.server = "tests/no_such_server";                   /* 방 만들기 화면으로 옮겨 갈 때 진짜 서버를 띄우지 않게 */
+    room_t r;
+    T_CHECK(!can_connect());
+    int fds0 = open_fds();
+    room_init(&r, &h);
+    T_EQ_INT(r.probe_fd, -1);
+    T_EQ_INT(r.go, 0);
+    room_set_name(&r, "Join");
+    room_join_begin(&r, now_ms());
+
+    /* (b) 서버가 없는 주소: 1초 안에 알림. 친 번호는 그대로 두어 고칠 수 있게 */
+    visit(&r, "127.0.0.1");
+    visit_end(&r, 1000);
+    T_EQ_INT(r.probe_fd, -1);
+    T_EQ_INT(r.go, 0);
+    T_CHECK(strstr(r.note, "그 번호의 방이 없어요") != NULL);
+    T_CHECK(strcmp(r.typed, "127.0.0.1") == 0);
+    T_EQ_INT(r.mode, ROOM_JOIN);
+
+    /* (c) 아무 답이 없는 주소: 2.5초 바로 앞에는 아직 기다리고, 2.5초가 되면 알림. 망이 곧바로 거절하는 곳이면 그것도 된다 */
+    int64_t t0 = now_ms();
+    visit(&r, "10.255.255.1");
+    run_for(&r, 100);
+    if (r.probe_fd >= 0) {
+        T_CHECK(r.note[0] == '\0');
+        room_tick(&r, r.probe_at + 2500 - 1);
+        T_CHECK(r.probe_fd >= 0);
+        T_CHECK(r.note[0] == '\0');
+        skew += 2500;
+        tick(&r);
+    }
+    T_EQ_INT(r.probe_fd, -1);
+    T_EQ_INT(r.go, 0);
+    T_CHECK(strstr(r.note, "그 번호의 방이 없어요") != NULL);
+    T_CHECK(now_ms() - t0 <= 2700);
+    T_CHECK(strcmp(r.typed, "10.255.255.1") == 0);
+
+    /* (d) 그만두기: 백스페이스, 숫자, N(이름 고치기), 다시 ENTER(처음부터) */
+    visit(&r, "10.255.255.1");
+    if (r.probe_fd >= 0) {
+        key(&r, 0x7f);
+        T_EQ_INT(r.probe_fd, -1);
+        T_CHECK(r.note[0] == '\0');
+        key(&r, '1');
+        T_EQ_INT(key(&r, '\r'), ROOM_STAY);
+        T_CHECK(r.probe_fd >= 0);
+        key(&r, '9');
+        T_EQ_INT(r.probe_fd, -1);
+        key(&r, 0x7f);
+        key(&r, '\r');
+        T_CHECK(r.probe_fd >= 0);
+        key(&r, IN_K_DOWN);                              /* 고르기는 번호를 고치지 않는다 */
+        T_CHECK(r.probe_fd >= 0);
+        int64_t first = r.probe_at;
+        usleep(20000);
+        T_EQ_INT(key(&r, '\r'), ROOM_STAY);              /* 다시 ENTER: 처음부터 다시 잰다 */
+        T_CHECK(r.probe_fd >= 0 && r.probe_at > first);
+        key(&r, 'n');
+        T_EQ_INT(r.probe_fd, -1);
+        T_CHECK(r.note[0] == '\0');
+        key(&r, '\r');                                   /* 이름은 그대로 정한다 */
+        T_EQ_INT(r.editing, 0);
+        T_EQ_INT(key(&r, '\r'), ROOM_STAY);
+        T_CHECK(r.probe_fd >= 0);
+        T_EQ_INT(key(&r, 'q'), ROOM_BACK);               /* Q도 그만둔다 */
+        T_EQ_INT(r.probe_fd, -1);
+        T_CHECK(r.note[0] == '\0');
+    } else {
+        printf("  알림: 이 망은 10.255.255.1을 곧바로 거절해서 그만두기는 127.0.0.1로만 봅니다\n");
+    }
+    T_EQ_INT(r.go, 0);
+    room_leave(&r);
+    T_EQ_INT(open_fds(), fds0);
+
+    /* 가 보는 중에 나가기, 끝내기, 방 만들기 화면 열기, 방 참가 화면 다시 열기: 파일이 하나도 남지 않는다 */
+    for (int how = 0; how < 4; how++) {
+        room_init(&r, &h);
+        room_set_name(&r, "Join");
+        room_join_begin(&r, now_ms());
+        visit(&r, "10.255.255.1");
+        if (how == 0) room_leave(&r);
+        else if (how == 1) room_shutdown(&r);
+        else if (how == 2) room_host_begin(&r, now_ms());
+        else room_join_begin(&r, now_ms());
+        T_EQ_INT(r.probe_fd, -1);
+        T_CHECK(r.note[0] == '\0');
+        T_EQ_INT(r.go, 0);
+        room_shutdown(&r);
+        T_EQ_INT(open_fds(), fds0);
+    }
+    T_CHECK(no_children());
+    skew = 0;
+}
+
 /* ---- 화면: 있을 수 있는 상태를 모두 만들어 잰다 --------------------------------------------- */
 static void test_view_all(void)
 {
@@ -1184,7 +1347,7 @@ static void test_view_all(void)
     room_init(&r, &h);
     for (int mode = ROOM_NONE; mode <= ROOM_JOIN; mode++)
         for (int step = RH_IDLE; step <= RH_FAIL; step++)
-            for (int bits = 0; bits < 64; bits++)
+            for (int bits = 0; bits < 128; bits++)
                 for (int open = ROOM_PORT_NA; open <= ROOM_PORT_OPEN; open++)
                     for (size_t t = 0; t < sizeof times / sizeof times[0]; t++) {
                         r.mode = mode;
@@ -1196,10 +1359,12 @@ static void test_view_all(void)
                         r.n_found = bits & 8 ? 2 : 0;
                         snprintf(r.typed, sizeof r.typed, "%s", bits & 16 ? "12" : "");
                         r.pid = bits & 32 ? 1 : -1;      /* 화면은 자식을 건드리지 않는다 */
-                        r.at = r.next_at = times[t];
+                        r.probe_fd = bits & 64 ? 1000 : -1;    /* 소켓도 건드리지 않는다(가 보는 중의 안내) */
+                        r.at = r.next_at = r.probe_at = times[t];
                         see(&r);
                     }
     r.pid = -1;
+    r.probe_fd = -1;
     r.n_found = 0;
     r.mode = ROOM_NONE;
     r.step = RH_IDLE;
@@ -1231,6 +1396,7 @@ int main(void)
         return 1;
     }
 
+    int fds = open_fds();
     test_code();
     test_name();
     test_host_local();
@@ -1242,10 +1408,12 @@ int main(void)
     test_host_wsl_slow();
     test_join();
     test_join_wsl();
+    test_join_visit();
     test_view_all();
 
-    /* 남은 것이 없다: 자식, 이 포트의 서버, /tmp의 파일 */
+    /* 남은 것이 없다: 자식, 연 파일, 이 포트의 서버, /tmp의 파일 */
     T_CHECK(no_children());
+    T_EQ_INT(open_fds(), fds);
     T_EQ_INT(servers_on_port(), 0);
     T_CHECK(!can_connect());
     T_CHECK(access("/tmp/ssp_ctl_4761", F_OK) != 0);

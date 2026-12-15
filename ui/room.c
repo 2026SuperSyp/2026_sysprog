@@ -54,6 +54,7 @@ _Static_assert(ROOM_NAME_CAP == PROTO_NAME_LEN, "이름의 크기는 통신 규�
 #define ASK_EVERY_MS    1000         /* 방 찾기 물음의 간격 */
 #define FORGET_MS       3500         /* 이만큼 답이 없는 방은 지운다 */
 #define TERM_MS         3000         /* 서버를 끝낼 때 SIGTERM 뒤 기다리는 한도 */
+#define VISIT_MS        2500         /* 친 방 번호의 주소에 접속해 보는 한도 */
 #define NOT_YET         INT64_MIN    /* RH_PORT의 next_at: 창을 아직 띄우지 않았다 */
 #define ASKING          (INT64_MIN + 1)    /* RH_PORT의 next_at: 창을 띄우고 답을 기다린다 */
 
@@ -68,6 +69,7 @@ _Static_assert(ROOM_NAME_CAP == PROTO_NAME_LEN, "이름의 크기는 통신 규�
 #define NOTE_SLOW       "서버가 6초 안에 뜨지 않았어요"
 #define NOTE_GONE       "서버가 꺼졌어요"
 #define NOTE_CODE       "방 번호를 다시 봐 주세요"
+#define NOTE_NO_SUCH    "그 번호의 방이 없어요. 번호를 다시 봐요"
 #define NOTE_WAIT_IP    "내 주소를 찾는 중이에요. 잠깐 뒤에 다시"
 #define NOTE_NO_IP      "내 주소를 몰라요. 전체 주소를 쳐 주세요"
 #define NOTE_NO_ROOM    "고를 방이 없어요. 방 번호를 쳐 주세요"
@@ -951,20 +953,71 @@ static void join_stop(room_t *r)
     r->find_fd = -1;
 }
 
-/* 친 방 번호나 고른 방으로 간다 */
-static int join_enter(room_t *r)
+/* ---- 친 방 번호로 가 보기 ----------------------------------------------------------------------
+ * 친 번호의 주소로 곧장 들어가게 하면, 그 주소에 아무도 없을 때 부른 쪽의 접속(기다리는 connect)이 실패할 때까지 2분쯤
+ * 화면이 멈춘다(실제로 그랬다). 그래서 먼저 논블로킹 connect를 걸어 두고(probe_fd) room_tick이 지켜본다. 접속되면 바로
+ * 닫고 go를 1로 한다(서버는 말 없이 끊는 접속을 견딘다). 거절되거나 2.5초 안에 답이 없으면 알림을 적는다 */
+static void visit_stop(room_t *r)
+{
+    if (r->probe_fd >= 0) close(r->probe_fd);
+    r->probe_fd = -1;
+}
+
+static void visit_start(room_t *r, const char *ip, int port, int64_t now)
+{
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)port) };
+    visit_stop(r);
+    r->go = 0;
+    r->note[0] = '\0';
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0 || inet_pton(AF_INET, ip, &a.sin_addr) != 1 ||
+        (connect(fd, (struct sockaddr *)&a, sizeof a) != 0 && errno != EINPROGRESS && errno != EINTR)) {
+        if (fd >= 0) close(fd);                                  /* 곧바로 안 된다(망이 없다 따위) */
+        note(r, NOTE_NO_SUCH);
+        return;
+    }
+    r->probe_fd = fd;                                            /* 곧바로 됐어도 여기 둔다: 결과는 늘 room_tick이 알린다 */
+    r->probe_at = now;
+}
+
+static void visit_tick(room_t *r, int64_t now)
+{
+    struct pollfd pf = { r->probe_fd, POLLOUT, 0 };
+    if (r->probe_fd < 0) return;
+    if (poll(&pf, 1, 0) > 0) {                                   /* 끝났다: 됐는지는 SO_ERROR가 말한다 */
+        struct sockaddr_in to;
+        socklen_t len = sizeof to, elen = sizeof(int);
+        int err = 0;
+        if (getsockopt(r->probe_fd, SOL_SOCKET, SO_ERROR, &err, &elen) != 0) err = errno;
+        if (err == 0 && getpeername(r->probe_fd, (struct sockaddr *)&to, &len) == 0 &&
+            inet_ntop(AF_INET, &to.sin_addr, r->go_host, sizeof r->go_host)) {
+            r->go_port = ntohs(to.sin_port);
+            r->go = 1;
+            visit_stop(r);
+            return;
+        }
+    } else if (now - r->probe_at < VISIT_MS) {
+        return;
+    }
+    visit_stop(r);
+    note(r, NOTE_NO_SUCH);
+}
+
+/* 친 방 번호(가 보기를 시작한다)나 고른 방(방금 답했으니 바로 간다)으로 */
+static int join_enter(room_t *r, int64_t now)
 {
     char to[ROOM_IP_CAP];
     int t[4], m[4];
     if (r->typed[0]) {
         if (!room_resolve(r->typed, r->my_ip, to, sizeof to)) {
             int n = parts(r->typed, t);
+            visit_stop(r);
             if (n > 0 && n < 4 && parts(r->my_ip, m) != 4) note(r, r->pid > 0 ? NOTE_WAIT_IP : NOTE_NO_IP);
             else note(r, NOTE_CODE);
             return ROOM_STAY;
         }
-        snprintf(r->go_host, sizeof r->go_host, "%s", to);
-        r->go_port = port_of(r);
+        visit_start(r, to, port_of(r), now);                     /* 두 번째 ENTER는 처음부터 다시 */
+        return ROOM_STAY;
     } else {
         if (r->sel < 0 || r->sel >= r->n_found) { note(r, NOTE_NO_ROOM); return ROOM_STAY; }
         const room_found_t *f = &r->found[r->sel];
@@ -977,13 +1030,15 @@ static int join_enter(room_t *r)
     return ROOM_GO;
 }
 
-static int join_key(room_t *r, int code)
+static int join_key(room_t *r, int code, int64_t now)
 {
     size_t n = strlen(r->typed);
-    if ((code >= '0' && code <= '9') || code == '.') {
+    if ((code >= '0' && code <= '9') || code == '.') {           /* 번호를 고치면 가 보던 것은 그만둔다 */
+        visit_stop(r);
         if (n + 1 < sizeof r->typed) { r->typed[n] = (char)code; r->typed[n + 1] = '\0'; }
         r->note[0] = '\0';
     } else if (code == 0x7f || code == 8) {
+        visit_stop(r);
         if (n > 0) r->typed[n - 1] = '\0';
         r->note[0] = '\0';
     } else if (code == IN_K_UP) {
@@ -991,7 +1046,7 @@ static int join_key(room_t *r, int code)
     } else if (code == IN_K_DOWN) {
         if (r->sel + 1 < r->n_found) r->sel++;
     } else if (code == '\r' || code == '\n') {
-        return join_enter(r);
+        return join_enter(r, now);
     }
     return ROOM_STAY;
 }
@@ -1006,6 +1061,8 @@ void room_init(room_t *r, const room_hooks_t *hooks)
     r->server_pid = -1;
     r->open = ROOM_PORT_NA;
     r->find_fd = -1;
+    r->probe_fd = -1;
+    r->go = 0;
     r->pid = -1;
     r->out_fd = -1;
     load_name(r);
@@ -1020,6 +1077,8 @@ void room_set_name(room_t *r, const char *name)
 void room_host_begin(room_t *r, int64_t now_ms)
 {
     if (r->mode == ROOM_JOIN) join_stop(r);
+    visit_stop(r);
+    r->go = 0;
     r->mode = ROOM_HOST;
     r->note[0] = '\0';
     if (!r->name[0] && !r->editing) start_edit(r);              /* 이미 치던 중이면 친 것을 둔다 */
@@ -1031,6 +1090,8 @@ void room_host_begin(room_t *r, int64_t now_ms)
 void room_join_begin(room_t *r, int64_t now_ms)
 {
     if (r->step == RH_SERVER || r->step == RH_ADDR || r->step == RH_PORT) host_stop(r);   /* 끝나지 않은 방 만들기는 접는다 */
+    visit_stop(r);
+    r->go = 0;
     r->mode = ROOM_JOIN;
     r->note[0] = '\0';
     r->typed[0] = '\0';
@@ -1063,6 +1124,7 @@ void room_join_begin(room_t *r, int64_t now_ms)
 void room_tick(room_t *r, int64_t now_ms)
 {
     host_tick(r, now_ms);
+    visit_tick(r, now_ms);
     if (r->mode == ROOM_JOIN) join_tick(r, now_ms);
 }
 
@@ -1072,12 +1134,16 @@ int room_key(room_t *r, int code, int64_t now_ms)
         edit_key(r, code);
         return ROOM_STAY;
     }
-    if (code == 'q' || code == 'Q') return ROOM_BACK;
+    if (code == 'q' || code == 'Q') {
+        visit_stop(r);
+        return ROOM_BACK;
+    }
     if (code == 'n' || code == 'N') {
+        visit_stop(r);
         start_edit(r);
         return ROOM_STAY;
     }
-    if (r->mode == ROOM_JOIN) return join_key(r, code);
+    if (r->mode == ROOM_JOIN) return join_key(r, code, now_ms);
     if (r->mode != ROOM_HOST || (code != '\r' && code != '\n')) return ROOM_STAY;
     if (r->step == RH_FAIL) {                                    /* 다시 */
         host_start(r, now_ms);
@@ -1094,6 +1160,7 @@ void room_leave(room_t *r)
 {
     if (r->mode == ROOM_HOST) host_stop(r);
     else if (r->mode == ROOM_JOIN) join_stop(r);
+    visit_stop(r);
     r->mode = ROOM_NONE;
     r->editing = 0;
     r->note[0] = '\0';
@@ -1103,6 +1170,7 @@ void room_shutdown(room_t *r)
 {
     host_stop(r);
     join_stop(r);
+    visit_stop(r);
     r->mode = ROOM_NONE;
     r->editing = 0;
 }
@@ -1169,6 +1237,9 @@ void room_view(const room_t *r, int64_t now_ms, room_view_t *v)
         default:
             break;
         }
+    } else if (r->mode == ROOM_JOIN && r->probe_fd >= 0) {
+        l0 = "그 방에 가 보고 있어요";
+        l1 = "잠깐만 기다려 주세요";
     } else if (r->mode == ROOM_JOIN) {
         l0 = v->n_found > 0 ? "방을 고르거나 방 번호를 쳐요" : "방을 찾고 있어요";
         l1 = r->typed[0] ? "ENTER로 그 방에 들어가요" : v->n_found > 0 ? "위아래로 고르고 ENTER" : "방 번호를 알면 쳐도 돼요";

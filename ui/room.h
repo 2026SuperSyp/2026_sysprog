@@ -83,6 +83,9 @@ typedef struct {
     int n_found, sel;
     char typed[ROOM_TYPED];          /* 치고 있는 방 번호 */
     int find_fd;                     /* 방을 찾는 UDP 소켓. 없으면 -1 */
+    int probe_fd;                    /* 친 방 번호의 주소에 서버가 있는지 접속해 보는 소켓(논블로킹). 없으면 -1 */
+    int64_t probe_at;                /* 그 접속을 건 때 */
+    int go;                          /* 접속해 보니 방이 있다: 부른 쪽이 ROOM_GO를 받은 것처럼 go_host, go_port로 들어가고 0으로 되돌린다 */
     /* 도는 자식(윈도우 프로그램)과 그 출력 */
     pid_t pid;
     int out_fd;
@@ -118,8 +121,11 @@ void room_tick(room_t *r, int64_t now_ms);
 /* 누른 키(글자 코드 또는 IN_K_*. 한글은 UTF-8의 바이트가 하나씩 온다: 0x80 이상의 코드).
  *   이름을 고치는 중: 글자는 이름에 붙고, 백스페이스(0x7f, 8)는 한 글자를 지우고, ENTER로 정한다(빈 채로는 못 정한다)
  *   방 만들기: READY에서 ENTER → ROOM_GO(127.0.0.1). FAIL에서 ENTER → 다시. N 이름 고치기. Q → ROOM_BACK
- *   방 참가: 숫자와 점은 방 번호에 붙는다. 백스페이스. 위아래로 찾은 방을 고른다. ENTER → 친 번호가 있으면 그 방,
- *            없으면 고른 방으로 ROOM_GO(번호가 틀렸으면 note에 적고 ROOM_STAY). N 이름 고치기. Q → ROOM_BACK
+ *   방 참가: 숫자와 점은 방 번호에 붙는다. 백스페이스. 위아래로 찾은 방을 고른다. ENTER → 친 번호가 없으면 고른 방으로
+ *            ROOM_GO. 친 번호가 있으면 그 주소에 정말 방이 있는지부터 본다: 접속을 걸어 두고 ROOM_STAY를 돌려주며,
+ *            room_tick이 지켜보다가 2.5초 안에 접속되면 go를 1로 하고(부른 쪽이 그때 들어간다) 안 되면 note에
+ *            적는다. 없는 번호로 그냥 들어가면 접속이 실패할 때까지(2분쯤) 화면이 멈춘다(실제로 그랬다).
+ *            N 이름 고치기. Q → ROOM_BACK
  * ROOM_BACK을 돌려준 뒤에는 부른 쪽이 room_leave를 부른다 */
 int room_key(room_t *r, int code, int64_t now_ms);
 
