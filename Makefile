@@ -1,6 +1,7 @@
 # 슈퍼 시프 파티 빌드 규칙
 #
 #   make                         전부 빌드
+#   make help                    이 명령 목록을 보여 줌
 #   make test                    자동 검사
 #   make test-fail               고장 상황 검사 (스테이지 죽이기, 접속 끊기, 잘못된 메시지, 스레드 경합 등 11가지)
 #   make run STAGE=이름          스테이지 하나를 3분할 화면으로 실행 (SEED=, PLAYERS=, BRAIN=fast|slow|real)
@@ -107,8 +108,12 @@ endif
 
 ALL_SRC := $(KIT_SRC) $(HOST_SRC) $(NET_SRC) $(SCREEN_SRC) $(TEST_SRC) $(STAGE_SRC) $(wildcard tools/*.c)
 
-.PHONY: test-stage brain-table bossbot boss-train brain-figs all test run bot screen log termbench brain-data brain-groups brain-check brainprobe server client demo-local clean need-stage need-screen test-fail release
+.PHONY: help test-stage brain-table bossbot boss-train brain-figs all test run bot screen log termbench brain-data brain-groups brain-check brainprobe server client demo-local clean need-stage need-screen test-fail release
 all: $(KIT_OBJ) $(STAGE_BIN) $(TOOL_BIN)
+
+# 이 파일 맨 위의 명령 목록을 그대로 보여 준다.
+help:
+	@sed -n '3,/^$$/p' Makefile | sed 's/^# \{0,1\}//'
 
 # 발표용 빌드를 한 번에 만든다.
 release:
