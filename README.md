@@ -277,11 +277,16 @@ cd 2026_sysprog && git pull && make release
 
 ## 🏗️ 구조와 흐름
 
+프로세스는 넷으로 나뉘고, 서로 다른 통로로 이야기한다.
+
 <p align="center"><img src="docs/img/fig_arch.png" width="900" alt="전체 구성: 클라이언트와 서버는 TCP와 UDP, 서버와 미니게임 프로세스는 fork와 파이프, 미니게임과 뇌 프로세스는 공유 메모리와 세마포어로 주고받는다"></p>
 
 <p align="center"><img src="docs/img/fig_server.png" width="900" alt="서버 안: 스레드 여섯 종류가 사건 큐에 넣고, 게임 마스터 하나만 게임 상태를 바꾼다"></p>
 
-- 시그널은 한 스레드만 받는다. 스레드를 만들기 전에 모두 막아 두고(`pthread_sigmask`) 전담 스레드가 `sigwaitinfo`로 받는다.
+- **게임 마스터만 게임의 상태를 바꾼다.** 다른 스레드는 일어난 일(접속, 입력, 시그널, 관리 명령)을 사건 큐에 넣고 `eventfd`로 깨우기만 한다. 그래서 게임 상태에는 잠금이 필요 없다.
+- **스테이지와 뇌는 따로 도는 프로세스다.** 미니게임이 죽거나 뇌가 멈춰도 서버는 살아 있고, 그 라운드만 무효로 하거나 뇌를 다시 띄운다.
+- **시그널은 한 스레드만 받는다.** 스레드를 만들기 전에 모두 막아 두고(`pthread_sigmask`) 전담 스레드가 `sigwaitinfo`로 받는다.
+- 시그널 스레드가 받는 것은 `SIGCHLD`(자식 프로세스가 끝남), `SIGALRM`(틱의 박자), `SIGINT`와 `SIGTERM`(서버 끄기)이다.
 
 <p align="center"><img src="docs/img/fig_tick.png" width="900" alt="한 틱 50ms에 일어나는 여섯 단계: 알람, 게임 마스터, 미니게임 계산, 뇌 계산, 화면 보내기, 터미널에 그리기"></p>
 
