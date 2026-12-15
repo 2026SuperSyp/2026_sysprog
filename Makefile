@@ -2,6 +2,7 @@
 #
 #   make                         전부 빌드
 #   make help                    이 명령 목록을 보여 줌
+#   make syscalls                게임이 실제로 부르는 시스템 콜의 종류를 셈 (빌드된 목적 파일에서)
 #   make test                    자동 검사
 #   make test-fail               고장 상황 검사 (스테이지 죽이기, 접속 끊기, 잘못된 메시지, 스레드 경합 등 11가지)
 #   make run STAGE=이름          스테이지 하나를 3분할 화면으로 실행 (SEED=, PLAYERS=, BRAIN=fast|slow|real)
@@ -108,8 +109,12 @@ endif
 
 ALL_SRC := $(KIT_SRC) $(HOST_SRC) $(NET_SRC) $(SCREEN_SRC) $(TEST_SRC) $(STAGE_SRC) $(wildcard tools/*.c)
 
-.PHONY: help test-stage brain-table bossbot boss-train brain-figs all test run bot screen log termbench brain-data brain-groups brain-check brainprobe server client demo-local clean need-stage need-screen test-fail release
+.PHONY: help syscalls test-stage brain-table bossbot boss-train brain-figs all test run bot screen log termbench brain-data brain-groups brain-check brainprobe server client demo-local clean need-stage need-screen test-fail release
 all: $(KIT_OBJ) $(STAGE_BIN) $(TOOL_BIN)
+
+# 빌드된 목적 파일에서 부르는 시스템 콜을 세어 보여 준다(tools/syscalls.sh).
+syscalls: all
+	@sh tools/syscalls.sh $(B)
 
 # 이 파일 맨 위의 명령 목록을 그대로 보여 준다.
 help:
