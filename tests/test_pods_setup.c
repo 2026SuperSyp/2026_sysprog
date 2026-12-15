@@ -60,7 +60,7 @@ static pods_hooks_t scene(const char *mode, int (*open_begin)(const char *, char
     setenv("FAKE_BT_LOG", log_path, 1);
     opens = 0;
     opened[0] = '\0';
-    return (pods_hooks_t){ "tests/fake_bluetoothctl.sh", save_path, open_begin, NULL };
+    return (pods_hooks_t){ .bluetoothctl = "tests/fake_bluetoothctl.sh", .save_path = save_path, .open_begin = open_begin };
 }
 
 /* 그 단계가 될 때까지 걸음을 밟는다. 되면 1 */
@@ -453,11 +453,133 @@ static void test_pair_fails(void)
     pods_setup_end(&p);
 }
 
+/* ---- WSL: 어댑터가 없으면 윈도우에서 넘겨받는다(가짜 usbipd, powershell, wsl) ---- */
+static char sys_dir[64], usb_state[64], wsl_log[64];
+
+/* 어댑터의 상태를 state로 두고("Shared" 등) 커널에는 아직 없는 것으로 시작한다 */
+static pods_hooks_t wsl_scene(const char *state, int (*open_begin)(const char *, char *, size_t))
+{
+    char hci[80];
+    pods_hooks_t h = scene("handover", open_begin);
+    snprintf(hci, sizeof hci, "%s/hci0", sys_dir);
+    mkdir(sys_dir, 0700);
+    rmdir(hci);
+    unlink(wsl_log);
+    FILE *f = fopen(usb_state, "w");
+    fprintf(f, "%s\n", state);
+    fclose(f);
+    setenv("FAKE_SYSFS", sys_dir, 1);
+    setenv("FAKE_USBIPD_STATE", usb_state, 1);
+    setenv("FAKE_WSLBT_LOG", wsl_log, 1);
+    setenv("FAKE_PS_MODE", "accept", 1);
+    unsetenv("FAKE_USBIPD_ATTACH");
+    unsetenv("FAKE_HANG");
+    h.sysfs = sys_dir;
+    h.handover = 1;
+    h.wsl = (wslbt_hooks_t){ .usbipd = "tests/fake_usbipd.sh", .powershell = "tests/fake_powershell.sh", .wsl = "tests/fake_wsl.sh",
+                             .distro = "Test", .sysfs = sys_dir, .settle_ms = 50 };
+    return h;
+}
+
+static int count_in(const char *path, const char *needle)
+{
+    int n = 0;
+    for (const char *s = slurp(path); (s = strstr(s, needle)) != NULL; s += strlen(needle)) n++;
+    return n;
+}
+
+static void test_handover(void)
+{
+    /* 화면을 열었는데 어댑터가 없다: 스스로 넘겨받고, 데몬을 켜고, 이어서 찾아 연결까지 간다 */
+    pods_hooks_t h = wsl_scene("Shared", open_ok);
+    pods_setup_t p;
+    pods_view_t v;
+    pods_setup_init(&p, &h);
+    pods_setup_show(&p, now_ms());
+    T_EQ_INT(run_to(&p, PODS_HANDOVER, 3000), 1);
+    pods_setup_view(&p, now_ms(), &v);
+    T_EQ_INT(v.mark[0], PODS_MARK_DOING);
+    T_CHECK(strstr(v.say[0], "넘겨받고") != NULL);
+    T_EQ_INT(run_to(&p, PODS_LIVE, 8000), 1);
+    T_EQ_INT(p.wsl.ours, 1);
+    T_EQ_INT(count_in(wsl_log, "usbipd attach --wsl --busid 2-6"), 1);
+    T_CHECK(strstr(slurp(wsl_log), "systemctl start bluetooth") != NULL);
+    /* 화면을 닫고 게임으로 가도 어댑터는 그대로 둔다. 프로그램이 끝날 때 돌려준다 */
+    pods_setup_hide(&p);
+    int fd = pods_setup_take(&p);
+    T_CHECK(fd >= 0);
+    pods_setup_end(&p);
+    T_EQ_INT(count_in(wsl_log, "usbipd detach"), 0);
+    pods_setup_giveback(&p);
+    T_EQ_INT(count_in(wsl_log, "usbipd detach --busid 2-6"), 1);
+    T_EQ_INT(p.wsl.ours, 0);
+    close(fd);
+
+    /* 넘겨받지 못하면(이 컴퓨터에 블루투스가 없다) 까닭을 알리고 기다린다. 스스로 되풀이하지 않고, ENTER를 누르면 다시 해 본다 */
+    h = wsl_scene("none", open_ok);
+    pods_setup_init(&p, &h);
+    pods_setup_show(&p, now_ms());
+    T_EQ_INT(run_to(&p, PODS_HANDOVER, 3000), 1);
+    T_EQ_INT(run_to(&p, PODS_NO_ADAPTER, 5000), 1);
+    pods_setup_view(&p, now_ms(), &v);
+    T_EQ_INT(v.mark[0], PODS_MARK_BAD);
+    T_CHECK(strstr(v.say[0], "블루투스 어댑터가 없어요") != NULL);
+    run_for(&p, 400);
+    T_EQ_INT(p.stage, PODS_NO_ADAPTER);
+    T_EQ_INT(count_in(wsl_log, "usbipd list"), 1);
+    T_EQ_INT(pods_setup_key(&p, '\r', now_ms()), 0);
+    T_EQ_INT(run_to(&p, PODS_HANDOVER, 3000), 1);
+    T_EQ_INT(run_to(&p, PODS_NO_ADAPTER, 5000), 1);
+    T_EQ_INT(count_in(wsl_log, "usbipd list"), 2);
+    pods_setup_end(&p);
+    pods_setup_giveback(&p);
+    T_EQ_INT(count_in(wsl_log, "usbipd detach"), 0);         /* 넘겨받은 적이 없으면 돌려줄 것도 없다 */
+
+    /* 전에 연결한 에어팟이 있으면 게임을 켤 때 바로 넘겨받고 조용히 접속한다. bluetoothctl은 띄우지 않는다 */
+    h = wsl_scene("Shared", open_ok);
+    FILE *f = fopen(save_path, "w");
+    fprintf(f, POD " 3.0 AirPods Pro\n");
+    fclose(f);
+    pods_setup_init(&p, &h);
+    pods_setup_auto(&p, NULL, now_ms());
+    T_EQ_INT(p.stage, PODS_HANDOVER);
+    T_EQ_INT(opens, 0);                                      /* 어댑터가 오기 전에는 접속해 보지 않는다 */
+    T_EQ_INT(run_to(&p, PODS_LIVE, 8000), 1);
+    T_CHECK(strcmp(opened, POD) == 0);
+    T_EQ_INT(p.bt_on, 0);
+    T_CHECK(slurp(log_path)[0] == '\0');
+    pods_setup_end(&p);
+    pods_setup_giveback(&p);
+    T_EQ_INT(count_in(wsl_log, "usbipd detach --busid 2-6"), 1);
+
+    /* 넘겨받기를 켜지 않았으면(WSL이 아니다) 전처럼 기다리기만 한다 */
+    h = wsl_scene("Shared", open_ok);
+    h.handover = 0;
+    pods_setup_init(&p, &h);
+    pods_setup_show(&p, now_ms());
+    T_EQ_INT(run_to(&p, PODS_NO_ADAPTER, 3000), 1);
+    run_for(&p, 300);
+    T_EQ_INT(p.stage, PODS_NO_ADAPTER);
+    T_CHECK(slurp(wsl_log)[0] == '\0');
+    pods_setup_end(&p);
+
+    char hci[80];
+    snprintf(hci, sizeof hci, "%s/hci0", sys_dir);
+    rmdir(hci);
+    unlink(hci);
+    rmdir(sys_dir);
+    unlink(usb_state);
+    unlink(wsl_log);
+}
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
     snprintf(save_path, sizeof save_path, "/tmp/ssp_test_pods_%d.txt", (int)getpid());
     snprintf(log_path, sizeof log_path, "/tmp/ssp_test_pods_%d.log", (int)getpid());
+    snprintf(sys_dir, sizeof sys_dir, "/tmp/ssp_test_pods_sys_%d", (int)getpid());
+    snprintf(usb_state, sizeof usb_state, "/tmp/ssp_test_pods_usb_%d.txt", (int)getpid());
+    snprintf(wsl_log, sizeof wsl_log, "/tmp/ssp_test_pods_wsl_%d.log", (int)getpid());
     test_first_time();
     test_remembered();
     test_remembered_but_away();
@@ -466,6 +588,7 @@ int main(void)
     test_no_daemon();
     test_no_tool();
     test_pair_fails();
+    test_handover();
     unlink(save_path);
     unlink(log_path);
     if (peer >= 0) close(peer);

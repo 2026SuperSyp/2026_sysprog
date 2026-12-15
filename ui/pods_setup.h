@@ -11,6 +11,9 @@
  *   CHECK    bluetoothctl을 띄우고(btctl.c) 블루투스 어댑터가 있는지, 켜져 있는지 본다. 꺼져 있으면 켠다.
  *            bluetoothctl이 없으면 NO_TOOL, 블루투스 데몬이 꺼져 있으면 NO_DAEMON, 어댑터가 없으면 NO_ADAPTER에서
  *            기다린다(어댑터가 없으면 데몬도 뜨지 않으므로, 어댑터가 있는지는 커널의 /sys/class/bluetooth에서 직접 본다)
+ *   HANDOVER WSL에서는 어댑터가 없거나 데몬이 꺼져 있으면 스스로 고친다: 윈도우에서 어댑터를 넘겨받고 데몬을 켠다
+ *            (wslbt.c). 되면 CHECK로 돌아가고, 안 되면 까닭을 알려 주며 NO_ADAPTER에서 기다린다. 넘겨받은 어댑터는
+ *            게임이 끝날 때 돌려준다(pods_setup_giveback)
  *   SCAN     둘레의 기기를 찾는다. 에어팟은 케이스의 버튼을 눌러 흰 불이 깜빡이는 동안에만 보인다
  *   PAIR     보인 에어팟과 짝짓는다(리눅스에 암호 열쇠가 저장된다)
  *   CONNECT  센서 통로를 연다(airpods.c). bluetoothctl 없이 소켓으로 직접 한다
@@ -31,9 +34,10 @@
 #include "ui/airpods.h"
 #include "ui/btctl.h"
 #include "ui/headkeys.h"
+#include "ui/wslbt.h"
 
 typedef enum {
-    PODS_IDLE, PODS_CHECK, PODS_NO_TOOL, PODS_NO_DAEMON, PODS_NO_ADAPTER, PODS_SCAN, PODS_PAIR, PODS_CONNECT, PODS_START, PODS_LIVE
+    PODS_IDLE, PODS_CHECK, PODS_NO_TOOL, PODS_NO_DAEMON, PODS_NO_ADAPTER, PODS_HANDOVER, PODS_SCAN, PODS_PAIR, PODS_CONNECT, PODS_START, PODS_LIVE
 } pods_stage_t;
 
 typedef struct {
@@ -41,6 +45,8 @@ typedef struct {
     const char *save_path;                                       /* 주소와 배율을 적어 두는 파일. NULL이면 적지 않는다 */
     int (*open_begin)(const char *addr, char *err, size_t cap);  /* 통로 열기를 시작한다. NULL이면 airpods_open_begin */
     const char *sysfs;                                           /* 커널이 어댑터를 늘어놓는 폴더. NULL이면 /sys/class/bluetooth */
+    int handover;                                                /* 어댑터가 없으면 윈도우에서 넘겨받아 본다(WSL일 때 1로 준다) */
+    wslbt_hooks_t wsl;                                           /* 그때 띄울 프로그램들(전부 0이면 기본값) */
 } pods_hooks_t;
 
 #define PODS_GAIN_DEFAULT 3.0        /* 고개가 돈 각도에 곱하는 배율: 60도를 돌리면 시선이 반 바퀴 돈다 */
@@ -72,6 +78,9 @@ typedef struct {
     airpods_nod_t nod;               /* 끄덕임. 배운 것은 파일에 적어 두고 다음에도 쓴다 */
     double pitch;                    /* 마지막 표본의 숙인 각도(도) */
     headkeys_t keys;                 /* 화면에 보여 주려고 여기서도 키로 바꿔 본다. 게임에서는 클라이언트가 따로 한다 */
+    wslbt_t wsl;                     /* 윈도우에서 어댑터 넘겨받기 */
+    int wsl_tried;                   /* 이번에 한 번 해 봤다(안 되면 사람이 ENTER를 누를 때까지 다시 하지 않는다) */
+    char pending[BTCTL_ADDR];        /* 넘겨받은 뒤 조용히 접속할 주소(없으면 "") */
 } pods_setup_t;
 
 /* 처음 상태로 만들고 적어 둔 파일이 있으면 읽는다 */
@@ -94,8 +103,11 @@ int pods_setup_key(pods_setup_t *p, int code, int64_t now_ms);
 /* 표본이 오는 통로를 게임에 넘긴다(그 뒤로는 받은 쪽이 읽고 닫는다). LIVE가 아니면 -1 */
 int pods_setup_take(pods_setup_t *p);
 
-/* 다 끝낸다: 통로를 닫고(센서를 끄고) bluetoothctl을 끝낸다 */
+/* 다 끝낸다: 통로를 닫고(센서를 끄고) bluetoothctl을 끝낸다. 넘겨받은 어댑터는 그대로 둔다(게임이 쓰고 있다) */
 void pods_setup_end(pods_setup_t *p);
+
+/* 윈도우에서 넘겨받은 어댑터가 있으면 돌려준다. 프로그램이 끝날 때 부른다(몇 초 걸릴 수 있다) */
+void pods_setup_giveback(pods_setup_t *p);
 
 /* ---- 화면에 보일 것 ---- */
 enum { PODS_MARK_TODO, PODS_MARK_DOING, PODS_MARK_DONE, PODS_MARK_BAD };

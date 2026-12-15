@@ -140,6 +140,17 @@ static void start_scan(pods_setup_t *p, int64_t now, int64_t hold)
     say(p, p->scan_plain ? "scan on" : "scan bredr");            /* 에어팟의 센서 통로는 보통의 블루투스(BR/EDR)다 */
 }
 
+/* WSL: 어댑터가 없거나 데몬이 꺼져 있다. 윈도우에서 넘겨받고 데몬을 켜 본다. 시작했으면 1 */
+static int start_handover(pods_setup_t *p, int64_t now)
+{
+    if (!p->hooks.handover || p->wsl_tried) return 0;
+    p->wsl_tried = 1;
+    wslbt_begin(&p->wsl, now);
+    p->stage = PODS_HANDOVER;
+    p->at = now;
+    return 1;
+}
+
 /* 통로를 열지 못했다(또는 열린 통로가 죽었다). 화면이 열려 있으면 다시 찾는다 */
 static void connect_failed(pods_setup_t *p, int64_t now)
 {
@@ -240,6 +251,7 @@ void pods_setup_init(pods_setup_t *p, const pods_hooks_t *hooks)
     memset(p, 0, sizeof *p);
     if (hooks) p->hooks = *hooks;
     btctl_init(&p->bt);
+    wslbt_init(&p->wsl, &p->hooks.wsl);
     p->fd = -1;
     p->gain = PODS_GAIN_DEFAULT;
     load(p);
@@ -249,13 +261,17 @@ void pods_setup_auto(pods_setup_t *p, const char *addr, int64_t now)
 {
     if (p->stage != PODS_IDLE) return;
     if (!addr) addr = p->saved[0] ? p->saved : NULL;
-    if (addr && addr_ok(addr)) start_connect(p, addr, 0, now);
+    if (!addr || !addr_ok(addr)) return;
+    /* WSL에서 어댑터가 아직 안 넘어와 있으면 먼저 넘겨받는다(전에 연결한 에어팟이 있다는 것은 이 게임에서 쓰겠다는 뜻이다) */
+    if (!adapter_in_kernel(p) && start_handover(p, now)) { memcpy(p->pending, addr, sizeof p->pending); return; }
+    start_connect(p, addr, 0, now);
 }
 
 void pods_setup_show(pods_setup_t *p, int64_t now)
 {
     p->shown = 1;
     p->note[0] = '\0';
+    p->wsl_tried = 0;
     if (p->stage == PODS_IDLE) begin_check(p, now);              /* 접속하는 중이거나 연결돼 있으면 그대로 보여 준다 */
 }
 
@@ -264,7 +280,8 @@ void pods_setup_hide(pods_setup_t *p)
     p->shown = 0;
     if (p->bt_on && p->bt.discovering) say(p, "scan off");
     bt_stop(p);
-    if (p->stage != PODS_CONNECT && p->stage != PODS_START && p->stage != PODS_LIVE) p->stage = PODS_IDLE;
+    /* 접속과 넘겨받기는 화면을 닫아도 이어진다 */
+    if (p->stage != PODS_CONNECT && p->stage != PODS_START && p->stage != PODS_LIVE && p->stage != PODS_HANDOVER) p->stage = PODS_IDLE;
 }
 
 void pods_setup_tick(pods_setup_t *p, int64_t now)
@@ -292,9 +309,31 @@ void pods_setup_tick(pods_setup_t *p, int64_t now)
         if (p->bt.waiting) p->stage = adapter_in_kernel(p) ? PODS_NO_DAEMON : PODS_NO_ADAPTER;
         else if (p->bt.adapter == 0) p->stage = PODS_NO_ADAPTER;
         else p->stage = PODS_CHECK;
+        if (p->stage != PODS_CHECK && start_handover(p, now)) break;     /* WSL이면 스스로 고쳐 본다 */
         if (now >= p->next_at) {
             if (p->bt.adapter == 1 && p->bt.powered == 0) say(p, "power on");
             say(p, "show");
+            p->next_at = now + ASK_MS;
+        }
+        break;
+    case PODS_HANDOVER:
+        wslbt_tick(&p->wsl, now);
+        if (p->wsl.step == WSLBT_DONE) {
+            /* 어댑터가 왔고 데몬이 켜졌다. 조용히 접속하려던 것이 있으면 그것부터, 화면이 열려 있으면 처음부터 다시 본다 */
+            if (p->pending[0]) {
+                char addr[BTCTL_ADDR];
+                memcpy(addr, p->pending, sizeof addr);
+                p->pending[0] = '\0';
+                start_connect(p, addr, 0, now);
+            } else if (p->shown) {
+                bt_stop(p);                                      /* 데몬이 없을 때 띄운 bluetoothctl은 새로 띄운다 */
+                begin_check(p, now);
+            } else {
+                p->stage = PODS_IDLE;
+            }
+        } else if (p->wsl.step == WSLBT_FAIL) {
+            p->pending[0] = '\0';
+            p->stage = p->shown ? PODS_NO_ADAPTER : PODS_IDLE;
             p->next_at = now + ASK_MS;
         }
         break;
@@ -406,6 +445,7 @@ int pods_setup_key(pods_setup_t *p, int code, int64_t now)
     case PODS_NO_ADAPTER:
         if (enter) {                                             /* 고쳤으니 처음부터 다시 본다 */
             bt_stop(p);
+            p->wsl_tried = 0;
             begin_check(p, now);
         }
         break;
@@ -432,6 +472,11 @@ void pods_setup_end(pods_setup_t *p)
     p->stage = PODS_IDLE;
 }
 
+void pods_setup_giveback(pods_setup_t *p)
+{
+    wslbt_return(&p->wsl);
+}
+
 /* ---- 화면에 보일 것 ------------------------------------------------------------------------ */
 void pods_setup_view(const pods_setup_t *p, int64_t now, pods_view_t *v)
 {
@@ -440,6 +485,7 @@ void pods_setup_view(const pods_setup_t *p, int64_t now, pods_view_t *v)
     static const int mark[][PODS_STEPS] = {
         [PODS_IDLE] = { G, T, T, T },      [PODS_CHECK] = { G, T, T, T },      [PODS_NO_TOOL] = { B, T, T, T },
         [PODS_NO_DAEMON] = { B, T, T, T }, [PODS_NO_ADAPTER] = { B, T, T, T }, [PODS_SCAN] = { D, G, T, T },
+        [PODS_HANDOVER] = { G, T, T, T },
         [PODS_PAIR] = { D, D, G, T },      [PODS_CONNECT] = { D, D, G, T },    [PODS_START] = { D, D, G, T },
         [PODS_LIVE] = { D, D, D, G },
     };
@@ -472,9 +518,37 @@ void pods_setup_view(const pods_setup_t *p, int64_t now, pods_view_t *v)
         l2 = "다른 창에서 위 명령을 쳐 주세요";
         break;
     case PODS_NO_ADAPTER:
-        l0 = "블루투스 어댑터가 보이지 않아요";
-        l1 = "WSL이면 윈도우에서 어댑터를 넘겨요";
-        l2 = "방법: docs/guide.md의 에어팟 항목";
+        /* 윈도우에서 넘겨받아 봤는데 안 됐으면 그 까닭을 말한다 */
+        if (p->wsl.step == WSLBT_FAIL && p->wsl.why == WSLBT_WHY_NO_USBIPD) {
+            l0 = "윈도우에 usbipd를 깔지 못했어요";
+            l1 = "윈도우 터미널에서 winget install usbipd";
+            l2 = "깔고 나서 ENTER";
+        } else if (p->wsl.step == WSLBT_FAIL && p->wsl.why == WSLBT_WHY_NO_DEVICE) {
+            l0 = "이 컴퓨터에 블루투스 어댑터가 없어요";
+        } else if (p->wsl.step == WSLBT_FAIL && p->wsl.why == WSLBT_WHY_REFUSED) {
+            l0 = "어댑터를 넘겨받지 못했어요";
+            l1 = "윈도우에 뜬 창에서 '예'를 눌러야 해요";
+            l2 = "ENTER로 다시";
+        } else if (p->wsl.step == WSLBT_FAIL && p->wsl.why == WSLBT_WHY_ATTACH) {
+            l0 = "어댑터를 넘겨받지 못했어요";
+            l1 = "다른 프로그램이 쓰는 중일 수 있어요";
+            l2 = "ENTER로 다시";
+        } else {
+            l0 = "블루투스 어댑터가 보이지 않아요";
+            l1 = "WSL이면 윈도우에서 어댑터를 넘겨요";
+            l2 = "방법: docs/guide.md의 에어팟 항목";
+        }
+        break;
+    case PODS_HANDOVER:
+        if (p->wsl.step == WSLBT_INSTALL) {                      /* 컴퓨터마다 처음 한 번 */
+            l0 = "윈도우에 usbipd를 깔고 있어요";
+            l1 = "윈도우에 뜬 창에서 '예'를 눌러 주세요";
+            l2 = "1~2분 걸릴 수 있어요";
+            break;
+        }
+        l0 = p->wsl.step == WSLBT_BIND ? "윈도우에 뜬 창에서 '예'를 눌러 주세요" : "윈도우에서 블루투스를 넘겨받고 있어요";
+        l1 = "그동안 윈도우의 블루투스 기기는 끊겨요";
+        l2 = "게임이 끝나면 돌려줘요";
         break;
     case PODS_SCAN:
         l0 = "에어팟을 케이스에 넣고 뚜껑을 열어요";

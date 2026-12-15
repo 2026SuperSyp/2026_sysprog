@@ -721,6 +721,12 @@ static void pods_close(void)
     pods_fd = -1;
 }
 
+/* 윈도우에서 넘겨받은 블루투스 어댑터가 있으면 돌려준다(WSL). 끝날 때 한 번 */
+static void pods_giveback(void)
+{
+    pods_setup_giveback(&pods);
+}
+
 /* 통로를 열고 센서를 켠다. 터미널을 바꾸기 전에 불러서 안내가 보이게 한다. 못 열면 알리고 없는 채로 간다 */
 static void pods_open(const char *addr)
 {
@@ -1800,9 +1806,11 @@ int main(int argc, char **argv)
         /* 적어 둔 에어팟(주소, 배율, 배워 둔 끄덕임)을 읽는다 */
         const char *home = getenv("HOME");
         if (home && home[0]) snprintf(pods_save, sizeof pods_save, "%s/.ssp_airpods", home);
-        pods_hooks_t hooks = { .save_path = pods_save[0] ? pods_save : NULL };
+        /* WSL이면 블루투스 어댑터를 윈도우에서 넘겨받는 것도 스스로 하고(ui/wslbt.c), 끝날 때 돌려준다 */
+        pods_hooks_t hooks = { .save_path = pods_save[0] ? pods_save : NULL, .handover = wslbt_is_wsl() };
         pods_setup_init(&pods, &hooks);
         pods_nod = pods.nod;
+        if (hooks.handover) atexit(pods_giveback);
     }
     /* 입장 화면이 있으면 에어팟은 그 화면이 연결한다(아래). 없을 때와 --airpods-test는 여기서 기다리며 연다 */
     if (pods_addr && !bot && (no_title || pods_try)) pods_open(pods_addr);
@@ -1846,7 +1854,8 @@ int main(int argc, char **argv)
              * 접속이 끝나기를 잠깐 기다린 뒤 열린 통로를 넘겨받는다. 배율은 화면에서 맞춘 것을 쓴다(옵션으로 줬으면 그것) */
             pods_setup_auto(&pods, pods_addr, now_ms());
             int enter = run_title(host, port);
-            for (int64_t until = now_ms() + 2500; enter && (pods.stage == PODS_CONNECT || pods.stage == PODS_START) && now_ms() < until;) {
+            for (int64_t until = now_ms() + (pods.stage == PODS_HANDOVER ? 12000 : 2500);
+                 enter && (pods.stage == PODS_HANDOVER || pods.stage == PODS_CONNECT || pods.stage == PODS_START) && now_ms() < until;) {
                 pods_setup_tick(&pods, now_ms());
                 usleep(20000);
             }

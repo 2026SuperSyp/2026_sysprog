@@ -4,9 +4,13 @@
 #                 noadapter: 어댑터가 없다      pairfail: 짝짓기가 실패한다
 #                 known: 전부터 알던 에어팟이 하나 있다(찾기에서는 보이지 않는다)
 #                 nodaemon: 블루투스 데몬이 꺼져 있다(기다린다는 말만 하고 아무 답도 하지 않는다)
+#                 handover: 뜰 때 FAKE_SYSFS 폴더에 hci0이 있으면 ok, 없으면 nodaemon(어댑터를 넘겨받기 전과 후)
 #   FAKE_BT_LOG   받은 명령을 한 줄씩 적을 파일(없으면 적지 않는다)
 mode=${FAKE_BT_MODE:-ok}
 pod="11:22:33:44:55:66"
+if [ "$mode" = handover ]; then
+    if [ -e "$FAKE_SYSFS/hci0" ]; then mode=ok; else mode=nodaemon; fi
+fi
 if [ "$mode" = nodaemon ]; then
     printf 'Waiting to connect to bluetoothd...\n'
     while read -r cmd arg rest; do :; done

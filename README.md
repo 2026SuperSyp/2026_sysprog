@@ -330,6 +330,7 @@ cd 2026_sysprog && git pull && make release
 | 마우스 장치 | `client --mouse-dev=/dev/input/eventN`은 마우스의 움직임을 장치 파일에서 직접 읽는다(리눅스로 부팅한 컴퓨터) | `/dev/input`의 `struct input_event`, `ioctl(EVIOCGNAME)` |
 | 에어팟 (머리 움직임) | 에어팟 프로의 움직임 센서를 블루투스 소켓으로 직접 읽어, 고개를 돌린 만큼 보스전의 시선을 돌린다. 미니게임(보스전 2페이즈 포함)에서는 고개의 움직임을 키보드와 같은 키 누름(돌리면 `A` `D`, 숙이면 `S`, 들면 `W`)으로 바꿔 올리므로 서버와 스테이지는 그대로다. 숙인 각도는 표본에 실린 중력의 방향에서 바로 구한다. 블루투스 라이브러리 없이 커널의 소켓만 쓴다. 통로는 기다리지 않고 연다(접속을 걸어 두고 `poll`로 열렸는지 본다). 센서를 켜는 패킷 다섯은 정해진 간격을 두고 한 걸음에 하나씩 보낸다. 좌우로 돈 각도는 12월 15일에 에어팟 프로 2 실물로 확인했다. 키로 바꾸기와 숙인 각도는 아직 실물로 해 보지 않았고 검사로만 확인했다([자세히](docs/guide.md#에어팟)) | `socket(AF_BLUETOOTH, SOCK_SEQPACKET, L2CAP)`, `setsockopt`(암호화 수준, 받는 크기 한도), 논블로킹 `connect`(`EINPROGRESS`), `poll`(`POLLOUT`), `getsockopt(SO_ERROR)` |
 | 에어팟 설정 화면 | 입장 화면의 "3 에어팟"이 어댑터 확인, 찾기, 짝짓기, 통로 열기를 다 하고 고개를 따라 도는 눈금판을 보여 준다. 고개를 숙일 때 중력의 방향이 어느 쪽으로 움직이는지를 한 번 배우고, 미니게임이 받을 `W` `A` `S` `D`가 고개를 따라 빛나는 것을 보여 준다. 짝짓기는 블루투스 데몬이 하고 데몬에게는 D-Bus로만 말을 걸 수 있어서, D-Bus를 구현하는 대신 데몬과 같이 깔리는 `bluetoothctl`을 자식 프로세스로 띄워 명령을 한 줄씩 보내고 찍히는 글(색 코드, 프롬프트, 중간에서 잘린 줄)을 읽는다. 순서는 화면을 그릴 때마다 한 걸음씩 나아가는 상태 기계라 화면이 멈추지 않는다. 어댑터가 있는지는 커널에서 직접 본다(어댑터가 없으면 데몬이 뜨지 않아 `bluetoothctl`이 쓸 만한 말을 하지 않는다). 한 번 연결한 에어팟은 `~/.ssp_airpods`에 적어 두고(배운 끄덕임도) 다음부터 스스로 다시 연결한다. 찾기와 짝짓기의 길은 아직 가짜 `bluetoothctl`로만 돌려 봤다 | `pipe2` 두 개, `fork`, `dup2`, `execlp`, 논블로킹 `read`, `waitpid` `kill`, `/sys/class/bluetooth`의 `opendir` `readdir` |
+| 에어팟: WSL에서 어댑터 넘겨받기 | WSL에서 커널에 블루투스 어댑터가 없거나 데몬이 꺼져 있으면, 설정 화면이 윈도우 프로그램(`usbipd.exe`, `powershell.exe`, `wsl.exe`)을 자식 프로세스로 띄워 어댑터를 넘겨받고(필요하면 usbipd를 깔고 허락을 받는다) 데몬을 켠다. WSL은 리눅스에서 윈도우의 .exe를 띄울 수 있다. 화면이 멈추지 않게 한 걸음씩 나아가고, 게임이 넘겨받은 어댑터는 끝날 때 돌려준다. 사람은 윈도우의 허락 창에서 "예"만 누른다(컴퓨터마다 처음 한 번). 넘겨받고 돌려주는 것은 12월 15일에 실물로 확인했고, usbipd 깔기와 허락 창은 가짜 프로그램으로만 돌려 봤다([자세히](docs/guide.md#wsl에서-어댑터-넘겨받기)) | `fork`, `execvp`, `pipe2`, `dup2`, `waitpid`, `kill`, `access` |
 
 **코드에서 찾는 곳**
 
@@ -350,7 +351,7 @@ cd 2026_sysprog && git pull && make release
 | 관리 창구 (FIFO), 데몬, 자원 사용량 | `core/server.c`의 `ctl_main`, `daemonize`, `log_rusage` |
 | 병렬 훈련 | `tools/bossbot.c`의 `train` |
 | 마우스 장치 | `core/client.c`의 `mouse_open`, `mouse_read` |
-| 에어팟 | `ui/airpods.c`(통로 열기, 패킷, 고개가 돈 각도, 숙인 각도 `airpods_nod`), `ui/headkeys.c`(고개를 미니게임의 키로), `ui/pods_setup.c`(설정 화면의 순서), `ui/btctl.c`(`bluetoothctl` 띄우기와 출력 읽기), `core/client.c`의 `pods_open`, `pods_read`, 검사는 `tests/test_airpods.c`, `tests/test_headkeys.c`, `tests/test_btctl.c`, `tests/test_pods_setup.c` |
+| 에어팟 | `ui/airpods.c`(통로 열기, 패킷, 고개가 돈 각도, 숙인 각도 `airpods_nod`), `ui/headkeys.c`(고개를 미니게임의 키로), `ui/pods_setup.c`(설정 화면의 순서), `ui/btctl.c`(`bluetoothctl` 띄우기와 출력 읽기), `ui/wslbt.c`(WSL에서 어댑터 넘겨받기와 돌려주기), `core/client.c`의 `pods_open`, `pods_read`, 검사는 `tests/test_airpods.c`, `tests/test_headkeys.c`, `tests/test_btctl.c`, `tests/test_pods_setup.c`, `tests/test_wslbt.c` |
 | 보스전의 규칙, 초파리의 몸 | `boss/boss.c`, `boss/body.c` |
 
 고장 상황은 `make test-fail`이 일부러 만들어 본다(스테이지 죽이기와 멈추기, 접속 끊기, 잘못된 메시지, 서버 죽이고 다시 띄우기, 사람이 모두 더 뛰지 않게 됐을 때 남은 시간 빨리 감기 등 11가지). 뇌 죽이기와 멈추기, 가짜 뇌로 바뀌기는 `make test`가 본다.
