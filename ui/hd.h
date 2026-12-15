@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include "ui/ui_internal.h"
 #include "ui/pods_setup.h"           /* pods_view_t (art_pods) */
+#include "ui/room.h"                 /* room_view_t (art_room) */
 
 #define HD_MAX_SCALE 10          /* 그림의 배율(240x134의 몇 배)의 한도: 2400x1340 */
 
@@ -55,19 +56,24 @@ static inline void hd_blend(image_t *im, int x, int y, rgb_t c, float a)
 void  hd_text(image_t *im, float x, float y, const char *s, rgb_t c, float cell, float a);
 float hd_text_w(const char *s, float cell);
 
-/* 입장 화면, 지난 랭킹, 에어팟 설정, 로비를 글자로 찍은 그림으로 그린다(art.c): 화면마다 다른 배경 장면 위에 시프봇이
- * 서 있고 그 둘레를 초파리가 돈다. 오른쪽에 글자를 적는다. t는 그 화면이 뜬 뒤 흐른 초다.
- *   art_title     숲의 햇살. 고를 것 넷(sel: 0 입장, 1 지난 랭킹, 2 에어팟, 3 나가기).
- *                 pods_live가 1이면(에어팟이 연결돼 값이 오고 있다) 에어팟 옆에 초록 점과 "연결됨"
+/* 입장 화면, 지난 랭킹, 에어팟 설정, 방 만들기와 방 참가, 로비를 글자로 찍은 그림으로 그린다(art.c): 화면마다 다른 배경
+ * 장면 위에 시프봇이 서 있고 그 둘레를 초파리가 돈다. 오른쪽에 글자를 적는다. t는 그 화면이 뜬 뒤 흐른 초다.
+ *   art_title     숲의 햇살. 고를 것 다섯(sel: 0 방 만들기, 1 방 참가, 2 에어팟, 3 지난 랭킹, 4 나가기).
+ *                 pods_live가 1이면(에어팟이 연결돼 값이 오고 있다) 에어팟 옆에 초록 점과 "연결됨".
+ *                 name은 적어 둔 내 이름(없으면 "" 또는 NULL). 있으면 꼬리표 줄 아래에 "이름  홍길동"
  *   art_past      언 호수 위의 오로라. 역대 순위(top: 한 줄씩 다 만든 글자열). ok가 0이면 서버에 닿지 못했다
  *   art_pods      언 호수 위의 오로라. 에어팟 설정의 네 단계와 안내(v, ui/pods_setup.h). 연결되면 시선이 도는 각도를 바늘로,
  *                 고개가 누르고 있는 키를 W A S D 자판으로, 고개가 돈 각도와 숙인 각도와 배율을 적는다
+ *   art_room      방 만들기(v->mode가 ROOM_HOST, 눈 오는 밤의 방): 지금 하는 일, 크게 쓴 방 번호와 주소, 다른 컴퓨터가
+ *                 들어올 수 있는지. 방 참가(ROOM_JOIN, 숲의 햇살): 방 번호 칸과 찾은 방 목록. 둘 다 내 이름(고치는 중이면
+ *                 깜빡이는 막대와 함께)과 안내(v, ui/room.h)
  *   art_lobby     눈 오는 밤의 방. 참가자(seat)와 안내와 역대 순위
  *   art_backdrop  오로라만 화면 가득(랭킹의 배경. 글자는 부르는 쪽이 그 위에 그린다). 그림이 너무 작아 못 그리면 0 */
 typedef struct { const char *name; int ready, host, me; } art_seat_t;
-void art_title(image_t *im, int sel, int pods_live, double t);
+void art_title(image_t *im, int sel, int pods_live, const char *name, double t);
 void art_past(image_t *im, const char *const top[], int n_top, int ok, double t);
 void art_pods(image_t *im, const pods_view_t *v, double t);
+void art_room(image_t *im, const room_view_t *v, double t);
 void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *const top[], int n_top, double t);
 int  art_backdrop(image_t *im, double t);
 

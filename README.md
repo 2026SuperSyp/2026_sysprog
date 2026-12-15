@@ -6,7 +6,7 @@
 
 2026 시스템프로그래밍(ELEC462) · 5팀(Team 5) · 서진석 · 강연우 · 김고은
 
-<img alt="language: C (gnu11)" src="https://img.shields.io/badge/language-C_(gnu11)-00599C"> <img alt="platform: Linux / WSL2" src="https://img.shields.io/badge/platform-Linux_/_WSL2-FCC624"> <img alt="dependencies: none (syscalls + pthread)" src="https://img.shields.io/badge/dependencies-none_(syscalls_+_pthread)-2ea44f"> <img alt="system calls: 58" src="https://img.shields.io/badge/system_calls-58-8957e5"> <img alt="code: ~22k lines" src="https://img.shields.io/badge/code-%7E22k_lines-555">
+<img alt="language: C (gnu11)" src="https://img.shields.io/badge/language-C_(gnu11)-00599C"> <img alt="platform: Linux / WSL2" src="https://img.shields.io/badge/platform-Linux_/_WSL2-FCC624"> <img alt="dependencies: none (syscalls + pthread)" src="https://img.shields.io/badge/dependencies-none_(syscalls_+_pthread)-2ea44f"> <img alt="system calls: 59" src="https://img.shields.io/badge/system_calls-59-8957e5"> <img alt="code: ~22k lines" src="https://img.shields.io/badge/code-%7E22k_lines-555">
 
 <img src="docs/img/demo_boss.gif" width="720" alt="보스전: 경고 화면, 초파리가 도약해 달아나는 3D 보스전, 전멸, 랭킹">
 
@@ -21,7 +21,7 @@
 | 요건 | 충족 | 직접 확인 |
 |---|---|---|
 | C 언어로 작성 | ✅ 게임 전체(서버, 클라이언트, 미니게임, 뇌 시뮬레이터)가 C(gnu11). 외부 라이브러리 없이 리눅스 시스템 콜과 pthread만 쓴다 | `core/` `ui/` `boss/` `brain/` `stages/` |
-| 시스템 콜 5종 이상 | ✅ **58종** | `make syscalls` (빌드된 목적 파일에서 센다) |
+| 시스템 콜 5종 이상 | ✅ **59종** | `make syscalls` (빌드된 목적 파일에서 센다) |
 | 핵심 기능 3개 이상 | ✅ **6개** | [핵심 기능](#-핵심-기능) |
 | 500줄 이상 | ✅ C 코드 **약 22,000줄**(주석과 빈 줄 제외, 검사 코드 2,800줄쯤 포함) | |
 | 공개 코드 복사 없음 | ✅ 코드는 전부 직접 작성. 공개된 것에서는 데이터 파일과 논문의 식·수치만 가져왔다 | [인용한 연구와 쓴 방법](#인용한-연구와-쓴-방법) |
@@ -29,7 +29,7 @@
 | README | ✅ 이 문서 | |
 | 자동 검사 | 기능 검사 `make test`, 고장 상황 11가지 `make test-fail` | `make test` |
 
-- 게임(서버, 클라이언트, 미니게임, 뇌 시뮬레이터)은 전부 C이고, 파이썬과 셸 스크립트는 뇌 자료와 글꼴을 변환하고 검사를 돌리는 도구에만 쓴다.
+- 게임(서버, 클라이언트, 미니게임, 뇌 시뮬레이터)은 전부 C이고, 파이썬과 셸 스크립트는 뇌 자료와 글꼴을 변환하고 검사를 돌리는 도구에만 쓴다. 윈도우의 `play.cmd`는 설치부터 실행까지 해 주는 도구다.
 
 ## 🎮 게임 소개
 
@@ -79,7 +79,9 @@
 
 ## 🚀 빌드와 실행
 
-Ubuntu 24.04(WSL2 포함), `gcc`, `make`가 있으면 된다.
+**윈도우에서는 `play.cmd`를 두 번 누르면 된다.** 이 파일 하나만 내려받아 어느 폴더에 두어도 된다. WSL 확인(없으면 설치), 필요한 꾸러미 설치, 코드 받기, 빌드, 터미널 프로필 설치를 하고 게임을 전체 화면으로 띄운다. 처음 설치하는 컴퓨터에서 손으로 할 것은 [`docs/guide.md`의 "한 번에 실행하기"](docs/guide.md#한-번에-실행하기-playcmd)에 있다.
+
+손으로 빌드할 때는 Ubuntu 24.04(WSL2 포함), `gcc`, `make`가 있으면 된다.
 
 ```sh
 make                      # 전부 빌드 (build/dev, 메모리 검사 켬. 검사 도구가 없으면 저절로 검사 없이 빌드)
@@ -99,7 +101,24 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 ### 여러 명이 같이 하기
 
-서버는 한 사람만 띄우고 나머지는 그 서버에 접속한다. 참가자 자리는 3개이고 그 뒤로 들어온 사람은 관전한다. 자세한 것은 [`docs/network.md`](docs/network.md)에 있다.
+한 사람이 방을 만들고(서버) 나머지는 그 방에 들어간다. 참가자 자리는 3개이고 그 뒤로 들어온 사람은 관전한다.
+
+| 순서 | 누가 | 할 것 |
+|---|---|---|
+| 0 | 모두 | 같은 Wi-Fi(또는 같은 휴대폰 핫스팟)에 붙는다 |
+| 1 | 모두 | `play.cmd`를 두 번 누른다(처음이면 설치와 빌드까지 한다) |
+| 2 | 방을 만드는 사람 | 입장 화면에서 `1` 방 만들기. 크게 뜨는 방 번호(예: `0.12`)를 불러 주고 `ENTER`로 로비에 들어간다 |
+| 3 | 들어가는 사람 | 입장 화면에서 `2` 방 참가. 목록에 뜬 방을 고르거나 방 번호를 치고 `ENTER` |
+| 4 | 모두 | 로비에 모두 보이면 각자 `스페이스`(준비), 방장이 `R`(시작) |
+
+- 처음 방 만들기나 방 참가를 고르면 이름을 묻는다. 한 번 정하면 다음부터 그 이름을 쓴다(`N`으로 바꾼다).
+- WSL에서 방을 만들면 다른 컴퓨터가 들어오게 길을 열려고 윈도우가 허락 창을 한 번 띄운다. "예"를 누른다. 거절해도 방은 되지만 이 컴퓨터 안의 사람만 들어온다. 연 길은 게임이 끝나면 저절로 닫힌다.
+- 다른 컴퓨터의 WSL에서 만든 방은 목록에 뜨지 않는다. 방 번호를 친다.
+- 같은 컴퓨터 안에서 방 참가로 로비까지 가는 것은 확인했다. **두 컴퓨터 사이에서 방 번호로 들어가는 것과 WSL에서 허락 창을 거쳐 방을 만드는 것은 아직 실제로 해 보지 않았다.** 자세한 것은 [`docs/guide.md`의 "방 만들기와 방 참가"](docs/guide.md#방-만들기와-방-참가)에 있다.
+
+#### 손으로 하는 법
+
+`play.cmd`와 방 만들기를 쓰지 않을 때, 또는 그것으로 안 될 때의 방법이다. 서버를 띄우는 사람이 포트를 열고 주소를 알려 준다. 자세한 것은 [`docs/network.md`](docs/network.md)에 있다.
 
 리눅스에서만 돈다. 윈도우는 WSL 안의 우분투에서, 맥은 가상 머신 안의 우분투에서 한다(윈도우나 맥의 터미널에서 바로 빌드할 수는 없다).
 
@@ -147,7 +166,7 @@ cd 2026_sysprog && git pull && make release
    ```sh
    cd 2026_sysprog && make server MODE=release BRAIN=real
    ```
-4. 우분투 창을 하나 더 열어 `F11`로 전체 화면을 만들고 자기도 입장한다.
+4. 우분투 창을 하나 더 열어 `F11`로 전체 화면을 만들고 자기도 입장한다. 입장 화면에서 `2` 방 참가를 고르면 이 컴퓨터의 서버가 목록에 뜬다.
    ```sh
    cd 2026_sysprog && make client MODE=release NAME=이름
    ```
@@ -156,7 +175,7 @@ cd 2026_sysprog && git pull && make release
 **3. 접속하는 사람**
 
 1. 우분투 창을 `F11`로 전체 화면으로 만든다.
-2. 받은 주소를 `HOST=`에 넣어 입장한다.
+2. 받은 주소를 `HOST=`에 넣어 띄운다. 입장 화면에서 `2` 방 참가를 고르면 그 주소가 목록의 맨 위에 있다.
    ```sh
    cd 2026_sysprog && make client MODE=release HOST=192.168.0.12 NAME=이름
    ```
@@ -203,6 +222,7 @@ cd 2026_sysprog && git pull && make release
 - 터미널이 화면을 제때 그리는지는 `make termbench`로 잴 수 있다.
 - **뇌 자료가 없어도 게임은 된다.** `BRAIN=real`로 띄웠는데 자료가 없거나 뇌가 뜨지 못하면 서버가 알리고 가짜 뇌로 바꿔 진행한다. 진짜 뇌가 아니면 띄우지 않게 하려면 `server --brain-strict`를 준다.
 - 받는 자료는 130MB쯤이고 저장소에는 들어 있지 않다(`data/`는 올리지 않는다).
+- 자료가 없는 컴퓨터에서 방 만들기로 방을 만들면 클라이언트가 자료를 뒤에서 받기 시작한다(몇 분). 그 방은 가짜 뇌로 돌고, 다 받은 뒤에 만드는 방부터 진짜 뇌를 쓴다.
 - 프로그램이 죽어도 터미널은 원래대로 돌아온다. 그래도 화면이 이상하면 `reset`을 친다.
 
 ## 🕹️ 조작과 규칙
@@ -211,7 +231,9 @@ cd 2026_sysprog && git pull && make release
 
 | 단계 | 키 |
 |---|---|
-| 입장 화면 | 방향키로 고르고 `스페이스`나 `엔터`, 또는 숫자 키: `1` 입장, `2` 지난 랭킹, `3` 에어팟(연결, [자세히](docs/guide.md#에어팟)), `4` 나가기 |
+| 입장 화면 | 방향키로 고르고 `스페이스`나 `엔터`, 또는 숫자 키: `1` 방 만들기, `2` 방 참가, `3` 에어팟(연결, [자세히](docs/guide.md#에어팟)), `4` 지난 랭킹, `5` 나가기. 처음 방 만들기나 방 참가를 고르면 이름을 묻는다(글자 치기, `Backspace`, `ENTER`. 한글도 된다) |
+| 방 만들기 | `ENTER` 로비로 들어가기, `N` 이름 바꾸기, `Q` 방 취소 |
+| 방 참가 | `↑` `↓` 방 고르기, 방 번호 치기, `ENTER` 들어가기, `N` 이름 바꾸기 |
 | 로비 | `스페이스` 준비, `R` 시작(방장), `B` 바로 보스전(방장) |
 | 규칙 설명 | `스페이스` 건너뛰기(이번 판에 뛰는 사람이 모두 누르면 바로 시작) |
 | 미니게임 | `W` `A` `S` `D` 이동, `스페이스` 쓰기. 조작 키는 게임 내내 화면 맨 위 왼쪽에 나온다. 에어팟을 연결했으면 고개로도 누른다: 오른쪽, 왼쪽으로 돌리면 `D` `A`, 숙이면 `S`, 들면 `W`(보스전 2페이즈도 같다. 실물로는 아직 해 보지 않았다. [자세히](docs/guide.md#미니게임을-고개로)) |
@@ -295,11 +317,11 @@ cd 2026_sysprog && git pull && make release
 
 ## 🔧 시스템 프로그래밍 요소
 
-`make syscalls`가 센 **시스템 콜 58종**을 분류하면 다음과 같다.
+`make syscalls`가 센 **시스템 콜 59종**을 분류하면 다음과 같다.
 
 | 분류 | 시스템 콜 (커널 이름. 괄호는 코드에서 부르는 libc 함수) |
 |---|---|
-| 프로세스 | `fork` `execve`(`execv`) `wait4`(`waitpid`) `kill` `setsid` `prctl` `getpid` `getppid` `umask` |
+| 프로세스 | `fork` `execve`(`execv`) `wait4`(`waitpid`) `kill` `setsid` `prctl` `getpid` `getppid` `umask` `close_range` |
 | 프로세스 간 통신 | `pipe2` `dup2` `mknodat`(`mkfifo`) `eventfd` `mmap` `munmap` `ftruncate` `openat`(`shm_open`) `unlink`(`shm_unlink`) |
 | 시그널과 타이머 | `rt_sigaction`(`sigaction`) `rt_sigprocmask`(`pthread_sigmask`) `rt_sigtimedwait`(`sigwaitinfo`) `tgkill`(`raise`) `setitimer` `alarm` `nanosleep` `clock_gettime` `time` `sched_yield` |
 | 네트워크 | `socket` `bind` `listen` `accept4` `connect` `setsockopt` `getsockopt` `sendto` `recvfrom` `shutdown` `poll` |
@@ -323,6 +345,8 @@ cd 2026_sysprog && git pull && make release
 | 관전 | 늦게 온 사람은 관전자로 들어와 누구의 화면이든 본다 | 접속자별 보내기 큐(느린 접속자는 최신 화면만) |
 | 재접속 | 게임 도중에 끊겨도 10초 안에 다시 붙으면 점수와 기회를 이어받는다 | 세션 토큰(`getrandom`), 소켓 바꿔 끼우기 |
 | 서버 찾기 | 주소를 몰라도 같은 망의 서버를 찾는다 | UDP 소켓, 브로드캐스트(`SO_BROADCAST`), `sendto` `recvfrom` |
+| 방 만들기·방 참가 | 입장 화면에서 방을 만들면 클라이언트가 서버를 자식 프로세스로 띄우고(이미 떠 있으면 그것을 쓴다) 접속을 받을 때까지 기다린 뒤, 이 컴퓨터의 주소를 알아내 방 번호(주소의 뒤 두 마디)로 보여 준다. WSL이면 주소를 윈도우에 묻고, 관리자 권한으로 숨어 도는 PowerShell이 포트 전달과 방화벽 규칙을 넣었다가 게임이 끝나면 지운다(허락 창은 한 번). 방 참가는 1초마다 같은 망에 묻고(서버 찾기와 같은 물음) 답한 방을 늘어놓으며, 친 방 번호의 빠진 앞부분은 자기 주소로 채운다. 띄운 서버는 프로그램이 끝날 때 끝낸다(`SIGTERM`, 3초 뒤 `SIGKILL`). 모두 기다리지 않고 한 걸음씩 나아가 화면이 멈추지 않는다. 같은 컴퓨터 안에서 방 참가로 로비까지 가는 것은 실제 클라이언트로 확인했고, 두 컴퓨터 사이와 WSL의 허락 창은 아직 해 보지 않았다([자세히](docs/guide.md#방-만들기와-방-참가)) | `fork` `execv` `waitpid` `kill`, `close_range`(띄운 서버가 열린 파일을 물려받지 않게), `getifaddrs`, UDP 브로드캐스트 소켓, 논블로킹 `connect` |
+| 한 번에 실행 (`play.cmd`) | 윈도우에서 두 번 누르면 WSL 확인(없으면 설치), 꾸러미 설치, 코드 받기, `make release`, Windows Terminal 프로필 설치를 하고 게임을 전체 화면으로 띄운다. C가 아닌 윈도우 배치 파일(.cmd)로 된 도구다([자세히](docs/guide.md#한-번에-실행하기-playcmd)) | `wsl`, `wt.exe` |
 | 관리 창구 | 다른 터미널에서 `echo boss > /tmp/ssp_ctl_4620`처럼 서버를 다룬다(`status` `boss` `lobby` `quit`) | named pipe(FIFO) `mkfifo` |
 | 데몬 | `server --daemon`은 터미널에서 떨어져 뒤에서 돈다 | `fork` 두 번, `setsid`, `umask`, `dup2`, pid 파일 잠금, `syslog` |
 | 자원 사용량 | 판이 끝나면 쓴 CPU 시간과 메모리를 로그에 찍는다. `--nice`로 우선순위를 낮춘다 | `getrusage` `setpriority` |
@@ -348,6 +372,8 @@ cd 2026_sysprog && git pull && make release
 | 클라이언트의 스레드 | `core/client.c`의 `recv_main`(수신), `input_main`(입력), `run_screen`(그리기), `writer_main`(터미널에 내보내기), `ui/par.c`의 `par_for`(그리기를 나눠 하는 일꾼들) |
 | 재접속 | `core/server.c`의 `on_join`, `away_check`, `core/client.c`의 `rejoin` |
 | 서버 찾기 (UDP) | `core/server.c`의 `find_main`, `core/client.c`의 `find_server` |
+| 방 만들기와 방 참가 | `ui/room.c`(`room_tick`, 방 번호는 `room_code`와 `room_resolve`, 끝낼 때 `room_shutdown`), 뇌 자료 받기는 `core/client.c`의 `brain_fetch_start`, 검사는 `tests/test_room.c` |
+| 한 번에 실행 | `play.cmd`(저장소 맨 위) |
 | 관리 창구 (FIFO), 데몬, 자원 사용량 | `core/server.c`의 `ctl_main`, `daemonize`, `log_rusage` |
 | 병렬 훈련 | `tools/bossbot.c`의 `train` |
 | 마우스 장치 | `core/client.c`의 `mouse_open`, `mouse_read` |
@@ -503,8 +529,8 @@ cd 2026_sysprog && git pull && make release
 
 | 문서 | 내용 |
 |---|---|
-| [`docs/guide.md`](docs/guide.md) | 팀원 안내. 스테이지와 화면을 만드는 법, 명령, 바뀐 것, 에어팟 연결 |
-| [`docs/network.md`](docs/network.md) | 여러 대로 접속하는 법 |
+| [`docs/guide.md`](docs/guide.md) | 팀원 안내. 스테이지와 화면을 만드는 법, 명령, 바뀐 것, `play.cmd`, 방 만들기와 방 참가, 에어팟 연결 |
+| [`docs/network.md`](docs/network.md) | 여러 대로 접속하는 법(손으로 할 때, 그리고 방 만들기가 그 밑에서 하는 일) |
 | [`docs/brain-notes.md`](docs/brain-notes.md) | 초파리 뇌 실험 기록, 보스전 초파리의 몸과 비행의 근거 |
 | [`docs/skeleton-design.md`](docs/skeleton-design.md) | 설계서 |
 
@@ -520,13 +546,14 @@ cd 2026_sysprog && git pull && make release
 
 **Super Syp Party** is the ELEC462 System Programming team project of Team 5: a multiplayer party game that runs entirely in the terminal. Up to three players join one server and play four 20-second mini-games against a fruit fly driven by a whole-brain simulation (FlyWire v783 wiring data, 138,639 neurons, a leaky integrate-and-fire simulator we wrote ourselves). The survivors then fight a giant fly together in a 3D boss stage.
 
-- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 22,000 lines without comments and blank lines. It uses 58 distinct system calls, counted from the built object files by `make syscalls`.
+- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 22,000 lines without comments and blank lines. It uses 59 distinct system calls, counted from the built object files by `make syscalls`.
 - Key features and the system programming behind them:
   - Multi-client lobby over TCP with spectators and reconnection (`socket`, `accept4`, `poll`, `eventfd`, threads, mutexes, condition variables)
   - Each mini-game runs as its own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)
   - The fly brain runs as a separate process and talks through shared memory (`shm_open`, `mmap`, semaphores, seqlock); a watchdog thread restarts it when it hangs or dies
   - Crash-safe ranking file (`flock`, `fsync`, `rename`), UDP server discovery, a FIFO control channel, daemon mode
-- Build and run on Ubuntu 24.04 (WSL2 works) with `gcc` and `make`:
+- On Windows, download `play.cmd` and double-click it: it checks WSL (and installs it if missing), installs what is missing, gets and builds the code, and opens the game full screen. In the game one player picks "방 만들기" (make a room) and reads out the room number; the others pick "방 참가" (join) and type it.
+- To build by hand, use Ubuntu 24.04 (WSL2 works) with `gcc` and `make`:
 
 ```sh
 make                      # build everything

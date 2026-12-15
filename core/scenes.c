@@ -15,6 +15,32 @@ static void center_text(canvas_t *c, int y, const char *s, color_t col)
     ui_text(c, (SCREEN_W - ui_text_w(s)) / 2, y, s, col);
 }
 
+/* 한글 줄(12픽셀)에 맞춰 쓴다: 영문과 숫자만 있는 글은 한글이 섞였을 때처럼 조금 내려 쓴다 */
+static void line_text(canvas_t *c, int x, int y, const char *s, color_t col)
+{
+    ui_text(c, x, ui_text_h(s) > UI_FONT_H ? y : y + UI_KFONT_LATIN_DY, s, col);
+}
+
+/* 글을 너비 max_w(픽셀)에 맞춰 dst에 담는다. 넘치면 글자 경계에서 자르고 ".."를 붙인다 */
+static void fit_text(char *dst, size_t cap, const char *src, int max_w)
+{
+    const char *p = src ? src : "";
+    size_t n = 0;
+    int w = 0, cut = ui_text_w(p) > max_w;
+    if (cut) max_w -= ui_text_w("..");
+    for (;;) {
+        const char *at = p;
+        int cp = utf8_next(&p);
+        if (!cp) break;
+        w += cp < 128 ? UI_FONT_W : UI_KFONT_W;
+        if (w > max_w || n + (size_t)(p - at) + 3 > cap) break;
+        memcpy(dst + n, at, (size_t)(p - at));
+        n += (size_t)(p - at);
+    }
+    if (cut) { memcpy(dst + n, "..", 2); n += 2; }
+    dst[n] = '\0';
+}
+
 /* 진행자 그림. 처음 쓸 때 한 번만 읽는다. */
 static sprite_id_t sipbot(const char *name, sprite_id_t *slot)
 {
@@ -313,26 +339,34 @@ void scene_count(canvas_t *full, int tick, const char *verb)
     if (k == 3) compose_shout(full, SCREEN_W / 2, oy + 2 * h, SCREEN_W - 8, verb, C_YELLOW);
 }
 
-void scene_title(canvas_t *full, int tick, int selected, int pods_live)
+void scene_title(canvas_t *full, int tick, int selected, int pods_live, const char *name)
 {
     static sprite_id_t idle = SPR_MISSING;
-    static const char *const menu[4] = { "1 입장", "2 지난 랭킹", "3 에어팟", "4 나가기" };
+    static const char *const menu[5] = { "만들기", "참가", "에어팟", "랭킹", "나가기" };
     static const color_t party[] = { C_PINK, C_CYAN, C_GREEN, C_YELLOW, C_ORANGE, C_PURPLE };
     const int n_party = (int)(sizeof party / sizeof party[0]);
-    const char *name = "슈퍼 시프 파티";
+    const char *sign = "슈퍼 시프 파티";
     const int ground = 110;
 
     ui_clear(full, C_BG);
 
     /* 간판: 둘레의 전구가 번갈아 켜진다 */
-    int sw = ui_text_w(name) + 24, sx = (SCREEN_W - sw) / 2;
+    int sw = ui_text_w(sign) + 24, sx = (SCREEN_W - sw) / 2;
     ui_rect(full, sx, 4, sw, 20, C_BLACK);
     for (int x = sx; x < sx + sw; x += 4) {
         color_t on = ((x / 4 + tick / 5) % 2) ? C_YELLOW : C_GRAY1;
         ui_rect(full, x, 4, 2, 2, on);
         ui_rect(full, x, 22, 2, 2, on);
     }
-    ui_text(full, sx + 12, 8, name, C_YELLOW);
+    ui_text(full, sx + 12, 8, sign, C_YELLOW);
+
+    /* 내 이름: 간판 오른쪽의 빈자리에 두 줄로(이름이 길면 줄여 쓴다) */
+    if (name && name[0]) {
+        char shown[64];
+        fit_text(shown, sizeof shown, name, SCREEN_W - 4 - (sx + sw + 2));
+        ui_text(full, SCREEN_W - 4 - ui_text_w("이름"), 6, "이름", C_GRAY2);
+        line_text(full, SCREEN_W - 4 - ui_text_w(shown), 19, shown, C_TEXT);
+    }
 
     /* 파티장: 건물, 색이 바뀌는 창문 둘, 빛이 새어 나오는 문 */
     ui_rect(full, 142, 44, 90, ground - 44, C_GRAY1);
@@ -350,12 +384,13 @@ void scene_title(canvas_t *full, int tick, int selected, int pods_live)
     scene_bubble(full, 8, 30, hello, C_TEXT, 40);
     ui_sprite(full, sipbot("sipbot_idle", &idle), 30, ground - 40, (tick / 6) % 6);
 
-    /* 메뉴 넷. 상자는 글에 맞춰 좁히고(넷이 한 줄에 들어가게) 2픽셀씩 띄워 가운데에 늘어놓는다. 고른 것은 노랗게.
-     * 에어팟이 연결돼 값이 오고 있으면 "에어팟"을 초록으로 쓴다 */
+    /* 메뉴 다섯. 다섯이 한 줄(240픽셀)에 들어가게 낱말을 줄여 쓰고 번호와 낱말 사이를 2픽셀만 띄운다. 상자는 글에 맞추고
+     * 2픽셀씩 띄워 가운데에 늘어놓는다. 고른 것은 노랗게. 에어팟이 연결돼 값이 오고 있으면 "에어팟"을 초록으로 쓴다 */
     int total = 0;
-    for (int i = 0; i < 4; i++) total += ui_text_w(menu[i]) + 8 + (i ? 2 : 0);
-    for (int i = 0, bx = (SCREEN_W - total) / 2; i < 4; i++) {
-        int bw = ui_text_w(menu[i]) + 8;
+    for (int i = 0; i < 5; i++) total += UI_FONT_W + 2 + ui_text_w(menu[i]) + 6 + (i ? 2 : 0);
+    for (int i = 0, bx = (SCREEN_W - total) / 2; i < 5; i++) {
+        int bw = UI_FONT_W + 2 + ui_text_w(menu[i]) + 6;
+        const char num[2] = { (char)('1' + i), '\0' };
         color_t col = i == selected ? C_YELLOW : C_GRAY2;
         color_t ink = i == 2 && pods_live ? C_GOOD : (i == selected ? C_YELLOW : C_GRAY3);
         ui_rect(full, bx, 118, bw, 15, C_BLACK);
@@ -363,31 +398,19 @@ void scene_title(canvas_t *full, int tick, int selected, int pods_live)
         ui_line(full, bx, 132, bx + bw - 1, 132, col);
         ui_line(full, bx, 118, bx, 132, col);
         ui_line(full, bx + bw - 1, 118, bx + bw - 1, 132, col);
-        ui_text(full, bx + 4, 119, menu[i], ink);
+        ui_text(full, bx + 3, 119 + UI_KFONT_LATIN_DY, num, ink);          /* 번호는 한글의 가운데 높이로 */
+        ui_text(full, bx + 3 + UI_FONT_W + 2, 119, menu[i], ink);
         bx += bw + 2;
     }
 }
 
-/* ---- 에어팟 설정 ---- */
-/* 배치(240x134). 위에서부터 제목, 왼쪽에 네 단계, 안내와 직전에 안 된 일, 맨 아래 키 안내. 한글 한 줄이 12픽셀이라 줄 간격
- * 13으로 쌓아야 가장 많은 경우(안내 셋과 안 된 일 하나)가 키 안내 위에 들어간다.
- * 연결돼 있으면 네 단계의 오른쪽(y 16~66)에 시선 다이얼, 고개가 누르는 W A S D 자판, 세 값(고개, 끄덕, 배율)을 나란히 둔다.
- * 셋을 나란히 두려면 가로 138픽셀이 들어서 네 단계를 왼쪽 끝 가까이에 붙인다 */
-#define PODS_TITLE_Y 2
-#define PODS_STEP_X  6           /* 네 단계의 표시. 이름은 그 10픽셀 오른쪽(가장 긴 이름이 x 99까지) */
-#define PODS_STEP_Y  16          /* 네 단계의 첫 줄 */
-#define PODS_SAY_Y   69          /* 안내의 첫 줄 */
-#define PODS_PITCH   13
-#define PODS_KEYS_Y  121
-#define PODS_DIAL_X  113         /* 시선 다이얼의 가운데(x 101~125). 높이는 네 단계의 가운데 */
-#define PODS_DIAL_Y  41
-#define PODS_DIAL_R  12
-#define PODS_CAPS_X  129         /* W A S D 자판(x 129~166, y 28~54)의 왼쪽 위 */
-#define PODS_CAPS_Y  28
-#define PODS_VALUE_X 172         /* 세 값. "고개 -123도"까지 화면 안에 들어간다 */
+/* ---- 설정 화면들(에어팟, 방 만들기, 방 참가)이 같이 쓰는 것 ---- */
+/* 한글 한 줄이 12픽셀이라 줄 간격 13으로 쌓는다. 맨 아래 줄(y 121)이 키 안내다 */
+#define LINE_GAP 13
+#define KEYS_Y   121
 
 /* 단계의 표시: 모서리를 깎은 6x6 네모. fill이 0이면 테두리만 */
-static void pods_mark(canvas_t *c, int x, int y, int fill, color_t col)
+static void step_mark(canvas_t *c, int x, int y, int fill, color_t col)
 {
     if (fill) {
         ui_rect(c, x + 1, y, 4, 6, col);
@@ -399,6 +422,52 @@ static void pods_mark(canvas_t *c, int x, int y, int fill, color_t col)
     ui_line(c, x, y + 1, x, y + 4, col);
     ui_line(c, x + 5, y + 1, x + 5, y + 4, col);
 }
+
+/* 안내 세 줄(첫 줄은 밝게, 나머지는 조금 흐리게)과 직전에 안 된 일(경고 색)을 y부터 쌓는다. 빈 줄은 건너뛴다.
+ * 화면보다 긴 줄은 가운데에 두지 않고 왼쪽에 붙여 쓴다(오른쪽 끝이 잘린다). c가 NULL이면 쓰지 않고 줄 수만 센다 */
+static int say_lines(canvas_t *c, int y, const char say[3][96], const char *note)
+{
+    int n = 0;
+    for (int i = 0; i < 4; i++) {
+        const char *s = i < 3 ? say[i] : note;
+        if (!s[0]) continue;
+        int w = ui_text_w(s);
+        if (c) ui_text(c, w > SCREEN_W - 4 ? 2 : (SCREEN_W - w) / 2, y + n * LINE_GAP, s, i == 0 ? C_TEXT : (i < 3 ? C_GRAY3 : C_WARN));
+        n++;
+    }
+    return n;
+}
+
+typedef struct { const char *key, *what; } key_hint_t;
+
+/* 맨 아래의 키 안내를 가운데에 늘어놓는다: 노란 키 이름과 그 뒤의 할 일 */
+static void key_hints(canvas_t *c, const key_hint_t *k, int n)
+{
+    int w = 0;
+    for (int i = 0; i < n; i++) w += (i ? 10 : 0) + ui_text_w(k[i].key) + 4 + ui_text_w(k[i].what);
+    for (int i = 0, x = (SCREEN_W - w) / 2; i < n; i++) {
+        ui_text(c, x, KEYS_Y + UI_KFONT_LATIN_DY, k[i].key, C_YELLOW);          /* 영문만 있는 키 이름은 한글의 가운데 높이로 */
+        x += ui_text_w(k[i].key) + 4;
+        ui_text(c, x, KEYS_Y, k[i].what, C_TEXT);
+        x += ui_text_w(k[i].what) + 10;
+    }
+}
+
+/* ---- 에어팟 설정 ---- */
+/* 배치(240x134). 위에서부터 제목, 왼쪽에 네 단계, 안내와 직전에 안 된 일, 맨 아래 키 안내. 줄 간격 13으로 쌓아야
+ * 가장 많은 경우(안내 셋과 안 된 일 하나)가 키 안내 위에 들어간다.
+ * 연결돼 있으면 네 단계의 오른쪽(y 16~66)에 시선 다이얼, 고개가 누르는 W A S D 자판, 세 값(고개, 끄덕, 배율)을 나란히 둔다.
+ * 셋을 나란히 두려면 가로 138픽셀이 들어서 네 단계를 왼쪽 끝 가까이에 붙인다 */
+#define PODS_TITLE_Y 2
+#define PODS_STEP_X  6           /* 네 단계의 표시. 이름은 그 10픽셀 오른쪽(가장 긴 이름이 x 99까지) */
+#define PODS_STEP_Y  16          /* 네 단계의 첫 줄 */
+#define PODS_SAY_Y   69          /* 안내의 첫 줄 */
+#define PODS_DIAL_X  113         /* 시선 다이얼의 가운데(x 101~125). 높이는 네 단계의 가운데 */
+#define PODS_DIAL_Y  41
+#define PODS_DIAL_R  12
+#define PODS_CAPS_X  129         /* W A S D 자판(x 129~166, y 28~54)의 왼쪽 위 */
+#define PODS_CAPS_Y  28
+#define PODS_VALUE_X 172         /* 세 값. "고개 -123도"까지 화면 안에 들어간다 */
 
 /* 시선 다이얼: 반지름 r의 원과 가운데에서 뻗는 바늘. 바늘은 0도면 위를 가리키고 deg만큼 시계 방향으로 돈다.
  * 원 위의 짧은 금이 0도(앞)다 */
@@ -439,21 +508,6 @@ static void pods_deg(char *buf, size_t cap, const char *label, double deg)
     snprintf(buf, cap, "%s %+.0f도", label, d == 0.0 ? 0.0 : d);
 }
 
-typedef struct { const char *key, *what; } pods_key_t;
-
-/* 맨 아래의 키 안내를 가운데에 늘어놓는다: 노란 키 이름과 그 뒤의 할 일 */
-static void pods_keys(canvas_t *c, const pods_key_t *k, int n)
-{
-    int w = 0;
-    for (int i = 0; i < n; i++) w += (i ? 10 : 0) + ui_text_w(k[i].key) + 4 + ui_text_w(k[i].what);
-    for (int i = 0, x = (SCREEN_W - w) / 2; i < n; i++) {
-        ui_text(c, x, PODS_KEYS_Y + UI_KFONT_LATIN_DY, k[i].key, C_YELLOW);     /* 영문만 있는 키 이름은 한글의 가운데 높이로 */
-        x += ui_text_w(k[i].key) + 4;
-        ui_text(c, x, PODS_KEYS_Y, k[i].what, C_TEXT);
-        x += ui_text_w(k[i].what) + 10;
-    }
-}
-
 void scene_pods(canvas_t *full, int tick, const pods_view_t *v)
 {
     ui_clear(full, C_BG);
@@ -461,12 +515,12 @@ void scene_pods(canvas_t *full, int tick, const pods_view_t *v)
 
     /* 네 단계: 할 차례가 아니면 흐리게, 하고 있으면 노란 표시가 1초에 두 번 깜빡이고, 끝났으면 초록, 안 됐으면 빨강 */
     for (int i = 0; i < PODS_STEPS; i++) {
-        int y = PODS_STEP_Y + i * PODS_PITCH, m = v->mark[i];
+        int y = PODS_STEP_Y + i * LINE_GAP, m = v->mark[i];
         color_t name = C_GRAY2;
-        if (m == PODS_MARK_DOING) { pods_mark(full, PODS_STEP_X, y + 3, (tick / 5) % 2 == 0, C_YELLOW); name = C_TEXT; }
-        else if (m == PODS_MARK_DONE) { pods_mark(full, PODS_STEP_X, y + 3, 1, C_GOOD); name = C_GRAY3; }
-        else if (m == PODS_MARK_BAD) { pods_mark(full, PODS_STEP_X, y + 3, 1, C_BAD); name = C_TEXT; }
-        else pods_mark(full, PODS_STEP_X, y + 3, 0, C_GRAY2);
+        if (m == PODS_MARK_DOING) { step_mark(full, PODS_STEP_X, y + 3, (tick / 5) % 2 == 0, C_YELLOW); name = C_TEXT; }
+        else if (m == PODS_MARK_DONE) { step_mark(full, PODS_STEP_X, y + 3, 1, C_GOOD); name = C_GRAY3; }
+        else if (m == PODS_MARK_BAD) { step_mark(full, PODS_STEP_X, y + 3, 1, C_BAD); name = C_TEXT; }
+        else step_mark(full, PODS_STEP_X, y + 3, 0, C_GRAY2);
         ui_text(full, PODS_STEP_X + 10, y, pods_step_name[i], name);
     }
 
@@ -487,31 +541,173 @@ void scene_pods(canvas_t *full, int tick, const pods_view_t *v)
         ui_text(full, PODS_VALUE_X, PODS_DIAL_Y + 7, line, C_TEXT);
     }
 
-    /* 안내 세 줄(첫 줄은 밝게, 나머지는 조금 흐리게)과 직전에 안 된 일. 빈 줄은 건너뛰고 쌓는다.
-     * 화면보다 긴 줄은 가운데에 두지 않고 왼쪽에 붙여 쓴다(오른쪽 끝이 잘린다) */
-    for (int i = 0, y = PODS_SAY_Y; i < 4; i++) {
-        const char *s = i < 3 ? v->say[i] : v->note;
-        if (!s[0]) continue;
-        int w = ui_text_w(s);
-        ui_text(full, w > SCREEN_W - 4 ? 2 : (SCREEN_W - w) / 2, y, s, i == 0 ? C_TEXT : (i < 3 ? C_GRAY3 : C_WARN));
-        y += PODS_PITCH;
-    }
+    say_lines(full, PODS_SAY_Y, v->say, v->note);
 
     /* 키 안내. 연결돼 있으면 배율 바꾸기, 끄덕임 다시 배우기, 다른 에어팟, 완료(넷이 240픽셀에 들어가게 할 일을 줄여 쓴다).
      * 아니면 다시 해 볼 수 있을 때 ENTER, 그리고 돌아가기 */
-    pods_key_t k[4];
+    key_hint_t k[4];
     int n = 0;
     if (v->stage == PODS_LIVE) {
-        k[n++] = (pods_key_t){ "A D", "배율" };
-        k[n++] = (pods_key_t){ "N", "끄덕임" };
-        k[n++] = (pods_key_t){ "R", "다른것" };
-        k[n++] = (pods_key_t){ "ENTER", "완료" };
+        k[n++] = (key_hint_t){ "A D", "배율" };
+        k[n++] = (key_hint_t){ "N", "끄덕임" };
+        k[n++] = (key_hint_t){ "R", "다른것" };
+        k[n++] = (key_hint_t){ "ENTER", "완료" };
     } else {
         int none = v->stage == PODS_NO_TOOL || v->stage == PODS_NO_DAEMON || v->stage == PODS_NO_ADAPTER;
-        if (none || v->can_retry) k[n++] = (pods_key_t){ "ENTER", none ? "다시 확인" : "다시 연결" };
-        k[n++] = (pods_key_t){ "Q", "돌아가기" };
+        if (none || v->can_retry) k[n++] = (key_hint_t){ "ENTER", none ? "다시 확인" : "다시 연결" };
+        k[n++] = (key_hint_t){ "Q", "돌아가기" };
     }
-    pods_keys(full, k, n);
+    key_hints(full, k, n);
+}
+
+/* ---- 방 만들기, 방 참가 ---- */
+/* 배치(240x134). 맨 위 줄 왼쪽에 제목, 오른쪽에 내 이름. 맨 아래 줄에 키 안내.
+ *   방 만들기: 지금 하는 일(표시와 한 마디), 방 번호(두 배 크기)와 그 오른쪽의 전체 주소, 다른 컴퓨터가 들어올 수 있는지,
+ *              그 아래 안내와 안 된 일
+ *   방 참가: 방 번호 칸, 찾은 방 목록(이름, 사람 수, 상태. 주소는 자리가 없어 뺀다), 키 안내 바로 위에 붙인 안내와 안 된 일.
+ *            목록은 안내가 남긴 자리만큼만 보이고(안내 셋과 안 된 일이 다 있으면 세 줄) 고른 줄이 늘 보이게 넘긴다.
+ *            다 보이지 않으면 방 번호 칸 오른쪽에 "고른 줄/전부"를 쓴다
+ * 이름을 고치는 중에는 이름 칸만 노란 테두리와 깜빡이는 막대로 살아 있고, 나머지(하는 일의 깜빡임, 방 번호 칸의 막대와
+ * 노란 테두리, 목록의 노란 막대)는 가라앉는다 */
+#define RM_TOP_Y   1
+#define RM_STEP_Y  15
+#define RM_CODE_X  50
+#define RM_CODE_Y  29            /* 두 배 크기의 방 번호(검은 테두리까지 y 29~46, 글자는 31~44) */
+#define RM_DOOR_Y  50
+#define RM_SAY_Y   65            /* 방 만들기의 안내 첫 줄(넷이면 y 115까지) */
+#define RM_FIELD_X 48            /* 방 번호 칸(x 48~169, y 14~27). 친 번호 19글자까지 들어간다 */
+#define RM_FIELD_Y 14
+#define RM_FIELD_W 122
+#define RM_LIST_Y  30            /* 찾은 방의 첫 줄 */
+
+/* 테두리만 있는 네모 */
+static void outline(canvas_t *c, int x, int y, int w, int h, color_t col)
+{
+    ui_line(c, x, y, x + w - 1, y, col);
+    ui_line(c, x, y + h - 1, x + w - 1, y + h - 1, col);
+    ui_line(c, x, y, x, y + h - 1, col);
+    ui_line(c, x + w - 1, y, x + w - 1, y + h - 1, col);
+}
+
+/* 맨 위 오른쪽의 "이름  홍길동". 고치는 중이면 고치는 글을 노란 테두리 칸에 깜빡이는 막대와 함께 쓴다(칸은 글에 맞춰
+ * 왼쪽으로 자란다) */
+static void room_name(canvas_t *c, int tick, const room_view_t *v)
+{
+    const char *s = v->editing ? v->edit : v->name;
+    int w = ui_text_w(s), right = SCREEN_W - 4;
+    if (v->editing) {
+        int bw = w + 8 < 20 ? 20 : w + 8, bx = SCREEN_W - 2 - bw;       /* 글 앞 3픽셀, 뒤에 막대와 3픽셀 */
+        ui_rect(c, bx, RM_TOP_Y - 1, bw, 14, C_BLACK);
+        outline(c, bx, RM_TOP_Y - 1, bw, 14, C_YELLOW);
+        line_text(c, bx + 3, RM_TOP_Y, s, C_TEXT);
+        if ((tick / 5) % 2 == 0) ui_line(c, bx + 4 + w, RM_TOP_Y + 1, bx + 4 + w, RM_TOP_Y + 10, C_YELLOW);
+        right = bx - 6;
+    } else if (s[0]) {
+        line_text(c, right - w, RM_TOP_Y, s, C_TEXT);
+        right -= w + 8;
+    } else {
+        return;
+    }
+    ui_text(c, right - ui_text_w("이름"), RM_TOP_Y, "이름", C_GRAY2);
+}
+
+/* 방 만들기: 지금 하는 일, 방 번호와 주소, 문(포트)의 상태 */
+static void room_host(canvas_t *c, int tick, const room_view_t *v)
+{
+    static const char *const what[] = {
+        [RH_SERVER] = "방 만드는 중", [RH_ADDR] = "주소 알아보는 중", [RH_PORT] = "문 여는 중",
+        [RH_READY] = "방이 열렸어요", [RH_FAIL] = "방을 만들지 못했어요",
+    };
+    /* 하고 있으면 노란 표시가 1초에 두 번 깜빡이고(이름을 고치는 동안은 흐린 테두리로 멈춘다), 열렸으면 초록, 안 됐으면 빨강 */
+    if (v->step >= RH_SERVER && v->step <= RH_FAIL) {
+        int ready = v->step == RH_READY, fail = v->step == RH_FAIL, busy = !ready && !fail;
+        color_t col = ready ? C_GOOD : (fail ? C_BAD : (v->editing ? C_GRAY2 : C_YELLOW));
+        step_mark(c, 4, RM_STEP_Y + 3, !busy || (!v->editing && (tick / 5) % 2 == 0), col);
+        ui_text(c, 14, RM_STEP_Y, what[v->step], busy && v->editing ? C_GRAY3 : C_TEXT);
+    }
+
+    /* 방 번호: 친구에게 불러 줄 것이라 두 배로 크게(검은 테두리를 두른 큰 글자). 오른쪽에 작고 흐리게 전체 주소 */
+    if (v->code[0]) {
+        ui_text(c, 4, RM_CODE_Y + 3, "방 번호", C_GRAY3);
+        compose_big_text(c, RM_CODE_X, RM_CODE_Y, v->code, C_YELLOW, 2);
+        ui_text(c, RM_CODE_X + compose_big_w(v->code, 2) + 4, RM_CODE_Y + 9, v->ip, C_GRAY2);   /* 큰 글자의 바닥에 맞춘다 */
+    }
+
+    /* 다른 컴퓨터가 들어올 수 있는지(열 필요가 없으면 쓰지 않는다) */
+    if (v->open != ROOM_PORT_NA) {
+        int open = v->open == ROOM_PORT_OPEN;
+        step_mark(c, 4, RM_DOOR_Y + 3, 1, open ? C_GOOD : C_ORANGE);
+        ui_text(c, 14, RM_DOOR_Y, open ? "다른 컴퓨터도 들어올 수 있어요" : "이 컴퓨터에서만 들어와요", C_TEXT);
+    }
+    say_lines(c, RM_SAY_Y, v->say, v->note);
+}
+
+/* 방 참가: 방 번호 칸, 찾은 방 목록, 안내 */
+static void room_join(canvas_t *c, int tick, const room_view_t *v)
+{
+    /* 방 번호 칸: 친 번호와 깜빡이는 막대. 아직 안 쳤으면 흐린 보기("예: 12") */
+    const int fx = RM_FIELD_X, fy = RM_FIELD_Y, tw = ui_text_w(v->typed);
+    ui_text(c, 4, fy + 1, "방 번호", C_GRAY3);
+    ui_rect(c, fx, fy, RM_FIELD_W, 14, C_BLACK);
+    outline(c, fx, fy, RM_FIELD_W, 14, v->editing ? C_GRAY2 : C_YELLOW);
+    if (v->typed[0]) line_text(c, fx + 3, fy + 1, v->typed, C_TEXT);
+    else ui_text(c, fx + 8, fy + 1, "예: 12", C_GRAY2);                /* 막대(x fx+4)와 붙지 않게 */
+    if (!v->editing && (tick / 5) % 2 == 0) ui_line(c, fx + 4 + tw, fy + 2, fx + 4 + tw, fy + 11, C_YELLOW);
+
+    /* 안내는 키 안내 바로 위에 붙이고, 목록은 그 위에 남은 줄 수만큼 */
+    int lines = say_lines(NULL, 0, v->say, v->note), say_y = KEYS_Y - lines * LINE_GAP;
+    int n = v->n_found < 0 ? 0 : (v->n_found > ROOM_FOUND ? ROOM_FOUND : v->n_found);
+    int rows = (say_y - (RM_LIST_Y + 13)) / LINE_GAP + 1, first = v->sel >= rows ? v->sel - rows + 1 : 0;
+    if (first > n - rows) first = n - rows > 0 ? n - rows : 0;
+    if (n == 0) ui_text(c, 10, RM_LIST_Y, "아직 보이는 방이 없어요", C_GRAY2);
+    for (int i = first; i < n && i < first + rows; i++) {
+        const room_found_t *f = &v->found[i];
+        int y = RM_LIST_Y + (i - first) * LINE_GAP;
+        char host[64], seats[16];
+        if (i == v->sel) {                           /* 고른 줄: 옅은 바탕과 왼쪽의 노란 막대(이름을 고치는 중에는 바탕만) */
+            ui_rect(c, 4, y - 1, SCREEN_W - 8, LINE_GAP, C_GRAY1);
+            if (!v->editing) ui_rect(c, 4, y - 1, 2, LINE_GAP, C_YELLOW);
+        }
+        /* 이름(사람 수 앞까지), 사람 수, 상태(로비, 게임 중, 버전이 달라 못 들어감) */
+        fit_text(host, sizeof host, f->host, 136);
+        line_text(c, 10, y, host, C_TEXT);
+        snprintf(seats, sizeof seats, "%d명", f->n_seats);
+        ui_text(c, 176 - ui_text_w(seats), y, seats, C_GRAY3);
+        const char *state = !f->ok ? "버전 다름" : (f->lobby ? "로비" : "게임 중");
+        ui_text(c, SCREEN_W - 4 - ui_text_w(state), y, state, !f->ok ? C_WARN : (f->lobby ? C_GOOD : C_GRAY2));
+    }
+    if (n > rows) {
+        char at[16];
+        snprintf(at, sizeof at, "%d/%d", (v->sel < 0 ? 0 : v->sel) + 1, n);
+        line_text(c, SCREEN_W - 4 - ui_text_w(at), fy + 1, at, C_GRAY2);
+    }
+    say_lines(c, say_y, v->say, v->note);
+}
+
+void scene_room(canvas_t *full, int tick, const room_view_t *v)
+{
+    int host = v->mode == ROOM_HOST;
+    ui_clear(full, C_BG);
+    ui_text(full, 4, RM_TOP_Y, host ? "방 만들기" : "방 참가", C_YELLOW);
+    room_name(full, tick, v);
+    if (host) room_host(full, tick, v);
+    else room_join(full, tick, v);
+
+    /* 키 안내. 이름을 고치는 중이면 정하기만. 방 만들기는 열렸으면 들어가기와 이름, 안 됐으면 다시. 방 참가는 들어가기와 이름 */
+    key_hint_t k[3];
+    int n = 0;
+    if (v->editing) {
+        k[n++] = (key_hint_t){ "ENTER", "정하기" };
+    } else {
+        if (!host || v->step == RH_READY) {
+            k[n++] = (key_hint_t){ "ENTER", "들어가기" };
+            k[n++] = (key_hint_t){ "N", "이름" };
+        } else if (v->step == RH_FAIL) {
+            k[n++] = (key_hint_t){ "ENTER", "다시" };
+        }
+        k[n++] = (key_hint_t){ "Q", "돌아가기" };
+    }
+    key_hints(full, k, n);
 }
 
 void scene_message(canvas_t *full, const char *line, color_t col)

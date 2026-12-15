@@ -1,0 +1,5 @@
+#!/bin/sh
+# 검사용 가짜 서버(tests/test_room.c). 받은 인자를 적고 포트는 열지 않은 채 멈춰 있다(뜨기는 했는데 접속이 되지 않는 서버).
+#   FAKE_ROOM_LOG  받은 인자를 한 줄로 적을 파일(없으면 적지 않는다)
+printf 'server %s\n' "$*" >> "${FAKE_ROOM_LOG:-/dev/null}"
+exec sleep 60

@@ -1,7 +1,9 @@
 /* 클라이언트. 서버에 접속해 화면을 그리고 입력을 올린다.
  *
  *   build/dev/client [--host=주소] [--port=N] [--name=이름] [--no-title] [--scale=N|auto]
- *       입장 화면(입장, 지난 랭킹 보기, 에어팟 연결, 나가기)을 먼저 보여 준다. --no-title이면 바로 접속한다
+ *       입장 화면(방 만들기, 방 참가, 에어팟 연결, 지난 랭킹 보기, 나가기)을 먼저 보여 준다. --no-title이면 바로 접속한다.
+ *       방 만들기는 서버를 띄우고 다른 컴퓨터가 들어오게 포트를 열고 방 번호를 보여 준다. 방 참가는 같은 망의 방을
+ *       늘어놓고 방 번호를 받아 접속한다(ui/room.c). 이름은 처음에 한 번 묻고 ~/.ssp_name 에 적어 둔다
  *       --scale=N(1~6)이면 화면을 N배로 키워 그린다. 터미널이 240N칸 67N줄 이상이어야 한다(글자를 더 줄인다).
  *       --scale=auto이면 시작할 때의 터미널 크기에 들어가는 가장 큰 배율을 고른다.
  *       보스전의 3D 화면은 그 크기에 맞춰 촘촘하게 그리고, 나머지 화면은 같은 그림을 크게만 보여 준다
@@ -45,6 +47,7 @@
 #include "ui/airpods.h"
 #include "ui/hd.h"
 #include "ui/pods_setup.h"
+#include "ui/room.h"
 #include "ui/ui_internal.h"
 
 #include <arpa/inet.h>
@@ -64,7 +67,9 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -712,6 +717,64 @@ static char pods_save[512];              /* 연결한 에어팟을 적어 두는
  * 구별하지 못한다. 숙인 각도를 재려면 숙이는 쪽을 한 번 배워야 하는데(pods_nod), 그것은 설정 화면에서 한다 */
 static airpods_nod_t pods_nod;
 static headkeys_t pods_keys;
+
+/* ---- 방 만들기와 방 참가(ui/room.c) ---------------------------------------------------------
+ * 입장 화면에서 서버를 띄우고 방 번호로 찾아 들어간다. 띄운 서버와 연 포트는 프로그램이 끝날 때 정리한다 */
+static room_t room;
+static char room_server[4200];           /* 띄울 서버: 이 실행 파일 옆의 server */
+static char room_name_path[512];         /* 이름을 적어 두는 파일: ~/.ssp_name */
+static char room_host[64];               /* 화면에서 고른 서버의 주소 */
+
+static void room_end(void)
+{
+    room_shutdown(&room);
+}
+
+/* 방을 만드는 컴퓨터에 진짜 뇌의 자료(data/brain.bin, 135MB쯤)가 없으면 뒤에서 받아 둔다(tools/brain_data.sh).
+ * 몇 분 걸리므로 기다리지 않는다: 이번 방은 서버가 규칙으로 움직이는 뇌로 바꿔 띄우고, 다 받은 뒤에 만드는 방부터
+ * 진짜 뇌가 돈다. 받는 프로세스는 이 프로그램과 떼어 놓아서(두 번 fork, setsid) 게임을 꺼도 끝까지 받고,
+ * flock으로 한 번에 하나만 돌게 한다. 기록은 build/logs/brain_data.log */
+static void brain_fetch_start(void)
+{
+    static int started;
+    if (started || access("data/brain.bin", F_OK) == 0 || access("tools/brain_data.sh", F_OK) != 0) return;
+    started = 1;
+    mkdir("data", 0755);
+    pid_t pid = fork();
+    if (pid < 0) return;
+    if (pid > 0) { while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { } return; }
+    if (fork() != 0) _exit(0);                       /* 손자만 남긴다: 이 프로그램이 거둘 자식이 아니게 된다 */
+    setsid();
+    int in = open("/dev/null", O_RDONLY), out = open("build/logs/brain_data.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (in < 0 || out < 0) _exit(1);
+    dup2(in, STDIN_FILENO);
+    dup2(out, STDOUT_FILENO);
+    dup2(out, STDERR_FILENO);
+    for (int fd = 3; fd < 256; fd++) close(fd);      /* 터미널, 소켓을 물려받지 않게 */
+    execlp("flock", "flock", "-n", "data/.brain_fetch.lock", "sh", "tools/brain_data.sh", (char *)NULL);
+    _exit(127);
+}
+
+/* 방 화면을 쓸 준비: 서버 실행 파일의 자리(이 실행 파일과 같은 폴더), 이름 파일, 옵션으로 받은 주소와 이름 */
+static void room_setup(const char *host, int port, const char *name)
+{
+    ssize_t n = readlink("/proc/self/exe", room_server, sizeof room_server - 8);
+    char *slash = n > 0 ? (room_server[n] = '\0', strrchr(room_server, '/')) : NULL;
+    if (slash) strcpy(slash + 1, "server");
+    else snprintf(room_server, sizeof room_server, "build/dev/server");
+    const char *home = getenv("HOME");
+    if (home && home[0]) snprintf(room_name_path, sizeof room_name_path, "%s/.ssp_name", home);
+    mkdir("build", 0755);
+    mkdir("build/logs", 0755);
+    room_hooks_t hooks = { .server = room_server, .server_log = "build/logs/server.log",
+                           .name_path = room_name_path[0] ? room_name_path : NULL,
+                           .preset_host = strcmp(host, "127.0.0.1") != 0 ? host : NULL,
+                           .wsl = wslbt_is_wsl(), .port = port };
+    room_init(&room, &hooks);
+    /* 옵션으로 받은 이름은 이번에만 쓰고 적어 두지는 않는다. PLAYER는 이름을 주지 않았을 때의 값이다 */
+    if (name && strcmp(name, "PLAYER") != 0) utf8_copy(room.name, sizeof room.name, name);
+    atexit(room_end);
+}
 
 static void pods_close(void)
 {
@@ -1504,32 +1567,38 @@ static int peek_top(const char *host, int port, top_msg_t *top)
     return got;
 }
 
-/* 입장 화면을 돌린다. 1: 입장을 골랐다, 0: 나가기를 골랐다. 아직 서버에는 붙지 않은 상태다.
- * 에어팟 설정(pods)의 걸음도 여기서 밟는다: 실행하자마자 건 조용한 접속이 메뉴를 보는 동안 이어지고,
- * "에어팟"을 고르면 그 화면에서 찾기와 연결을 한다 */
-static int run_title(const char *host, int port)
+/* 입장 화면을 돌린다. 1: 들어갈 방이 정해졌다(host와 port에 적는다), 0: 나가기를 골랐다. 아직 서버에는 붙지 않은 상태다.
+ * 방 만들기와 방 참가(room), 에어팟 설정(pods)의 걸음도 여기서 밟는다: 실행하자마자 건 에어팟의 조용한 접속이 메뉴를
+ * 보는 동안 이어지고, 메뉴에서 고르면 그 화면에서 나머지를 한다 */
+static int run_title(const char **host, int *port)
 {
     canvas_t *full = full_canvas;
     static top_msg_t top;
     uint8_t buf[256];
     size_t len = 0;
-    int sel = 0, past = 0, past_ok = 0, pods_on = 0;
+    int sel = 0, past = 0, past_ok = 0, pods_on = 0, room_on = 0;
     int64_t began = now_ms();
 
     for (int tick = 0; ; tick++) {
         int hd = gfx_sixel && hd_prepare();
         pods_view_t pv;
+        room_view_t rv;
         pods_setup_tick(&pods, now_ms());
+        room_tick(&room, now_ms());
         if (pods_on) pods_setup_view(&pods, now_ms(), &pv);
+        if (room_on) room_view(&room, now_ms(), &rv);
         if (hd) {                                    /* 픽셀 그림: 로비와 같은 그림 옆에 적는다(ui/art.c) */
             const char *lines[PROTO_TOP_N];
             double t = (double)(now_ms() - began) / 1000.0;
             if (past) art_past(hd_img, lines, past_ok ? top_lines(&top, lines, 10) : 0, past_ok, t);
             else if (pods_on) art_pods(hd_img, &pv, t);
-            else art_title(hd_img, sel, pods.stage == PODS_LIVE, t);
+            else if (room_on) art_room(hd_img, &rv, t);
+            else art_title(hd_img, sel, pods.stage == PODS_LIVE, room.name, t);
             show_hd();
         } else if (pods_on) {
             scene_pods(full, tick, &pv);
+        } else if (room_on) {
+            scene_room(full, tick, &rv);
         } else if (past) {
             /* 지난 랭킹 */
             ui_clear(full, C_BG);
@@ -1539,12 +1608,12 @@ static int run_title(const char *host, int port)
             else scene_bubble(full, 60, 50, "서버에 닿지 않아요\n서버가 켜져 있는지 봐 주세요", C_TEXT, -1);
             ui_text(full, (SCREEN_W - ui_text_w(foot)) / 2, 119, foot, C_CYAN);
         } else {
-            scene_title(full, tick, sel, pods.stage == PODS_LIVE);
+            scene_title(full, tick, sel, pods.stage == PODS_LIVE, room.name);
         }
         if (!hd) show(full);
 
         struct pollfd pf = { STDIN_FILENO, POLLIN, 0 };
-        if (poll(&pf, 1, pods_on ? 30 : 50) > 0) {       /* 에어팟 화면은 고개를 따라 바늘이 돌므로 조금 더 자주 그린다 */
+        if (poll(&pf, 1, pods_on || room_on ? 30 : 50) > 0) {    /* 에어팟 화면은 고개를 따라 바늘이 돌므로 조금 더 자주 그린다 */
             ssize_t r = read(STDIN_FILENO, buf + len, sizeof buf - len);
             if (r > 0) len += (size_t)r;
         }
@@ -1559,18 +1628,30 @@ static int run_title(const char *host, int port)
                 if (pods_setup_key(&pods, ev.code, now_ms())) { pods_setup_hide(&pods); pods_on = 0; }
                 continue;
             }
+            if (room_on) {                           /* 방 화면도 같다. 들어갈 방이 정해지면 입장 화면이 끝난다 */
+                int r = room_key(&room, ev.code, now_ms());
+                if (r == ROOM_BACK) { room_leave(&room); room_on = 0; }
+                if (r == ROOM_GO) {
+                    snprintf(room_host, sizeof room_host, "%s", room.go_host);
+                    *host = room_host;
+                    *port = room.go_port;
+                    return 1;
+                }
+                continue;
+            }
             if (ev.code == 'q' || ev.code == 'Q') return 0;
             if (past) { past = 0; continue; }
             int go = 0;
-            if (ev.code == IN_K_UP || ev.code == IN_K_LEFT) sel = (sel + 3) % 4;
-            else if (ev.code == IN_K_DOWN || ev.code == IN_K_RIGHT) sel = (sel + 1) % 4;
-            else if (ev.code >= '1' && ev.code <= '4') { sel = ev.code - '1'; go = 1; }
+            if (ev.code == IN_K_UP || ev.code == IN_K_LEFT) sel = (sel + 4) % 5;
+            else if (ev.code == IN_K_DOWN || ev.code == IN_K_RIGHT) sel = (sel + 1) % 5;
+            else if (ev.code >= '1' && ev.code <= '5') { sel = ev.code - '1'; go = 1; }
             else if (ev.code == ' ' || ev.code == '\r' || ev.code == '\n') go = 1;
             if (!go) continue;
-            if (sel == 0) return 1;
-            if (sel == 3) return 0;
+            if (sel == 4) return 0;
+            if (sel == 0) { brain_fetch_start(); room_host_begin(&room, now_ms()); room_on = 1; continue; }
+            if (sel == 1) { room_join_begin(&room, now_ms()); room_on = 1; continue; }
             if (sel == 2) { pods_setup_show(&pods, now_ms()); pods_on = 1; continue; }
-            past_ok = peek_top(host, port, &top);
+            past_ok = peek_top(*host, *port, &top);
             past = 1;
         }
         if (len == sizeof buf) len = 0;
@@ -1853,7 +1934,9 @@ int main(int argc, char **argv)
             /* 적어 둔(또는 옵션으로 준) 에어팟에 조용히 접속을 걸어 두고 입장 화면으로 간다. 입장을 고르면, 걸려 있던
              * 접속이 끝나기를 잠깐 기다린 뒤 열린 통로를 넘겨받는다. 배율은 화면에서 맞춘 것을 쓴다(옵션으로 줬으면 그것) */
             pods_setup_auto(&pods, pods_addr, now_ms());
-            int enter = run_title(host, port);
+            room_setup(host, port, name);
+            int enter = run_title(&host, &port);
+            if (room.name[0]) name = room.name;      /* 화면에서 정한(또는 적어 둔) 이름 */
             for (int64_t until = now_ms() + (pods.stage == PODS_HANDOVER ? 12000 : 2500);
                  enter && (pods.stage == PODS_HANDOVER || pods.stage == PODS_CONNECT || pods.stage == PODS_START) && now_ms() < until;) {
                 pods_setup_tick(&pods, now_ms());

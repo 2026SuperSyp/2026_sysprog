@@ -64,7 +64,9 @@ static int parse_win32(const uint8_t *buf, size_t n, in_event_t *ev, size_t *use
     if (buf[i] != '_') return -1;
     *used = i + 1;
     int vk = v[0] & 0xff, uc = v[2], kd = v[3], shift = (v[4] & 0x10) != 0;
-    if (v[0] == 0) {                                 /* 싸여 온 글자 */
+    /* 싸여 온 글자. 한글처럼 키 번호가 붙어 왔어도 글자가 영문이 아니면 글자로 다룬다: UTF-8의 바이트로 풀어
+     * 한 바이트씩 키 사건으로 내보낸다(이름을 칠 때 쓴다. 게임의 키는 전부 영문과 숫자라 겹치지 않는다) */
+    if (v[0] == 0 || (uc >= 0x80 && kd)) {
         if (!kd || uc <= 0) return 1;
         if (n_raw + 4 > sizeof raw) n_raw = 0;
         if (uc < 0x80) raw[n_raw++] = (uint8_t)uc;

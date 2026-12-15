@@ -437,15 +437,103 @@ void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *con
     art_bubble(im, u, say, t);
 }
 
-/* 입장 화면: 고를 것 넷. sel은 고른 줄이다(0 입장, 1 지난 랭킹, 2 에어팟, 3 나가기).
- * pods_live가 1이면 에어팟이 연결돼 값이 오고 있다: 그 줄 옆에 초록 점과 "연결됨" */
-void art_title(image_t *im, int sel, int pods_live, double t)
+/* ---- 입장 화면과 설정 화면들(에어팟, 방 만들기, 방 참가)이 같이 쓰는 것 ---- */
+static const rgb_t soft = { 173, 177, 191 }, warn = { 240, 170, 80 }, bad = { 235, 90, 90 };   /* soft: dim과 ink의 가운데 */
+
+typedef struct { const char *key, *what; } art_key_t;
+
+/* 키 안내를 (x, y)부터 늘어놓는다: 노란 키 이름과 그 뒤의 할 일(0.8배). 영문만 있는 키 이름은 한글의 가운데 높이로 내린다 */
+static void art_keys(image_t *im, float u, float x, float y, const art_key_t *k, int n)
 {
-    static const char *const item[4] = { "입장", "지난 랭킹", "에어팟", "나가기" };
+    const float s = 0.8f, cell = 12.0f * s;
+    for (int i = 0; i < n; i++) {
+        text(im, u, x, y + (float)UI_KFONT_LATIN_DY * s, k[i].key, key, s, 1.0f);
+        x += hd_text_w(k[i].key, cell) + 5.0f;
+        text(im, u, x, y, k[i].what, ink, s, 1.0f);
+        x += hd_text_w(k[i].what, cell) + 16.0f;
+    }
+}
+
+/* 한글 줄에 맞춰 k배로 쓴다: 영문과 숫자만 있는 글은 한글이 섞였을 때처럼 조금 내려 쓴다 */
+static void line_text(image_t *im, float u, float x, float y, const char *s, rgb_t c, float k)
+{
+    text(im, u, x, ui_text_h(s) > UI_FONT_H ? y : y + (float)UI_KFONT_LATIN_DY * k, s, c, k, 1.0f);
+}
+
+/* 단계의 표시(m은 PODS_MARK_*): 할 차례가 아니면 빈 동그라미, 하고 있으면 노란 테두리 안의 점이 1초에 두 번 깜빡이고
+ * (still이면 흐린 빈 동그라미로 멈춘다), 끝났으면 초록, 안 됐으면 빨강으로 채운다. (x, y)는 가운데다.
+ * 깜빡임은 켜고 끄기만 해서 그사이에는 다시 보낼 것이 없다 */
+static void art_mark(image_t *im, float u, float x, float y, int m, int still, double t)
+{
+    float cx = x * u, cy = y * u, r = 4.0f * u;
+    if (m == PODS_MARK_DOING && !still) {
+        hd_ring(im, cx, cy, r, 1.3f * u, key, 1.0f);
+        if (((int)(t * 4.0) & 1) == 0) hd_ellipse(im, cx, cy, 2.2f * u, 2.2f * u, key, 1.0f);
+    } else if (m == PODS_MARK_DONE || m == PODS_MARK_BAD) {
+        hd_ellipse(im, cx, cy, r + 0.6f * u, r + 0.6f * u, m == PODS_MARK_DONE ? good : bad, 1.0f);
+    } else {
+        hd_ring(im, cx, cy, r, 1.1f * u, dim, 1.0f);
+    }
+}
+
+/* 안내 세 줄(첫 줄은 조금 크고 밝게)과 직전에 안 된 일(경고 색)을 y부터 쌓는다. 빈 줄은 건너뛴다 */
+static void art_say(image_t *im, float u, float y, const char say[3][96], const char *note)
+{
+    for (int i = 0; i < 3; i++) {
+        if (!say[i][0]) continue;
+        text(im, u, PANEL_X, y, say[i], i == 0 ? ink : soft, i == 0 ? 0.8f : 0.75f, 1.0f);
+        y += 15.0f;
+    }
+    if (note[0]) text(im, u, PANEL_X, y + 1.0f, note, warn, 0.75f, 1.0f);
+}
+
+/* 꼬리표 줄과 첫 줄(art_head가 돌려주는 높이) 사이에 "이름  홍길동". editing이면 s(고치는 글)를 노란 테두리 칸에 깜빡이는
+ * 막대와 함께 쓴다 */
+#define NAME_Y 152.0f
+static void art_name(image_t *im, float u, const char *s, int editing, double t)
+{
+    const float x = PANEL_X, k = 0.8f, nx = x + 34.0f, w = hd_text_w(s, 12.0f * k);
+    text(im, u, x, NAME_Y, "이름", dim, k, 1.0f);
+    if (editing) {
+        float bw = w + 14.0f < 64.0f ? 64.0f : w + 14.0f;
+        hd_rrect(im, (nx - 6.0f) * u, (NAME_Y - 4.5f) * u, bw * u, 18.6f * u, 4.0f * u, key, 1.0f);
+        hd_rrect(im, (nx - 4.8f) * u, (NAME_Y - 3.3f) * u, (bw - 2.4f) * u, 16.2f * u, 3.0f * u, hd_rgb(26, 32, 56), 1.0f);
+        if (((int)(t * 4.0) & 1) == 0) hd_rect(im, (nx + w + 1.5f) * u, (NAME_Y - 1.0f) * u, 1.6f * u, 11.6f * u, key, 1.0f);
+    }
+    line_text(im, u, nx, NAME_Y, s, ink, k);
+}
+
+/* 글을 k배로 쓸 때 너비 max_w(단위)에 맞춰 dst에 담는다. 넘치면 글자 경계에서 자르고 ".."를 붙인다 */
+static void art_fit(char *dst, size_t cap, const char *src, float k, float max_w)
+{
+    const char *p = src ? src : "";
+    int max_px = (int)(max_w / k), w = 0, cut = ui_text_w(p) > max_px;      /* 글자 폭은 ui_text_w의 k배다 */
+    size_t n = 0;
+    if (cut) max_px -= ui_text_w("..");
+    for (;;) {
+        const char *at = p;
+        int cp = utf8_next(&p);
+        if (!cp) break;
+        w += cp < 128 ? UI_FONT_W : UI_KFONT_W;
+        if (w > max_px || n + (size_t)(p - at) + 3 > cap) break;
+        memcpy(dst + n, at, (size_t)(p - at));
+        n += (size_t)(p - at);
+    }
+    if (cut) { memcpy(dst + n, "..", 2); n += 2; }
+    dst[n] = '\0';
+}
+
+/* 입장 화면: 고를 것 다섯. sel은 고른 줄이다(0 방 만들기, 1 방 참가, 2 에어팟, 3 지난 랭킹, 4 나가기).
+ * pods_live가 1이면 에어팟이 연결돼 값이 오고 있다: 그 줄 옆에 초록 점과 "연결됨". name(적어 둔 내 이름)이 있으면
+ * 꼬리표 줄 아래에 쓴다 */
+void art_title(image_t *im, int sel, int pods_live, const char *name, double t)
+{
+    static const char *const item[5] = { "방 만들기", "방 참가", "에어팟", "지난 랭킹", "나가기" };
     float u = art_scene(im, BG_FOREST, t);
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "WELCOME") + 4.0f;
-    for (int i = 0; i < 4; i++, y += 26.0f) {
+    if (name && name[0]) art_name(im, u, name, 0, t);
+    for (int i = 0; i < 5; i++, y += 26.0f) {
         const char num[2] = { (char)('1' + i), '\0' };
         if (i == sel) {                              /* 고른 줄: 옅은 바탕과 왼쪽의 노란 막대 */
             hd_rrect(im, (x - 10.0f) * u, (y - 5.0f) * u, 190.0f * u, 22.0f * u, 6.0f * u, hd_rgb(26, 32, 56), 1.0f);
@@ -460,10 +548,10 @@ void art_title(image_t *im, int sel, int pods_live, double t)
         }
     }
     y += 10.0f;
-    text(im, u, x, y, "1 2 3 4", key, 0.8f, 1.0f);
-    text(im, u, x + 44.0f, y, "고르기", ink, 0.8f, 1.0f);
-    text(im, u, x + 94.0f, y, "SPACE", key, 0.8f, 1.0f);
-    text(im, u, x + 128.0f, y, "들어가기", ink, 0.8f, 1.0f);
+    text(im, u, x, y, "1 2 3 4 5", key, 0.8f, 1.0f);
+    text(im, u, x + 54.0f, y, "고르기", ink, 0.8f, 1.0f);
+    text(im, u, x + 104.0f, y, "SPACE", key, 0.8f, 1.0f);
+    text(im, u, x + 138.0f, y, "들어가기", ink, 0.8f, 1.0f);
     text(im, u, x, y + 34.0f, "어서 와요! 파티가 곧 시작돼요", sky, 0.85f, 1.0f);
 }
 
@@ -485,20 +573,6 @@ void art_past(image_t *im, const char *const top[], int n_top, int ok, double t)
 }
 
 /* ---- 에어팟 설정 ---- */
-typedef struct { const char *key, *what; } art_key_t;
-
-/* 키 안내를 (x, y)부터 늘어놓는다: 노란 키 이름과 그 뒤의 할 일(0.8배). 영문만 있는 키 이름은 한글의 가운데 높이로 내린다 */
-static void art_keys(image_t *im, float u, float x, float y, const art_key_t *k, int n)
-{
-    const float s = 0.8f, cell = 12.0f * s;
-    for (int i = 0; i < n; i++) {
-        text(im, u, x, y + (float)UI_KFONT_LATIN_DY * s, k[i].key, key, s, 1.0f);
-        x += hd_text_w(k[i].key, cell) + 5.0f;
-        text(im, u, x, y, k[i].what, ink, s, 1.0f);
-        x += hd_text_w(k[i].what, cell) + 16.0f;
-    }
-}
-
 /* 고개가 지금 누르고 있는 키(HEADKEY_*): 키보드에서처럼 W를 위에, A S D를 그 아래에 놓는다(자판 20, 사이 3).
  * 누르고 있는 키는 노랗게 채우고 글자를 어둡게, 아닌 키는 흐린 테두리와 흐린 글자. (x, y)는 A 자판의 왼쪽, W 자판의 위 */
 #define CAP_S 20.0f
@@ -536,35 +610,15 @@ void art_pods(image_t *im, const pods_view_t *v, double t)
     float u = art_scene(im, BG_AURORA, t);
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "AIRPODS");
-    rgb_t bad = hd_rgb(235, 90, 90), soft = hd_mix(dim, ink, 0.5f);
 
-    /* 네 단계: 할 차례가 아니면 빈 동그라미와 흐린 이름, 하고 있으면 노란 테두리 안의 점이 1초에 두 번 깜빡이고,
-     * 끝났으면 초록, 안 됐으면 빨강으로 채운다. 깜빡임은 켜고 끄기만 해서 그사이에는 다시 보낼 것이 없다 */
+    /* 네 단계: 왼쪽의 표시와 이름. 할 차례가 아니면 흐리게, 끝난 것은 조금 흐리게 */
     for (int i = 0; i < PODS_STEPS; i++, y += 18.0f) {
-        float cx = (x + 5.0f) * u, cy = (y + 5.5f) * u, r = 4.0f * u;
         int m = v->mark[i];
-        rgb_t name = dim;
-        if (m == PODS_MARK_DOING) {
-            hd_ring(im, cx, cy, r, 1.3f * u, key, 1.0f);
-            if (((int)(t * 4.0) & 1) == 0) hd_ellipse(im, cx, cy, 2.2f * u, 2.2f * u, key, 1.0f);
-            name = ink;
-        } else if (m == PODS_MARK_DONE || m == PODS_MARK_BAD) {
-            hd_ellipse(im, cx, cy, r + 0.6f * u, r + 0.6f * u, m == PODS_MARK_DONE ? good : bad, 1.0f);
-            name = m == PODS_MARK_DONE ? soft : ink;
-        } else {
-            hd_ring(im, cx, cy, r, 1.1f * u, dim, 1.0f);
-        }
+        art_mark(im, u, x + 5.0f, y + 5.5f, m, 0, t);
+        rgb_t name = m == PODS_MARK_DOING || m == PODS_MARK_BAD ? ink : (m == PODS_MARK_DONE ? soft : dim);
         text(im, u, x + 16.0f, y, pods_step_name[i], name, 0.9f, 1.0f);
     }
-
-    /* 안내 세 줄(첫 줄은 조금 크고 밝게)과 직전에 안 된 일. 빈 줄은 건너뛰고 쌓는다 */
-    y += 4.0f;
-    for (int i = 0; i < 3; i++) {
-        if (!v->say[i][0]) continue;
-        text(im, u, x, y, v->say[i], i == 0 ? ink : soft, i == 0 ? 0.8f : 0.75f, 1.0f);
-        y += 15.0f;
-    }
-    if (v->note[0]) text(im, u, x, y + 1.0f, v->note, hd_rgb(240, 170, 80), 0.75f, 1.0f);
+    art_say(im, u, y + 4.0f, v->say, v->note);
 
     /* 연결돼 있으면 시선 다이얼: 보스전에서 시선이 도는 각도(고개가 돈 각도 x 배율)만큼 바늘이 위에서 시계 방향으로 돈다.
      * 원 안쪽 위의 짧은 금이 0도(앞)다. 최근 1초 안에 값이 왔으면 바늘이 노랗고 아니면 흐리다.
@@ -606,6 +660,105 @@ void art_pods(image_t *im, const pods_view_t *v, double t)
         k[n++] = (art_key_t){ "Q", "돌아가기" };
     }
     art_keys(im, u, x, 372.0f, k, n);
+}
+
+/* ---- 방 만들기, 방 참가 ---- */
+/* 꼬리표 줄 아래에 내 이름(고치는 중이면 깜빡이는 막대와 함께), 맨 아래(y 372)에 키 안내.
+ *   방 만들기(눈 오는 밤의 방): 지금 하는 일(y 176), "방 번호"(198)와 크게 쓴 번호(211~231), 그 아래 전체 주소(236),
+ *       다른 컴퓨터가 들어올 수 있는지(252), 안내와 안 된 일(274~329)
+ *   방 참가(숲의 햇살): 방 번호 칸(170~192), 찾은 방 다섯 줄(204~282: 이름, 주소, 사람 수, 상태), 안내와 안 된 일(292~346)
+ * 이름을 고치는 중에는 이름 칸만 살아 있고 나머지(하는 일의 깜빡임, 방 번호 칸의 막대와 노란 테두리, 목록의 노란 막대)는
+ * 가라앉는다 */
+static void art_room_host(image_t *im, float u, const room_view_t *v, double t)
+{
+    static const char *const what[] = {
+        [RH_SERVER] = "방 만드는 중", [RH_ADDR] = "주소 알아보는 중", [RH_PORT] = "문 여는 중",
+        [RH_READY] = "방이 열렸어요", [RH_FAIL] = "방을 만들지 못했어요",
+    };
+    const float x = PANEL_X;
+    if (v->step >= RH_SERVER && v->step <= RH_FAIL) {
+        int m = v->step == RH_READY ? PODS_MARK_DONE : (v->step == RH_FAIL ? PODS_MARK_BAD : PODS_MARK_DOING);
+        art_mark(im, u, x + 5.0f, 181.5f, m, v->editing, t);
+        text(im, u, x + 16.0f, 176.0f, what[v->step], m == PODS_MARK_DOING && v->editing ? soft : ink, 0.9f, 1.0f);
+    }
+
+    /* 방 번호: 친구에게 불러 줄 것이라 가장 크게. 그 아래 작고 흐리게 전체 주소 */
+    if (v->code[0]) {
+        text(im, u, x, 198.0f, "방 번호", dim, 0.75f, 1.0f);
+        text(im, u, x, 211.0f, v->code, key, 2.5f, 1.0f);
+        text(im, u, x, 236.0f, v->ip, dim, 0.75f, 1.0f);
+    }
+
+    /* 다른 컴퓨터가 들어올 수 있는지(열 필요가 없으면 쓰지 않는다) */
+    if (v->open != ROOM_PORT_NA) {
+        int open = v->open == ROOM_PORT_OPEN;
+        hd_ellipse(im, (x + 4.0f) * u, 256.5f * u, 3.0f * u, 3.0f * u, open ? good : warn, 1.0f);
+        text(im, u, x + 12.0f, 252.0f, open ? "다른 컴퓨터도 들어올 수 있어요" : "이 컴퓨터에서만 들어와요", ink, 0.75f, 1.0f);
+    }
+    art_say(im, u, 274.0f, v->say, v->note);
+}
+
+static void art_room_join(image_t *im, float u, const room_view_t *v, double t)
+{
+    const float x = PANEL_X, fx = x + 56.0f, fy = 170.0f, fw = 150.0f, fh = 22.0f, k = 1.1f;
+
+    /* 방 번호 칸: 친 번호와 깜빡이는 막대. 아직 안 쳤으면 흐린 보기("예: 12") */
+    float tw = hd_text_w(v->typed, 12.0f * k);
+    text(im, u, x, fy + 6.2f, "방 번호", dim, 0.8f, 1.0f);
+    hd_rrect(im, fx * u, fy * u, fw * u, fh * u, 5.0f * u, v->editing ? dim : key, 1.0f);
+    hd_rrect(im, (fx + 1.3f) * u, (fy + 1.3f) * u, (fw - 2.6f) * u, (fh - 2.6f) * u, 4.0f * u, hd_rgb(12, 14, 26), 1.0f);
+    if (v->typed[0]) text(im, u, fx + 8.0f, fy + 7.0f, v->typed, ink, k, 1.0f);
+    else text(im, u, fx + 14.0f, fy + 5.9f, "예: 12", dim, 0.85f, 1.0f);   /* 막대(x fx+9)와 붙지 않게 */
+    if (!v->editing && ((int)(t * 4.0) & 1) == 0) hd_rect(im, (fx + 9.0f + tw) * u, (fy + 4.0f) * u, 1.6f * u, 14.0f * u, key, 1.0f);
+
+    /* 찾은 방: 고른 줄은 입장 화면처럼 옅은 바탕과 왼쪽의 노란 막대(이름을 고치는 중에는 바탕만).
+     * 줄마다 이름(넘치면 줄인다), 주소, 사람 수, 상태(로비, 게임 중, 버전이 달라 못 들어감) */
+    int n = v->n_found < 0 ? 0 : (v->n_found > ROOM_FOUND ? ROOM_FOUND : v->n_found);
+    float y = 204.0f;
+    if (n == 0) text(im, u, x, y, "아직 보이는 방이 없어요", dim, 0.8f, 1.0f);
+    for (int i = 0; i < n; i++, y += 17.0f) {
+        const room_found_t *f = &v->found[i];
+        char host[64], seats[16];
+        if (i == v->sel) {
+            hd_rrect(im, (x - 10.0f) * u, (y - 4.0f) * u, 335.0f * u, 17.6f * u, 5.0f * u, hd_rgb(26, 32, 56), 1.0f);
+            if (!v->editing) hd_rrect(im, (x - 10.0f) * u, (y - 4.0f) * u, 3.0f * u, 17.6f * u, 1.5f * u, key, 1.0f);
+        }
+        art_fit(host, sizeof host, f->host, 0.8f, 100.0f);
+        line_text(im, u, x, y, host, ink, 0.8f);
+        line_text(im, u, x + 108.0f, y, f->ip, dim, 0.75f);
+        snprintf(seats, sizeof seats, "%d명", f->n_seats);
+        text(im, u, x + 190.0f, y, seats, soft, 0.8f, 1.0f);
+        text(im, u, x + 226.0f, y, !f->ok ? "버전 다름" : (f->lobby ? "로비" : "게임 중"), !f->ok ? warn : (f->lobby ? good : dim), 0.8f, 1.0f);
+    }
+    art_say(im, u, 292.0f, v->say, v->note);
+}
+
+void art_room(image_t *im, const room_view_t *v, double t)
+{
+    int host = v->mode == ROOM_HOST;
+    float u = art_scene(im, host ? BG_ROOM : BG_FOREST, t);
+    if (u <= 0.0f) return;
+    art_head(im, u, host ? "HOST" : "JOIN");
+    if (v->editing || v->name[0]) art_name(im, u, v->editing ? v->edit : v->name, v->editing, t);
+    if (host) art_room_host(im, u, v, t);
+    else art_room_join(im, u, v, t);
+
+    /* 맨 아래 키 안내. 이름을 고치는 중이면 정하기만. 방 만들기는 열렸으면 들어가기와 이름, 안 됐으면 다시.
+     * 방 참가는 들어가기와 이름 */
+    art_key_t k[3];
+    int n = 0;
+    if (v->editing) {
+        k[n++] = (art_key_t){ "ENTER", "정하기" };
+    } else {
+        if (!host || v->step == RH_READY) {
+            k[n++] = (art_key_t){ "ENTER", "들어가기" };
+            k[n++] = (art_key_t){ "N", "이름" };
+        } else if (v->step == RH_FAIL) {
+            k[n++] = (art_key_t){ "ENTER", "다시" };
+        }
+        k[n++] = (art_key_t){ "Q", "돌아가기" };
+    }
+    art_keys(im, u, PANEL_X, 372.0f, k, n);
 }
 
 /* 랭킹의 배경: 오로라만 화면 가득 그린다(글자는 부르는 쪽이 그 위에 그린다). 그리지 못했으면 0 */

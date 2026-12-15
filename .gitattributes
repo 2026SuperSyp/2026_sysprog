@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.png binary
 *.fnt binary
+# play.cmd 는 CRLF 그대로 저장한다. LF 이면 cmd 가 줄을 잘못 읽는다. 이 파일 하나만 받아 가는 사람도 CRLF 로 받게 한다.
+play.cmd -text
