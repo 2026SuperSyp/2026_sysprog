@@ -31,6 +31,8 @@ static const char *color_names[] = {
     "C_NONE", "C_BG", "C_TEXT", "C_FLY_BODY", "C_FLY_EYE", "C_WING", "C_WEB",
     "C_GOOD", "C_BAD", "C_WARN", "C_WHITE", "C_BLACK", "C_GRAY1", "C_GRAY2", "C_GRAY3",
     "C_RED", "C_ORANGE", "C_YELLOW", "C_GREEN", "C_CYAN", "C_BLUE", "C_PURPLE", "C_PINK", "C_BROWN",
+    /* 코어 전용 색(ui/ui_internal.h의 CX_*). 번호가 24부터 이어지므로 이 순서를 지킨다 */
+    "CX_TAN", "CX_CLAY", "CX_MAROON", "CX_TEAL", "CX_SLATE",
 };
 
 static int color_by_name(const char *name)
