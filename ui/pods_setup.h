@@ -100,6 +100,11 @@ void pods_setup_tick(pods_setup_t *p, int64_t now_ms);
  * LIVE에서: 좌우(또는 A D) 배율, N 끄덕임 다시 배우기, R 다른 에어팟, ENTER 닫기 */
 int pods_setup_key(pods_setup_t *p, int code, int64_t now_ms);
 
+/* 배율을 바꾸고 바로 적어 둔다. 0.5 단위로 맞추고 PODS_GAIN_MIN~MAX로 자른다. 에어팟 화면의 좌우 키와 설정 화면
+ * (ui/prefs.c의 고개 감도)이 둘 다 이것을 불러서 배율이 있는 곳은 여기 한 군데다. 에어팟을 연결한 적이 없어 적어 둔
+ * 주소가 없어도 배율은 적는다(주소 자리에 "-") */
+void pods_setup_set_gain(pods_setup_t *p, double gain);
+
 /* 표본이 오는 통로를 게임에 넘긴다(그 뒤로는 받은 쪽이 읽고 닫는다). LIVE가 아니면 -1 */
 int pods_setup_take(pods_setup_t *p);
 

@@ -1,11 +1,11 @@
-/* 글자로 찍는 그림: 입장 화면, 지난 랭킹, 에어팟 설정, 로비, 랭킹의 배경(픽셀 그림으로 보낼 때).
+/* 글자로 찍는 그림: 입장 화면, 지난 랭킹, 에어팟 설정, 설정, 로비, 랭킹의 배경(픽셀 그림으로 보낼 때).
  *
  * 화면을 작은 글자 칸(가로 400, 세로 134)으로 나누고, 칸마다 "얼마나 밝은가"와 색을 정한 뒤 밝기에 맞는 글자를
  * 그 색으로 찍는다. 밝은 곳에는 획이 많은 글자(@, #)가, 어두운 곳에는 점(. :)이 찍혀서 멀리서 보면 명암이 있는
  * 그림이 되고 가까이서 보면 글자다. 터미널에서 글자만으로 그리는 그림(코드 아트)의 방식이다.
  *
  * 그리는 것: 화면마다 다른 배경 장면(입장 화면은 숲의 햇살 art_forest.c, 로비는 눈 오는 밤의 방 art_room.c, 랭킹과
- * 에어팟 설정은 언 호수 위의 오로라 art_aurora.c)을 깔고, 그 위에 진행자 시프봇이 서 있고(그림 파일의 픽셀 하나를 글자 두 칸으로
+ * 에어팟 설정과 설정은 언 호수 위의 오로라 art_aurora.c)을 깔고, 그 위에 진행자 시프봇이 서 있고(그림 파일의 픽셀 하나를 글자 두 칸으로
  * 옮긴다), 그 둘레를 초파리가 돈다(상자 몇 개로 된 모형의 겉을 점으로 찍는다). 칸마다 깊이를 적어 두어 초파리가
  * 시프봇의 뒤로 돌아가면 가려진다. 오른쪽에는 참가자와 안내를 작은 글자로 적는다(그 뒤의 배경은 어둡게 한다).
  * 움직임은 모두 시각 t의 식이라 상태를 들고 있지 않다. */
@@ -528,35 +528,40 @@ static void art_fit(char *dst, size_t cap, const char *src, float k, float max_w
     dst[n] = '\0';
 }
 
-/* 입장 화면: 고를 것 다섯. sel은 고른 줄이다(0 방 만들기, 1 방 참가, 2 에어팟, 3 지난 랭킹, 4 나가기).
- * pods_live가 1이면 에어팟이 연결돼 값이 오고 있다: 그 줄 옆에 초록 점과 "연결됨". name(적어 둔 내 이름)이 있으면
- * 꼬리표 줄 아래에 쓴다 */
+/* 입장 화면: 고를 것 여섯. sel은 고른 줄이다(0 방 만들기, 1 방 참가, 2 에어팟, 3 설정, 4 지난 랭킹, 5 나가기).
+ * 에어팟 줄에는 그것이 무엇을 하는 것인지(조작 기기를 잇는다) 작은 글씨로 덧붙인다: 이름만으로는 게임과 무슨 상관인지
+ * 모른다. pods_live가 1이면 에어팟이 연결돼 값이 오고 있다: 덧붙인 말 대신 초록 점과 "연결됨". name(적어 둔 내 이름)이
+ * 있으면 꼬리표 줄 아래에 쓴다. 여섯 줄을 26 간격으로 쌓아도 키 안내와 인사가 "$ ./client" 줄(y 502) 위에 들어간다 */
 void art_title(image_t *im, int sel, int pods_live, const char *name, double t)
 {
-    static const char *const item[5] = { "방 만들기", "방 참가", "에어팟", "지난 랭킹", "나가기" };
+    static const char *const item[6] = { "방 만들기", "방 참가", "에어팟 연결하기", "설정", "지난 랭킹", "나가기" };
     float u = art_scene(im, BG_FOREST, t);
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "WELCOME") + 4.0f;
     if (name && name[0]) art_name(im, u, name, 0, t);
-    for (int i = 0; i < 5; i++, y += 26.0f) {
+    for (int i = 0; i < 6; i++, y += 26.0f) {
         const char num[2] = { (char)('1' + i), '\0' };
         if (i == sel) {                              /* 고른 줄: 옅은 바탕과 왼쪽의 노란 막대 */
-            hd_rrect(im, (x - 10.0f) * u, (y - 5.0f) * u, 190.0f * u, 22.0f * u, 6.0f * u, hd_rgb(26, 32, 56), 1.0f);
+            hd_rrect(im, (x - 10.0f) * u, (y - 5.0f) * u, 250.0f * u, 22.0f * u, 6.0f * u, hd_rgb(26, 32, 56), 1.0f);
             hd_rrect(im, (x - 10.0f) * u, (y - 5.0f) * u, 3.0f * u, 22.0f * u, 1.5f * u, key, 1.0f);
         }
         text(im, u, x, y, num, i == sel ? key : dim, 1.0f, 1.0f);
         text(im, u, x + 18.0f, y, item[i], i == sel ? ink : dim, 1.0f, 1.0f);
-        if (i == 2 && pods_live) {
+        if (i == 2) {
             float lx = x + 18.0f + hd_text_w(item[i], 12.0f) + 10.0f;
-            hd_ellipse(im, lx * u, (y + 6.0f) * u, 3.0f * u, 3.0f * u, good, 1.0f);
-            text(im, u, lx + 7.0f, y + 1.5f, "연결됨", good, 0.75f, 1.0f);
+            if (pods_live) {
+                hd_ellipse(im, lx * u, (y + 6.0f) * u, 3.0f * u, 3.0f * u, good, 1.0f);
+                text(im, u, lx + 7.0f, y + 1.5f, "연결됨", good, 0.75f, 1.0f);
+            } else {
+                text(im, u, lx - 2.0f, y + 1.5f, "(외부 컨트롤러 연결)", dim, 0.75f, 1.0f);
+            }
         }
     }
     y += 10.0f;
-    text(im, u, x, y, "1 2 3 4 5", key, 0.8f, 1.0f);
-    text(im, u, x + 54.0f, y, "고르기", ink, 0.8f, 1.0f);
-    text(im, u, x + 104.0f, y, "SPACE", key, 0.8f, 1.0f);
-    text(im, u, x + 138.0f, y, "들어가기", ink, 0.8f, 1.0f);
+    text(im, u, x, y, "1 2 3 4 5 6", key, 0.8f, 1.0f);       /* 번호들(폭 53)과 "고르기" 사이는 11쯤 */
+    text(im, u, x + 64.0f, y, "고르기", ink, 0.8f, 1.0f);
+    text(im, u, x + 114.0f, y, "SPACE", key, 0.8f, 1.0f);
+    text(im, u, x + 148.0f, y, "들어가기", ink, 0.8f, 1.0f);
     text(im, u, x, y + 34.0f, "어서 와요! 파티가 곧 시작돼요", sky, 0.85f, 1.0f);
 }
 
@@ -761,6 +766,97 @@ void art_room(image_t *im, const room_view_t *v, double t)
         } else if (v->step == RH_FAIL) {
             k[n++] = (art_key_t){ "ENTER", "다시" };
         }
+        k[n++] = (art_key_t){ "Q", "돌아가기" };
+    }
+    art_keys(im, u, PANEL_X, 372.0f, k, n);
+}
+
+/* ---- 설정 ---- */
+/* 꼬리표 줄 아래(y 172)부터 네 줄을 46마다: 줄의 이름과 값(0.9배), 그 아래 17에 한 줄 설명(0.75배). 마지막 설명이
+ * y 327쯤에서 끝나고 맨 아래(y 372)에 키 안내. 값은 이름의 120 오른쪽부터. 고른 줄은 입장 화면처럼 옅은 바탕과 왼쪽의
+ * 노란 막대(이름을 고치는 중에는 바탕만). 마우스 감도(9칸)와 고개 감도(16칸)의 막대는 같은 너비(132)라 숫자가 한 줄에 선다 */
+#define PF_Y     172.0f
+#define PF_PITCH 46.0f
+#define PF_VAL   120.0f
+#define PF_BAR_W 132.0f
+
+/* 단계를 칸으로: n칸 가운데 앞의 k칸을 채운다. 빈 칸은 흐린 테두리만. (x, y)는 첫 칸의 왼쪽 위, 높이 10 */
+static void art_cells(image_t *im, float u, float x, float y, int n, int k, float gap, rgb_t on)
+{
+    const float w = (PF_BAR_W - gap * (float)(n - 1)) / (float)n, h = 10.0f;
+    for (int i = 0; i < n; i++, x += w + gap) {
+        if (i < k) hd_rrect(im, x * u, y * u, w * u, h * u, 1.5f * u, on, 1.0f);
+        else hd_rrect_stroke(im, x * u, y * u, w * u, h * u, 1.5f * u, 1.1f * u, dim, 1.0f);
+    }
+}
+
+/* 끔과 켬: 고른 쪽은 채운 알약에 어두운 글자, 아닌 쪽은 흐린 테두리와 흐린 글자. 끔이 왼쪽(왼쪽 키), 켬이 오른쪽이다 */
+static void art_switch(image_t *im, float u, float x, float y, int on, int sel)
+{
+    static const char *const word[2] = { "끔", "켬" };
+    const float w = 34.0f, h = 18.0f;
+    for (int i = 0; i < 2; i++, x += w + 6.0f) {
+        if (i == on) hd_rrect(im, x * u, (y - 3.5f) * u, w * u, h * u, 9.0f * u, i ? good : (sel ? soft : dim), 1.0f);
+        else hd_rrect_stroke(im, x * u, (y - 3.5f) * u, w * u, h * u, 9.0f * u, 1.1f * u, dim, 1.0f);
+        text(im, u, x + (w - 10.8f) * 0.5f, y, word[i], i == on ? hd_rgb(20, 20, 30) : dim, 0.9f, 1.0f);
+    }
+}
+
+void art_prefs(image_t *im, const prefs_view_t *v, double t)
+{
+    static const char *const label[PREFS_ROWS] = { "이름", "마우스 감도", "고개로 움직이기", "고개 감도" };
+    float u = art_scene(im, BG_AURORA, t);
+    if (u <= 0.0f) return;
+    const float x = PANEL_X, vx = x + PF_VAL, nx = vx + PF_BAR_W + 12.0f;
+    art_head(im, u, "SETTINGS");
+    for (int i = 0; i < PREFS_ROWS; i++) {
+        float y = PF_Y + PF_PITCH * (float)i;
+        int sel = i == v->sel;
+        char num[16];
+        if (sel) {
+            hd_rrect(im, (x - 10.0f) * u, (y - 7.0f) * u, 340.0f * u, 38.0f * u, 6.0f * u, hd_rgb(26, 32, 56), 1.0f);
+            if (!v->editing) hd_rrect(im, (x - 10.0f) * u, (y - 7.0f) * u, 3.0f * u, 38.0f * u, 1.5f * u, key, 1.0f);
+        }
+        text(im, u, x, y, label[i], sel ? ink : soft, 0.9f, 1.0f);
+        text(im, u, x, y + 17.0f, v->about[i], i == PREFS_NAME && v->about_warn ? warn : (sel ? soft : dim), 0.75f, 1.0f);
+        rgb_t on = sel ? key : soft;
+        switch (i) {
+        case PREFS_NAME:
+            if (v->editing) {                        /* 입장 화면과 방 화면의 이름 칸과 같은 노란 테두리 칸과 깜빡이는 막대 */
+                float w = hd_text_w(v->edit, 12.0f * 0.9f), bw = w + 14.0f < 64.0f ? 64.0f : w + 14.0f;
+                hd_rrect(im, (vx - 6.0f) * u, (y - 4.5f) * u, bw * u, 19.6f * u, 4.0f * u, key, 1.0f);
+                hd_rrect(im, (vx - 4.8f) * u, (y - 3.3f) * u, (bw - 2.4f) * u, 17.2f * u, 3.0f * u, hd_rgb(26, 32, 56), 1.0f);
+                if (((int)(t * 4.0) & 1) == 0) hd_rect(im, (vx + w + 1.5f) * u, (y - 1.0f) * u, 1.6f * u, 12.6f * u, key, 1.0f);
+                line_text(im, u, vx, y, v->edit, ink, 0.9f);
+            } else {
+                line_text(im, u, vx, y, v->name[0] ? v->name : "없음", v->name[0] ? ink : dim, 0.9f);
+            }
+            break;
+        case PREFS_MOUSE:
+            art_cells(im, u, vx, y + 0.5f, PREFS_MOUSE_MAX, v->mouse, 3.0f, on);
+            snprintf(num, sizeof num, "%d", v->mouse);
+            line_text(im, u, nx, y, num, ink, 0.9f);
+            break;
+        case PREFS_HEADKEYS:
+            art_switch(im, u, vx, y, v->head_keys != 0, sel);
+            break;
+        case PREFS_HEADGAIN:
+            art_cells(im, u, vx, y + 0.5f, v->gain_steps, v->gain_step, 2.0f, on);
+            snprintf(num, sizeof num, "%.1f배", v->gain);
+            text(im, u, nx, y, num, ink, 0.9f, 1.0f);
+            break;
+        }
+    }
+
+    /* 맨 아래 키 안내. 이름을 고치는 중이면 정하기와 그만두기. 아니면 줄 고르기, 그 줄에서 하는 일, 돌아가기 */
+    art_key_t k[3];
+    int n = 0;
+    if (v->editing) {
+        k[n++] = (art_key_t){ "ENTER", "정하기" };
+        k[n++] = (art_key_t){ "ESC", "그만두기" };
+    } else {
+        k[n++] = (art_key_t){ "W S", "고르기" };
+        k[n++] = v->sel == PREFS_NAME ? (art_key_t){ "ENTER", "고치기" } : (art_key_t){ "A D", "바꾸기" };
         k[n++] = (art_key_t){ "Q", "돌아가기" };
     }
     art_keys(im, u, PANEL_X, 372.0f, k, n);

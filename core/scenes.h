@@ -5,6 +5,7 @@
 #include "ui.h"
 #include "ui/ui_internal.h"          /* keycap_press_t */
 #include "ui/pods_setup.h"           /* pods_view_t */
+#include "ui/prefs.h"                /* prefs_view_t */
 #include "ui/room.h"                 /* room_view_t */
 
 /* 말풍선. (x, y)는 왼쪽 위이고 크기는 글에 맞춰진다. 글은 '\n'에서 줄을 나눈다(4줄까지).
@@ -24,11 +25,16 @@ void scene_card(canvas_t *full, const char *title, const char *rule, const char 
 /* 카운트다운: tick 0~9는 3, 10~19는 2, 20~29는 1, 그 뒤는 GO! 시프봇 그림이 크게 나온다.
  * GO 때는 그 아래에 할 일 한 마디(verb, 없으면 NULL)를 크게 쓴다 */
 void scene_count(canvas_t *full, int tick, const char *verb);
-/* 입장 화면: 파티장 앞에서 시프봇이 인사한다. 아래에 메뉴 다섯(방 만들기, 방 참가, 에어팟, 지난 랭킹, 나가기. 한 줄에
- * 들어가게 "만들기", "참가", "랭킹"으로 줄여 쓴다)이 있고 selected(0~4)가 고른 것이다. pods_live가 1이면(에어팟이 연결돼
- * 값이 오고 있다) "에어팟"을 초록으로 쓴다. name은 적어 둔 내 이름이다(없으면 "" 또는 NULL). 있으면 간판의 오른쪽에 쓴다.
- * tick으로 불빛과 시프봇이 움직인다. */
+/* 입장 화면: 파티장 앞에서 시프봇이 인사한다. 아래에 메뉴 여섯(방 만들기, 방 참가, 에어팟, 설정, 지난 랭킹, 나가기.
+ * "만들기", "참가", "랭킹"으로 줄여 쓴다)이 세 개씩 두 줄로 있고 selected(0~5)가 고른 것이다. pods_live가 1이면(에어팟이
+ * 연결돼 값이 오고 있다) "에어팟"을 초록으로 쓴다. name은 적어 둔 내 이름이다(없으면 "" 또는 NULL). 있으면 간판의
+ * 오른쪽에 쓴다. tick으로 불빛과 시프봇이 움직인다. */
 void scene_title(canvas_t *full, int tick, int selected, int pods_live, const char *name);
+/* 설정: 위에 제목, 네 줄(이름, 마우스 감도, 고개로 움직이기, 고개 감도). 줄마다 이름과 값, 그 아래 한 줄 설명. 고른 줄은
+ * 옅은 바탕과 왼쪽의 노란 막대. 값은 단계를 칸으로(마우스 감도 9칸, 고개 감도는 배율 0.5마다 한 칸) 채우고 옆에 숫자,
+ * 고개로 움직이기는 끔과 켬. 이름을 고치는 중이면 이름 칸에 노란 테두리와 깜빡이는 막대. 맨 아래 키 안내.
+ * tick은 이 장면이 뜬 뒤 지난 틱 수다(막대가 깜빡인다) */
+void scene_prefs(canvas_t *full, int tick, const prefs_view_t *v);
 /* 에어팟 설정: 위에 제목, 왼쪽에 네 단계의 표시와 이름, 그 아래 안내(v->say)와 직전에 안 된 일(v->note), 맨 아래 키 안내.
  * 연결돼 값이 오는 동안(PODS_LIVE)은 단계들의 오른쪽에 보스전의 시선이 도는 각도를 바늘로, 고개가 지금 누르고 있는 키
  * (v->keys, 미니게임이 받을 키)를 W A S D 자판으로, 그리고 고개가 돈 각도, 숙인 각도, 배율을 보여 준다.

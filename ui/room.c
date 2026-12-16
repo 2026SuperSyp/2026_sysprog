@@ -334,6 +334,12 @@ static void start_edit(room_t *r)
     snprintf(r->edit, sizeof r->edit, "%s", r->name);
 }
 
+/* 이름의 알림(빈 이름, 쓸 수 없는 글자)을 지운다. 다른 알림은 둔다 */
+static void clear_name_note(room_t *r)
+{
+    if (strcmp(r->note, NOTE_NAME_BAD) == 0 || strcmp(r->note, NOTE_NAME_EMPTY) == 0) r->note[0] = '\0';
+}
+
 /* ENTER: 덜 온 글자를 버리고 앞뒤 빈칸을 뗀 것이 비어 있지 않고 바르면 이름으로 정한다 */
 static void accept_edit(room_t *r)
 {
@@ -350,7 +356,7 @@ static void accept_edit(room_t *r)
     memcpy(r->name, name, sizeof r->name);
     save_name(r);
     r->editing = 0;
-    if (strcmp(r->note, NOTE_NAME_BAD) == 0 || strcmp(r->note, NOTE_NAME_EMPTY) == 0) r->note[0] = '\0';
+    clear_name_note(r);
 }
 
 /* 이름을 고치는 중의 키. 글자는 다 들어갈 때만 붙인다: 한글 한 글자(3바이트)가 반만 들어가 깨지지 않게 앞 바이트에서
@@ -1143,6 +1149,18 @@ void room_set_name(room_t *r, const char *name)
 {
     clean_name(r->name, name);
     save_name(r);
+}
+
+void room_name_edit(room_t *r)
+{
+    clear_name_note(r);
+    start_edit(r);
+}
+
+void room_name_cancel(room_t *r)
+{
+    clear_name_note(r);
+    r->editing = 0;
 }
 
 void room_host_begin(room_t *r, int64_t now_ms)

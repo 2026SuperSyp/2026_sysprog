@@ -63,7 +63,7 @@
 | ![입장 화면](docs/img/screen_title.png) | ![로비](docs/img/screen_lobby.png) | ![랭킹](docs/img/screen_rank.png) |
 
 - 이름과 점수는 예로 넣은 것이다. 이 배경은 픽셀 그림(Sixel)을 받는 터미널에서만 나온다.
-- 입장 화면 그림은 메뉴가 다섯 항목(방 만들기, 방 참가, 에어팟, 지난 랭킹, 나가기)으로 바뀌기 전의 것이다.
+- 입장 화면 그림은 메뉴가 지금의 여섯 항목(방 만들기, 방 참가, 에어팟, 설정, 지난 랭킹, 나가기)으로 바뀌기 전의 것이다.
 
 ## ✨ 핵심 기능
 
@@ -187,7 +187,7 @@ cd 2026_sysprog && git pull && make release
 
 1. 로비에 모두 보이면 각자 `스페이스`를 누른다(준비).
 2. 로비에 방장으로 표시된 사람이 `R`을 누른다(시작).
-3. 나갈 때는 로비에서 `Q`를 누른다(미니게임과 보스전 도중에는 1.5초 안에 두 번). 입장 화면에서는 `5` 나가기를 고른다. 서버는 띄운 창에서 `Ctrl` + `C`로 끈다.
+3. 나갈 때는 로비에서 `Q`를 누른다(미니게임과 보스전 도중에는 1.5초 안에 두 번). 입장 화면에서는 `6` 나가기를 고른다. 서버는 띄운 창에서 `Ctrl` + `C`로 끈다.
 4. 다 끝나면 서버를 띄운 사람은 "터미널(관리자)"에서 열어 둔 포트를 닫는다.
    ```powershell
    netsh interface portproxy delete v4tov4 listenport=4620 listenaddress=0.0.0.0
@@ -234,9 +234,10 @@ cd 2026_sysprog && git pull && make release
 
 | 단계 | 키 |
 |---|---|
-| 입장 화면 | 방향키로 고르고 `스페이스`나 `엔터`, 또는 숫자 키: `1` 방 만들기, `2` 방 참가, `3` 에어팟(연결, [자세히](docs/guide.md#에어팟)), `4` 지난 랭킹, `5` 나가기(또는 `Ctrl` + `C`. `Q`로는 나가지 않는다). 처음 방 만들기나 방 참가를 고르면 이름을 묻는다(글자 치기, `Backspace`, `ENTER`. 한글도 된다) |
+| 입장 화면 | 방향키로 고르고 `스페이스`나 `엔터`, 또는 숫자 키: `1` 방 만들기, `2` 방 참가, `3` 에어팟 연결하기([자세히](docs/guide.md#에어팟)), `4` 설정(이름, 마우스 감도, 고개 조작, [자세히](docs/guide.md#설정)), `5` 지난 랭킹, `6` 나가기(또는 `Ctrl` + `C`. `Q`로는 나가지 않는다). 처음 방 만들기나 방 참가를 고르면 이름을 묻는다(글자 치기, `Backspace`, `ENTER`. 한글도 된다) |
 | 방 만들기 | `ENTER` 로비로 들어가기, `N` 이름 바꾸기, `Q` 방 취소 |
 | 방 참가 | `↑` `↓` 방 고르기, 방 번호 치기, `ENTER` 들어가기, `N` 이름 바꾸기 |
+| 설정 | `W` `S`(또는 `↑` `↓`) 줄 고르기, `A` `D`(또는 `←` `→`) 값 바꾸기, 이름 줄에서 `ENTER` 고치기(`ENTER` 정하기, `ESC` 그만두기), `Q`나 `ESC` 돌아가기 |
 | 로비 | `스페이스` 준비, `R` 시작(방장), `B` 바로 보스전(방장), `Q` 나가기 |
 | 규칙 설명 | `스페이스` 건너뛰기(이번 판에 뛰는 사람이 모두 누르면 바로 시작). 픽셀 그림으로 볼 때는 카드 아래 자리 줄에 누가 준비했는지 나온다 |
 | 미니게임 | `W` `A` `S` `D` 이동, `스페이스` 쓰기. 조작 키는 게임 내내 화면 맨 위 왼쪽에 나온다. 에어팟을 연결했으면 고개로도 누른다: 오른쪽, 왼쪽으로 돌리면 `D` `A`, 숙이면 `S`, 들면 `W`(보스전 2페이즈도 같다. 실물로는 아직 해 보지 않았다. [자세히](docs/guide.md#미니게임을-고개로)) |
@@ -358,7 +359,7 @@ cd 2026_sysprog && git pull && make release
 | 병렬 자가 대전 훈련 | `make boss-train`이 CPU 수만큼 프로세스를 띄워 보스전의 수치를 봇과의 대전으로 맞춘다 | `fork`, 파이프, `mmap(MAP_SHARED)`, `waitpid(WNOHANG)`, `sysconf` |
 | 마우스 장치 | `client --mouse-dev=/dev/input/eventN`은 마우스의 움직임을 장치 파일에서 직접 읽는다(리눅스로 부팅한 컴퓨터) | `/dev/input`의 `struct input_event`, `ioctl(EVIOCGNAME)` |
 | 에어팟 (머리 움직임) | 에어팟 프로의 움직임 센서를 블루투스 소켓으로 직접 읽어, 고개를 돌린 만큼 보스전의 시선을 돌린다. 미니게임(보스전 2페이즈 포함)에서는 고개의 움직임을 키보드와 같은 키 누름(돌리면 `A` `D`, 숙이면 `S`, 들면 `W`)으로 바꿔 올리므로 서버와 스테이지는 그대로다. 숙인 각도는 표본에 실린 중력의 방향에서 바로 구한다. 블루투스 라이브러리 없이 커널의 소켓만 쓴다. 통로는 기다리지 않고 연다(접속을 걸어 두고 `poll`로 열렸는지 본다). 센서를 켜는 패킷 다섯은 정해진 간격을 두고 한 걸음에 하나씩 보낸다. 좌우로 돈 각도는 12월 15일에 에어팟 프로 2 실물로 확인했다. 키로 바꾸기와 숙인 각도는 아직 실물로 해 보지 않았고 검사로만 확인했다([자세히](docs/guide.md#에어팟)) | `socket(AF_BLUETOOTH, SOCK_SEQPACKET, L2CAP)`, `setsockopt`(암호화 수준, 받는 크기 한도), 논블로킹 `connect`(`EINPROGRESS`), `poll`(`POLLOUT`), `getsockopt(SO_ERROR)` |
-| 에어팟 설정 화면 | 입장 화면의 "3 에어팟"이 어댑터 확인, 찾기, 짝짓기, 통로 열기를 다 하고 고개를 따라 도는 눈금판을 보여 준다. 고개를 숙일 때 중력의 방향이 어느 쪽으로 움직이는지를 한 번 배우고, 미니게임이 받을 `W` `A` `S` `D`가 고개를 따라 빛나는 것을 보여 준다. 짝짓기는 블루투스 데몬이 하고 데몬에게는 D-Bus로만 말을 걸 수 있어서, D-Bus를 구현하는 대신 데몬과 같이 깔리는 `bluetoothctl`을 자식 프로세스로 띄워 명령을 한 줄씩 보내고 찍히는 글(색 코드, 프롬프트, 중간에서 잘린 줄)을 읽는다. 순서는 화면을 그릴 때마다 한 걸음씩 나아가는 상태 기계라 화면이 멈추지 않는다. 어댑터가 있는지는 커널에서 직접 본다(어댑터가 없으면 데몬이 뜨지 않아 `bluetoothctl`이 쓸 만한 말을 하지 않는다). 한 번 연결한 에어팟은 `~/.ssp_airpods`에 적어 두고(배운 끄덕임도) 다음부터 스스로 다시 연결한다. 찾기와 짝짓기의 길은 아직 가짜 `bluetoothctl`로만 돌려 봤다 | `pipe2` 두 개, `fork`, `dup2`, `execlp`, 논블로킹 `read`, `waitpid` `kill`, `/sys/class/bluetooth`의 `opendir` `readdir` |
+| 에어팟 설정 화면 | 입장 화면의 "3 에어팟 연결하기"이 어댑터 확인, 찾기, 짝짓기, 통로 열기를 다 하고 고개를 따라 도는 눈금판을 보여 준다. 고개를 숙일 때 중력의 방향이 어느 쪽으로 움직이는지를 한 번 배우고, 미니게임이 받을 `W` `A` `S` `D`가 고개를 따라 빛나는 것을 보여 준다. 짝짓기는 블루투스 데몬이 하고 데몬에게는 D-Bus로만 말을 걸 수 있어서, D-Bus를 구현하는 대신 데몬과 같이 깔리는 `bluetoothctl`을 자식 프로세스로 띄워 명령을 한 줄씩 보내고 찍히는 글(색 코드, 프롬프트, 중간에서 잘린 줄)을 읽는다. 순서는 화면을 그릴 때마다 한 걸음씩 나아가는 상태 기계라 화면이 멈추지 않는다. 어댑터가 있는지는 커널에서 직접 본다(어댑터가 없으면 데몬이 뜨지 않아 `bluetoothctl`이 쓸 만한 말을 하지 않는다). 한 번 연결한 에어팟은 `~/.ssp_airpods`에 적어 두고(배운 끄덕임도) 다음부터 스스로 다시 연결한다. 찾기와 짝짓기의 길은 아직 가짜 `bluetoothctl`로만 돌려 봤다 | `pipe2` 두 개, `fork`, `dup2`, `execlp`, 논블로킹 `read`, `waitpid` `kill`, `/sys/class/bluetooth`의 `opendir` `readdir` |
 | 에어팟: WSL에서 어댑터 넘겨받기 | WSL에서 커널에 블루투스 어댑터가 없거나 데몬이 꺼져 있으면, 설정 화면이 윈도우 프로그램(`usbipd.exe`, `powershell.exe`, `wsl.exe`)을 자식 프로세스로 띄워 어댑터를 넘겨받고(필요하면 usbipd를 깔고 허락을 받는다) 데몬을 켠다. WSL은 리눅스에서 윈도우의 .exe를 띄울 수 있다. 화면이 멈추지 않게 한 걸음씩 나아가고, 게임이 넘겨받은 어댑터는 끝날 때 돌려준다. 사람은 윈도우의 허락 창에서 "예"만 누른다(컴퓨터마다 처음 한 번). 넘겨받고 돌려주는 것은 12월 15일에 실물로 확인했고, 12월 16일에는 적어 둔 에어팟이 있을 때 게임을 켜자마자 넘겨받고 끝날 때 돌려주는 것도 확인했다. usbipd 깔기와 허락 창은 가짜 프로그램으로만 돌려 봤다([자세히](docs/guide.md#wsl에서-어댑터-넘겨받기)) | `fork`, `execvp`, `pipe2`, `dup2`, `waitpid`, `kill`, `access` |
 
 **코드에서 찾는 곳**
@@ -378,6 +379,7 @@ cd 2026_sysprog && git pull && make release
 | 재접속 | `core/server.c`의 `on_join`, `away_check`, `core/client.c`의 `rejoin` |
 | 서버 찾기 (UDP) | `core/server.c`의 `find_main`, `core/client.c`의 `find_server` |
 | 방 만들기와 방 참가 | `ui/room.c`(`room_tick`, 방 번호는 `room_code`와 `room_resolve`, 끝낼 때 `room_shutdown`), 뇌 자료 받기는 `core/client.c`의 `brain_fetch_start`, 검사는 `tests/test_room.c` |
+| 설정 | `ui/prefs.c`(`prefs_key`, `~/.ssp_prefs` 읽고 쓰기), 그림은 `core/scenes.c`의 `scene_prefs`와 `ui/art.c`의 `art_prefs`, 고개 감도는 `ui/pods_setup.c`의 `pods_setup_set_gain`, 검사는 `tests/test_prefs.c` |
 | 한 번에 실행 | `play.cmd`(저장소 맨 위), 게임을 돌리고 비정상 종료 때 창을 남기는 `tools/play.sh` |
 | 규칙 카드, 보스전 등장 컷 (픽셀 그림) | `ui/card_hd.c`(부르는 곳은 `core/client.c`의 `run_screen`), `boss/boss_intro_hd.c`(`boss_view_warning_hd`), 뇌 그림은 `ui/brain_art.c`, 글자 찍기는 `ui/art.c`와 `ui/art_grid.h`, 도형은 `ui/hd.c`의 `hd_capsule`, `hd_polyline`, `hd_rrect_stroke` |
 | 뇌 그림 자료 | `ui/assets/brain_front.bin`, 만드는 것은 `tools/brain_front.py` |
@@ -385,7 +387,7 @@ cd 2026_sysprog && git pull && make release
 | 관리 창구 (FIFO), 데몬, 자원 사용량 | `core/server.c`의 `ctl_main`, `daemonize`, `log_rusage` |
 | 병렬 훈련 | `tools/bossbot.c`의 `train` |
 | 마우스 장치 | `core/client.c`의 `mouse_open`, `mouse_read` |
-| 에어팟 | `ui/airpods.c`(통로 열기, 패킷, 고개가 돈 각도, 숙인 각도 `airpods_nod`), `ui/headkeys.c`(고개를 미니게임의 키로), `ui/pods_setup.c`(설정 화면의 순서), `ui/btctl.c`(`bluetoothctl` 띄우기와 출력 읽기), `ui/wslbt.c`(WSL에서 어댑터 넘겨받기와 돌려주기), `core/client.c`의 `pods_open`, `pods_read`, 검사는 `tests/test_airpods.c`, `tests/test_headkeys.c`, `tests/test_btctl.c`, `tests/test_pods_setup.c`, `tests/test_wslbt.c` |
+| 에어팟 | `ui/airpods.c`(통로 열기, 패킷, 고개가 돈 각도, 숙인 각도 `airpods_nod`), `ui/headkeys.c`(고개를 미니게임의 키로), `ui/pods_setup.c`(에어팟 설정 화면의 순서), `ui/btctl.c`(`bluetoothctl` 띄우기와 출력 읽기), `ui/wslbt.c`(WSL에서 어댑터 넘겨받기와 돌려주기), `core/client.c`의 `pods_open`, `pods_read`, 검사는 `tests/test_airpods.c`, `tests/test_headkeys.c`, `tests/test_btctl.c`, `tests/test_pods_setup.c`, `tests/test_wslbt.c` |
 | 보스전의 규칙, 초파리의 몸 | `boss/boss.c`, `boss/body.c` |
 
 고장 상황은 `make test-fail`이 일부러 만들어 본다(스테이지 죽이기와 멈추기, 접속 끊기, 잘못된 메시지, 서버 죽이고 다시 띄우기, 사람이 모두 더 뛰지 않게 됐을 때 남은 시간 빨리 감기 등 11가지). 뇌 죽이기와 멈추기, 가짜 뇌로 바뀌기는 `make test`가 본다.

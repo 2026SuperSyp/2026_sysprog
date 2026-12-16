@@ -342,11 +342,11 @@ void scene_count(canvas_t *full, int tick, const char *verb)
 void scene_title(canvas_t *full, int tick, int selected, int pods_live, const char *name)
 {
     static sprite_id_t idle = SPR_MISSING;
-    static const char *const menu[5] = { "만들기", "참가", "에어팟", "랭킹", "나가기" };
+    static const char *const menu[6] = { "만들기", "참가", "에어팟", "설정", "랭킹", "나가기" };
     static const color_t party[] = { C_PINK, C_CYAN, C_GREEN, C_YELLOW, C_ORANGE, C_PURPLE };
     const int n_party = (int)(sizeof party / sizeof party[0]);
     const char *sign = "슈퍼 시프 파티";
-    const int ground = 110;
+    const int ground = 98;                                       /* 메뉴 두 줄(y 101~132)의 위 */
 
     ui_clear(full, C_BG);
 
@@ -368,39 +368,39 @@ void scene_title(canvas_t *full, int tick, int selected, int pods_live, const ch
         line_text(full, SCREEN_W - 4 - ui_text_w(shown), 19, shown, C_TEXT);
     }
 
-    /* 파티장: 건물, 색이 바뀌는 창문 둘, 빛이 새어 나오는 문 */
+    /* 파티장: 건물, 색이 바뀌는 창문 둘, 빛이 새어 나오는 문(문 앞은 바로 메뉴라 길에 퍼지는 빛은 없다) */
     ui_rect(full, 142, 44, 90, ground - 44, C_GRAY1);
     ui_rect(full, 138, 40, 98, 5, C_GRAY2);
     for (int k = 0; k < 2; k++)
         ui_rect(full, 152 + k * 52, 54, 18, 14, party[(tick / 8 + k * 2) % n_party]);
     ui_rect(full, 174, 68, 26, ground - 68, C_BLACK);
     ui_rect(full, 176, 70, 22, ground - 70, (tick / 6) % 2 ? C_WARN : C_YELLOW);
-    for (int k = 0; k < 6; k++)                                  /* 문에서 길로 퍼지는 빛 */
-        ui_rect(full, 174 - 2 * k, ground + k, 26 + 4 * k, 1, k % 2 ? C_GRAY1 : C_WARN);
     ui_line(full, 0, ground, SCREEN_W - 1, ground, C_GRAY2);
 
-    /* 시프봇과 인사말 */
-    const char *hello = "어서 와요!\n파티가 곧 시작돼요";
-    scene_bubble(full, 8, 30, hello, C_TEXT, 40);
+    /* 시프봇과 인사말. 말풍선은 한 줄이라야 간판(y 4~24)과 시프봇의 머리(y 58) 사이에 들어간다 */
+    scene_bubble(full, 8, 32, "파티에 어서 와요!", C_TEXT, 40);
     ui_sprite(full, sipbot("sipbot_idle", &idle), 30, ground - 40, (tick / 6) % 6);
 
-    /* 메뉴 다섯. 다섯이 한 줄(240픽셀)에 들어가게 낱말을 줄여 쓰고 번호와 낱말 사이를 2픽셀만 띄운다. 상자는 글에 맞추고
-     * 2픽셀씩 띄워 가운데에 늘어놓는다. 고른 것은 노랗게. 에어팟이 연결돼 값이 오고 있으면 "에어팟"을 초록으로 쓴다 */
-    int total = 0;
-    for (int i = 0; i < 5; i++) total += UI_FONT_W + 2 + ui_text_w(menu[i]) + 6 + (i ? 2 : 0);
-    for (int i = 0, bx = (SCREEN_W - total) / 2; i < 5; i++) {
-        int bw = UI_FONT_W + 2 + ui_text_w(menu[i]) + 6;
+    /* 메뉴 여섯. 한 줄(240픽셀)에 다 들어가지 않아 세 개씩 두 줄로 놓는다. 상자는 가장 긴 낱말에 맞춘 같은 너비로 하고
+     * 가로세로 모두 2픽셀씩 띄워 가운데에 놓는다(그래서 위아래 줄의 상자가 줄을 맞춘다). 번호와 낱말은 상자의 가운데에,
+     * 그 사이는 2픽셀. 고른 것은 노랗게. 에어팟이 연결돼 값이 오고 있으면 "에어팟"을 초록으로 쓴다 */
+    const int cols = 3, gap = 2, bh = 15, top = ground + 3;
+    int bw = 0;
+    for (int i = 0; i < 6; i++)
+        if (UI_FONT_W + 2 + ui_text_w(menu[i]) + 6 > bw) bw = UI_FONT_W + 2 + ui_text_w(menu[i]) + 6;
+    for (int i = 0; i < 6; i++) {
+        int bx = (SCREEN_W - (cols * bw + (cols - 1) * gap)) / 2 + (i % cols) * (bw + gap), by = top + (i / cols) * (bh + gap);
+        int tx = bx + (bw - (UI_FONT_W + 2 + ui_text_w(menu[i]))) / 2;
         const char num[2] = { (char)('1' + i), '\0' };
         color_t col = i == selected ? C_YELLOW : C_GRAY2;
         color_t ink = i == 2 && pods_live ? C_GOOD : (i == selected ? C_YELLOW : C_GRAY3);
-        ui_rect(full, bx, 118, bw, 15, C_BLACK);
-        ui_line(full, bx, 118, bx + bw - 1, 118, col);
-        ui_line(full, bx, 132, bx + bw - 1, 132, col);
-        ui_line(full, bx, 118, bx, 132, col);
-        ui_line(full, bx + bw - 1, 118, bx + bw - 1, 132, col);
-        ui_text(full, bx + 3, 119 + UI_KFONT_LATIN_DY, num, ink);          /* 번호는 한글의 가운데 높이로 */
-        ui_text(full, bx + 3 + UI_FONT_W + 2, 119, menu[i], ink);
-        bx += bw + 2;
+        ui_rect(full, bx, by, bw, bh, C_BLACK);
+        ui_line(full, bx, by, bx + bw - 1, by, col);
+        ui_line(full, bx, by + bh - 1, bx + bw - 1, by + bh - 1, col);
+        ui_line(full, bx, by, bx, by + bh - 1, col);
+        ui_line(full, bx + bw - 1, by, bx + bw - 1, by + bh - 1, col);
+        ui_text(full, tx, by + 1 + UI_KFONT_LATIN_DY, num, ink);         /* 번호는 한글의 가운데 높이로 */
+        ui_text(full, tx + UI_FONT_W + 2, by + 1, menu[i], ink);
     }
 }
 
@@ -705,6 +705,98 @@ void scene_room(canvas_t *full, int tick, const room_view_t *v)
         } else if (v->step == RH_FAIL) {
             k[n++] = (key_hint_t){ "ENTER", "다시" };
         }
+        k[n++] = (key_hint_t){ "Q", "돌아가기" };
+    }
+    key_hints(full, k, n);
+}
+
+/* ---- 설정 ---- */
+/* 배치(240x134). 맨 위 가운데 제목, 네 줄을 26픽셀마다(이름과 값 한 줄, 그 아래 설명 한 줄. 마지막 설명이 y 118에서
+ * 끝난다), 맨 아래 줄(y 121)에 키 안내. 줄의 이름은 x 10, 값은 x 108부터(가장 긴 이름 "고개로 움직이기"가 x 99까지).
+ * 칸 막대는 마우스 감도(9칸)와 고개 감도(16칸)가 같은 너비(79)라 뒤의 숫자가 같은 자리(x 194)에 선다. "8.0배"가 x 223까지 */
+#define PF_TOP_Y  16
+#define PF_PITCH  26
+#define PF_NAME_X 10
+#define PF_VAL_X  108
+#define PF_NUM_X  194
+
+/* 단계를 칸으로: n칸 가운데 앞의 k칸을 채운다. 빈 칸은 테두리만. (x, y)는 첫 칸의 왼쪽 위 */
+static void pf_cells(canvas_t *c, int x, int y, int n, int k, int w, int gap, color_t on)
+{
+    for (int i = 0; i < n; i++, x += w + gap) {
+        if (i < k) ui_rect(c, x, y, w, 8, on);
+        else outline(c, x, y, w, 8, C_GRAY2);
+    }
+}
+
+/* 끔과 켬: 고른 쪽은 채운 상자에 어두운 글자, 아닌 쪽은 흐린 테두리와 흐린 글자. 끔이 왼쪽(왼쪽 키), 켬이 오른쪽이다 */
+static void pf_switch(canvas_t *c, int x, int y, int on, int sel)
+{
+    static const char *const word[2] = { "끔", "켬" };
+    for (int i = 0; i < 2; i++, x += 22) {
+        int lit = i == on;
+        color_t fill = i ? C_GOOD : (sel ? C_GRAY3 : C_GRAY2);
+        if (lit) ui_rect(c, x, y - 1, 20, 14, fill);
+        else outline(c, x, y - 1, 20, 14, C_GRAY2);
+        ui_text(c, x + 4, y, word[i], lit ? C_BLACK : C_GRAY2);
+    }
+}
+
+void scene_prefs(canvas_t *full, int tick, const prefs_view_t *v)
+{
+    static const char *const label[PREFS_ROWS] = { "이름", "마우스 감도", "고개로 움직이기", "고개 감도" };
+    ui_clear(full, C_BG);
+    center_text(full, PODS_TITLE_Y, "설정", C_YELLOW);                   /* 에어팟 화면의 제목과 같은 자리 */
+
+    for (int i = 0; i < PREFS_ROWS; i++) {
+        int y = PF_TOP_Y + i * PF_PITCH, sel = i == v->sel;
+        char num[16];
+        /* 고른 줄: 옅은 바탕과 왼쪽의 노란 막대(이름을 고치는 중에는 바탕만). 설명까지 덮는다 */
+        if (sel) {
+            ui_rect(full, 4, y - 1, SCREEN_W - 8, PF_PITCH, C_GRAY1);
+            if (!v->editing) ui_rect(full, 4, y - 1, 2, PF_PITCH, C_YELLOW);
+        }
+        ui_text(full, PF_NAME_X, y, label[i], sel ? C_TEXT : C_GRAY3);
+        ui_text(full, PF_NAME_X, y + LINE_GAP, v->about[i], i == PREFS_NAME && v->about_warn ? C_WARN : (sel ? C_GRAY3 : C_GRAY2));
+        color_t on = sel ? C_YELLOW : C_GRAY3;
+        switch (i) {
+        case PREFS_NAME:
+            if (v->editing) {                        /* 노란 테두리 칸(글에 맞춰 자란다)과 깜빡이는 막대. 방 화면의 이름 칸과 같다 */
+                int w = ui_text_w(v->edit), bw = w + 8 < 20 ? 20 : w + 8;
+                ui_rect(full, PF_VAL_X - 3, y - 1, bw, 14, C_BLACK);
+                outline(full, PF_VAL_X - 3, y - 1, bw, 14, C_YELLOW);
+                line_text(full, PF_VAL_X, y, v->edit, C_TEXT);
+                if ((tick / 5) % 2 == 0) ui_line(full, PF_VAL_X + 1 + w, y + 1, PF_VAL_X + 1 + w, y + 10, C_YELLOW);
+            } else {
+                line_text(full, PF_VAL_X, y, v->name[0] ? v->name : "없음", v->name[0] ? C_TEXT : C_GRAY2);
+            }
+            break;
+        case PREFS_MOUSE:
+            pf_cells(full, PF_VAL_X, y + 2, PREFS_MOUSE_MAX, v->mouse, 7, 2, on);
+            snprintf(num, sizeof num, "%d", v->mouse);
+            line_text(full, PF_NUM_X, y, num, C_TEXT);
+            break;
+        case PREFS_HEADKEYS:
+            pf_switch(full, PF_VAL_X, y, v->head_keys != 0, sel);
+            break;
+        case PREFS_HEADGAIN:
+            pf_cells(full, PF_VAL_X, y + 2, v->gain_steps, v->gain_step, 4, 1, on);
+            snprintf(num, sizeof num, "%.1f배", v->gain);
+            ui_text(full, PF_NUM_X, y, num, C_TEXT);
+            break;
+        }
+    }
+
+    /* 키 안내. 이름을 고치는 중이면 정하기와 그만두기. 아니면 줄 고르기, 그 줄에서 하는 일(이름은 고치기, 나머지는 바꾸기),
+     * 돌아가기 */
+    key_hint_t k[3];
+    int n = 0;
+    if (v->editing) {
+        k[n++] = (key_hint_t){ "ENTER", "정하기" };
+        k[n++] = (key_hint_t){ "ESC", "그만두기" };
+    } else {
+        k[n++] = (key_hint_t){ "W S", "고르기" };
+        k[n++] = v->sel == PREFS_NAME ? (key_hint_t){ "ENTER", "고치기" } : (key_hint_t){ "A D", "바꾸기" };
         k[n++] = (key_hint_t){ "Q", "돌아가기" };
     }
     key_hints(full, k, n);

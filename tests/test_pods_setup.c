@@ -2,6 +2,7 @@
  * 가짜 에어팟(socketpair의 반대쪽 끝)으로 본다.
  *   처음 연결: 어댑터 확인, 찾기, 짝짓기, 통로 열기, 센서 켜기를 순서대로 하고 표본을 받아 각도를 쌓는가
  *   기억:      표본이 온 뒤에야 주소를 파일에 적는가, 다음에는 bluetoothctl 없이 그 주소로 바로 접속하는가
+ *   배율:      0.5 단위로 맞추고 한도에서 자르는가, 연결한 적이 없어 주소가 없어도 적어 두는가
  *   안 될 때:  bluetoothctl이 없음, 어댑터가 없음, 짝짓기 실패, 통로 열기 실패, 도중에 끊김을 알아보고 다시 찾는가
  * 시간은 실제로 흐른다(가짜 bluetoothctl이 프로세스라서). 한 장면이 길어도 1~2초다 */
 #include "ui/pods_setup.h"
@@ -310,6 +311,56 @@ static void test_remembered(void)
     pods_setup_end(&p);
 }
 
+/* 배율만 바꾸기(pods_setup_set_gain: 에어팟 화면의 좌우 키와 설정 화면이 같이 쓴다). 0.5 단위로 맞추고 한도에서 자른다.
+ * 에어팟을 한 번도 연결하지 않아 적을 주소가 없어도 배율은 남긴다: 주소 자리에 "-"를 적는다. 그 줄은 주소로 읽지 않으며,
+ * 나중에 에어팟이 연결되면 주소가 그 자리에 들어가고 배율은 그대로다 */
+static void test_gain_alone(void)
+{
+    pods_hooks_t h = scene("ok", open_ok);
+    h.bluetoothctl = "tests/no_such_program";
+    pods_setup_t p;
+    pods_setup_init(&p, &h);
+    pods_setup_set_gain(&p, 4.2);
+    T_CHECK(p.gain == 4.0);
+    pods_setup_set_gain(&p, 4.3);
+    T_CHECK(p.gain == 4.5);
+    T_CHECK(strcmp(slurp(save_path), "- 4.5 \n") == 0);
+    pods_setup_set_gain(&p, 100.0);
+    T_CHECK(p.gain == PODS_GAIN_MAX);
+    pods_setup_set_gain(&p, -3.0);
+    T_CHECK(p.gain == PODS_GAIN_MIN);
+    pods_setup_set_gain(&p, 4.5);
+
+    /* 다시 켜면 배율만 읽고 주소는 없다. 조용히 다시 접속할 것도 없다 */
+    pods_setup_init(&p, &h);
+    T_CHECK(p.gain == 4.5);
+    T_CHECK(p.saved[0] == '\0');
+    pods_setup_auto(&p, NULL, now_ms());
+    T_EQ_INT(p.stage, PODS_IDLE);
+    T_EQ_INT(opens, 0);
+
+    /* 처음 연결되면 주소가 들어가고 배율은 그대로다 */
+    pods_setup_auto(&p, POD, now_ms());
+    T_EQ_INT(run_to(&p, PODS_LIVE, 3000), 1);
+    uint64_t t = 1000;
+    spin(&t, 0.0, 0.04);
+    run_for(&p, 50);
+    T_CHECK(strcmp(slurp(save_path), POD " 4.5 에어팟\n") == 0);
+    pods_setup_end(&p);
+    pods_setup_init(&p, &h);
+    T_CHECK(strcmp(p.saved, POD) == 0);
+    T_CHECK(p.gain == 4.5);
+    pods_setup_end(&p);
+
+    /* 범위 밖의 배율이 적힌 줄은 배율을 읽지 않는다 */
+    FILE *f = fopen(save_path, "w");
+    fprintf(f, "- 99.0 \n");
+    fclose(f);
+    pods_setup_init(&p, &h);
+    T_CHECK(p.gain == PODS_GAIN_DEFAULT);
+    pods_setup_end(&p);
+}
+
 /* 조용한 접속이 안 되면 그냥 둔다. 화면을 열면 처음부터 찾는다 */
 static void test_remembered_but_away(void)
 {
@@ -582,6 +633,7 @@ int main(void)
     snprintf(wsl_log, sizeof wsl_log, "/tmp/ssp_test_pods_wsl_%d.log", (int)getpid());
     test_first_time();
     test_remembered();
+    test_gain_alone();
     test_remembered_but_away();
     test_known_to_linux();
     test_no_adapter();

@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -40,17 +41,20 @@ static int addr_ok(const char *s)
 }
 
 /* 파일의 첫 줄은 "주소 배율 이름"이고, 끄덕임을 배웠으면 둘째 줄에 "nod"와 숫자 여섯(배울 때 똑바로 보던 방향,
- * 숙이는 쪽)이 있다. 틀리게 적혀 있으면 없는 것으로 친다 */
+ * 숙이는 쪽)이 있다. 에어팟을 연결한 적이 없는데 배율만 바꿨으면 주소 자리에 NO_ADDR("-")가 있다(배율만 읽는다).
+ * 틀리게 적혀 있으면 없는 것으로 친다 */
+#define NO_ADDR "-"
 static void load(pods_setup_t *p)
 {
     char addr[32] = "", name[BTCTL_NAME] = "";
     double gain = 0.0, v[6];
     FILE *f = p->hooks.save_path ? fopen(p->hooks.save_path, "r") : NULL;
     if (!f) return;
-    if (fscanf(f, "%31s %lf %47[^\n]", addr, &gain, name) >= 1 && addr_ok(addr)) {
+    int known = fscanf(f, "%31s %lf %47[^\n]", addr, &gain, name) >= 1 && addr_ok(addr);
+    if ((known || strcmp(addr, NO_ADDR) == 0) && gain >= PODS_GAIN_MIN && gain <= PODS_GAIN_MAX) p->gain = gain;
+    if (known) {
         memcpy(p->saved, addr, sizeof p->saved);                 /* addr_ok가 길이를 봤다 */
         memcpy(p->saved_name, name, sizeof p->saved_name);
-        if (gain >= PODS_GAIN_MIN && gain <= PODS_GAIN_MAX) p->gain = gain;
         if (fscanf(f, " nod %lf %lf %lf %lf %lf %lf", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) {
             memcpy(p->nod.learned, v, sizeof p->nod.learned);
             memcpy(p->nod.down, v + 3, sizeof p->nod.down);
@@ -62,9 +66,9 @@ static void load(pods_setup_t *p)
 
 static void save(const pods_setup_t *p)
 {
-    FILE *f = p->hooks.save_path && p->saved[0] ? fopen(p->hooks.save_path, "w") : NULL;
+    FILE *f = p->hooks.save_path ? fopen(p->hooks.save_path, "w") : NULL;
     if (!f) return;
-    fprintf(f, "%s %.1f %s\n", p->saved, p->gain, p->saved_name);
+    fprintf(f, "%s %.1f %s\n", p->saved[0] ? p->saved : NO_ADDR, p->gain, p->saved_name);
     if (p->nod.have_down)
         fprintf(f, "nod %.4f %.4f %.4f %.4f %.4f %.4f\n", p->nod.learned[0], p->nod.learned[1], p->nod.learned[2],
                 p->nod.down[0], p->nod.down[1], p->nod.down[2]);
@@ -417,10 +421,7 @@ int pods_setup_key(pods_setup_t *p, int code, int64_t now)
     case PODS_LIVE:
         if (enter) return 1;
         if (code == IN_K_LEFT || code == IN_K_RIGHT || code == 'a' || code == 'A' || code == 'd' || code == 'D') {
-            p->gain += (code == IN_K_RIGHT || code == 'd' || code == 'D') ? 0.5 : -0.5;
-            if (p->gain < PODS_GAIN_MIN) p->gain = PODS_GAIN_MIN;
-            if (p->gain > PODS_GAIN_MAX) p->gain = PODS_GAIN_MAX;
-            save(p);
+            pods_setup_set_gain(p, p->gain + ((code == IN_K_RIGHT || code == 'd' || code == 'D') ? 0.5 : -0.5));
         } else if (code == 'n' || code == 'N') {                 /* 끄덕임을 다시 배운다(반대로 배웠거나 에어팟을 고쳐 꽂았다) */
             p->nod.have_down = 0;
             p->pitch = 0.0;
@@ -453,6 +454,13 @@ int pods_setup_key(pods_setup_t *p, int code, int64_t now)
         break;
     }
     return 0;
+}
+
+void pods_setup_set_gain(pods_setup_t *p, double gain)
+{
+    gain = round(gain * 2.0) / 2.0;
+    p->gain = gain < PODS_GAIN_MIN ? PODS_GAIN_MIN : (gain > PODS_GAIN_MAX ? PODS_GAIN_MAX : gain);
+    save(p);
 }
 
 int pods_setup_take(pods_setup_t *p)

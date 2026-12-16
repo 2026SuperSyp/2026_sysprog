@@ -115,6 +115,11 @@ int room_pick_ip(const uint32_t *addr, const unsigned *flags, int n);
 void room_init(room_t *r, const room_hooks_t *hooks);
 /* 이름을 정하고 적어 둔다(옵션으로 이름을 받았을 때) */
 void room_set_name(room_t *r, const char *name);
+/* 이름 고치기를 방 화면 밖(설정 화면, ui/prefs.c)에서 쓴다. room_name_edit는 지금 이름을 채워 고치기를 시작하고, 그 뒤의
+ * 키는 room_key로 보낸다(아래 "이름을 고치는 중"과 같다. ENTER로 정하면 editing이 0이 된다). room_name_cancel은 고친 것을
+ * 버리고 그만둔다(이름도 파일도 그대로다) */
+void room_name_edit(room_t *r);
+void room_name_cancel(room_t *r);
 
 /* 방 만들기 화면, 방 참가 화면을 열었다. 이름이 없으면 이름부터 묻는다(editing) */
 void room_host_begin(room_t *r, int64_t now_ms);
