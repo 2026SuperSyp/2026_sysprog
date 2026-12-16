@@ -68,6 +68,21 @@ static inline void art_glow(int col, int row, float r, float g, float b, float a
     c->lum = art_clamp01(c->lum + add);
 }
 
+/* ---- 글자 찍기 (art.c). 보스전의 등장 컷(boss/boss_intro_hd.c)도 같은 글자와 같은 찍는 법을 쓴다 ---- */
+/* 밝기의 단계마다 글자 하나. 0번(빈칸)이 가장 어둡고 뒤로 갈수록 획이 많다 */
+#define ART_RAMP   " .':-~=+*xo%#8@"
+#define ART_LEVELS 15
+/* 단계마다 글자의 모양(픽셀마다 덮는 정도 0~255). 한글 한 글자의 칸 크기(cell)가 바뀔 때만 다시 만든다 */
+typedef struct { float cell; int w, h; uint8_t *a[ART_LEVELS]; } art_glyphs_t;
+int art_glyphs_build(art_glyphs_t *g, float cell);         /* 실패하면 0 */
+/* 단계 i의 글자를 글자 칸의 가운데 (cx, cy)에 색 (r, g, b)로 찍는다. 그림의 픽셀 줄 y_lo부터 y_hi 앞까지만 건드린다
+ * (여러 스레드가 줄을 나눠 그린다). 가장자리의 섞임은 세 단계로 묶는다(Sixel로 보내는 색이 적어진다) */
+struct image;
+void art_glyph_put(struct image *im, const art_glyphs_t *g, int i, float cx, float cy, int r, int gr, int b, int y_lo, int y_hi);
+/* 색을 16단계마다 하나로 묶는다. 칸마다 색이 조금씩 다른 글자 그림을 그대로 보내면 Sixel의 색 번호가 띠마다 아주
+ * 많아진다(보낼 양은 띠마다 쓰인 색의 수에 비례한다). 묶어도 눈으로는 차이가 거의 없다 */
+static inline uint8_t art_q16(float v) { int i = (int)(v > 255.0f ? 255.0f : (v < 0.0f ? 0.0f : v)); return (uint8_t)((i & ~15) | 8); }
+
 /* 배경 장면이 알려 주는 것: 시프봇이 설 자리(발밑 가운데)와 초파리가 도는 자리. 단위 좌표다 */
 typedef struct {
     float bot_x, bot_y;              /* 시프봇의 발밑 가운데 */

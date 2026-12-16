@@ -64,18 +64,35 @@ static int parse_win32(const uint8_t *buf, size_t n, in_event_t *ev, size_t *use
     if (buf[i] != '_') return -1;
     *used = i + 1;
     int vk = v[0] & 0xff, uc = v[2], kd = v[3], shift = (v[4] & 0x10) != 0;
-    /* 싸여 온 글자. 한글처럼 키 번호가 붙어 왔어도 글자가 영문이 아니면 글자로 다룬다: UTF-8의 바이트로 풀어
-     * 한 바이트씩 키 사건으로 내보낸다(이름을 칠 때 쓴다. 게임의 키는 전부 영문과 숫자라 겹치지 않는다) */
-    if (v[0] == 0 || (uc >= 0x80 && kd)) {
-        if (!kd || uc <= 0) return 1;
-        if (n_raw + 4 > sizeof raw) n_raw = 0;
-        if (uc < 0x80) raw[n_raw++] = (uint8_t)uc;
-        else if (uc < 0x800) { raw[n_raw++] = (uint8_t)(0xC0 | (uc >> 6)); raw[n_raw++] = (uint8_t)(0x80 | (uc & 0x3F)); }
+    /* 영문이 아닌 글자(한글 등). 키 번호 없이 싸여 오기도 하고 입력기의 키 번호가 붙어 오기도 한다. 이름을 칠 때 쓴다
+     * (게임의 키는 전부 영문과 숫자라 겹치지 않는다). 글자를 UTF-8로 풀어 바이트 하나를 키 사건 하나로 내보낸다.
+     * 부르는 쪽은 한 번에 사건 하나만 받으므로, 마지막 바이트를 내보낼 때까지 이 제어 문자열을 먹지 않고 둔다
+     * (*used = 0). 그러면 같은 문자열로 다시 불려 다음 바이트를 내보낸다. 전에는 첫 바이트만 내보내고 나머지를 따로
+     * 모아 두었는데, 다음 글자를 칠 때까지 나오지 않아서 "홍길동"을 치면 "홍"만 들어갔다 */
+    if (uc >= 0x80) {
+        static int at, of;                           /* 지금 내보내는 글자에서 몇 번째 바이트인가, 어느 글자인가 */
+        uint8_t b[3];
+        int nb;
+        if (!kd || (uc >= 0xD800 && uc <= 0xDFFF) || uc > 0xFFFF) return 1;      /* 뗌, 그리고 한 칸에 안 드는 글자는 버린다 */
+        if (uc < 0x800) { b[0] = (uint8_t)(0xC0 | (uc >> 6)); b[1] = (uint8_t)(0x80 | (uc & 0x3F)); nb = 2; }
         else {
-            raw[n_raw++] = (uint8_t)(0xE0 | ((uc >> 12) & 0x0F));
-            raw[n_raw++] = (uint8_t)(0x80 | ((uc >> 6) & 0x3F));
-            raw[n_raw++] = (uint8_t)(0x80 | (uc & 0x3F));
+            b[0] = (uint8_t)(0xE0 | (uc >> 12));
+            b[1] = (uint8_t)(0x80 | ((uc >> 6) & 0x3F));
+            b[2] = (uint8_t)(0x80 | (uc & 0x3F));
+            nb = 3;
         }
+        if (of != uc || at >= nb) at = 0;
+        of = uc;
+        ev->kind = IN_KEY;
+        ev->code = b[at++];
+        if (at < nb) *used = 0;                      /* 아직 남았다: 이 문자열을 그대로 두고 다시 불리게 한다 */
+        else at = of = 0;
+        return 1;
+    }
+    if (v[0] == 0) {                                 /* 싸여 온 영문 글자(마우스 보고 같은 제어 문자열이 한 글자씩 온다) */
+        if (!kd || uc <= 0) return 1;
+        if (n_raw + 1 > sizeof raw) n_raw = 0;
+        raw[n_raw++] = (uint8_t)uc;
         in_event_t got;
         size_t took;
         while (n_raw > 0 && input_parse(raw, n_raw, &got, &took)) {

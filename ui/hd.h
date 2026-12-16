@@ -39,6 +39,12 @@ void hd_ellipse(image_t *im, float cx, float cy, float rx, float ry, rgb_t c, fl
 void hd_line(image_t *im, float x0, float y0, float x1, float y1, float thick, rgb_t c, float a);  /* 끝이 둥근 선 */
 void hd_ring(image_t *im, float cx, float cy, float r, float thick, rgb_t c, float a);
 static inline void hd_rect(image_t *im, float x, float y, float w, float h, rgb_t c, float a) { hd_rrect(im, x, y, w, h, 0.0f, c, a); }
+/* 굵기가 바뀌는 막대(끝이 둥글다). 반지름이 (x0, y0)에서 r0, (x1, y1)에서 r1이다 */
+void hd_capsule(image_t *im, float x0, float y0, float x1, float y1, float r0, float r1, rgb_t c, float a);
+/* 꺾은선(이음매가 둥글다). pts는 x, y 순서로 n개다. 이음매를 두 번 칠하지 않아서 반투명이어도 고르다 */
+void hd_polyline(image_t *im, const float *pts, int n, float thick, rgb_t c, float a);
+/* 모서리가 둥근 네모의 테두리. 가장자리에서 안쪽으로 thick만큼 칠한다 */
+void hd_rrect_stroke(image_t *im, float x, float y, float w, float h, float radius, float thick, rgb_t c, float a);
 
 /* 픽셀 하나에 색을 섞는다(범위 밖이면 아무 일도 없다) */
 static inline void hd_blend(image_t *im, int x, int y, rgb_t c, float a)
@@ -76,6 +82,34 @@ void art_pods(image_t *im, const pods_view_t *v, double t);
 void art_room(image_t *im, const room_view_t *v, double t);
 void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *const top[], int n_top, double t);
 int  art_backdrop(image_t *im, double t);
+
+/* 미니게임 앞의 규칙 설명(card_hd.c). 할 일 한 마디를 가장 크게, 그 밑에 규칙 세 줄, 오른쪽에 키보드의 생김새대로
+ * 놓은 자판(쓰는 키만 밝다), 아래에 누가 준비했는지(자리 셋과 초파리). 글자 칸으로 보낼 때는 scene_card가 그린다.
+ * 그림이 너무 작으면(가로 480 미만) 그리지 않고 0을 돌려준다. t는 규칙 설명이 뜬 뒤 흐른 초다 */
+enum { ART_SEAT_EMPTY, ART_SEAT_WAIT, ART_SEAT_READY, ART_SEAT_OUT };   /* 빈 자리, 아직, 준비함, 이번 판은 뛰지 않음 */
+typedef struct {
+    const char *name;
+    int state;                       /* ART_SEAT_* */
+    int color;                       /* 참가자 색의 번호(0~2) */
+    int me;                          /* 내 자리 */
+    float fill;                      /* 준비한 뒤 자리가 칠해진 정도(0~1). 막 준비했을 때 왼쪽부터 칠해 보인다 */
+} art_card_seat_t;
+typedef struct {
+    const char *title, *rule, *controls, *verb;     /* 스테이지가 정한 글(include/stage.h). rule은 "+ - !"로 시작하는 줄들 */
+    int round, n_rounds;
+    int phase2;                      /* 보스전 2페이즈의 규칙 설명이다(판 수 대신 그렇게 쓴다) */
+    art_card_seat_t seat[3];
+    uint64_t keys_down;              /* 지금 눌려 있는 키(keycap_bit의 비트). 그 자판이 눌린 모양이 된다 */
+} art_card_t;
+int art_card(image_t *im, const art_card_t *c, double t);
+
+/* 초파리의 뇌를 앞에서 본 모습을 글자로 찍는다(brain_art.c, 보스전의 등장 컷이 쓴다). 진짜 뉴런의 자리
+ * (ui/assets/brain_front.bin, tools/brain_front.py)를 글자 칸마다 세어 빽빽한 곳일수록 획이 많은 글자를 찍는다. 파일이
+ * 없거나 틀리면 같은 모양을 식으로 만든다. (cx, cy)는 가운데, w는 너비(픽셀). boot는 뇌가 깨어나기 시작한 뒤 흐른 초
+ * (음수이면 그리지 않는다): 바깥의 시신경엽부터 안쪽으로 물결처럼 켜지고, 그 뒤로는 숨 쉬듯 밝아졌다 어두워지며 가끔
+ * 몇 칸이 번쩍인다. t는 컷이 시작된 뒤 흐른 초다 */
+void brain_art(image_t *im, float cx, float cy, float w, float boot, double t);
+int  brain_art_real(void);                   /* 진짜 위치 파일을 읽었으면 1, 식으로 만든 모양이면 0 */
 
 /* 받아 둔 것들(ui_text_capture_end가 준 목록: 글자, 말풍선 상자, 시프봇)을 실제 해상도로 그린다(hd_art.c).
  * 캔버스를 n배로 키워 (ox, oy)에 놓았을 때의 자리에 그린다. 받아 둔 순서대로 그린다 */

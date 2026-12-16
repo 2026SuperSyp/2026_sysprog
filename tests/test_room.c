@@ -17,6 +17,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -26,6 +27,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+/* ui/room.c: 주소 후보 가운데 고르는 부분(room.h에는 없다. 검사가 직접 부른다) */
+int room_pick_ip(const uint32_t *addr, const unsigned *flags, int n);
 
 #define PORT       4761
 #define PORT_ARG   "--port=4761"
@@ -257,6 +261,36 @@ static const char *link_of(pid_t pid, const char *what)
     return buf;
 }
 
+/* 가짜 netsh가 보여 줄 portproxy 목록에서 이 포트(listen 0.0.0.0:4761)의 줄을 "0.0.0.0 4761 주소 포트"로. 없으면 "" */
+static const char *proxy_entry(void)
+{
+    static char found[160];
+    found[0] = '\0';
+    for (const char *s = slurp(proxy_path); *s;) {
+        char a[32], b[32], c[64], d[32], more[8];
+        char line[256];
+        size_t n = strcspn(s, "\n");
+        snprintf(line, sizeof line, "%.*s", (int)(n < sizeof line ? n : sizeof line - 1), s);
+        if (sscanf(line, "%31s %31s %63s %31s %7s", a, b, c, d, more) == 4 && strcmp(a, "0.0.0.0") == 0 && strcmp(b, "4761") == 0)
+            snprintf(found, sizeof found, "%s %s %s %s", a, b, c, d);
+        s += n;
+        if (*s) s++;
+    }
+    return found;
+}
+
+/* 표시 파일을 지운 뒤 (가짜) 관리자 스크립트가 따라올 때까지, 이 포트의 줄이 want가 될 때까지 기다린다 */
+static int proxy_becomes(const char *want, int ms)
+{
+    for (int64_t end = now_ms() + ms;; usleep(5000)) {
+        if (strcmp(proxy_entry(), want) == 0) return 1;
+        if (now_ms() >= end) {
+            printf("  portproxy 줄: \"%s\" (바란 것: \"%s\")\n", proxy_entry(), want);
+            return 0;
+        }
+    }
+}
+
 static void scene(const char *ps, const char *ip, const char *hang)
 {
     unlink(log_path);
@@ -336,6 +370,61 @@ static int coded(const char *ip, const char *want)
     if (want ? ok && strcmp(out, want) == 0 : !ok && out[0] == '\0') return 1;
     printf("  room_code(\"%s\") = %d \"%.*s\" (바란 것: %s)\n", ip ? ip : "(NULL)", ok, (int)sizeof out, out, want ? want : "0");
     return 0;
+}
+
+/* ---- 이 컴퓨터의 주소 ---------------------------------------------------------------------- */
+/* 기본 경로가 나가는 인터페이스의 주소(검사가 따로 구한다: UDP 소켓을 바깥에 connect하고 getsockname). 길이 없으면 0 */
+static int route_ip(char *out, size_t cap)
+{
+    struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(53) }, me;
+    socklen_t len = sizeof me;
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0), ok;
+    inet_pton(AF_INET, "1.1.1.1", &to.sin_addr);
+    ok = fd >= 0 && connect(fd, (struct sockaddr *)&to, sizeof to) == 0 && getsockname(fd, (struct sockaddr *)&me, &len) == 0;
+    if (fd >= 0) close(fd);
+    return ok && inet_ntop(AF_INET, &me.sin_addr, out, (socklen_t)cap) != NULL;
+}
+
+/* 방이 쓰는 이 컴퓨터의 주소: 네 마디의 바른 IPv4이고 127.x가 아니며, 기본 경로가 있으면 그 주소다(없으면 대신 고른 것) */
+static int good_local(const char *ip)
+{
+    char want[ROOM_IP_CAP], code[ROOM_IP_CAP];
+    if (!room_code(ip, code, sizeof code) || strncmp(ip, "127.", 4) == 0) {
+        printf("  이 컴퓨터의 주소가 이상함: \"%s\"\n", ip);
+        return 0;
+    }
+    if (route_ip(want, sizeof want) && strcmp(ip, want) != 0) {
+        printf("  이 컴퓨터의 주소: %s (기본 경로의 주소: %s)\n", ip, want);
+        return 0;
+    }
+    return 1;
+}
+
+#define IP4(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
+
+/* 기본 경로가 없을 때 후보 가운데 고르기: 선이 이어진 것만, 그 가운데 사설 주소 먼저, 같으면 먼저 온 것 */
+static void test_pick(void)
+{
+    enum { DOWN = 0, UP = IFF_UP, RUN = IFF_UP | IFF_RUNNING, LO = IFF_UP | IFF_RUNNING | IFF_LOOPBACK };
+    /* 선이 없는 사설 다리(docker0, virbr0)는 선이 이어진 공인 주소(학교 망)에 진다 */
+    const uint32_t a1[] = { IP4(127, 0, 0, 1), IP4(172, 17, 0, 1), IP4(192, 168, 122, 1), IP4(155, 230, 25, 7) };
+    const unsigned f1[] = { LO, UP, UP, RUN };
+    T_EQ_INT(room_pick_ip(a1, f1, 4), 3);
+    /* 둘 다 이어져 있으면 사설 주소가 앞선다 */
+    const uint32_t a2[] = { IP4(155, 230, 25, 7), IP4(192, 168, 0, 7) };
+    const unsigned f2[] = { RUN, RUN };
+    T_EQ_INT(room_pick_ip(a2, f2, 2), 1);
+    /* 사설끼리, 공인끼리는 먼저 온 것 */
+    const uint32_t a3[] = { IP4(10, 0, 0, 5), IP4(192, 168, 0, 7), IP4(172, 20, 1, 1) };
+    const unsigned f3[] = { RUN, RUN, RUN };
+    T_EQ_INT(room_pick_ip(a3, f3, 3), 0);
+    const uint32_t a4[] = { IP4(155, 230, 25, 7), IP4(8, 8, 4, 4) };
+    T_EQ_INT(room_pick_ip(a4, f2, 2), 0);
+    /* 꺼진 것, 선이 없는 것, 루프백(WSL은 lo에 10.255.255.254를 둔다), 127.x, 0.0.0.0은 고르지 않는다 */
+    const uint32_t a5[] = { IP4(192, 168, 0, 7), IP4(10, 1, 1, 1), IP4(10, 255, 255, 254), IP4(127, 0, 0, 2), 0 };
+    const unsigned f5[] = { DOWN, UP, LO, RUN, RUN };
+    T_EQ_INT(room_pick_ip(a5, f5, 5), -1);
+    T_EQ_INT(room_pick_ip(NULL, NULL, 0), -1);
 }
 
 static void test_code(void)
@@ -554,6 +643,7 @@ static void test_host_local(void)
     T_EQ_INT(r.open, ROOM_PORT_NA);
     T_CHECK(r.marker[0] == '\0');
     T_CHECK(r.ip[0] != '\0');
+    T_CHECK(good_local(r.ip));
     room_view_t v;
     char code[ROOM_IP_CAP];
     room_view(&r, now_ms(), &v);
@@ -789,19 +879,57 @@ static void test_host_wsl_accept(void)
     /* 열린 것을 지우는 줄은 기다리는 줄 뒤에 있다 */
     const char *wait_at = strstr(script, "while (Test-Path"), *add_at = strstr(script, "portproxy add");
     T_CHECK(wait_at && add_at && add_at < wait_at && strstr(wait_at, "portproxy delete") != NULL);
+    /* 전부터 있던 전달: 아무것도 바꾸기 전에 목록을 읽어 그 포트의 자료 줄을 꼴로(네 마디) 찾아 두고, 끝날 때 되돌린다 */
+    const char *keep_at = strstr(script, "$old = $null"), *show_at = strstr(script, "netsh interface portproxy show v4tov4");
+    const char *back_at = strstr(script, "if ($old) { netsh interface portproxy add v4tov4 listenport=4761 listenaddress=0.0.0.0 "
+                                         "connectport=$($old[3]) connectaddress=$($old[2])");
+    T_CHECK(keep_at && show_at && keep_at < show_at && show_at < strstr(script, "portproxy delete"));
+    T_CHECK(strstr(script, "$f.Count -eq 4 -and $f[0] -eq '0.0.0.0' -and $f[1] -eq '4761'") != NULL);
+    T_CHECK(back_at && wait_at && back_at > wait_at);
+    T_CHECK(strncmp(script, "$m = ", 5) == 0);           /* 표시 파일을 보는 것이 먼저다 */
 
+    char ours[64], wsl_ip[ROOM_IP_CAP] = "?";
+    route_ip(wsl_ip, sizeof wsl_ip);
+    snprintf(ours, sizeof ours, "0.0.0.0 4761 %s 4761", wsl_ip);
+    T_CHECK(strcmp(proxy_entry(), ours) == 0);
     T_CHECK(r.server_pid > 0);
     T_CHECK(can_connect());
     T_EQ_INT(key(&r, '\r'), ROOM_GO);
     T_CHECK(strcmp(r.go_host, "127.0.0.1") == 0);
     T_EQ_INT(r.go_port, PORT);
 
-    /* Q로 나갔다: 표시 파일을 지우고(관리자 스크립트가 포트를 닫는다) 서버를 끝낸다 */
+    /* Q로 나갔다: 표시 파일을 지우고(관리자 스크립트가 포트를 닫는다) 서버를 끝낸다. 전에 없던 전달은 남지 않는다 */
     room_leave(&r);
     T_CHECK(access(marker_want, F_OK) != 0);
     T_CHECK(r.marker[0] == '\0');
     T_EQ_INT(r.server_pid, -1);
     T_EQ_INT(r.step, RH_IDLE);
+    T_CHECK(!can_connect());
+    T_CHECK(proxy_becomes("", 1500));
+    T_CHECK(no_children());
+}
+
+/* 사람이 손으로 넣어 둔 전달(같은 열쇠: listenport=4761 listenaddress=0.0.0.0, 다른 주소와 포트)이 있다: 방이 있는 동안은
+ * 우리 것으로 바뀌고, 방을 닫으면 그 줄이 그대로 돌아온다. 다른 포트의 줄은 건드리지 않는다 */
+static void test_host_wsl_restore(void)
+{
+    char ours[64], wsl_ip[ROOM_IP_CAP] = "?";
+    route_ip(wsl_ip, sizeof wsl_ip);
+    snprintf(ours, sizeof ours, "0.0.0.0 4761 %s 4761", wsl_ip);
+    scene("accept", "192.168.0.77", "");
+    spit(proxy_path, "0.0.0.0         4800        10.0.0.9        4800\r\n0.0.0.0         4761        192.168.9.9     4999\r\n");
+    room_hooks_t h = hooks(1);
+    room_t r;
+    room_init(&r, &h);
+    room_set_name(&r, "Host");
+    room_host_begin(&r, now_ms());
+    T_EQ_INT(run_to(&r, RH_READY, 3000), 1);
+    T_EQ_INT(r.open, ROOM_PORT_OPEN);
+    T_CHECK(strcmp(proxy_entry(), ours) == 0);
+    T_CHECK(strstr(slurp(proxy_path), "0.0.0.0         4800        10.0.0.9        4800\r\n") != NULL);
+    room_leave(&r);
+    T_CHECK(proxy_becomes("0.0.0.0 4761 192.168.9.9 4999", 1500));
+    T_CHECK(strstr(slurp(proxy_path), "0.0.0.0         4800        10.0.0.9        4800\r\n") != NULL);
     T_CHECK(!can_connect());
     T_CHECK(no_children());
 }
@@ -842,6 +970,52 @@ static void test_host_wsl_refuse(void)
     T_CHECK(!can_connect());
     T_CHECK(no_children());
     unlink(name_path);
+}
+
+/* 표시 파일 자리(/tmp처럼 누구나 쓰는 곳의 짐작할 수 있는 이름)에 남이 둔 링크가 있다: 링크를 따라가 쓰지 않고 지우지도
+ * 않으며, 창을 띄우지 않고 포트를 열지 못한 것으로 친다(방은 READY). 같은 pid의 옛 프로세스가 남긴 우리 파일은 바꾼다 */
+static void test_host_wsl_marker(void)
+{
+    char victim[64];
+    struct stat st;
+    snprintf(victim, sizeof victim, "/tmp/ssp_test_room_%d.victim", (int)getpid());
+    scene("accept", "192.168.0.77", "");
+    spit(victim, "victim\n");
+    T_EQ_INT(symlink(victim, marker_want), 0);
+    room_hooks_t h = hooks(1);
+    room_t r;
+    room_init(&r, &h);
+    room_set_name(&r, "Host");
+    room_host_begin(&r, now_ms());
+    T_EQ_INT(run_to(&r, RH_READY, 3000), 1);
+    T_EQ_INT(r.open, ROOM_PORT_SHUT);
+    T_CHECK(r.marker[0] == '\0');
+    T_EQ_INT(count("Start-Process"), 0);
+    T_CHECK(says(&r, "이 컴퓨터에서만"));
+    T_CHECK(strcmp(slurp(victim), "victim\n") == 0);
+    T_CHECK(lstat(marker_want, &st) == 0 && S_ISLNK(st.st_mode));
+    room_shutdown(&r);
+    T_CHECK(strcmp(slurp(victim), "victim\n") == 0);
+    T_CHECK(lstat(marker_want, &st) == 0 && S_ISLNK(st.st_mode));
+    unlink(marker_want);
+    unlink(victim);
+    T_CHECK(no_children());
+
+    scene("accept", "192.168.0.77", "");
+    spit(marker_want, "stale\n");
+    chmod(marker_want, 0644);
+    room_init(&r, &h);
+    room_set_name(&r, "Host");
+    room_host_begin(&r, now_ms());
+    T_EQ_INT(run_to(&r, RH_READY, 3000), 1);
+    T_EQ_INT(r.open, ROOM_PORT_OPEN);
+    T_CHECK(strcmp(r.marker, marker_want) == 0);
+    T_CHECK(strcmp(slurp(marker_want), "4761\n") == 0);
+    T_CHECK(stat(marker_want, &st) == 0 && (st.st_mode & 0777) == 0600);
+    room_shutdown(&r);
+    T_CHECK(access(marker_want, F_OK) != 0);
+    T_CHECK(proxy_becomes("", 1500));
+    T_CHECK(no_children());
 }
 
 /* 윈도우가 주소를 알려 주지 않는다, 주소 묻기가 끝나지 않는다, 창에 아무도 답하지 않는다 */
@@ -957,6 +1131,7 @@ static void test_join(void)
     T_EQ_INT(r.editing, 0);
     T_CHECK(r.find_fd >= 0);
     T_CHECK(r.my_ip[0] != '\0');                         /* 리눅스면 바로 안다 */
+    T_CHECK(good_local(r.my_ip));
 
     /* 이 컴퓨터의 서버가 1.5초 안에 보인다. 브로드캐스트에 한 답도 127.0.0.1로 친다(한 서버가 두 줄이 되지 않는다) */
     int64_t t0 = now_ms();
@@ -1398,13 +1573,16 @@ int main(void)
 
     int fds = open_fds();
     test_code();
+    test_pick();
     test_name();
     test_host_local();
     test_host_foreign();
     test_host_missing();
     test_host_gone();
     test_host_wsl_accept();
+    test_host_wsl_restore();
     test_host_wsl_refuse();
+    test_host_wsl_marker();
     test_host_wsl_slow();
     test_join();
     test_join_wsl();

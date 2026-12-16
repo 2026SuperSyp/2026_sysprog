@@ -795,7 +795,7 @@ static void fill_oval(canvas_t *c, float cx, float cy, float rx, float ry, color
         }
 }
 
-/* 보스전이 시작하기 전의 등장 컷(240x134). 픽셀 그림으로 보낼 때는 boss_view_warning_hd가 같은 컷을 그린다 */
+/* 보스전이 시작하기 전의 등장 컷(240x134). 픽셀 그림으로 보낼 때는 boss_view_warning_hd(boss_intro_hd.c)가 따로 그린다 */
 static void draw_warning(canvas_t *c, int age_ms, int hp)
 {
     float t = (float)age_ms / 1000.0f, s = 0.35f + 0.65f * (t < 1.6f ? t / 1.6f : 1.0f), cx = SCREEN_W * 0.5f, cy = SCREEN_H * 0.60f;

@@ -151,6 +151,77 @@ void hd_ring(image_t *im, float cx, float cy, float r, float thick, rgb_t c, flo
     }
 }
 
+void hd_capsule(image_t *im, float x0, float y0, float x1, float y1, float r0, float r1, rgb_t c, float a)
+{
+    int ax, ay, bx, by;
+    if (!im || a <= 0.0f) return;
+    float r = (r0 > r1 ? r0 : r1) + 1.0f, vx = x1 - x0, vy = y1 - y0, len2 = vx * vx + vy * vy;
+    if (!clip_box(im, (x0 < x1 ? x0 : x1) - r, (y0 < y1 ? y0 : y1) - r, (x0 > x1 ? x0 : x1) + r, (y0 > y1 ? y0 : y1) + r,
+                  &ax, &ay, &bx, &by)) return;
+    for (int py = ay; py < by; py++) {
+        for (int px = ax; px < bx; px++) {
+            float wx = (float)px + 0.5f - x0, wy = (float)py + 0.5f - y0;
+            float t = len2 > 1e-6f ? (wx * vx + wy * vy) / len2 : 0.0f;
+            t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+            float ex = wx - vx * t, ey = wy - vy * t, cov = 0.5f - (sqrtf(ex * ex + ey * ey) - (r0 + (r1 - r0) * t));
+            if (cov <= 0.0f) continue;
+            hd_blend(im, px, py, c, cov >= 1.0f ? a : a * cov);
+        }
+    }
+}
+
+void hd_polyline(image_t *im, const float *pts, int n, float thick, rgb_t c, float a)
+{
+    int ax, ay, bx, by;
+    if (!im || n < 2 || a <= 0.0f) return;
+    float x0 = pts[0], y0 = pts[1], x1 = pts[0], y1 = pts[1], hw = thick * 0.5f;
+    for (int i = 1; i < n; i++) {
+        float x = pts[2 * i], y = pts[2 * i + 1];
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    if (!clip_box(im, x0 - hw - 1.0f, y0 - hw - 1.0f, x1 + hw + 1.0f, y1 + hw + 1.0f, &ax, &ay, &bx, &by)) return;
+    /* 픽셀마다 가장 가까운 마디까지의 거리 하나로 칠한다. 마디마다 따로 칠하면 이음매가 두 번 섞여 진해진다 */
+    for (int py = ay; py < by; py++) {
+        for (int px = ax; px < bx; px++) {
+            float qx = (float)px + 0.5f, qy = (float)py + 0.5f, best = 1e30f;
+            for (int i = 0; i + 1 < n; i++) {
+                float sx = pts[2 * i], sy = pts[2 * i + 1], vx = pts[2 * i + 2] - sx, vy = pts[2 * i + 3] - sy;
+                float len2 = vx * vx + vy * vy, t = len2 > 1e-6f ? ((qx - sx) * vx + (qy - sy) * vy) / len2 : 0.0f;
+                t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+                float ex = qx - sx - vx * t, ey = qy - sy - vy * t, d = ex * ex + ey * ey;
+                if (d < best) best = d;
+            }
+            float cov = 0.5f - (sqrtf(best) - hw);
+            if (cov <= 0.0f) continue;
+            hd_blend(im, px, py, c, cov >= 1.0f ? a : a * cov);
+        }
+    }
+}
+
+void hd_rrect_stroke(image_t *im, float x, float y, float w, float h, float radius, float thick, rgb_t c, float a)
+{
+    int ax, ay, bx, by;
+    if (!im || w <= 0.0f || h <= 0.0f || a <= 0.0f) return;
+    float hw = w * 0.5f, hh = h * 0.5f, cx = x + hw, cy = y + hh;
+    if (radius > hw) radius = hw;
+    if (radius > hh) radius = hh;
+    if (!clip_box(im, x, y, x + w, y + h, &ax, &ay, &bx, &by)) return;
+    for (int py = ay; py < by; py++) {
+        float dy = fabsf((float)py + 0.5f - cy) - (hh - radius);
+        for (int px = ax; px < bx; px++) {
+            float dx = fabsf((float)px + 0.5f - cx) - (hw - radius), d;
+            if (dx > 0.0f && dy > 0.0f) d = sqrtf(dx * dx + dy * dy) - radius;
+            else d = (dx > dy ? dx : dy) - radius;
+            float cov = 0.5f - (fabsf(d + thick * 0.5f) - thick * 0.5f);          /* 가장자리에서 안쪽으로 thick만큼 */
+            if (cov <= 0.0f) continue;
+            hd_blend(im, px, py, c, cov >= 1.0f ? a : a * cov);
+        }
+    }
+}
+
 /* ---- 윤곽선 글꼴 --------------------------------------------------------------------- */
 /* 파일 형식은 tools/font_hd.py에 있다. 글자의 윤곽선(직선과 2차 곡선으로 된 닫힌 선들)이 들어 있다.
  * 그릴 때 원하는 크기로 옮겨 안쪽을 채우므로 어떤 크기에서도 가장자리가 또렷하다.

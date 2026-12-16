@@ -6,11 +6,11 @@
 
 2026 시스템프로그래밍(ELEC462) · 5팀(Team 5) · 서진석 · 강연우 · 김고은
 
-<img alt="language: C (gnu11)" src="https://img.shields.io/badge/language-C_(gnu11)-00599C"> <img alt="platform: Linux / WSL2" src="https://img.shields.io/badge/platform-Linux_/_WSL2-FCC624"> <img alt="dependencies: none (syscalls + pthread)" src="https://img.shields.io/badge/dependencies-none_(syscalls_+_pthread)-2ea44f"> <img alt="system calls: 59" src="https://img.shields.io/badge/system_calls-59-8957e5"> <img alt="code: ~22k lines" src="https://img.shields.io/badge/code-%7E22k_lines-555">
+<img alt="language: C (gnu11)" src="https://img.shields.io/badge/language-C_(gnu11)-00599C"> <img alt="platform: Linux / WSL2" src="https://img.shields.io/badge/platform-Linux_/_WSL2-FCC624"> <img alt="dependencies: none (syscalls + pthread)" src="https://img.shields.io/badge/dependencies-none_(syscalls_+_pthread)-2ea44f"> <img alt="system calls: 64" src="https://img.shields.io/badge/system_calls-64-8957e5"> <img alt="code: ~22k lines" src="https://img.shields.io/badge/code-%7E22k_lines-555">
 
 <img src="docs/img/demo_boss.gif" width="720" alt="보스전: 경고 화면, 초파리가 도약해 달아나는 3D 보스전, 전멸, 랭킹">
 
-<sub>실제 게임 화면을 녹화한 것(진짜 뇌). 경고 → 3D 보스전(다가가면 초파리가 뛰어올라 달아난다) → 전멸 → 랭킹</sub>
+<sub>실제 게임 화면을 녹화한 것(진짜 뇌). 경고 → 3D 보스전(다가가면 초파리가 뛰어올라 달아난다) → 전멸 → 랭킹. 처음의 경고 화면은 12월 16일에 등장 컷을 새로 그리기 전의 모습이다</sub>
 
 [과제 요건](#-과제-요건-한눈에-보기) · [게임 소개](#-게임-소개) · [핵심 기능](#-핵심-기능) · [빌드와 실행](#-빌드와-실행) · [조작](#️-조작과-규칙) · [구조와 흐름](#️-구조와-흐름) · [시스템 프로그래밍](#-시스템-프로그래밍-요소) · [초파리 뇌](#-초파리-뇌) · [팀](#-팀) · [English](#-english-summary)
 
@@ -21,7 +21,7 @@
 | 요건 | 충족 | 직접 확인 |
 |---|---|---|
 | C 언어로 작성 | ✅ 게임 전체(서버, 클라이언트, 미니게임, 뇌 시뮬레이터)가 C(gnu11). 외부 라이브러리 없이 리눅스 시스템 콜과 pthread만 쓴다 | `core/` `ui/` `boss/` `brain/` `stages/` |
-| 시스템 콜 5종 이상 | ✅ **59종** | `make syscalls` (빌드된 목적 파일에서 센다) |
+| 시스템 콜 5종 이상 | ✅ **64종** | `make syscalls` (빌드된 목적 파일에서 센다) |
 | 핵심 기능 3개 이상 | ✅ **6개** | [핵심 기능](#-핵심-기능) |
 | 500줄 이상 | ✅ C 코드 **약 22,000줄**(주석과 빈 줄 제외, 검사 코드 2,800줄쯤 포함) | |
 | 공개 코드 복사 없음 | ✅ 코드는 전부 직접 작성. 공개된 것에서는 데이터 파일과 논문의 식·수치만 가져왔다 | [인용한 연구와 쓴 방법](#인용한-연구와-쓴-방법) |
@@ -54,7 +54,7 @@
 | ![거미줄 탈출](docs/img/game_web.png) | ![보트 탈출](docs/img/game_boat.png) | ![초파리 추격](docs/img/game_run.png) |
 
 - 그림은 게임 코드가 그린 화면을 그대로 파일로 뽑은 것이다(진짜 뇌, 참가자는 키를 아무렇게나 누른다).
-- 위의 움직이는 그림 두 개도 같은 방법으로 녹화했다. 진짜 뇌로 서버와 봇 둘을 띄우고, 클라이언트가 터미널에 보낸 Sixel 그림을 그대로 받아 GIF로 만들었다.
+- 위의 움직이는 그림 두 개도 같은 방법으로 녹화했다. 진짜 뇌로 서버와 봇 둘을 띄우고, 클라이언트가 터미널에 보낸 Sixel 그림을 그대로 받아 GIF로 만들었다. 12월 16일에 픽셀 그림의 규칙 카드와 보스전 등장 컷을 새로 그리기 전에 녹화한 것이라, 그 두 화면은 그림에 옛 모습으로 나오거나 나오지 않는다.
 
 입장 화면, 로비, 랭킹. 배경은 화면을 글자 칸 400 x 134로 나눠 칸마다 밝기에 맞는 글자를 찍은 그림이고 계속 움직인다(입장 화면은 안개 낀 숲의 햇살, 로비는 눈 오는 밤의 방, 랭킹은 언 호수 위의 오로라). 시프봇과 초파리가 그 위에 서고 돈다.
 
@@ -63,6 +63,7 @@
 | ![입장 화면](docs/img/screen_title.png) | ![로비](docs/img/screen_lobby.png) | ![랭킹](docs/img/screen_rank.png) |
 
 - 이름과 점수는 예로 넣은 것이다. 이 배경은 픽셀 그림(Sixel)을 받는 터미널에서만 나온다.
+- 입장 화면 그림은 메뉴가 다섯 항목(방 만들기, 방 참가, 에어팟, 지난 랭킹, 나가기)으로 바뀌기 전의 것이다.
 
 ## ✨ 핵심 기능
 
@@ -120,7 +121,7 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 `play.cmd`와 방 만들기를 쓰지 않을 때, 또는 그것으로 안 될 때의 방법이다. 서버를 띄우는 사람이 포트를 열고 주소를 알려 준다. 자세한 것은 [`docs/network.md`](docs/network.md)에 있다.
 
-손으로 넣은 방화벽 규칙("Super Syp Party")은 방 만들기가 건드리지 않는다(방 만들기의 규칙은 "Super Syp Party (room)"이다). 다만 같은 포트의 포트 전달은 방이 열려 있는 동안 게임의 것으로 바뀌고 게임이 끝날 때 지워진다.
+손으로 넣은 방화벽 규칙("Super Syp Party")은 방 만들기가 건드리지 않는다(방 만들기의 규칙은 "Super Syp Party (room)"이다). 같은 포트의 포트 전달은 방이 열려 있는 동안 게임의 것으로 바뀌고, 손으로 걸어 둔 것은 게임이 끝날 때 되돌려 놓는다(이 되돌려 놓는 윈도우 쪽 스크립트는 아직 가짜 프로그램으로만 돌려 봤다).
 
 리눅스에서만 돈다. 윈도우는 WSL 안의 우분투에서, 맥은 가상 머신 안의 우분투에서 한다(윈도우나 맥의 터미널에서 바로 빌드할 수는 없다).
 
@@ -237,7 +238,7 @@ cd 2026_sysprog && git pull && make release
 | 방 만들기 | `ENTER` 로비로 들어가기, `N` 이름 바꾸기, `Q` 방 취소 |
 | 방 참가 | `↑` `↓` 방 고르기, 방 번호 치기, `ENTER` 들어가기, `N` 이름 바꾸기 |
 | 로비 | `스페이스` 준비, `R` 시작(방장), `B` 바로 보스전(방장), `Q` 나가기 |
-| 규칙 설명 | `스페이스` 건너뛰기(이번 판에 뛰는 사람이 모두 누르면 바로 시작) |
+| 규칙 설명 | `스페이스` 건너뛰기(이번 판에 뛰는 사람이 모두 누르면 바로 시작). 픽셀 그림으로 볼 때는 카드 아래 자리 줄에 누가 준비했는지 나온다 |
 | 미니게임 | `W` `A` `S` `D` 이동, `스페이스` 쓰기. 조작 키는 게임 내내 화면 맨 위 왼쪽에 나온다. 에어팟을 연결했으면 고개로도 누른다: 오른쪽, 왼쪽으로 돌리면 `D` `A`, 숙이면 `S`, 들면 `W`(보스전 2페이즈도 같다. 실물로는 아직 해 보지 않았다. [자세히](docs/guide.md#미니게임을-고개로)) |
 | 미니게임에서 더 뛸 수 없을 때 | `R` 부활(거미줄 탈출, 파리채 피하기, 음식 골라 먹기의 탈락), `스페이스` 부활하지 않고 넘기기(남은 시간 빨리 감기 전의 3초를 기다리지 않는다) |
 | 보트 탈출 (협동) | 차례가 오면 `A`(왼쪽 노) 또는 `D`(오른쪽 노)로 젓는다. `스페이스` 차례 넘기기, `W` 물 튀기기, `F` 쓴 열매 |
@@ -319,17 +320,17 @@ cd 2026_sysprog && git pull && make release
 
 ## 🔧 시스템 프로그래밍 요소
 
-`make syscalls`가 센 **시스템 콜 59종**을 분류하면 다음과 같다.
+`make syscalls`가 센 **시스템 콜 64종**을 분류하면 다음과 같다.
 
 | 분류 | 시스템 콜 (커널 이름. 괄호는 코드에서 부르는 libc 함수) |
 |---|---|
-| 프로세스 | `fork` `execve`(`execv`) `wait4`(`waitpid`) `kill` `setsid` `prctl` `getpid` `getppid` `umask` `close_range` |
+| 프로세스 | `fork` `execve`(`execv`) `wait4`(`waitpid`) `kill` `setsid` `prctl` `getpid` `getppid` `geteuid` `umask` `close_range` |
 | 프로세스 간 통신 | `pipe2` `dup2` `mknodat`(`mkfifo`) `eventfd` `mmap` `munmap` `ftruncate` `openat`(`shm_open`) `unlink`(`shm_unlink`) |
 | 시그널과 타이머 | `rt_sigaction`(`sigaction`) `rt_sigprocmask`(`pthread_sigmask`) `rt_sigtimedwait`(`sigwaitinfo`) `tgkill`(`raise`) `setitimer` `alarm` `nanosleep` `clock_gettime` `time` `sched_yield` |
-| 네트워크 | `socket` `bind` `listen` `accept4` `connect` `setsockopt` `getsockopt` `sendto` `recvfrom` `shutdown` `poll` |
-| 파일 | `open` `read` `write` `close` `lseek` `fstat` `stat` `access` `fsync` `rename` `flock` `mkdir` `readlink` `getcwd` |
+| 네트워크 | `socket` `bind` `listen` `accept4` `connect` `setsockopt` `getsockopt` `sendto` `recvfrom` `shutdown` `poll` `getpeername` `getsockname` |
+| 파일 | `open` `read` `write` `close` `fcntl` `lseek` `fstat` `stat` `lstat` `access` `fsync` `rename` `flock` `mkdir` `readlink` `getcwd` |
 | 터미널과 장치 | `ioctl`(`tcgetattr` `tcsetattr` `isatty`, `TIOCGWINSZ`, `EVIOCGNAME`) |
-| 자원 | `getrusage` `setpriority` `getrandom` |
+| 자원 | `getrusage` `getrlimit` `setpriority` `getrandom` |
 
 스레드와 동기화는 pthread(`pthread_create` `pthread_join` `pthread_detach`, mutex, 조건 변수의 `wait` `timedwait` `signal` `broadcast`), POSIX 세마포어(`sem_init` `sem_post` `sem_clockwait` `sem_getvalue`), 원자 연산으로 만든 seqlock을 쓴다.
 
@@ -347,7 +348,9 @@ cd 2026_sysprog && git pull && make release
 | 관전 | 늦게 온 사람은 관전자로 들어와 누구의 화면이든 본다 | 접속자별 보내기 큐(느린 접속자는 최신 화면만) |
 | 재접속 | 게임 도중에 끊겨도 10초 안에 다시 붙으면 점수와 기회를 이어받는다 | 세션 토큰(`getrandom`), 소켓 바꿔 끼우기 |
 | 서버 찾기 | 주소를 몰라도 같은 망의 서버를 찾는다 | UDP 소켓, 브로드캐스트(`SO_BROADCAST`), `sendto` `recvfrom` |
-| 방 만들기·방 참가 | 입장 화면에서 방을 만들면 클라이언트가 서버를 자식 프로세스로 띄우고(이미 떠 있으면 그것을 쓴다) 접속을 받을 때까지 기다린 뒤, 이 컴퓨터의 주소를 알아내 방 번호(주소의 뒤 두 마디)로 보여 준다. WSL이면 주소를 윈도우에 묻고, 관리자 권한으로 숨어 도는 PowerShell이 포트 전달과 방화벽 규칙("Super Syp Party (room)". 손으로 넣은 규칙과 이름이 달라 그것은 건드리지 않는다)을 넣었다가 게임이 끝나면 지운다(허락 창은 한 번). 방 참가는 1초마다 같은 망에 묻고(서버 찾기와 같은 물음) 답한 방을 늘어놓으며, 친 방 번호의 빠진 앞부분은 자기 주소로 채운다. 띄운 서버는 프로그램이 끝날 때 끝낸다(`SIGTERM`, 3초 뒤 `SIGKILL`). 모두 기다리지 않고 한 걸음씩 나아가 화면이 멈추지 않는다. 같은 컴퓨터 안에서 방 참가로 로비까지 가기, 방 만들기로 서버를 띄우고 끝날 때 끄기, WSL에서 포트 전달을 넣고 지우기(남는 포트 4699로)는 실제로 확인했고, 다른 컴퓨터에서 들어오기는 아직 해 보지 않았다([자세히](docs/guide.md#방-만들기와-방-참가)) | `fork` `execv` `waitpid` `kill`, `close_range`(띄운 서버가 열린 파일을 물려받지 않게), `getifaddrs`, UDP 브로드캐스트 소켓, 논블로킹 `connect` |
+| 방 만들기·방 참가 | 입장 화면에서 방을 만들면 클라이언트가 서버를 자식 프로세스로 띄우고(이미 떠 있으면 그것을 쓴다) 접속을 받을 때까지 기다린 뒤, 이 컴퓨터의 주소를 알아내 방 번호(주소의 뒤 두 마디)로 보여 준다. 리눅스에서는 기본 경로가 나가는 인터페이스의 주소를 쓴다(연결한 UDP 소켓과 `getsockname`. 선이 없는 docker0 같은 브리지는 골라지지 않는다). WSL이면 주소를 윈도우에 묻고, 관리자 권한으로 숨어 도는 PowerShell이 포트 전달과 방화벽 규칙("Super Syp Party (room)". 손으로 넣은 규칙과 이름이 달라 그것은 건드리지 않는다)을 넣었다가 게임이 끝나면 원래대로 돌린다(허락 창은 한 번. 손으로 걸어 둔 포트 전달은 기억했다가 되돌려 놓는다). 방 참가는 1초마다 같은 망에 묻고(서버 찾기와 같은 물음) 답한 방을 늘어놓으며, 친 방 번호의 빠진 앞부분은 자기 주소로 채운다. 띄운 서버는 프로그램이 끝날 때 끝낸다(`SIGTERM`, 3초 뒤 `SIGKILL`). 게임 창을 닫거나(`SIGHUP`) `SIGTERM`, `SIGINT`를 받아도 같은 정리를 거친다. 모두 기다리지 않고 한 걸음씩 나아가 화면이 멈추지 않는다. 같은 컴퓨터 안에서 방 참가로 로비까지 가기, 방 만들기로 서버를 띄우고 끝날 때 끄기, WSL에서 포트 전달을 넣고 지우기(남는 포트 4699로)는 실제로 확인했고, 다른 컴퓨터에서 들어오기는 아직 해 보지 않았다([자세히](docs/guide.md#방-만들기와-방-참가)) | `fork` `execv` `waitpid` `kill`, `close_range`(띄운 서버가 열린 파일을 물려받지 않게. glibc 2.34보다 옛 C 라이브러리에서는 빼고 빌드한다), `getsockname`, `getifaddrs`, UDP 브로드캐스트 소켓, 논블로킹 `connect`, 표시 파일은 `open(O_EXCL\|O_NOFOLLOW)` |
+| 규칙 카드와 보스전 등장 컷 (픽셀 그림) | 미니게임 앞의 규칙 카드는 240x134 캔버스를 거치지 않고 그림 위에 바로 그린다: 할 일 한 마디를 아주 크게, 규칙 세 줄, 자판 배치의 키(쓰는 키만 밝게, 돌아가며 눌리는 시늉), 참가자 색의 자리 줄(누가 준비했는지). 보스전 앞의 2초짜리 등장 컷은 글자로 그린 거대 초파리와, 실제 뉴런 자리로 그린 뇌가 시엽부터 켜지는 장면이다. 글자 칸 화면은 그대로다. 그림 파일로 그려 확인했고 메모리 검사를 켠 실제 클라이언트로 오류 없이 돌렸지만, **실제 터미널에서는 아직 보지 않았다**([자세히](docs/guide.md#규칙-카드와-보스전-등장-컷)) | 한 장 그리기: 등장 컷 5ms쯤(1440x804), 8.5ms(2400x1340), 규칙 카드 1.8 / 4.6ms. 규칙 카드는 첫 장 뒤로 한 장에 3KB쯤 보낸다 |
+| 뇌 그림 자료 | 등장 컷의 뇌는 저장소에 넣은 31,500바이트짜리 자료(`ui/assets/brain_front.bin`: 위치가 있는 뉴런 138,625개를 앞에서 본 256x123칸의 뉴런 수)로 그린다. 그래서 통신 규격을 바꾸지 않고도 모든 클라이언트가 실제 뇌 모양을 그린다. 처음 쓸 때 읽고, 없거나 틀리면 식으로 그린 뇌로 대신한다. `tools/brain_front.py`로 다시 만든다 | 파일 한 번 읽기 |
 | 한 번에 실행 (`play.cmd`) | 윈도우에서 두 번 누르면 WSL 확인(없으면 설치), 꾸러미 설치, 코드 받기, `make release`, Windows Terminal 프로필 설치를 하고 게임을 전체 화면으로 띄운다. 게임은 `tools/play.sh`로 돌려서, 비정상으로 끝나면(접속이 끊김, 서버에 닿지 않음) 까닭을 보여 준 채 `ENTER`까지 창을 남긴다. C가 아닌 윈도우 배치 파일(.cmd)로 된 도구다. 12월 16일에 실제로 돌려 전체 화면 창이 뜨는 것까지 확인했다(WSL을 까는 길은 아직)([자세히](docs/guide.md#한-번에-실행하기-playcmd)) | `wsl`, `wt.exe` |
 | 관리 창구 | 다른 터미널에서 `echo boss > /tmp/ssp_ctl_4620`처럼 서버를 다룬다(`status` `boss` `lobby` `quit`) | named pipe(FIFO) `mkfifo` |
 | 데몬 | `server --daemon`은 터미널에서 떨어져 뒤에서 돈다 | `fork` 두 번, `setsid`, `umask`, `dup2`, pid 파일 잠금, `syslog` |
@@ -376,6 +379,9 @@ cd 2026_sysprog && git pull && make release
 | 서버 찾기 (UDP) | `core/server.c`의 `find_main`, `core/client.c`의 `find_server` |
 | 방 만들기와 방 참가 | `ui/room.c`(`room_tick`, 방 번호는 `room_code`와 `room_resolve`, 끝낼 때 `room_shutdown`), 뇌 자료 받기는 `core/client.c`의 `brain_fetch_start`, 검사는 `tests/test_room.c` |
 | 한 번에 실행 | `play.cmd`(저장소 맨 위), 게임을 돌리고 비정상 종료 때 창을 남기는 `tools/play.sh` |
+| 규칙 카드, 보스전 등장 컷 (픽셀 그림) | `ui/card_hd.c`(부르는 곳은 `core/client.c`의 `run_screen`), `boss/boss_intro_hd.c`(`boss_view_warning_hd`), 뇌 그림은 `ui/brain_art.c`, 글자 찍기는 `ui/art.c`와 `ui/art_grid.h`, 도형은 `ui/hd.c`의 `hd_capsule`, `hd_polyline`, `hd_rrect_stroke` |
+| 뇌 그림 자료 | `ui/assets/brain_front.bin`, 만드는 것은 `tools/brain_front.py` |
+| 한글 입력 (Windows Terminal의 키 모드) | `ui/input.c`, 검사는 `tests/test_input.c` |
 | 관리 창구 (FIFO), 데몬, 자원 사용량 | `core/server.c`의 `ctl_main`, `daemonize`, `log_rusage` |
 | 병렬 훈련 | `tools/bossbot.c`의 `train` |
 | 마우스 장치 | `core/client.c`의 `mouse_open`, `mouse_read` |
@@ -521,10 +527,10 @@ cd 2026_sysprog && git pull && make release
 | `core/` | 서버, 클라이언트, 스테이지를 띄우는 코드, 랭킹, 뇌 프로세스 감시 |
 | `brain/` | 뇌 시뮬레이터와 뇌 프로세스, 공유 메모리 |
 | `boss/` | 보스전의 계산(규칙, 초파리의 몸)과 3D 그리기 |
-| `ui/` | 터미널, 입력, 글자와 그림, 화면 내보내기 |
+| `ui/` | 터미널, 입력, 글자와 그림, 화면 내보내기. `ui/assets/`에 글꼴, 그림, 뇌 그림 자료(`brain_front.bin`) |
 | `stages/` | 미니게임. 폴더 하나가 게임 하나다 |
 | `include/` | 미니게임이 쓰는 헤더 네 개와 통신 규격 |
-| `tools/` | 뇌 자료 준비, 뇌 탐침과 반응 표, 문서의 뇌 그림, 보스전 봇과 훈련, 터미널 속도 측정, 스테이지 검사, 글꼴 변환 |
+| `tools/` | 뇌 자료 준비, 뇌 탐침과 반응 표, 문서의 뇌 그림, 등장 컷의 뇌 그림 자료 만들기(`brain_front.py`), 보스전 봇과 훈련, 터미널 속도 측정, 스테이지 검사, 글꼴 변환, `play.cmd`의 창에서 게임 돌리기(`play.sh`) |
 | `screens/` | 로비, 결과, 랭킹, 관전 화면을 따로 만들 때 넣는 자리. 비어 있으면 코어의 기본 화면을 쓴다 |
 | `tests/` | 자동 검사 |
 | `docs/` | 문서 |
@@ -548,7 +554,7 @@ cd 2026_sysprog && git pull && make release
 
 **Super Syp Party** is the ELEC462 System Programming team project of Team 5: a multiplayer party game that runs entirely in the terminal. Up to three players join one server and play four 20-second mini-games against a fruit fly driven by a whole-brain simulation (FlyWire v783 wiring data, 138,639 neurons, a leaky integrate-and-fire simulator we wrote ourselves). The survivors then fight a giant fly together in a 3D boss stage.
 
-- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 22,000 lines without comments and blank lines. It uses 59 distinct system calls, counted from the built object files by `make syscalls`.
+- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 22,000 lines without comments and blank lines. It uses 64 distinct system calls, counted from the built object files by `make syscalls`.
 - Key features and the system programming behind them:
   - Multi-client lobby over TCP with spectators and reconnection (`socket`, `accept4`, `poll`, `eventfd`, threads, mutexes, condition variables)
   - Each mini-game runs as its own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)

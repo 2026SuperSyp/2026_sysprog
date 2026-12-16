@@ -105,6 +105,11 @@ int room_code(const char *ip, char *out, size_t cap);
  * 숫자와 점이 아닌 글자) 앞부분이 필요한데 my_ip를 모르면 0 */
 int room_resolve(const char *typed, const char *my_ip, char *out, size_t cap);
 
+/* 이 컴퓨터의 주소 후보(addr: 호스트 바이트 순서, flags: 그 인터페이스의 IFF_*) 가운데 다른 컴퓨터가 닿을 만한 것의 차례.
+ * 켜져 있고 선이 이어져 있고 루프백이 아닌 것만, 그 가운데 사설 주소 먼저, 같으면 먼저 온 것. 없으면 -1.
+ * 보통은 기본 경로가 걸린 인터페이스의 주소를 쓰고(연결한 UDP 소켓의 getsockname), 경로가 없을 때만 이것으로 고른다 */
+int room_pick_ip(const uint32_t *addr, const unsigned *flags, int n);
+
 /* ---- 순서 ---- */
 /* 처음 상태로 만들고 적어 둔 이름이 있으면 읽는다 */
 void room_init(room_t *r, const room_hooks_t *hooks);

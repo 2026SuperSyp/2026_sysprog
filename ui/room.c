@@ -4,7 +4,8 @@
  *   RH_SERVER  127.0.0.1:포트에 논블로킹 connect를 건다. 그동안 그 소켓은 out_fd 자리에 둔다(이 걸음에는 도는 윈도우
  *              프로그램이 없다). 접속이 되면 서버가 이미 있다. 거절되면 서버를 띄우고 150ms마다 다시 걸어 본다(6초까지).
  *              시험 접속은 되는 대로 바로 닫는다(서버는 말 없이 끊는 접속을 견딘다)
- *   RH_ADDR    리눅스: getifaddrs. WSL: powershell.exe에 기본 게이트웨이가 있는 어댑터의 IPv4 주소를 묻는다
+ *   RH_ADDR    리눅스: 기본 경로가 나가는 인터페이스의 주소(local_ip). WSL: powershell.exe에 기본 게이트웨이가 있는
+ *              어댑터의 IPv4 주소를 묻는다
  *   RH_PORT    표시 파일을 만들고 관리자 권한의 숨은 PowerShell을 띄운다. 사람이 창에 답하면 띄운 쪽(Start-Process)은 바로
  *              끝난다. 그 뒤 netsh.exe interface portproxy show v4tov4 를 0.7초마다(8초까지) 돌려 열렸는지 본다.
  *              이 걸음의 시간 둘: at은 도는 자식을 띄운 때(또는 다음 확인을 띄울 때), next_at은 창을 띄우기 전(NOT_YET),
@@ -12,8 +13,9 @@
  *
  * 관리자 PowerShell이 도는 스크립트는 -EncodedCommand로 준다(UTF-16LE를 base64로 싼 것. 따옴표를 풀 일이 없다).
  * 표시 파일이 윈도우에서 보이면(\\wsl.localhost\배포판\tmp\ssp_room_pid) portproxy와 방화벽 규칙을 더하고, 그 파일이
- * 있는 동안 2초마다 보다가, 없어지면(게임이 지웠거나 WSL이 꺼졌다) 더한 것을 지운다. 보이지 않으면 아무것도 더하지
- * 않는다: 열자마자 닫는 것보다 낫고, 확인하는 쪽은 "못 열었다"를 그대로 알린다.
+ * 있는 동안 2초마다 보다가, 없어지면(게임이 지웠거나 WSL이 꺼졌다) 더한 것을 거둔다. 그 포트에 전부터 있던 전달(사람이
+ * 손으로 넣어 둔 것)은 기억해 두었다가 되돌린다. 보이지 않으면 아무것도 더하지 않는다: 열자마자 닫는 것보다 낫고,
+ * 확인하는 쪽은 "못 열었다"를 그대로 알린다.
  *
  * 방 찾기는 UDP 소켓 하나로 한다(논블로킹, SO_BROADCAST). 1초마다 255.255.255.255와 127.0.0.1에 묻고, 틱마다 온 답을
  * 다 읽는다. 이 컴퓨터의 서버는 두 물음에 다 답하는데 브로드캐스트에 한 답은 이 컴퓨터의 다른 주소(eth0)에서 온다.
@@ -27,6 +29,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <features.h>
 #include <ifaddrs.h>
 #include <limits.h>
 #include <net/if.h>
@@ -37,10 +40,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+/* close_range는 glibc 2.34부터 있다. 그 전의 C 라이브러리(우분투 20.04, 데비안 11)에서는 부르면 링크가 되지 않으므로
+ * 번호를 하나씩 닫는 것만 쓴다. 두 겹으로 묻는 것은 glibc가 아니면 __GLIBC_PREREQ가 없어 한 줄로 쓰면 #if가 깨지기 때문이다 */
+#if defined(__GLIBC__)
+#if __GLIBC_PREREQ(2, 34)
+#define HAVE_CLOSE_RANGE 1
+#endif
+#endif
 
 _Static_assert(ROOM_NAME_CAP == PROTO_NAME_LEN, "이름의 크기는 통신 규격의 것과 같아야 한다");
 
@@ -168,26 +181,53 @@ static int private_ip(uint32_t a)
     return (a >> 24) == 10 || (a >> 20) == 0xAC1 || (a >> 16) == 0xC0A8;    /* 10/8, 172.16/12, 192.168/16 */
 }
 
-/* 이 컴퓨터의 주소: 켜져 있고 루프백이 아닌 첫 IPv4. 사설 주소가 있으면 그것을 앞세운다. 없으면 0.
+/* 주소 후보(addr는 호스트 바이트 순서, flags는 그 인터페이스의 IFF_*) 가운데 다른 컴퓨터가 닿을 만한 것을 고른다.
+ * 켜져 있고(IFF_UP) 선이 이어져 있고(IFF_RUNNING) 루프백이 아닌 것만 본다: 선이 없는 다리(docker0, virbr0)는 켜져 있고
+ * 사설 주소라도 밖에서 닿지 않는다. 그 가운데 사설 주소를 앞세우고, 같으면 먼저 온 것. 고른 차례, 없으면 -1.
+ * 기본 경로를 알 수 없을 때 local_ip가 쓴다. 검사가 직접 부르므로 static이 아니다 */
+int room_pick_ip(const uint32_t *addr, const unsigned *flags, int n)
+{
+    int best = -1;
+    for (int i = 0; i < n; i++) {
+        if ((flags[i] & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING) || (flags[i] & IFF_LOOPBACK)) continue;
+        if (addr[i] == 0 || (addr[i] >> 24) == 127) continue;
+        if (best < 0 || (private_ip(addr[i]) && !private_ip(addr[best]))) best = i;
+    }
+    return best;
+}
+
+/* 이 컴퓨터의 주소: 기본 경로가 나가는 인터페이스의 IPv4. UDP 소켓을 바깥 주소에 connect하면(UDP의 connect는 아무것도
+ * 보내지 않는다) 커널이 그리로 보낼 때 쓸 주소를 정해 두므로 getsockname으로 읽는다. 기본 경로가 없으면(바깥으로 가는
+ * 길이 없는 망) 인터페이스 목록에서 고른다(room_pick_ip). 없으면 0.
  * WSL에서는 WSL 가상 머신 자신의 주소(윈도우 뒤에 숨은 것)가 나온다. portproxy가 넘겨줄 곳이 이것이다 */
 static int local_ip(char *out, size_t cap)
 {
+    struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(53) }, me;
+    socklen_t len = sizeof me;
     struct ifaddrs *list;
-    uint32_t best = 0;
-    int have = 0;
+    uint32_t addr[32];
+    unsigned flags[32];
+    int n = 0, ok = 0, fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    inet_pton(AF_INET, "1.1.1.1", &to.sin_addr);
+    if (fd >= 0) {
+        ok = connect(fd, (struct sockaddr *)&to, sizeof to) == 0 && getsockname(fd, (struct sockaddr *)&me, &len) == 0 &&
+             me.sin_family == AF_INET && me.sin_addr.s_addr != htonl(INADDR_ANY) && (ntohl(me.sin_addr.s_addr) >> 24) != 127;
+        close(fd);
+    }
+    if (ok) return inet_ntop(AF_INET, &me.sin_addr, out, (socklen_t)cap) != NULL;
     if (getifaddrs(&list) != 0) return 0;
-    for (struct ifaddrs *i = list; i; i = i->ifa_next) {
+    for (struct ifaddrs *i = list; i && n < 32; i = i->ifa_next) {
         struct sockaddr_in sa;
         if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET) continue;
-        if (!(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK)) continue;
         memcpy(&sa, i->ifa_addr, sizeof sa);
-        uint32_t a = ntohl(sa.sin_addr.s_addr);
-        if (!have || (private_ip(a) && !private_ip(best))) best = a;
-        have = 1;
+        addr[n] = ntohl(sa.sin_addr.s_addr);
+        flags[n++] = i->ifa_flags;
     }
     freeifaddrs(list);
-    struct in_addr x = { htonl(best) };
-    return have && inet_ntop(AF_INET, &x, out, (socklen_t)cap) != NULL;
+    int k = room_pick_ip(addr, flags, n);
+    if (k < 0) return 0;
+    struct in_addr x = { htonl(addr[k]) };
+    return inet_ntop(AF_INET, &x, out, (socklen_t)cap) != NULL;
 }
 
 /* a가 이 컴퓨터의 주소 가운데 하나인가(루프백 포함) */
@@ -445,6 +485,18 @@ static void ask_windows_ip(room_t *r, int64_t now)
 }
 
 /* ---- 서버 -------------------------------------------------------------------------------- */
+/* fork한 자식에서 3번부터의 파일을 모두 닫는다(exec 앞. 그래서 malloc을 쓰는 /proc 읽기는 하지 않는다).
+ * close_range가 없거나(옛 C 라이브러리) 커널이 모르면(ENOSYS) 열 수 있는 번호의 한도까지 하나씩 닫는다 */
+static void close_from_3(void)
+{
+    struct rlimit rl;
+#ifdef HAVE_CLOSE_RANGE
+    if (close_range(3, ~0U, 0) == 0) return;
+#endif
+    int top = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < 65536 ? (int)rl.rlim_cur : 65536;
+    for (int fd = 3; fd < top; fd++) close(fd);
+}
+
 /* 서버를 띄운다: 서버 --port=N --brain=real(진짜 뇌의 자료가 없으면 서버가 스스로 규칙 뇌로 바꾼다). 표준 입력은
  * /dev/null, 출력은 server_log에 붙여 쓴다. 게임에서 물려받은 것은 끊는다: 막아 둔 시그널과 무시하는 시그널(서버는
  * SIGTERM, SIGCHLD를 자기 식으로 받는다), 열린 파일(CLOEXEC가 아닌 것이 오래 사는 서버에 새지 않게). 폴더는 그대로 */
@@ -465,8 +517,7 @@ static int start_server(room_t *r)
         int in = open("/dev/null", O_RDONLY), out = open(log, O_WRONLY | O_CREAT | O_APPEND, 0644);
         if (in < 0 || out < 0 || dup2(in, STDIN_FILENO) < 0 || dup2(out, STDOUT_FILENO) < 0 || dup2(out, STDERR_FILENO) < 0)
             _exit(126);
-        if (close_range(3, ~0U, 0) != 0)
-            for (int fd = 3; fd < 1024; fd++) close(fd);
+        close_from_3();
         execv(av[0], (char *const *)av);
         _exit(127);
     }
@@ -546,14 +597,22 @@ static void drop_marker(room_t *r)
     r->marker[0] = '\0';
 }
 
-/* <marker_dir>/ssp_room_<pid>를 만든다(내용은 보지 않는다. 사람이 보라고 포트를 적는다) */
+/* <marker_dir>/ssp_room_<pid>를 새로 만든다(내용은 보지 않는다. 사람이 보라고 포트를 적는다).
+ * /tmp는 누구나 쓰는 곳이고 이름은 짐작할 수 있다: 남이 그 자리에 둔 링크를 따라가 다른 파일을 덮어쓰지 않게 O_EXCL과
+ * O_NOFOLLOW로 만든다. 이미 있으면 같은 pid를 썼던 옛 프로세스가 남긴 우리 파일(보통 파일이고 주인이 우리)일 때만 지우고
+ * 한 번 더 만든다. 그래도 안 되면 만들지 않는다(부르는 쪽은 포트를 열지 못한 것으로 친다) */
 static int make_marker(room_t *r)
 {
     char dir[PATH_MAX], line[16];
+    struct stat st;
+    const int how = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
     if (!realpath(r->hooks.marker_dir ? r->hooks.marker_dir : "/tmp", dir)) return 0;
     int n = snprintf(r->marker, sizeof r->marker, "%s/ssp_room_%d", strcmp(dir, "/") == 0 ? "" : dir, (int)getpid());
     if (n < 0 || (size_t)n >= sizeof r->marker) { r->marker[0] = '\0'; return 0; }
-    int fd = open(r->marker, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int fd = open(r->marker, how, 0600);
+    if (fd < 0 && errno == EEXIST && lstat(r->marker, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+        unlink(r->marker) == 0)
+        fd = open(r->marker, how, 0600);
     if (fd < 0) { r->marker[0] = '\0'; return 0; }
     n = snprintf(line, sizeof line, "%d\n", port_of(r));
     if (write(fd, line, (size_t)n) < 0) {}                       /* 내용은 보지 않는다 */
@@ -635,6 +694,16 @@ static int watch_script(const room_t *r, const char *distro, const char *wsl_ip,
     put_quoted(&t, r->marker, 1);
     put(&t, "' }\n");
     put(&t, "if (Test-Path $m) {\n");
+    /* 이 포트에 사람이 넣어 둔 전달(README의 손으로 하는 법은 같은 열쇠 listenport, listenaddress=0.0.0.0를 쓴다)이 있으면
+     * 그 줄을 기억해 두었다가 끝날 때 되돌린다. 머리글은 윈도우의 언어마다 다르므로(코드 페이지가 달라 깨져 오기도 한다)
+     * 자료 줄을 꼴로 찾는다: 빈칸으로 나뉜 네 마디 "0.0.0.0 포트 주소 포트" */
+    put(&t, "  $old = $null\n");
+    put(&t, "  foreach ($l in @(netsh interface portproxy show v4tov4)) {\n");
+    put(&t, "    $f = @(\"$l\".Trim() -split '\\s+' | Where-Object { $_ })\n");
+    put(&t, "    if ($f.Count -eq 4 -and $f[0] -eq '0.0.0.0' -and $f[1] -eq '%d' -and $f[3] -match '^[0-9]+$') "
+            "{ $old = $f; break }\n", port);
+    put(&t, "  }\n");
+    /* add가 이미 있는 열쇠를 고쳐 쓰는지는 윈도우의 판마다 믿을 수 없어 늘 지우고 더한다 */
     put(&t, "  netsh interface portproxy delete v4tov4 listenport=%d listenaddress=0.0.0.0 | Out-Null\n", port);
     put(&t, "  netsh interface portproxy add v4tov4 listenport=%d listenaddress=0.0.0.0 connectport=%d connectaddress=%s"
             " | Out-Null\n", port, port, wsl_ip);
@@ -643,6 +712,8 @@ static int watch_script(const room_t *r, const char *distro, const char *wsl_ip,
             " | Out-Null\n", port);
     put(&t, "  while (Test-Path $m) { Start-Sleep -Seconds 2 }\n");
     put(&t, "  netsh interface portproxy delete v4tov4 listenport=%d listenaddress=0.0.0.0 | Out-Null\n", port);
+    put(&t, "  if ($old) { netsh interface portproxy add v4tov4 listenport=%d listenaddress=0.0.0.0 "
+            "connectport=$($old[3]) connectaddress=$($old[2]) | Out-Null }\n", port);
     put(&t, "  Remove-NetFirewallRule -DisplayName '" RULE "' -ErrorAction SilentlyContinue\n");
     put(&t, "}\n");
     return !t.over;
@@ -651,8 +722,8 @@ static int watch_script(const room_t *r, const char *distro, const char *wsl_ip,
 /* 표시 파일을 만들고 관리자 PowerShell을 띄운다(윈도우가 허락을 묻는 창을 띄운다). 띄웠으면 1 */
 static int launch_watch(room_t *r, int64_t now)
 {
-    char wsl_ip[ROOM_IP_CAP], script[2048], b64[5600], cmd[5800];
-    unsigned char u16[4096];
+    char wsl_ip[ROOM_IP_CAP], script[3072], b64[8200], cmd[8400];
+    unsigned char u16[6144];
     const char *distro = r->hooks.distro ? r->hooks.distro : getenv("WSL_DISTRO_NAME");
     if (!distro || !*distro || !local_ip(wsl_ip, sizeof wsl_ip) || !make_marker(r)) return 0;
     size_t n;

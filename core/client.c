@@ -91,6 +91,26 @@
 #define SAY_TICKS      15            /* 초파리의 한 마디를 띄워 두는 틱 수 */
 #define SAY_GAP        20            /* 같은 말을 다시 띄우기까지의 틱 수 */
 
+/* 끝내라는 신호(창을 닫음: SIGHUP, kill: SIGTERM, SIGINT)를 받았다. 핸들러는 표시만 세우고, 화면을 돌리는 루프가
+ * 보고 보통의 끝내는 길로 나간다. 그래야 exit의 정리(띄운 서버 끄기, 연 포트 닫기, 넘겨받은 블루투스 어댑터 돌려주기)가
+ * 돈다. 전에는 창을 닫으면 그 정리 없이 죽어서 포트가 열린 채, 어댑터가 WSL에 간 채로 남았다 */
+static volatile sig_atomic_t stop_asked;
+
+static void on_stop(int sig)
+{
+    (void)sig;
+    stop_asked = 1;
+}
+
+static void stop_hook(void)
+{
+    struct sigaction sa = { .sa_handler = on_stop };
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGHUP, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+}
+
 static int sock = -1;
 /* 재접속(아래 rejoin). 소켓은 수신 스레드만 바꾸고, 바꾸는 동안 입력 스레드가 쓰지 못하게 sock_mu로 지킨다 */
 #define REJOIN_TRIES  16             /* 다시 붙어 보는 횟수 */
@@ -728,18 +748,19 @@ static room_t room;
 static char room_server[4200];           /* 띄울 서버: 이 실행 파일 옆의 server */
 static char room_name_path[512];         /* 이름을 적어 두는 파일: ~/.ssp_name */
 static char room_host[64];               /* 화면에서 고른 서버의 주소 */
-static int room_sock = -1;               /* 입장 화면이 그 서버에 미리 붙어 둔 소켓(없으면 -1). 못 붙으면 화면에 남는다 */
 
-/* 고른 방에 붙어 본다. 붙었으면 1(room_sock에 둔다). 못 붙었으면 방 화면에 알리고 0: 프로그램을 끝내지 않고 그 화면에
- * 그대로 있다(전에는 여기서 못 붙으면 게임이 꺼졌다) */
+/* 고른 방에 붙어 본다. 붙으면 1, 못 붙으면 방 화면에 알리고 0: 프로그램을 끝내지 않고 그 화면에 그대로 있다(전에는
+ * 여기서 못 붙으면 게임이 꺼졌다). 붙어 본 소켓은 바로 닫는다: 이 뒤에 에어팟을 기다리는 시간이 있을 수 있고, 서버는
+ * 붙은 뒤 3초 안에 인사(HELLO)가 없으면 끊는다. 진짜 접속은 인사를 바로 보낼 수 있을 때 main이 새로 한다 */
 static int room_enter(const char **host, int *port)
 {
     snprintf(room_host, sizeof room_host, "%s", room.go_host);
-    room_sock = connect_to(room_host, room.go_port);
-    if (room_sock < 0) {
+    int fd = connect_to(room_host, room.go_port);
+    if (fd < 0) {
         snprintf(room.note, sizeof room.note, "그 방에 들어가지 못했어요. 다시 해 봐요");
         return 0;
     }
+    close(fd);
     *host = room_host;
     *port = room.go_port;
     return 1;
@@ -1555,6 +1576,38 @@ static void draw_lobby_hd(void)
     art_lobby(hd_img, seat, n, top, top_lines(&S.top, top, 6), (double)(now_ms() - S.phase_at) / 1000.0);
 }
 
+/* 규칙 설명을 큰 그림에 바로 그린다. 그림이 너무 작아 못 그렸으면 0이다(그때는 캔버스에 그린 scene_card를 키운다).
+ * 뛰는 사람이 모두 스페이스를 눌러야 게임이 시작하므로(서버의 start_card) 자리마다 눌렀는지 보여 준다. 이 단계에서
+ * ready[]는 "다 읽었다"이다. 자리에 있지만 뛰지 않는 사람(보스전 2페이즈에서 쓰러진 사람)은 관전으로 둔다 */
+static int draw_card_hd(void)
+{
+    const phase_msg_t *ph = &S.ph;
+    static int64_t ready_at[PROTO_SEATS], seen_at = -1;  /* 자리마다 준비한 것을 처음 본 때. 그때부터 자리를 칠해 보인다 */
+    int64_t now = now_ms();
+    if (seen_at != S.phase_at) { memset(ready_at, 0, sizeof ready_at); seen_at = S.phase_at; }
+    keycap_press_t press = keys_now();
+    art_card_t c = {
+        .title = ph->title, .rule = ph->rule, .controls = ph->controls, .verb = ph->verb,
+        .round = ph->round, .n_rounds = ph->n_rounds, .phase2 = S.boss_seen, .keys_down = press.down,
+    };
+    for (int s = 0; s < PROTO_SEATS && s < (int)(sizeof c.seat / sizeof c.seat[0]); s++) {
+        art_card_seat_t *st = &c.seat[s];
+        st->name = ph->name[s];
+        st->color = s;
+        st->me = s == ph->me;
+        if (!ph->seated[s]) st->state = ART_SEAT_EMPTY;
+        else if (ph->pane_of[s] < 0) st->state = ART_SEAT_OUT;
+        else if (!ph->ready[s]) { st->state = ART_SEAT_WAIT; ready_at[s] = 0; }
+        else {
+            if (!ready_at[s]) ready_at[s] = now;
+            float k = (float)(now - ready_at[s]) / 250.0f;
+            st->state = ART_SEAT_READY;
+            st->fill = k >= 1.0f ? 1.0f : 1.0f - (1.0f - k) * (1.0f - k);
+        }
+    }
+    return art_card(hd_img, &c, (double)(now - S.phase_at) / 1000.0);
+}
+
 static void show_hd(void)
 {
     const term_caps_t *tc = term_caps();
@@ -1609,6 +1662,7 @@ static int run_title(const char **host, int *port)
     int64_t began = now_ms();
 
     for (int tick = 0; ; tick++) {
+        if (stop_asked) return 0;                    /* 창이 닫혔다: 나가기를 고른 것과 같은 길로 끝낸다 */
         int hd = gfx_sixel && hd_prepare();
         pods_view_t pv;
         room_view_t rv;
@@ -1704,6 +1758,7 @@ static int run_screen(void)
         clock_gettime(CLOCK_REALTIME, &until);
         until.tv_nsec += 50 * 1000000L;
         if (until.tv_nsec >= 1000000000L) { until.tv_nsec -= 1000000000L; until.tv_sec++; }
+        if (stop_asked) quit_with("");               /* 창이 닫혔다: Q를 누른 것과 같은 길로 끝낸다 */
         pthread_mutex_lock(&S.mu);
         if (!S.dirty && !S.quit) pthread_cond_timedwait(&S.cv, &S.mu, &until);
         if (S.quit) { pthread_mutex_unlock(&S.mu); break; }
@@ -1720,6 +1775,7 @@ static int run_screen(void)
         int warn = boss && !gate && S.boss.outcome == BOSS_GOING && S.boss.tick == 0 && !S.boss_help &&
                    warn_age >= 0 && warn_age < BOSS_VIEW_WARN_MS;
         int rank = S.have_phase && S.ph.phase == PH_RANK && !S.rejoining && !gate;    /* 랭킹은 오로라 위에 얹는다 */
+        int card = S.have_phase && S.ph.phase == PH_CARD && !S.rejoining && !gate, card_hd = 0;   /* 규칙 설명도 바로 그린다 */
         double rank_t = (double)(now_ms() - S.phase_at - (S.gate == 2 ? GATE_MS : 0)) / 1000.0, wipe = wipe_progress();
         if (rank_t < 0.0) rank_t = 0.0;
         if (hd && warn) {
@@ -1729,6 +1785,8 @@ static int run_screen(void)
             boss_view_draw_hd(hd_img, &S.boss, &v);
         } else if (hd && lobby) {
             draw_lobby_hd();
+        } else if (hd && card && (card_hd = draw_card_hd())) {
+            /* 그렸다. 단계가 바뀔 때 쓸고 지나가는 것(wipe)은 아래에서 같이 입힌다 */
         } else if (hd) {
             ui_text_capture_begin(full);
             draw(full);
@@ -1744,7 +1802,7 @@ static int run_screen(void)
 
         if (hd) {
             if (rank && !fight) hd_rank_from_canvas(full, items, n_items, rank_t);
-            else if (!fight && !lobby && !warn) hd_from_canvas(full, items, n_items);
+            else if (!fight && !lobby && !warn && !card_hd) hd_from_canvas(full, items, n_items);
             if (wipe >= 0.0 && !fight && !lobby && !warn) wipe_image(hd_img, wipe);
             show_hd();
         } else {
@@ -1931,6 +1989,7 @@ int main(int argc, char **argv)
             printf("터미널에서 실행해 주세요\n");
             return 2;
         }
+        stop_hook();                                 /* term_enter가 건 "터미널만 되돌리고 죽기"를 "정리하고 끝내기"로 바꾼다 */
         /* 터미널이 그림을 받아 주면 화면을 픽셀 그림으로 보낸다. 그때 --scale은 그림 배율의 상한이다 */
         gfx_sixel = strcmp(gfx, "sixel") == 0 || (strcmp(gfx, "auto") == 0 && term_caps()->sixel);
         if (gfx_sixel) {
@@ -1965,8 +2024,10 @@ int main(int argc, char **argv)
             room_setup(host, port, name);
             int enter = run_title(&host, &port);
             if (room.name[0]) name = room.name;      /* 화면에서 정한(또는 적어 둔) 이름 */
-            for (int64_t until = now_ms() + (pods.stage == PODS_HANDOVER ? 12000 : 2500);
-                 enter && (pods.stage == PODS_HANDOVER || pods.stage == PODS_CONNECT || pods.stage == PODS_START) && now_ms() < until;) {
+            /* 통로를 여는 중이면 2.5초까지만 기다린다. 어댑터를 넘겨받는 중이면(더 오래 걸린다) 기다리지 않고 이번 판은
+             * 에어팟 없이 간다: 기다리는 동안 화면이 멈춰 보인다 */
+            for (int64_t until = now_ms() + 2500;
+                 enter && (pods.stage == PODS_CONNECT || pods.stage == PODS_START) && now_ms() < until;) {
                 pods_setup_tick(&pods, now_ms());
                 usleep(20000);
             }
@@ -1981,7 +2042,7 @@ int main(int argc, char **argv)
         }
     }
 
-    sock = room_sock >= 0 ? room_sock : connect_to(host, port);
+    sock = connect_to(host, port);
     if (sock < 0) {
         if (!bot) term_leave();
         printf("%s:%d 에 접속할 수 없습니다\n", host, port);

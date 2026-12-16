@@ -165,37 +165,57 @@ static void text(image_t *im, float u, float x, float y, const char *s, rgb_t c,
 }
 
 /* ---- 글자 찍기 ---- */
-/* 밝기의 단계마다 글자 하나. 글자의 모양(덮는 정도)은 크기가 바뀔 때 한 번만 구해 두고 칸마다 그대로 옮겨 찍는다 */
-static const char ramp[] = " .':-~=+*xo%#8@";
-#define LEVELS ((int)sizeof ramp - 1)
+/* 밝기의 단계마다 글자 하나(ART_RAMP). 글자의 모양(덮는 정도)은 크기가 바뀔 때 한 번만 구해 두고 칸마다 그대로 옮겨
+ * 찍는다. 보스전의 등장 컷도 이 두 함수로 찍는다(art_grid.h) */
 #define MASK_PAD 3
-static struct { int w, h; uint8_t *a; } mask[sizeof ramp];
-static float mask_cell;
+static const char ramp[] = ART_RAMP;
+#define LEVELS ART_LEVELS
 
-static int masks_build(float cell)
+int art_glyphs_build(art_glyphs_t *g, float cell)
 {
+    if (g->cell == cell && g->a[1]) return 1;
     int w = (int)ceilf(cell * 0.5f) + 2 * MASK_PAD, h = (int)ceilf(cell) + 2 * MASK_PAD;
     image_t *tmp = image_new(w, h);
     if (!tmp) return 0;
     for (int i = 1; i < LEVELS; i++) {
         const char s[2] = { ramp[i], '\0' };
-        uint8_t *a = realloc(mask[i].a, (size_t)w * (size_t)h);
+        uint8_t *a = realloc(g->a[i], (size_t)w * (size_t)h);
         if (!a) { image_free(tmp); return 0; }
         hd_fill(tmp, hd_rgb(0, 0, 0));
         hd_text(tmp, (float)MASK_PAD, (float)MASK_PAD, s, hd_rgb(255, 255, 255), cell, 1.0f);
         for (int k = 0; k < w * h; k++) a[k] = tmp->px[(size_t)k * 3];
-        mask[i].w = w; mask[i].h = h; mask[i].a = a;
+        g->a[i] = a;
     }
     image_free(tmp);
-    mask_cell = cell;
+    g->w = w; g->h = h; g->cell = cell;
     return 1;
 }
 
-typedef struct { image_t *im; float cell; int beat; } glyph_job_t;
+void art_glyph_put(image_t *im, const art_glyphs_t *g, int i, float cx, float cy, int r, int gr, int b, int y_lo, int y_hi)
+{
+    if (i < 1 || i >= LEVELS || !g->a[i]) return;
+    int bx = (int)floorf(cx - g->cell * 0.25f + 0.5f) - MASK_PAD, by = (int)floorf(cy - g->cell * 7.0f / 12.0f + 0.5f) - MASK_PAD;
+    int w = g->w, h = g->h;
+    if (y_lo < 0) y_lo = 0;
+    if (y_hi > im->h) y_hi = im->h;
+    int py0 = by < y_lo ? y_lo - by : 0, py1 = by + h > y_hi ? y_hi - by : h;
+    for (int py = py0; py < py1; py++) {
+        const uint8_t *row = g->a[i] + (size_t)py * (size_t)w;
+        for (int px = 0; px < w; px++) {
+            int a = row[px], x = bx + px;
+            a = a < 48 ? 0 : (a < 160 ? 128 : 255);        /* 가장자리의 섞임도 세 단계로 묶는다 */
+            if (!a || x < 0 || x >= im->w) continue;
+            uint8_t *p = im->px + ((size_t)(by + py) * (size_t)im->w + (size_t)x) * 3;
+            p[0] = (uint8_t)(p[0] + (r - p[0]) * a / 255);
+            p[1] = (uint8_t)(p[1] + (gr - p[1]) * a / 255);
+            p[2] = (uint8_t)(p[2] + (b - p[2]) * a / 255);
+        }
+    }
+}
 
-/* 색을 16단계마다 하나로 묶는다. 글자 그림은 칸마다 색이 조금씩 달라서 그대로 보내면 Sixel의 색 번호가 띠마다 아주
- * 많아진다(보낼 양은 띠마다 쓰인 색의 수에 비례한다). 묶어도 눈으로는 차이가 거의 없다 */
-static inline uint8_t q16(float v) { int i = (int)(v > 255.0f ? 255.0f : v); return (uint8_t)((i & ~15) | 8); }
+static art_glyphs_t glyphs;
+typedef struct { image_t *im; float cell; int beat; } glyph_job_t;
+#define q16 art_q16
 
 /* 글자 칸의 줄 from부터 to 앞까지가 차지하는 픽셀 줄들을 그린다. 글자는 칸보다 조금 커서 위아래 줄로 넘어가므로
  * 이웃한 줄의 글자도 찍되 자기 픽셀 줄만 건드린다(여러 스레드가 같은 픽셀을 쓰지 않는다) */
@@ -227,23 +247,8 @@ static void glyph_rows(int from, int to, void *arg)
             int i = (int)(g->lum * (float)(LEVELS - 1) + 0.5f + (art_hash2(c * 31 + job->beat, r) - 0.5f) * 1.6f);
             i = i < 1 ? 1 : (i >= LEVELS ? LEVELS - 1 : i);
             float k = 0.45f + 0.55f * g->lum;
-            int cr = q16(g->r * k), cg = q16(g->g * k), cb = q16(g->b * k);
-            int bx = (int)floorf(((float)c + 0.5f) * GW - job->cell * 0.25f + 0.5f) - MASK_PAD;
-            int by = (int)floorf(((float)r + 0.5f) * GH - job->cell * 7.0f / 12.0f + 0.5f) - MASK_PAD;
-            int w = mask[i].w, h = mask[i].h;
-            int py0 = by < y_lo ? y_lo - by : 0, py1 = by + h > y_hi ? y_hi - by : h;
-            for (int py = py0; py < py1; py++) {
-                const uint8_t *row = mask[i].a + (size_t)py * (size_t)w;
-                for (int px = 0; px < w; px++) {
-                    int a = row[px], x = bx + px;
-                    a = a < 48 ? 0 : (a < 160 ? 128 : 255);        /* 가장자리의 섞임도 세 단계로 묶는다 */
-                    if (!a || x < 0 || x >= im->w) continue;
-                    uint8_t *p = im->px + ((size_t)(by + py) * (size_t)im->w + (size_t)x) * 3;
-                    p[0] = (uint8_t)(p[0] + (cr - p[0]) * a / 255);
-                    p[1] = (uint8_t)(p[1] + (cg - p[1]) * a / 255);
-                    p[2] = (uint8_t)(p[2] + (cb - p[2]) * a / 255);
-                }
-            }
+            art_glyph_put(im, &glyphs, i, ((float)c + 0.5f) * GW, ((float)r + 0.5f) * GH, q16(g->r * k), q16(g->g * k), q16(g->b * k),
+                          y_lo, y_hi);
         }
 }
 
@@ -287,7 +292,7 @@ static float art_draw(image_t *im, int bg, double t, int panel)
     /* 칸마다 밝기에 맞는 글자를 찍는다. 같은 밝기여도 칸마다 글자를 조금 흩지만 시간에 따라 바꾸지는 않는다.
      * 움직이지 않는 곳은 프레임마다 똑같아야 터미널에 다시 보내지 않는다(sixel.c는 바뀐 곳만 보낸다) */
     float cell = GH * 1.2f;
-    if (cell != mask_cell && !masks_build(cell)) return 0.0f;
+    if (!art_glyphs_build(&glyphs, cell)) return 0.0f;
     glyph_job_t job = { im, cell, 0 };
     par_for(ROWS, 6, glyph_rows, &job);
     return u;

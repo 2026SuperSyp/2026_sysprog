@@ -57,9 +57,10 @@ float boss_view_fly_lift(const boss_snap_t *b);
  * 시프봇의 키 안내는 그리지 않는다(그때는 boss_view_draw로 240x134에 그린 것을 키워 쓴다). */
 void boss_view_draw_hd(struct image *im, const boss_snap_t *b, const boss_view_t *v);
 
-/* 보스전이 시작하기 전의 등장 컷을 픽셀 그림에 그린다(boss_view_hd.c): 붉게 맥박 치는 바탕, 위아래로 흐르는 경고 띠,
- * 깜빡이는 "WARNING", 다가오는 큰 초파리의 그림자, 차오르는 체력 막대. age_ms는 보스전 단계에 들어온 뒤 지난 시간,
- * hp는 초파리의 체력이다. 글자 칸으로 보낼 때는 boss_view_draw가 같은 컷을 240x134에 그린다 */
+/* 보스전이 시작하기 전의 등장 컷(BOSS_VIEW_WARN_MS)을 픽셀 그림에 그린다(boss_intro_hd.c): 아래위의 검은 띠, 어둠 속의
+ * 두 눈, "WARNING"과 경고 띠, 빛이 쓸고 지나가며 드러나는 글자로 찍은 거대 초파리, 그 옆에서 물결처럼 켜지는 초파리의
+ * 뇌(뉴런의 실제 자리), 이름과 뉴런 수, 차오르는 체력 막대. age_ms는 보스전 단계에 들어온 뒤 지난 시간, hp는 초파리의
+ * 체력이다. 글자 칸으로 보낼 때는 boss_view_draw가 따로 만든 컷(draw_warning)을 240x134에 그린다 */
 void boss_view_warning_hd(struct image *im, int age_ms, int hp);
 
 #endif

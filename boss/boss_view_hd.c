@@ -1526,58 +1526,6 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
     draw_outcome(im, b, v->end_ms);
 }
 
-void boss_view_warning_hd(image_t *im, int age_ms, int hp)
-{
-    if (!im || im->w < SCREEN_W) return;
-    U = (float)im->w / HW;
-    float t = (float)age_ms / 1000.0f, pulse = 0.5f + 0.5f * sinf(t * 9.0f);
-    hd_fill(im, hd_rgb(16 + (int)(26.0f * pulse), 3, 7));
-    /* 다가오는 초파리의 그림자: 날개, 몸, 다리, 빨간 겹눈. 처음엔 작고 멀다 */
-    float s = 0.35f + 0.65f * (t < 1.6f ? t / 1.6f : 1.0f), cx = HW * 0.5f, cy = HH * 0.58f;
-    float shake = t > 1.4f && t < 1.7f ? 6.0f * sinf(t * 90.0f) : 0.0f;
-    cx += shake;
-    rgb_t sil = hd_rgb(28, 20, 18);
-    for (int side = -1; side <= 1; side += 2) {
-        hd_ellipse(im, (cx + (float)side * 95.0f * s) * U, (cy - 40.0f * s) * U, 110.0f * s * U, 42.0f * s * U, hd_rgb(150, 165, 185), 0.28f);
-        for (int k = 0; k < 3; k++)                  /* 다리 셋 */
-            hd_line(im, cx * U, (cy + (float)(k * 22 - 10) * s) * U, (cx + (float)side * (80.0f + 14.0f * (float)k) * s) * U,
-                    (cy + (float)(k * 34 + 40) * s) * U, 7.0f * s * U, sil, 1.0f);
-    }
-    hd_ellipse(im, cx * U, (cy + 20.0f * s) * U, 58.0f * s * U, 82.0f * s * U, sil, 1.0f);
-    hd_ellipse(im, cx * U, (cy - 74.0f * s) * U, 50.0f * s * U, 38.0f * s * U, sil, 1.0f);
-    for (int side = -1; side <= 1; side += 2) {
-        float glow = 0.6f + 0.4f * pulse;
-        hd_ellipse(im, (cx + (float)side * 34.0f * s) * U, (cy - 82.0f * s) * U, 24.0f * s * U, 28.0f * s * U,
-                   hd_rgb((int)(220.0f * glow), 24, 24), 1.0f);
-        hd_ellipse(im, (cx + (float)side * 28.0f * s) * U, (cy - 92.0f * s) * U, 6.0f * s * U, 6.0f * s * U, hd_rgb(255, 200, 200), 0.8f);
-    }
-    /* 위아래의 경고 띠: 노랑 바탕에 검은 사선이 흐른다 */
-    for (int band = 0; band < 2; band++) {
-        float by = band ? HH - 58.0f : 18.0f, bh = 34.0f, off = fmodf(t * 150.0f, 56.0f) * (band ? -1.0f : 1.0f);
-        hd_rect(im, 0.0f, by * U, (float)im->w, bh * U, hd_rgb(250, 200, 40), 1.0f);
-        for (float x = -112.0f + off; x < HW + 112.0f; x += 56.0f)
-            hd_line(im, x * U, (by + bh - 3.0f) * U, (x + 22.0f) * U, (by + 3.0f) * U, 12.0f * U, hd_rgb(24, 18, 10), 1.0f);
-        hd_rect(im, 0.0f, (by - 3.0f) * U, (float)im->w, 3.0f * U, hd_rgb(24, 18, 10), 1.0f);
-        hd_rect(im, 0.0f, (by + bh) * U, (float)im->w, 3.0f * U, hd_rgb(24, 18, 10), 1.0f);
-    }
-    /* 깜빡이는 WARNING과 한 줄 */
-    const char *w = "WARNING", *sub = "거대 초파리 출현!";
-    float k = 4.2f, tw = (float)ui_text_w(w) * k;
-    rgb_t wc = ((int)(t * 5.0f) & 1) ? hd_rgb(255, 245, 235) : hd_rgb(255, 50, 40);
-    text(im, (HW - tw) * 0.5f + 3.0f, 66.0f + 3.0f, w, hd_rgb(0, 0, 0), k, 0.7f);
-    text(im, (HW - tw) * 0.5f, 66.0f, w, wc, k, 1.0f);
-    float sw = (float)ui_text_w(sub) * 1.5f;
-    text(im, (HW - sw) * 0.5f, 120.0f, sub, hd_rgb(255, 230, 210), 1.5f, t > 0.3f ? 1.0f : t / 0.3f);
-    /* 초파리 체력 막대가 차오른다 */
-    float fill = t < 0.5f ? 0.0f : (t > 1.7f ? 1.0f : (t - 0.5f) / 1.2f), bw = 420.0f, bx = (HW - bw) * 0.5f, by2 = HH - 94.0f;
-    char line[32];
-    snprintf(line, sizeof line, "초파리 체력 %d", (int)((float)hp * fill + 0.5f));
-    plate(im, bx - 10.0f, by2 - 24.0f, bw + 20.0f, 44.0f, 0.8f);
-    text(im, bx, by2 - 20.0f, line, INK, 1.1f, 1.0f);
-    hd_rrect(im, bx * U, (by2 - 2.0f) * U, bw * U, 14.0f * U, 4.0f * U, hd_rgb(60, 20, 20), 1.0f);
-    if (fill > 0.0f) hd_rrect(im, bx * U, (by2 - 2.0f) * U, bw * fill * U, 14.0f * U, 4.0f * U, hd_rgb(230, 50, 45), 1.0f);
-}
-
 void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)
 {
     int eye = -1;

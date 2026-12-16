@@ -260,7 +260,10 @@ double airpods_yaw(airpods_yaw_t *y, const airpods_sample_t *s)
 
 /* ---- 끄덕임: 고개를 숙이고 든 각도 --------------------------------------------------------- */
 #define NOD_STILL_DEG_S 10.0         /* 회전이 이보다 느리면 고개가 멈춰 있다고 본다 */
-#define NOD_REST_S      1.5          /* 이만큼 멈춰 있으면 그 자세를 똑바로 보는 자세로 삼는다 */
+#define NOD_REST_S      1.5          /* 이만큼 멈춰 있으면 그 자세를 똑바로 보는 자세로 삼는다(처음, 그리고 조금 기운 자세) */
+#define NOD_NEAR_DEG    8.0          /* 지금의 기준에서 이보다 덜 기운 자세만 그렇게 빨리 기준으로 삼는다 */
+#define NOD_FAR_S       4.0          /* 더 기운 자세는 이만큼 멈춰 있어야 기준이 된다: 고개를 숙이고 있는 동안(S를 누르고 있는
+                                      * 동안) 기준이 따라오면 S가 풀리고, 고개를 들 때 든 것(W)으로 읽힌다 */
 #define NOD_SAME_COS    0.866        /* 똑바로 볼 때의 방향이 배울 때와 30도 넘게 다르면 재지 않는다 */
 #define RAD_TO_DEG      57.29577951308232
 
@@ -303,7 +306,12 @@ double airpods_nod(airpods_nod_t *n, const airpods_sample_t *s)
     n->last_ns = s->t_ns;
     if (dt < 0.0 || dt > GAP_S || sqrt(dot3(w, w)) * GYRO_DEG_S >= NOD_STILL_DEG_S) n->still_s = 0.0;
     else n->still_s += dt;
-    if (n->still_s >= NOD_REST_S) {
+    double need = NOD_REST_S;
+    if (n->have_rest) {                                          /* 지금의 기준에서 얼마나 기울어 있는가 */
+        double far[3], c0 = dot3(g, n->rest);
+        if (atan2(across(g, n->rest, far), c0) * RAD_TO_DEG >= NOD_NEAR_DEG) need = NOD_FAR_S;
+    }
+    if (n->still_s >= need) {
         memcpy(n->rest, g, sizeof n->rest);
         n->have_rest = 1;
     }
