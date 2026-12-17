@@ -571,3 +571,11 @@ int compose_my_pane_xy(int screen_x, int screen_y, int *pane_x, int *pane_y)
     *pane_y = y;
     return 1;
 }
+
+int compose_pane_to_screen(int pane_x, int pane_y, int *screen_x, int *screen_y)
+{
+    if (pane_x < 0 || pane_y < 0 || pane_x >= PANE_W || pane_y >= PANE_H) return 0;
+    *screen_x = ME_X + pane_x;
+    *screen_y = TOP_H + pane_y;
+    return 1;
+}

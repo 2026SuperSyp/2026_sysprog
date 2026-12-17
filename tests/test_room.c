@@ -194,6 +194,14 @@ static int lines(const char *prefix)
     return n;
 }
 
+/* 가짜 프로그램이 받은 것을 적는 일은 따로 도는 프로세스가 한다. 컴퓨터가 바쁘면 늦으므로, 그 줄이 적힐 때까지
+ * (ms까지) 걸음을 옮기며 기다렸다가 센다 */
+static int lines_within(room_t *r, const char *prefix, int ms)
+{
+    for (int64_t end = now_ms() + ms; lines(prefix) == 0 && now_ms() < end; usleep(2000)) tick(r);
+    return lines(prefix);
+}
+
 /* 자식이 하나도 남지 않았다(좀비도 없다) */
 static int no_children(void) { return waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD; }
 
@@ -825,7 +833,7 @@ static void test_host_gone(void)
     run_for(&r, 300);
     T_EQ_INT(r.step, RH_SERVER);
     T_CHECK(r.server_pid > 0);
-    T_EQ_INT(lines("server " PORT_ARG " --brain=real\n"), 1);
+    T_EQ_INT(lines_within(&r, "server " PORT_ARG " --brain=real\n", 3000), 1);
     skew += 6000;
     T_EQ_INT(run_to(&r, RH_FAIL, 1000), 1);
     T_CHECK(r.note[0] != '\0');

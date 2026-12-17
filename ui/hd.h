@@ -19,6 +19,7 @@
 #include "ui/pods_setup.h"           /* pods_view_t (art_pods) */
 #include "ui/prefs.h"                /* prefs_view_t (art_prefs) */
 #include "ui/room.h"                 /* room_view_t (art_room) */
+#include "screen.h"                  /* round_result_t (art_result) */
 
 #define HD_MAX_SCALE 10          /* 그림의 배율(240x134의 몇 배)의 한도: 2400x1340 */
 
@@ -106,6 +107,44 @@ typedef struct {
     uint64_t keys_down;              /* 지금 눌려 있는 키(keycap_bit의 비트). 그 자판이 눌린 모양이 된다 */
 } art_card_t;
 int art_card(image_t *im, const art_card_t *c, double t);
+
+/* 미니게임 진행 화면(play_hd.c)과 판정 화면(result_hd.c)을 픽셀 격자 그림으로 그린다. 글자 칸으로 보낼 때는
+ * compose_stage_frame과 screen_result가 그린다. 그림이 너무 작으면(가로 960 미만) 부르는 쪽이 캔버스를 키운다.
+ *
+ * 진행 화면: 하늘 무대에 내 칸과 초파리 칸을 굵은 색 틀로 나란히, 틀 밑에 큰 명찰, 위 가운데에 남은 시간과 라운드,
+ * 두 틀의 윗변에 도화선, 오른쪽 열에 진행자 시프봇과 다른 사람의 명찰과 초파리 뇌. 글자 칸 화면이 보이는 것(할 일 한 마디,
+ * 마지막 3초, 판정 한 마디, 콤보와 피버, 득점과 실점의 효과, 가만히 있을 때의 안내, 부활과 넘기기, 빨리 감기, 관전)을
+ * 모두 같은 때에 보인다. hud->watch가 다른 칸이나 WATCH_FLY이면 시프봇 자리에 그것을 보인다(-1이면 시프봇).
+ * 내 칸은 그림에서 격자 (ART_PLAY_ME_X, ART_PLAY_ME_Y)부터 PANE_W x PANE_H칸이다 */
+#define ART_PLAY_ME_X 10
+#define ART_PLAY_ME_Y 26
+typedef struct {
+    const hud_t *hud;
+    int n, me;                       /* 칸 수와 크게 보이는 칸 */
+    canvas_t *const *panes;          /* 칸마다의 그림(n개) */
+    const canvas_t *fly;
+    const char *name[8];             /* 칸마다 그 사람의 이름 */
+    int color[8];                    /* 칸마다 그 사람 색의 번호(자리 번호, 0~2) */
+    int score[8];
+    int lives[8];                    /* 칸마다 남은 기회. 모르면 -1 */
+    int n_rounds;
+    int phase2;                      /* 보스전 2페이즈다(라운드 대신 "보스전"이라 적는다) */
+    const char *watching;            /* 관전 중이면 보고 있는 사람의 이름, 아니면 NULL */
+    double t;                        /* 이 화면이 뜬 뒤 흐른 초(관전 띠의 깜빡임) */
+} art_play_t;
+void art_play(image_t *im, const art_play_t *v);
+/* 그림(img_w x img_h)의 픽셀 (px, py)가 내 칸 안이면 1을 돌려주고 칸 기준 좌표를 채운다(마우스) */
+int  art_play_pane_xy(int img_w, int img_h, int px, int py, int *x, int *y);
+
+/* 판정 화면: 참가자마다 단상(높이 = 점수), 초파리 점수의 선, 결과 한 마디와 딱지, 시프봇의 말, 내 보너스 영수증.
+ * screen_result가 보이는 것을 모두 같은 때에 보인다. bg는 바탕(0 하늘과 색종이, 1 평행 줄무늬와 깃발 줄, 2 무대 커튼과
+ * 조명, 3 전구 테두리). round, n_rounds는 위에 "2/4판 끝"으로 적는다(0이면 적지 않는다).
+ * 바탕의 차례: art_result_key로 그 판의 열쇠를 만들고(1라운드의 스테이지 이름과 참가자 이름. 모든 참가자가 받는 같은 값)
+ * art_result_bg가 라운드마다 바탕을 고른다. 네 라운드마다 넷이 한 번씩 나오고 판마다 차례가 다르다 */
+#define ART_RESULT_BGS 4
+void     art_result(image_t *im, const round_result_t *r, int bg, int round, int n_rounds);
+uint32_t art_result_key(const char *title, const char *const *names, int n);
+int      art_result_bg(uint32_t key, int round);
 
 /* 초파리의 뇌를 앞에서 본 모습을 글자로 찍는다(brain_art.c, 보스전의 등장 컷이 쓴다). 진짜 뉴런의 자리
  * (ui/assets/brain_front.bin, tools/brain_front.py)를 글자 칸마다 세어 빽빽한 곳일수록 획이 많은 글자를 찍는다. 파일이

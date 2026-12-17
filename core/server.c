@@ -1293,12 +1293,15 @@ static void on_stage_readable(void)
 
 /* 틱의 박자는 주기 타이머가 준다. 서버가 뜰 때 setitimer로 TICK_MS마다 SIGALRM이 오게 해 두었다. 시그널 스레드가
  * 그것을 받아 사건으로 넣으면 게임 마스터가 다음 틱을 진행한다(아래 game_master). 여기서는 "다음 SIGALRM에 틱을
- * 진행해 달라"고 적어 두고, 신호가 오지 않을 때를 대비해 마감을 두 틱 뒤로 잡아 둔다(안전망) */
-static int timer_wants;
+ * 진행해 달라"고 적어 두고, 신호가 오지 않을 때를 대비해 마감을 두 틱 뒤로 잡아 둔다(안전망).
+ * 부탁은 그 단계에서만 통한다(timer_phase). 틱 사이에 단계가 바뀌면(스테이지의 결과가 와서 판정으로, 스테이지가 죽어
+ * 다음 규칙 카드로) 새 단계의 마감은 제 시간까지 가야 한다: 그러지 않으면 다음 SIGALRM이 판정 화면을 한 틱 만에 넘긴다 */
+static int timer_wants, timer_phase;
 
 static void tick_by_timer(int64_t now)
 {
     timer_wants = 1;
+    timer_phase = phase;
     deadline = now + 2 * TICK_MS;
 }
 
@@ -1589,7 +1592,7 @@ static void game_master(void)
                 else if (e.type == EV_INPUT) on_input(&e);
                 else if (e.type == EV_BRAIN) brain_sup_stalled((uint32_t)e.gen);
                 else if (e.type == EV_CTL) on_ctl(e.name);
-                else if (e.signo == SIGALRM) { if (timer_wants) deadline = now_ms(); }      /* 주기 타이머: 틱을 진행할 때다 */
+                else if (e.signo == SIGALRM) { if (timer_wants && phase == timer_phase) deadline = now_ms(); }      /* 주기 타이머: 틱을 진행할 때다 */
                 else if (e.signo == SIGCHLD) reap_children();
                 else if (e.signo == SIGINT || e.signo == SIGTERM) { stage_kill(); exit(0); }
             }

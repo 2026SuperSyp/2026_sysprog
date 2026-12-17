@@ -138,6 +138,9 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
                          int n_players, int me, const hud_t *hud);
 /* 전체 화면의 좌표가 me의 칸 안이면 1을 돌려주고 칸 기준 좌표를 채운다. */
 int  compose_my_pane_xy(int screen_x, int screen_y, int *pane_x, int *pane_y);
+/* 거꾸로: 내 칸 기준 좌표를 전체 화면의 좌표로 바꾼다. 칸 밖이면 0. 서버는 마우스를 전체 화면 좌표로 받아
+ * compose_my_pane_xy로 칸 좌표를 얻으므로, 다른 배치로 그린 화면(ui/play_hd.c)은 이것으로 바꿔 보낸다 */
+int  compose_pane_to_screen(int pane_x, int pane_y, int *screen_x, int *screen_y);
 /* 초파리 뇌 표시 하나를 (x, y)부터 BRAIN_PANEL_W x BRAIN_PANEL_H 크기로 그린다(테두리는 그 바깥 한 픽셀).
  * 미니게임 화면의 오른쪽 아래에 놓는 것과 같은 그림이고, 보스전 화면도 이것을 쓴다.
  * map이 있으면 진짜 뇌의 지도를, 없으면 점 격자 그림을 그린다. stim, rate는 없으면 NULL이다. */

@@ -1,0 +1,569 @@
+/* 미니게임 진행 화면(픽셀 그림). 글자 칸으로 보낼 때는 ui/compose.c가 240x134에 그린다(그쪽은 그대로다).
+ *
+ * 그림을 288x160칸 격자로 본다(ui/arcade.h). 자리는 격자 칸으로 적는다.
+ *   바탕        하늘색 한 색 계열 무대에 큰 원 몇 개(무늬가 차분해서 어두운 게임 칸이 또렷하다)
+ *   위 띠       왼쪽: 조작 키(자판과 하는 일), 그 밑 줄에 콤보 딱지. 가운데: 남은 시간(소수 한 자리)과 라운드.
+ *               오른쪽: TAB 안내, 그 밑 줄에 초파리와의 점수 차이(앞뒤가 바뀐 순간에는 "역전!", "추월당함!")
+ *   가운데      내 칸(그 사람 색의 굵은 틀) | 초파리 칸(짙은 보라 틀). 두 틀의 윗변을 남은 시간만큼의 도화선이 지난다
+ *   아래        틀 밑의 큰 명찰: 내 것은 "나" 깃발, 남은 기회(하트), 점수. 초파리 것은 톱니 판에 점수
+ *   오른쪽 열   진행자 시프봇(말풍선으로 응원하거나 놀란다)과 다른 사람의 명찰, 맨 밑에 초파리 뇌.
+ *               TAB으로 시프봇 자리에 다른 사람의 칸(반 크기)이나 키보드 치는 초파리를 볼 수 있다
+ * 덧그림은 글자 칸 화면(ui/compose.c)과 같은 때에 같은 것을 띄운다: 게임이 시작하고 1초의 할 일 한 마디, 마지막 3초의
+ * 큰 초, 판정 한 마디(PERFECT, 좋아!, 아슬!), 득점과 실점의 테두리 깜빡임과 불꽃, 실점의 흔들림, 피버의 무지개 테두리,
+ * 가만히 있는 사람에게 할 일과 조작 키, 뛰는 중이 아닌 사람에게 부활과 넘기기 안내, 빨리 감기, 관전 띠.
+ *
+ * 바탕(하늘과 원)은 그림 크기가 바뀔 때만 그려 두고 장마다 옮긴다. 도화선의 불꽃은 2틱마다 바뀐다(보내는 양을 줄인다). */
+#include "ui/arcade.h"
+#include "core/combo.h"
+#include "brain.h"
+#include "brain/brain_host.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* 자리(격자 칸) */
+#define T    5                   /* 게임 칸 틀의 두께 */
+#define MX   ART_PLAY_ME_X       /* 내 칸의 왼쪽 */
+#define FX   120                 /* 초파리 칸의 왼쪽 */
+#define PY   ART_PLAY_ME_Y       /* 두 칸의 위 */
+#define CX   225                 /* 오른쪽 열 */
+#define CW   60
+#define TIMER_CX (MX + PANE_W + T + 3)     /* 남은 시간 판의 가운데(두 칸 사이) */
+#define PLATE_Y  (PY + PANE_H + T + 3)     /* 틀 밑 명찰의 위 */
+#define BRAIN_Y  (PX_GH - 2 - BRAIN_PANEL_H)
+
+/* 색 */
+static const rgb_t INK = { 0x1c, 0x16, 0x30 }, PAPER = { 0xff, 0xff, 0xff }, ACC = { 0xff, 0xd8, 0x2a }, ACC2 = { 0xff, 0x7c, 0x1c },
+                   GOOD = { 0x2e, 0xc2, 0x4e }, BAD = { 0xf0, 0x2c, 0x44 }, FLY_DARK = { 0x4a, 0x16, 0x5c }, FLY_HI = { 0xff, 0xa6, 0xb8 },
+                   PANEL = { 0x26, 0x2a, 0x6a }, BEZEL = { 0x3a, 0x40, 0x96 }, SKY = { 0x4c, 0xbe, 0xf8 }, SKY_B = { 0x74, 0xcf, 0xff },
+                   SKY_C = { 0x9a, 0xdc, 0xff }, FUSE_A = { 0xf4, 0xc0, 0x78 }, FUSE_B = { 0xc4, 0x84, 0x44 },
+                   HOT = { 0xff, 0xf0, 0x40 }, HOT2 = { 0xff, 0x60, 0x20 }, PURPLE = { 0x9a, 0x5a, 0xe8 }, GRAY = { 0x9a, 0xa0, 0xb4 };
+const rgb_t ARCADE_SEAT[3] = { { 0x16, 0x8c, 0xe8 }, { 0x3e, 0xc0, 0x34 }, { 0xff, 0x5a, 0xa2 } };
+
+/* 어두운 판 위의 글자에 쓰는 밝은 빨강(BAD는 어두운 판에서 대비가 4.5:1에 못 미친다), 관전 띠의 판 */
+static const rgb_t BAD_T = { 0xff, 0x5a, 0x6e }, PURPLE_D = { 0x5a, 0x2e, 0xa8 };
+
+/* 매끈한 글자의 크기(격자 칸, 한글 한 글자 칸의 높이). 1440x804(칸 5픽셀)에서 TS는 35픽셀, 960x536(칸 3픽셀)에서 21픽셀 */
+#define TS   7.0f                /* 쪽지, 이름, 말풍선 */
+#define TS_T 6.5f                /* 높이 10칸 판 위의 글 */
+#define TS_S 6.0f                /* 남은 시간 판의 라운드, "점" */
+
+static pf_ink_t ink_col(rgb_t c) { return (pf_ink_t){ c, c, INK, INK, 1, 1 }; }
+static pf_ink_t ink_num(rgb_t top, rgb_t bot) { return (pf_ink_t){ top, bot, INK, INK, 1, 1 }; }
+static tx_ink_t tink(rgb_t c) { return (tx_ink_t){ c, INK, 1, 0, 0 }; }
+static rgb_t lighten(rgb_t c, float k) { return hd_mix(c, PAPER, k); }
+static rgb_t darken(rgb_t c, float k) { return hd_mix(c, (rgb_t){ 0, 0, 0 }, k); }
+
+/* ---- 자리 계산(검사가 부른다) ---- */
+int art_play_pane_xy(int img_w, int img_h, int px, int py, int *x, int *y)
+{
+    int s = px_scale(img_w), ox = (img_w - PX_GW * s) / 2, oy = (img_h - PX_GH * s) / 2;
+    if (px < ox || py < oy) return 0;
+    int gx = (px - ox) / s - MX, gy = (py - oy) / s - PY;
+    if (gx < 0 || gy < 0 || gx >= PANE_W || gy >= PANE_H) return 0;
+    *x = gx;
+    *y = gy;
+    return 1;
+}
+
+/* ---- 바탕: 하늘과 큰 원. 그림 크기가 바뀔 때만 그린다 ---- */
+static void background(image_t *im)
+{
+    static uint8_t *bg;
+    static int bg_w, bg_h;
+    size_t n = (size_t)im->w * (size_t)im->h * 3;
+    if (bg && bg_w == im->w && bg_h == im->h) { memcpy(im->px, bg, n); return; }
+    px_t P = px_begin(im), *p = &P;
+    int x0, y0, w, h;
+    px_bounds(p, &x0, &y0, &w, &h);
+    px_rect(p, x0, y0, w, h, SKY);
+    static const int C[7][3] = { { 20, 20, 34 }, { 70, 150, 26 }, { 150, 40, 22 }, { 250, 30, 40 }, { 236, 130, 30 }, { 120, 100, 14 }, { 196, 150, 18 } };
+    for (int k = 0; k < 7; k++) px_disc(p, C[k][0], C[k][1], C[k][2], k % 2 ? SKY_B : SKY_C, k % 2 ? SKY_B : SKY_C);
+    uint8_t *q = realloc(bg, n);
+    if (!q) return;
+    memcpy(q, im->px, n);
+    bg = q; bg_w = im->w; bg_h = im->h;
+}
+
+/* ---- 위 띠 ---- */
+/* 조작 키: 묶음마다 자판들과 하는 일. 왼쪽 위에서 시작해 [x0, x1) 안에서 다음 줄로 넘어간다. rows는 쓸 수 있는 줄 수 */
+static void controls(px_t *p, const hud_t *h, int x0, int x1, int y0, int rows, int blink)
+{
+    keycap_group_t g[KEYCAP_GROUPS];
+    int n = keycap_parse(h->controls, h->verb, g), x = x0, row = 0;
+    uint64_t down = h->keys ? h->keys->down : 0;
+    tx_ink_t lk = { blink ? ACC : PAPER, INK, 1, 1, 1 };   /* 하늘 위의 글: 어두운 테와 아래 그림자로 읽히게 */
+    for (int i = 0; i < n && row < rows; i++) {
+        int kw = 0;
+        for (int k = 0; k < g[i].n; k++) kw += px_keycap(NULL, 0, 0, g[i].key[k], 0, PAPER, INK, ACC) + 1;
+        int tw = (int)ceilf(tx_w(TS_T, g[i].what)) + 2;
+        if (x > x0 && x + kw + tw > x1) { row++; x = x0; }          /* 묶음째 다음 줄로 */
+        if (row >= rows) break;
+        for (int k = 0; k < g[i].n; k++) {
+            int bit = keycap_bit(g[i].key[k]);
+            x += px_keycap(p, x, y0 + row * 10, g[i].key[k], bit >= 0 && ((down >> bit) & 1u), PAPER, INK, ACC) + 1;
+        }
+        char what[48];
+        utf8_copy(what, sizeof what, g[i].what);
+        if (x + tw > x1) {                                           /* 키만으로 줄이 찼다: 하는 일은 다음 줄에, 줄이 없으면 줄여서 */
+            if (row + 1 < rows) { row++; x = x0; }
+            else tx_fit(TS_T, g[i].what, (float)(x1 - x - 3), what, sizeof what);
+        }
+        x += (int)ceilf(tx(p, (float)x + 1.0f, (float)(y0 + row * 10) + 1.0f, TS_T, what, &lk)) + 6;
+    }
+}
+
+/* 콤보 딱지(콤보 2 이상, 피버가 시작된 1초 동안 "피버!", 콤보 3 이상이 끊기면 "끊김"). 그린 줄 수(0 또는 1) */
+static int combo_chip(px_t *p, const juice_view_t *j, int x, int y)
+{
+    char buf[24];
+    if (j->combo >= 2) {
+        int shout = j->fever && j->fever_age < 20;
+        static const rgb_t warm[4] = { { 0xff, 0xd8, 0x2a }, { 0xff, 0x7c, 0x1c }, { 0xff, 0x8f, 0xc8 }, { 0xff, 0xff, 0xff } };
+        if (shout) snprintf(buf, sizeof buf, "피버!");
+        else snprintf(buf, sizeof buf, "콤보 X%d", j->combo);
+        rgb_t bg = j->combo >= FEVER_AT ? ACC2 : (j->combo >= 3 ? ACC : PAPER);
+        if (shout) bg = warm[(j->tick / 2) % 4];
+        int jump = j->gain_age < 3;
+        if (j->gain_age == 0) bg = PAPER;
+        int w = px_tag(p, x, y - jump, 10, TS_T, buf, bg, INK, 1);
+        /* 끊기기까지 남은 시간: 딱지 밑의 줄이 줄어든다 */
+        px_rect(p, x + 1, y + 9 - jump, (w - 2) * j->window / COMBO_WINDOW, 1, j->fever ? (rgb_t){ 0xff, 0x8f, 0xc8 } : INK);
+        return 1;
+    }
+    if (j->break_age < 16 && j->broken >= 3) {
+        px_tag(p, x, y, 10, TS_T, "끊김", INK, j->break_age < 2 ? BAD_T : GRAY, 1);
+        return 1;
+    }
+    return 0;
+}
+
+/* 남은 시간 판: 초시계, 남은 초(소수 한 자리), 라운드("2/4" 밑에 "판", 2페이즈는 "보스" 밑에 "전").
+ * 너비는 숫자가 바뀌어도 그대로 둔다(옆의 것이 움직이지 않게): 숫자는 "88.8", 라운드는 "판 수/판 수"의 너비로 잰다 */
+#define TIMER_NUM_X 14                                     /* 판의 왼쪽 끝에서 숫자까지 */
+static int timer_w(int n_rounds, int phase2, int *num_w, int *round_w)
+{
+    char buf[16];
+    pf_ink_t k = ink_num(PAPER, PAPER);
+    snprintf(buf, sizeof buf, "%d/%d", n_rounds, n_rounds);
+    int nw = px_num(NULL, 0, 0, "88.8", &k), rw = (int)ceilf(tx_w(TS_S, phase2 ? "보스" : buf));
+    if (rw < (int)ceilf(tx_w(TS_S, "보스"))) rw = (int)ceilf(tx_w(TS_S, "보스"));
+    if (num_w) *num_w = nw;
+    if (round_w) *round_w = rw;
+    return TIMER_NUM_X + nw + 3 + rw + 3;
+}
+
+static void timer(px_t *p, const hud_t *h, int n_rounds, int phase2)
+{
+    char buf[16];
+    int left = h->ticks_left > 0 ? h->ticks_left : 0;
+    float frac = h->n_ticks > 0 ? (float)left / (float)h->n_ticks : 0.0f;
+    int tenths = (left + 1) / 2;                           /* 20틱이 1초: 0.1초 단위 */
+    snprintf(buf, sizeof buf, "%d.%d", tenths / 10, tenths % 10);
+    int last = left < 60;
+    rgb_t top = last ? BAD : PAPER, bot = last ? BAD : (frac < 0.34f ? ACC : lighten(ACC, 0.5f));
+    pf_ink_t k = ink_num(top, bot);
+    int nw, rw, pw = timer_w(n_rounds, phase2, &nw, &rw), x0 = TIMER_CX - pw / 2;
+    px_plate(p, x0, 0, pw, 19, PANEL, INK, 2);
+    px_watch(p, x0 + 3, 3, last ? BAD : lighten(PANEL, 0.75f), INK);
+    px_num_c(p, x0 + TIMER_NUM_X + nw / 2, 2, buf, &k);
+    tx_ink_t lk = tink(PAPER);
+    float cx = (float)(x0 + pw - 3) - (float)rw * 0.5f;
+    if (phase2) {                                          /* 보스전 2페이즈: 판 수 대신 */
+        tx_c(p, cx, 2.0f, TS_S, "보스", &lk);
+        tx_c(p, cx, 10.0f, TS_S, "전", &lk);
+        return;
+    }
+    snprintf(buf, sizeof buf, "%d/%d", h->round, n_rounds > 0 ? n_rounds : h->round);
+    tx_c(p, cx, 2.0f, TS_S, buf, &lk);
+    tx_c(p, cx, 10.0f, TS_S, "판", &lk);
+}
+
+/* ---- 칸과 덧그림 ---- */
+static const rgb_t RAINBOW[8] = { { 0xf0, 0x2c, 0x44 }, { 0xff, 0x7c, 0x1c }, { 0xff, 0xd8, 0x2a }, { 0x3e, 0xc0, 0x34 },
+                                  { 0x2e, 0xe0, 0xf0 }, { 0x16, 0x8c, 0xe8 }, { 0x9a, 0x5a, 0xe8 }, { 0xff, 0x5a, 0xa2 } };
+
+/* 틀의 바깥 둘레(두께 t - 1)를 무지개로. 색 띠가 틱마다 돈다 */
+static void rainbow_frame(px_t *p, int x, int y, int w, int h, int t, int tick)
+{
+    int X = x - t + 1, Y = y - t + 1, W = w + 2 * t - 2, H = h + 2 * t - 2, k = 0;
+    #define RB(i) RAINBOW[(((i) / 6 - tick) % 8 + 8) % 8]
+    for (int i = 0; i < W; i++, k++) { px_rect(p, X + i, Y, 1, t - 2, RB(k)); px_rect(p, X + W - 1 - i, Y + H - (t - 2), 1, t - 2, RB(k + W + H)); }
+    for (int i = 0; i < H; i++, k++) { px_rect(p, X + W - (t - 2), Y + i, t - 2, 1, RB(k)); px_rect(p, X, Y + H - 1 - i, t - 2, 1, RB(k + W + H)); }
+    #undef RB
+}
+
+/* 득점의 불꽃(글자 칸 화면과 같은 자리와 때: ui/compose.c) */
+static uint32_t mix(uint32_t x, uint32_t y, uint32_t f)
+{
+    uint32_t h = (x * 73856093u) ^ (y * 19349663u) ^ (f * 83492791u);
+    h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+    return h;
+}
+
+static void spark(px_t *p, int side, uint32_t h, int a, int combo)
+{
+    rgb_t col = PAPER;
+    if (a >= 2) col = combo >= FEVER_AT ? RAINBOW[(h >> 20) % 8] : ((h >> 20) % 3 == 0 ? PAPER : (combo >= 3 ? ACC : GOOD));
+    int inset = 1 + (int)(h % 6), x = side ? MX + PANE_W - 3 - inset : MX + inset;
+    int y = PY + PANE_H - 20 - (int)((h >> 4) % 50) - a * (2 + (int)((h >> 10) % 3));
+    if (((h >> 13) + (uint32_t)a) % 3 == 0) x += side ? -1 : 1;
+    if (y <= PY + 14) return;
+    int sz = a < 7 && (h >> 16) % 3 != 0 ? 2 : 1;
+    px_rect(p, x, y, sz, sz, col);
+    if (y + sz + 1 < PY + PANE_H - 1) px_rect(p, x + sz / 2, y + sz, 1, 2, darken(col, 0.3f));
+}
+
+static void sparks(px_t *p, const juice_view_t *j)
+{
+    if (j->gain_age < 10) {
+        int n = 4 + j->gain / 2 + j->combo / 2;
+        if (n > 8) n = 8;
+        uint32_t at = (uint32_t)(j->tick - j->gain_age);
+        for (int side = 0; side < 2; side++)
+            for (int k = 0; k < n; k++) {
+                uint32_t h = mix(at, (uint32_t)(side * 16 + k), 41u);
+                int a = j->gain_age - (int)((h >> 24) % 2);
+                if (a >= 0) spark(p, side, h, a, j->combo);
+            }
+    }
+    if (j->fever)
+        for (int a = 0; a < 10 && a <= j->fever_age; a++)
+            for (int side = 0; side < 2; side++) {
+                uint32_t h = mix((uint32_t)(j->tick - a), (uint32_t)side, 97u);
+                if ((h >> 28) % 2 == 0) spark(p, side, h, a, j->combo);
+            }
+}
+
+/* 내 칸 위의 쪽지: 어두운 작은 판에 글 한 줄. 가로 가운데, 위 y. 높이를 돌려준다 */
+static int note(px_t *p, int y, const char *s, rgb_t col)
+{
+    char fit[64];
+    tx_fit(TS, s, (float)(PANE_W - 10), fit, sizeof fit);
+    int w = px_tag(NULL, 0, 0, 11, TS, fit, INK, col, 1);
+    px_tag(p, MX + (PANE_W - w) / 2, y, 11, TS, fit, INK, col, 1);
+    return 12;
+}
+
+/* 판정 한 마디: 내 칸 위쪽 가운데에 튀어나왔다가 떠오르며 사라진다(0.6초). low이면 마지막 3초의 큰 숫자가 떠 있어서
+ * 그 밑에 띄운다 */
+static void judge(px_t *p, const juice_view_t *j, int low)
+{
+    static const char *const word[] = { "", "PERFECT", "좋아!", "아슬!" };
+    const rgb_t col[] = { PAPER, ACC, GOOD, ACC2 };
+    if (j->judge <= JUDGE_NONE || j->judge > JUDGE_CLOSE || j->judge_age >= 12) return;
+    int a = j->judge_age, y0 = low ? PY + 50 : PY + 24;
+    pf_ink_t k = ink_col(a >= 9 ? GRAY : col[j->judge]);
+    if (a < 2) {                                           /* 막 떴을 때 두 배로 튀어나온다(두 배가 칸에 안 들어가면 그대로) */
+        k.sdy = 2;
+        if (px_text_x2(NULL, 0, 0, word[j->judge], &k) <= PANE_W - 4) {
+            px_text_x2(p, MX + PANE_W / 2, y0, word[j->judge], &k);
+            return;
+        }
+    }
+    px_text_c(p, MX + PANE_W / 2, y0 + 6 - (a < 2 ? 2 : (a - 2) / 2), word[j->judge], &k);
+}
+
+/* 할 일 한 마디를 내 칸 가운데에 두 배로(게임이 시작하고 1초). 넓으면 빈칸에서 두 줄로 */
+static void shout(px_t *p, const char *s)
+{
+    char line[2][48];
+    int n = 1;
+    snprintf(line[0], sizeof line[0], "%s", s);
+    pf_ink_t k = { PAPER, ACC, INK, INK, 1, 2 };             /* 윤곽선 한 겹, 그림자는 아래로: 두 배여도 획이 붙지 않는다 */
+    const char *sp = strchr(s, ' ');
+    if (px_text_x2(NULL, 0, 0, s, &k) > PANE_W - 4 && sp) {
+        snprintf(line[0], sizeof line[0], "%.*s", (int)(sp - s), s);
+        snprintf(line[1], sizeof line[1], "%s", sp + 1);
+        n = 2;
+    }
+    int lh = 2 * pf_cap() + 6, y = PY + (PANE_H - n * lh) / 2;
+    for (int i = 0; i < n; i++) px_text_x2(p, MX + PANE_W / 2, y + i * lh, line[i], &k);
+}
+
+/* 실점의 흔들림(가로, 세로 칸). 점점 잦아든다 */
+static const int shake_dx[5] = { 3, -3, 2, -1, 1 }, shake_dy[5] = { -1, 1, 0, 1, 0 };
+
+static void my_pane(px_t *p, const art_play_t *v, rgb_t seat)
+{
+    const hud_t *h = v->hud;
+    const juice_view_t *j = &h->juice;
+    int last = h->ticks_left < 60;
+    /* 틀의 색: 앞뒤가 바뀐 순간(초록, 빨강), 마지막 3초(빨강과 노랑이 번갈아), 득점(초록)과 실점(빨강)의 깜빡임 */
+    rgb_t body = seat;
+    if (h->flip > 0) body = GOOD;
+    else if (h->flip < 0) body = BAD;
+    else if (j->on && j->loss_age < 4 && j->loss_age <= j->gain_age) body = BAD;
+    else if (j->on && j->gain_age < 4) body = GOOD;
+    else if (last && h->ticks_left > 0) body = (h->ticks_left / 5) % 2 ? BAD : ACC;
+    px_frame(p, MX, PY, PANE_W, PANE_H, T, body, INK, PAPER);
+    if (j->on && j->fever && !h->flip && !(j->loss_age < 4 || j->gain_age < 4)) rainbow_frame(p, MX, PY, PANE_W, PANE_H, T, j->tick);
+    int a = j->on && !h->fast ? j->loss_age : JUICE_NEVER;
+    if (a >= 0 && a < 5) {                                 /* 흔들린다: 칸 밖으로 나간 곳은 자르고 빈 곳은 검게 */
+        static canvas_t *sh;
+        if (!sh) sh = canvas_new(PANE_W, PANE_H);
+        if (sh) {
+            ui_clear(sh, C_BLACK);
+            canvas_blit(sh, shake_dx[a], shake_dy[a], v->panes[v->me]);
+            px_canvas(p, MX, PY, sh, 0);
+        }
+    } else {
+        px_canvas(p, MX, PY, v->panes[v->me], 0);
+    }
+    /* 마지막 3초: 남은 초를 크게 센다. 초마다 앞의 반 초만 보인다 */
+    int count = last && h->ticks_left > 0 && h->hint == 0 && !h->out && !h->fast && h->ticks_left % 20 >= 10;
+    if (j->on) sparks(p, j);
+    if (j->on && !h->out && !h->fast && !h->verb_big) judge(p, j, count);
+    if (h->verb_big && h->verb && h->verb[0]) shout(p, h->verb);
+    if (count) {
+        char buf[16];
+        snprintf(buf, sizeof buf, "%d", h->ticks_left / 20 + 1);
+        pf_ink_t k = ink_num(BAD, darken(BAD, 0.2f));
+        k.sdy = 2;
+        px_num_x2(p, MX + PANE_W / 2, PY + 16, buf, &k);
+    }
+    /* 가만히 있는 사람에게: 할 일과 조작 키를 칸 위쪽에 작게, 깜빡이며 */
+    int blink = h->hint > 0 && ((h->hint - 1) / 8) % 2 == 0;
+    if (h->hint > 0) {
+        int y = PY + 2;
+        if (h->verb && h->verb[0]) y += note(p, y, h->verb, blink ? ACC : PAPER);
+        if (h->controls && h->controls[0] && tx_w(TS, h->controls) + 10.0f <= (float)PANE_W) note(p, y, h->controls, blink ? ACC : PAPER);
+    }
+    /* 뛰는 중이 아닌 사람에게: 지금 할 수 있는 일(되살아나기, 넘기기, 기다리기). 빨리 감는 동안에는 그것만 */
+    char buf[48];
+    if (h->fast) {
+        note(p, PY + 15, "빨리 감는 중이에요", ACC);
+    } else if (h->out) {
+        int down = h->out == 2 && !h->skip, y = PY + 15;
+        if (h->auto_secs > 0) snprintf(buf, sizeof buf, "%s %d", down ? "SPACE 넘기기" : "곧 넘어가요", h->auto_secs);
+        else snprintf(buf, sizeof buf, "%s", down ? "SPACE 넘기기" : "다른 사람을 기다려요");
+        if (down) y += note(p, y, "R 부활", GOOD);
+        note(p, y, buf, down ? PAPER : GRAY);
+    }
+}
+
+static void fly_pane(px_t *p, const art_play_t *v)
+{
+    const juice_view_t *j = &v->hud->juice;
+    rgb_t body = FLY_DARK;
+    if (j->on && j->fly_age < 2) body = BAD;               /* 초파리가 득점했다 */
+    else if (j->on && j->fly_age < 4) body = (rgb_t){ 0x8a, 0x1e, 0x3c };
+    px_frame(p, FX, PY, PANE_W, PANE_H, T, body, INK, PAPER);
+    px_canvas(p, FX, PY, v->fly, 0);
+}
+
+/* ---- 명찰 ---- */
+static void score_num(px_t *p, int xr, int y, int v, rgb_t top, rgb_t bot, rgb_t line, int pop)
+{
+    char buf[16];
+    snprintf(buf, sizeof buf, "%d", v);
+    tx_ink_t u = { PAPER, line, 1, 1, 0 };
+    float uw = tx_r(p, (float)xr, (float)y + 6.0f, TS_S, "점", &u);
+    pf_ink_t k = ink_num(pop == 1 ? PAPER : top, pop == 1 ? PAPER : (pop == 2 ? ACC : bot));
+    k.line = line;
+    px_num_r(p, xr - (int)ceilf(uw) - 1, y - (pop == 1), buf, &k);
+}
+
+static void plates(px_t *p, const art_play_t *v, rgb_t seat)
+{
+    const hud_t *h = v->hud;
+    const juice_view_t *j = &h->juice;
+    int x = MX - T - 1, w = PANE_W + 2 * T + 2, y = PLATE_Y, ph = PX_GH - 2 - PLATE_Y;
+    px_plate(p, x, y, w, ph, seat, INK, 2);
+    int lx = x + 3;
+    tx_ink_t dk = tink(INK);
+    if (v->watching) {                                     /* 관전: 깃발 대신 보고 있는 사람의 이름 */
+        char nm[64];
+        tx_fit(TS, v->watching, 44.0f, nm, sizeof nm);
+        lx += 3 + (int)ceilf(tx(p, (float)lx + 1.0f, (float)y + ((float)ph - 2.0f - TS) * 0.5f, TS, nm, &dk));
+    } else {
+        px_plate(p, x + 3, y + 2, 15, ph - 5, ACC, INK, 1);
+        tx_c(p, (float)x + 10.5f, (float)y + 2.0f + ((float)ph - 6.0f - 9.0f) * 0.5f, 9.0f, "나", &dk);
+        lx = x + 21;
+    }
+    if (h->lives == 0) {                                   /* 기회가 없다: 이번 라운드는 부활전 */
+        px_tag(p, lx, y + (ph - 2 - 10) / 2, 10, TS_T, "부활전", INK, ACC2, 1);
+    } else if (h->lives > 0) {
+        for (int i = 0; i < 3 || i < h->lives; i++) {
+            if (i >= 5) break;
+            px_heart(p, lx + i * 9, y + (ph - 2 - 8) / 2, i < h->lives, BAD, INK, darken(PAPER, 0.3f));
+        }
+    }
+    int pop = j->on ? (j->gain_age < 2 ? 1 : (j->gain_age < 4 ? 2 : 0)) : 0;
+    score_num(p, x + w - 4, y + (ph - 15) / 2, h->my_score, PAPER, lighten(seat, 0.6f), darken(seat, 0.6f), pop);
+
+    /* 초파리: 악역의 톱니 판 */
+    x = FX - T - 1;
+    px_spiky(p, x, y - 1, w, ph + 2, FLY_DARK, BAD, 2);
+    tx_ink_t fk = tink(FLY_HI);
+    tx(p, (float)x + 4.0f, (float)y + ((float)ph - 2.0f - 9.0f) * 0.5f, 9.0f, "초파리", &fk);
+    score_num(p, x + w - 4, y + (ph - 15) / 2, h->fly_score, PAPER, FLY_HI, INK, 0);
+}
+
+/* 다른 사람의 작은 명찰: 이름, 남은 기회(하트 하나와 수), 점수. 높이 15 */
+static void other_plate(px_t *p, int y, const art_play_t *v, int q, int hot)
+{
+    char buf[16], nm[64];
+    rgb_t c = ARCADE_SEAT[v->color[q] % 3];
+    if (hot) px_rect(p, CX - 1, y - 1, CW + 2, 17, ACC);  /* 지금 크게 보고 있는 사람 */
+    px_plate(p, CX, y, CW, 15, c, INK, 2);
+    tx_ink_t dk = tink(INK);
+    snprintf(buf, sizeof buf, "%d", v->score[q]);
+    pf_ink_t k = ink_num(PAPER, lighten(c, 0.6f));
+    k.line = darken(c, 0.6f); k.sdy = 0;
+    int sw = px_text(NULL, 0, 0, buf, &k);
+    px_text(p, CX + CW - 2 - sw, y + 1, buf, &k);          /* 점수는 픽셀 숫자 */
+    float room = (float)(CW - 7 - sw - 14);
+    if (v->lives[q] < 0) room += 14.0f;
+    tx_fit(TS_T, v->name[q] ? v->name[q] : "", room, nm, sizeof nm);
+    float ny = (float)y + (13.0f - TS_T) * 0.5f;
+    int nw = (int)ceilf(tx(p, (float)CX + 3.0f, ny, TS_T, nm, &dk));
+    if (v->lives[q] >= 0) {
+        px_heart_small(p, CX + 4 + nw, y + 4, v->lives[q] > 0 ? BAD : GRAY);
+        snprintf(buf, sizeof buf, "%d", v->lives[q]);
+        tx(p, (float)(CX + 12 + nw), ny, TS_T, buf, &dk);
+    }
+}
+
+/* 뇌 표시(47x54). compose_brain_panel이 바깥 한 칸에 긋는 테두리는 빼고 옮긴다 */
+static void brain(px_t *p, const hud_t *h)
+{
+    static canvas_t *big, *out;
+    if (!big) { big = canvas_new(BRAIN_PANEL_W + 2, BRAIN_PANEL_H + 2); out = canvas_new(BRAIN_PANEL_W, BRAIN_PANEL_H); }
+    if (!big || !out) return;
+    ui_clear(big, C_BG);
+    compose_brain_panel(big, 1, 1, h->brain_stim, h->brain_rate, h->brain_map, h->ticks_left / 2);
+    for (int y = 0; y < BRAIN_PANEL_H; y++)
+        for (int x = 0; x < BRAIN_PANEL_W; x++) {
+            color_t c = big->px[(y + 1) * big->w + x + 1];
+            out->px[y * out->w + x] = c == C_GRAY2 ? C_BG : c;
+        }
+    int bx = CX + (CW - BRAIN_PANEL_W) / 2;
+    px_frame(p, bx, BRAIN_Y, BRAIN_PANEL_W, BRAIN_PANEL_H, 2, BEZEL, INK, BEZEL);
+    px_canvas(p, bx, BRAIN_Y, out, 0);
+    /* 이름표. 초파리의 한 마디가 있으면 그 자리에 */
+    const char *say = h->fly_say && h->fly_say[0] ? h->fly_say : NULL;
+    px_tag(p, bx - 2, BRAIN_Y - 10, 10, TS_T, say ? say : "초파리 뇌", say ? INK : FLY_DARK, say ? ACC : PAPER, 1);
+}
+
+/* 오른쪽 열의 맨 위: 왼쪽에 지금 보이는 것의 이름표, 오른쪽에 그것을 바꾸는 TAB 자판 */
+static void column_head(px_t *p, const char *label, rgb_t tab, const hud_t *h)
+{
+    char nm[64];
+    int kw = px_keycap(NULL, 0, 0, "TAB", 0, PAPER, INK, ACC);
+    tx_fit(TS_T, label, (float)(CW - kw - 10), nm, sizeof nm);
+    px_tag(p, CX + 2, 1, 10, TS_T, nm, tab, PAPER, 1);
+    int down = h->keys && ((h->keys->down >> KEY_BIT_TAB) & 1u);
+    px_keycap(p, CX + CW - kw, 1, "TAB", down, PAPER, INK, ACC);
+}
+
+/* 오른쪽 열. 진행자(시프봇)와 다른 사람의 명찰, 또는 TAB으로 고른 칸(반 크기)이나 키보드 치는 초파리. 맨 밑에 초파리 뇌 */
+static void column(px_t *p, const art_play_t *v)
+{
+    const hud_t *h = v->hud;
+    int d = h->my_score - h->fly_score, watch = h->watch;
+    if (watch == WATCH_FLY || (watch >= 0 && watch < v->n && watch != v->me)) {
+        /* 크게 보기: 이름표 밑에 고른 칸(반 크기). 그 사람의 명찰은 칸 밑에 */
+        int vx = CX + (CW - PANE_W / 2) / 2, vy = 15;
+        if (watch == WATCH_FLY) {
+            column_head(p, "초파리", FLY_DARK, h);
+            px_frame(p, vx, vy, PANE_W / 2, PANE_H / 2, 2, FLY_DARK, INK, PAPER);
+            static canvas_t *cam;
+            if (!cam) cam = canvas_new(PANE_W / 2, PANE_H / 2);
+            if (cam) {
+                ui_clear(cam, C_BG);
+                flycam_draw(cam, 0, 0, h->brain_rate, h->ticks_left / 2, v->fly);
+                px_canvas(p, vx, vy, cam, 0);
+            }
+        } else {
+            column_head(p, v->name[watch] ? v->name[watch] : "", ARCADE_SEAT[v->color[watch] % 3], h);
+            px_frame(p, vx, vy, PANE_W / 2, PANE_H / 2, 2, ARCADE_SEAT[v->color[watch] % 3], INK, PAPER);
+            px_canvas(p, vx, vy, v->panes[watch], 1);
+            other_plate(p, vy + PANE_H / 2 + 5, v, watch, 0);
+        }
+    } else {
+        /* 진행자: 말풍선과 시프봇. 앞서면 응원, 뒤지면 놀란다. 그 밑에 다른 사람의 명찰 */
+        char buf[32], fit[64];
+        rgb_t col = INK, good = darken(GOOD, 0.45f), bad = darken(BAD, 0.25f);   /* 흰 말풍선 위에서 대비 4.5:1 이상 */
+        if (h->flip > 0) { snprintf(buf, sizeof buf, "역전!"); col = good; }
+        else if (h->flip < 0) { snprintf(buf, sizeof buf, "추월당했어요!"); col = bad; }
+        else if (d > 0) { snprintf(buf, sizeof buf, "%d점 앞서요!", d); col = good; }
+        else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤져요", -d); col = bad; }
+        else snprintf(buf, sizeof buf, "같아요!");
+        int sw, sh;                                        /* 시프봇을 먼저 그린다: 귀가 말풍선 뒤로 숨는다 */
+        px_sprite_size("sipbot_face", &sw, &sh);
+        int frame = (h->flip > 0 || (h->flip == 0 && d > 0)) ? 1 : ((h->flip < 0 || d < 0) ? 5 : 0);
+        px_sprite(p, "sipbot_face", frame, CX + (CW - sw) / 2, 17, INK, INK, NULL, NULL);
+        px_dialog(p, CX, 8, CW, 15, NULL, BAD, PAPER, INK, CX + CW / 2);
+        column_head(p, "시프봇", darken(BAD, 0.25f), h);
+        tx_fit(TS_T, buf, (float)(CW - 4), fit, sizeof fit);
+        tx_ink_t ck = tink(col);
+        tx_c(p, (float)CX + (float)CW * 0.5f, 8.0f + (15.0f - TS_T) * 0.5f + 0.5f, TS_T, fit, &ck);
+        int y = 17 + sh + 1;
+        for (int q = 0; q < v->n; q++) {
+            if (q == v->me) continue;
+            if (y + 15 > BRAIN_Y - 10) break;
+            other_plate(p, y, v, q, 0);
+            y += 16;
+        }
+    }
+    brain(p, h);
+}
+
+/* 위 띠, 초파리 칸 위: 초파리와의 점수 차이. 앞뒤가 바뀐 순간에는 "역전!", "추월당함!" */
+static void lead_badge(px_t *p, const hud_t *h, int x0, int y)
+{
+    char buf[24];
+    rgb_t c;
+    int d = h->my_score - h->fly_score;
+    if (h->flip) { snprintf(buf, sizeof buf, h->flip > 0 ? "역전!" : "추월당함!"); c = h->flip > 0 ? GOOD : BAD_T; }
+    else if (d > 0) { snprintf(buf, sizeof buf, "%d점 앞섬", d); c = GOOD; }
+    else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤짐", -d); c = BAD_T; }
+    else { snprintf(buf, sizeof buf, "같은 점수"); c = PAPER; }
+    px_tag(p, x0, y, 10, TS_T, buf, INK, c, 1);
+}
+
+void art_play(image_t *im, const art_play_t *v)
+{
+    if (!im || !v || !v->hud || v->n < 1 || v->me < 0 || v->me >= v->n) return;
+    background(im);
+    px_t P = px_begin(im), *p = &P;
+    const hud_t *h = v->hud;
+    rgb_t seat = ARCADE_SEAT[v->color[v->me] % 3];
+
+    /* 위 띠. 왼쪽(내 칸 위): 조작 키 두 줄. 관전 중이면 첫 줄에 관전 띠. 가운데: 남은 시간. 오른쪽(초파리 칸 위): 점수 차이와
+     * 콤보 딱지 */
+    int tw = timer_w(v->n_rounds, v->phase2, NULL, NULL), timer_x0 = TIMER_CX - tw / 2, mid = timer_x0 + tw + 3;
+    int blink = h->hint > 0 && ((h->hint - 1) / 8) % 2 == 0, ctl_y = 1, ctl_rows = 2;
+    if (v->watching) {
+        if ((int)(v->t * 2.0) % 2 == 0) {
+            char buf[96], nm[64];
+            tx_fit(TS_T, v->watching, 36.0f, nm, sizeof nm);
+            snprintf(buf, sizeof buf, "관전 중: %s", nm);
+            px_tag(p, 3, 1, 10, TS_T, buf, PURPLE_D, PAPER, 1);
+        }
+        ctl_y = 11;
+        ctl_rows = 1;
+    }
+    if (h->controls && h->controls[0]) controls(p, h, 3, timer_x0 - 2, ctl_y, ctl_rows, blink);
+    timer(p, h, v->n_rounds, v->phase2);
+    lead_badge(p, h, mid, 1);
+    if (h->juice.on && !h->flip) combo_chip(p, &h->juice, mid, 12);
+
+    my_pane(p, v, seat);
+    fly_pane(p, v);
+    /* 도화선: 두 틀의 윗변에 놓인다(탄 자리는 틀이 그대로 보인다). 불꽃의 자리는 2틱마다 바뀐다 */
+    float frac = h->n_ticks > 0 ? (float)(h->ticks_left > 0 ? h->ticks_left : 0) / (float)h->n_ticks : 0.0f;
+    px_fuse(p, MX - T + 1, PY - T, FX + PANE_W + T - 1 - (MX - T + 1), frac, FUSE_A, FUSE_B, HOT, HOT2, h->ticks_left / 2);
+    plates(p, v, seat);
+    column(p, v);
+
+    if (v->watching) {                                     /* 관전: 둘레에 보라 테 */
+        px_rect(p, 0, 0, PX_GW, 1, PURPLE);
+        px_rect(p, 0, PX_GH - 1, PX_GW, 1, PURPLE);
+        px_rect(p, 0, 0, 1, PX_GH, PURPLE);
+        px_rect(p, PX_GW - 1, 0, 1, PX_GH, PURPLE);
+    }
+}

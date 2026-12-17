@@ -131,6 +131,9 @@ static int view_scale = 1;           /* --scale. 화면을 몇 배로 키워 터
 static int gfx_sixel;
 static int hd_cap = HD_MAX_SCALE;
 static atomic_int hd_n = 1;
+/* 마지막으로 보낸 그림이 미니게임 진행 화면의 픽셀 그림(ui/play_hd.c)인가. 그 배치는 캔버스 화면과 달라서 입력 스레드가
+ * 마우스 좌표를 그쪽으로 바꾸고, Tab의 차례에 진행자 자리가 낀다 */
+static atomic_int hd_play_art;
 
 /* 스레드들이 같이 보는 상태 */
 static struct {
@@ -166,7 +169,12 @@ static struct {
     int gate, boss_seen, wins[PROTO_SEATS], rounds_seen;
     int64_t jump_at, jump_done_at;   /* 내가 뛰어오른 때(뛰는 중이 아니면 0), 그 뜀이 화면에서 끝난 때 */
     int jump_queued;                 /* 내려서기 직전에 또 눌렀다: 내려서자마자 다시 뛴다 */
-    int watch;                       /* 오른쪽 위에 볼 칸. WATCH_FLY이면 키보드 치는 초파리 */
+    int watch;                       /* 오른쪽 위에 볼 칸. WATCH_FLY이면 키보드 치는 초파리. 픽셀 그림에서 -1이면 진행자 */
+    /* 판정 화면(픽셀 그림)의 바탕 차례를 정하는 열쇠(art_result_key). 네 라운드 묶음의 첫 라운드에 받은 단계 메시지의
+     * 스테이지 이름과 참가자 이름으로 만든다. 모든 참가자가 같은 메시지를 받으므로 같은 차례가 된다. bg_block은 열쇠를
+     * 만든 묶음(라운드 - 1을 4로 나눈 몫)이고 아직 없으면 -1 */
+    uint32_t bg_key;
+    int bg_block;
     int64_t input_at;                /* 게임 도중에 내가 마지막으로 키나 마우스를 쓴 때(ms). 게임이 시작할 때로 채운다 */
     /* 이 단계(규칙 설명, 보스전 안내)에서 눌러 본 키와 키마다 마지막으로 누른 때(ms). 안내의 자판 그림을 빛낸다.
      * 단계가 바뀌면 지운다 */
@@ -175,7 +183,7 @@ static struct {
     int dirty, quit;
     int rejoining;                   /* 접속이 끊겨 다시 붙는 중이다 */
     char why[96];                    /* 끝난 이유 */
-} S = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .watch = WATCH_FLY };
+} S = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .watch = WATCH_FLY, .bg_block = -1 };
 
 static int64_t now_ms(void)
 {
@@ -276,6 +284,34 @@ static int view_pane(const phase_msg_t *ph)
     return mine >= 0 ? mine : 0;
 }
 
+/* 판정 화면의 바탕 열쇠에 쓸 것(스테이지 이름과 자리마다의 이름)을 단계 메시지에서 꺼낸다. 이름은 끝에 0이 없을 수도 있다 */
+static uint32_t bg_key_of(const phase_msg_t *ph, int with_title)
+{
+    char title[sizeof ph->title + 1], name[PROTO_SEATS][PROTO_NAME_LEN + 1];
+    const char *names[PROTO_SEATS];
+    snprintf(title, sizeof title, "%.*s", (int)sizeof ph->title, with_title ? ph->title : "");
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        snprintf(name[s], sizeof name[s], "%.*s", PROTO_NAME_LEN, ph->name[s]);
+        names[s] = name[s];
+    }
+    return art_result_key(title, names, PROTO_SEATS);
+}
+
+/* 단계 메시지를 받을 때마다 부른다. 네 라운드 묶음의 첫 라운드이면 그 묶음의 열쇠를 만든다. 규칙 설명(라운드의 시작)에서는
+ * 늘 새로 만들고(새 판), 묶음 도중에 들어온 사람은 그 라운드의 다른 단계에서 처음 만든다. 로비에서는 지운다.
+ * 보스전 뒤의 단계(2페이즈)는 만들지 않는다. S.mu를 잡은 채로 부른다 */
+static void bg_key_note(void)
+{
+    const phase_msg_t *ph = &S.ph;
+    if (ph->phase == PH_LOBBY) { S.bg_block = -1; return; }
+    if (S.boss_seen || ph->round < 1 || (ph->round - 1) % ART_RESULT_BGS != 0) return;
+    int block = (ph->round - 1) / ART_RESULT_BGS;
+    if (ph->phase == PH_CARD || S.bg_block != block) {
+        S.bg_key = bg_key_of(ph, 1);
+        S.bg_block = block;
+    }
+}
+
 /* ---- 수신 스레드 ------------------------------------------------------------- */
 static void *recv_main(void *arg)
 {
@@ -333,6 +369,7 @@ static void *recv_main(void *arg)
                 }
                 if (S.ph.phase == PH_PLAY) S.input_at = S.phase_at;
             }
+            bg_key_note();
             S.dirty = 1;
             pthread_cond_broadcast(&S.cv);
             pthread_mutex_unlock(&S.mu);
@@ -531,10 +568,16 @@ static void next_watch(void)
         return;
     }
     int n = S.have_frame ? S.head.n_panes : 0, view = view_pane(&S.ph), w = S.watch;
-    /* 다른 칸들을 차례로 돌고, 마지막 다음은 키보드 치는 초파리다 */
-    int next = (w == WATCH_FLY) ? 0 : w + 1;
-    while (next < n && next == view) next++;
-    S.watch = next < n ? next : WATCH_FLY;
+    /* 다른 칸들을 차례로 돌고, 마지막 다음은 키보드 치는 초파리다. 픽셀 그림의 진행 화면에서는 그다음이 진행자(-1)이고
+     * 진행자 다음이 첫 칸이다 */
+    int art = atomic_load(&hd_play_art);
+    if (art && w == WATCH_FLY) {
+        S.watch = -1;
+    } else {
+        int next = (w == WATCH_FLY || (art && w < 0)) ? 0 : w + 1;
+        while (next < n && next == view) next++;
+        S.watch = next < n ? next : WATCH_FLY;
+    }
     S.dirty = 1;
     pthread_cond_broadcast(&S.cv);
     pthread_mutex_unlock(&S.mu);
@@ -565,6 +608,10 @@ static int cell_to_screen(int cols, int rows, int cell_x, int cell_y, int *sx, i
     image_t size = { SCREEN_W * n, SCREEN_H * n, NULL };
     const term_caps_t *tc = term_caps();
     if (!sixel_cell_to_pixel(&size, cols, rows, tc->cell_w, tc->cell_h, cell_x, cell_y, &px, &py)) return 0;
+    if (atomic_load(&hd_play_art)) {                 /* 진행 화면의 픽셀 그림: 내 칸의 자리가 다르다. 서버가 아는 자리로 바꾼다 */
+        int x, y;
+        return art_play_pane_xy(size.w, size.h, px, py, &x, &y) && compose_pane_to_screen(x, y, sx, sy);
+    }
     int k, ox, oy;
     canvas_place(n, &k, &ox, &oy);
     if (px < ox || py < oy || px >= ox + SCREEN_W * k || py >= oy + SCREEN_H * k) return 0;
@@ -1205,6 +1252,99 @@ static void draw_gate(canvas_t *full, double t)
     scene_gate(full, (int)(t * 20.0), title, col, say, name, go, n, row_me);
 }
 
+/* 미니게임 진행 화면의 띠와 효과에 쓸 것(hud)을 채운다. 글자 칸 화면(compose_stage_frame)과 픽셀 그림(art_play)이 같이
+ * 쓴다. 알림과 콤보를 새 틱마다 센다(그리는 쪽이 한 장에 한 번 부른다). stim, rate(BRAIN_GROUP_COUNT개)와 keys는 hud가
+ * 가리키는 곳이다. 크게 보는 칸을 돌려준다. S.mu를 잡은 채로 부른다 */
+static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
+{
+    const phase_msg_t *ph = &S.ph;
+    int n = S.head.n_panes, view = view_pane(ph);
+    if (view >= n) view = 0;
+    for (int g = 0; g < BRAIN_GROUP_COUNT; g++) {
+        stim[g] = (float)S.head.stim[g] / 255.0f;
+        rate[g] = (float)S.head.rate[g] / 255.0f;
+    }
+    *keys = keys_now();                                          /* 위 띠의 자판: 지금 누른 키만 빛낸다 */
+    keys->tried = 0;
+    int playing = ph->me >= 0 && ph->pane_of[ph->me] >= 0;
+    *hud = (hud_t){
+        .title = ph->title,
+        .keys = playing ? keys : NULL,
+        .ticks_left = S.head.n_ticks - S.head.tick - 1,
+        .round = ph->round,
+        .my_score = S.head.score[view],
+        .fly_score = S.head.fly_score,
+        .lives = (ph->me >= 0 && ph->pane_of[ph->me] >= 0) ? ph->lives[ph->me] : -1,
+        .controls = ph->controls,
+        .watch = S.watch,
+        .brain_stim = stim,
+        .brain_rate = rate,
+        .brain_map = S.fm.has_map ? &S.fm.map : NULL,
+        .verb = ph->verb,
+        .verb_big = S.head.tick < VERB_TICKS,
+        .n_ticks = S.head.n_ticks,
+    };
+    /* 새 라운드에 들어왔으면 지난 라운드의 알림과 콤보를 지운다. 틱이 되돌아가는 것만 보면, 라운드 도중에 끊겼다가
+     * 다음 라운드 도중에 다시 들어온 사람은 지난 라운드의 점수와 견주게 된다 */
+    static int64_t fed_at = -1;
+    static int fed_round = -1;
+    if (S.phase_at != fed_at || ph->round != fed_round) {
+        fed_at = S.phase_at;
+        fed_round = ph->round;
+        note_reset();
+        juice_reset();
+    }
+    note_update(&S.head, hud->my_score, hud->fly_score);
+    /* 콤보와 손맛 효과: 지금 보는 칸의 점수와 상태로 센다(새 틱일 때만 일한다). 관전 중이면 보고 있는 칸의 것이다.
+     * 그리는 스레드가 그린 화면만 세므로 화면을 건너뛰면 서버가 센 콤보(보너스는 이것으로 준다)와 조금 다를 수 있다 */
+    juice_step(S.head.tick, hud->my_score, hud->fly_score, S.head.state[view] & FRAME_STATE_MASK);
+    hud->juice = juice_view();
+    if (S.head.tick - note.flip_tick < FLIP_TICKS) hud->flip = note.flip;
+    if (note.say >= 0 && S.head.tick - note.say_tick < SAY_TICKS) hud->fly_say = say_text[note.say];
+    /* 뛰는 사람이 가만히 있으면 할 일과 조작 키를 다시 띄운다. 관전 중에는 띄우지 않는다.
+     * 탈락했거나 더 할 일이 없는 사람에게는 그 대신 되살아나는 키와 남은 시간을 넘기는 키를 알린다 */
+    int64_t idle = now_ms() - S.input_at;
+    if (playing) {
+        hud->out = S.head.state[view] & FRAME_STATE_MASK;
+        hud->skip = (S.head.state[view] & FRAME_SKIP) != 0;
+    }
+    hud->fast = S.frame_fast;
+    hud->auto_secs = S.frame_auto;
+    if (playing && !hud->out && !hud->fast && idle >= IDLE_MS) hud->hint = (int)((idle - IDLE_MS) / 50) + 1;
+    return view;
+}
+
+/* 판정 화면에 쓸 것을 채운다. 글자 칸 화면(screen_result)과 픽셀 그림(art_result)이 같이 쓴다. S.mu를 잡은 채로 부른다 */
+static void result_fill(round_result_t *rr, double t)
+{
+    const phase_msg_t *ph = &S.ph;
+    *rr = (round_result_t){ .fly_score = (float)ph->fly_score, .stage_name = ph->title, .me = -1, .t = t,
+                            .dur = S.phase_len / 1000.0 };
+    for (int pane = 0; pane < PROTO_SEATS; pane++) {
+        for (int s = 0; s < PROTO_SEATS; s++) {
+            if (ph->pane_of[s] != pane) continue;
+            if (s == ph->me) rr->me = rr->n;
+            snprintf(rr->name[rr->n], sizeof rr->name[rr->n], "%s", ph->name[s]);
+            rr->score[rr->n] = (float)ph->score[s];
+            rr->passed[rr->n] = ph->passed[s];
+            rr->lives[rr->n] = ph->lives[s];
+            rr->revived[rr->n] = ph->revived[s];
+            /* 보너스는 가지(bonus_flags)와 최고 콤보, 연승만 온다. 가지마다의 값은 서버와 같은 규칙(core/combo.h)으로 다시 센다.
+             * 그 합이 서버가 누적 점수에 더한 bonus다 */
+            int f = ph->bonus_flags[s];
+            rr->max_combo[rr->n] = ph->max_combo[s];
+            rr->streak[rr->n] = ph->streak[s];
+            rr->bonus_comeback[rr->n] = (f & BONUS_F_COMEBACK) ? BONUS_COMEBACK : 0;
+            rr->bonus_perfect[rr->n] = (f & BONUS_F_PERFECT) ? BONUS_PERFECT : 0;
+            rr->bonus_fever[rr->n] = (f & BONUS_F_FEVER) ? combo_fever_bonus(ph->max_combo[s]) : 0;
+            rr->bonus_streak[rr->n] = (f & BONUS_F_STREAK) ? combo_streak_bonus(ph->streak[s]) : 0;
+            /* 기회가 0이어도 다음 라운드를 뛴다(부활전). 마지막 라운드 뒤에는 기회가 남은 사람만 보스전에 간다 */
+            rr->next[rr->n] = ph->round < ph->n_rounds ? NEXT_ROUND : (ph->lives[s] > 0 ? NEXT_BOSS : NEXT_SPECTATE);
+            rr->n++;
+        }
+    }
+}
+
 /* 지금 상태를 전체 화면에 그린다. S.mu를 잡은 채로 부른다. */
 static void draw(canvas_t *full)
 {
@@ -1266,57 +1406,9 @@ static void draw(canvas_t *full)
             for (int p = 0; p < n; p++) if (p != view) { S.watch = p; break; }
         }
         float stim[BRAIN_GROUP_COUNT], rate[BRAIN_GROUP_COUNT];
-        for (int g = 0; g < BRAIN_GROUP_COUNT; g++) {
-            stim[g] = (float)S.head.stim[g] / 255.0f;
-            rate[g] = (float)S.head.rate[g] / 255.0f;
-        }
-        keycap_press_t play_keys = keys_now();                   /* 위 띠의 자판: 지금 누른 키만 빛낸다 */
-        play_keys.tried = 0;
-        int playing = ph->me >= 0 && ph->pane_of[ph->me] >= 0;
-        hud_t hud = {
-            .title = ph->title,
-            .keys = playing ? &play_keys : NULL,
-            .ticks_left = S.head.n_ticks - S.head.tick - 1,
-            .round = ph->round,
-            .my_score = S.head.score[view],
-            .fly_score = S.head.fly_score,
-            .lives = (ph->me >= 0 && ph->pane_of[ph->me] >= 0) ? ph->lives[ph->me] : -1,
-            .controls = ph->controls,
-            .watch = S.watch,
-            .brain_stim = stim,
-            .brain_rate = rate,
-            .brain_map = S.fm.has_map ? &S.fm.map : NULL,
-            .verb = ph->verb,
-            .verb_big = S.head.tick < VERB_TICKS,
-            .n_ticks = S.head.n_ticks,
-        };
-        /* 새 라운드에 들어왔으면 지난 라운드의 알림과 콤보를 지운다. 틱이 되돌아가는 것만 보면, 라운드 도중에 끊겼다가
-         * 다음 라운드 도중에 다시 들어온 사람은 지난 라운드의 점수와 견주게 된다 */
-        static int64_t fed_at = -1;
-        static int fed_round = -1;
-        if (S.phase_at != fed_at || ph->round != fed_round) {
-            fed_at = S.phase_at;
-            fed_round = ph->round;
-            note_reset();
-            juice_reset();
-        }
-        note_update(&S.head, hud.my_score, hud.fly_score);
-        /* 콤보와 손맛 효과: 지금 보는 칸의 점수와 상태로 센다(새 틱일 때만 일한다). 관전 중이면 보고 있는 칸의 것이다.
-         * 그리는 스레드가 그린 화면만 세므로 화면을 건너뛰면 서버가 센 콤보(보너스는 이것으로 준다)와 조금 다를 수 있다 */
-        juice_step(S.head.tick, hud.my_score, hud.fly_score, S.head.state[view] & FRAME_STATE_MASK);
-        hud.juice = juice_view();
-        if (S.head.tick - note.flip_tick < FLIP_TICKS) hud.flip = note.flip;
-        if (note.say >= 0 && S.head.tick - note.say_tick < SAY_TICKS) hud.fly_say = say_text[note.say];
-        /* 뛰는 사람이 가만히 있으면 할 일과 조작 키를 다시 띄운다. 관전 중에는 띄우지 않는다.
-         * 탈락했거나 더 할 일이 없는 사람에게는 그 대신 되살아나는 키와 남은 시간을 넘기는 키를 알린다 */
-        int64_t idle = now_ms() - S.input_at;
-        if (playing) {
-            hud.out = S.head.state[view] & FRAME_STATE_MASK;
-            hud.skip = (S.head.state[view] & FRAME_SKIP) != 0;
-        }
-        hud.fast = S.frame_fast;
-        hud.auto_secs = S.frame_auto;
-        if (playing && !hud.out && !hud.fast && idle >= IDLE_MS) hud.hint = (int)((idle - IDLE_MS) / 50) + 1;
+        keycap_press_t play_keys;
+        hud_t hud;
+        view = play_hud(&hud, stim, rate, &play_keys);
         compose_stage_frame(full, S.fly, S.panes, n, view, &hud);
         if (ph->me < 0 || ph->pane_of[ph->me] < 0) {                 /* 관전 중 */
             spectate_state_t sp = { .t = t };
@@ -1327,31 +1419,8 @@ static void draw(canvas_t *full)
         break;
     }
     case PH_VERDICT: {
-        round_result_t rr = { .fly_score = (float)ph->fly_score, .stage_name = ph->title, .me = -1, .t = t,
-                              .dur = S.phase_len / 1000.0 };
-        for (int pane = 0; pane < PROTO_SEATS; pane++) {
-            for (int s = 0; s < PROTO_SEATS; s++) {
-                if (ph->pane_of[s] != pane) continue;
-                if (s == ph->me) rr.me = rr.n;
-                snprintf(rr.name[rr.n], sizeof rr.name[rr.n], "%s", ph->name[s]);
-                rr.score[rr.n] = (float)ph->score[s];
-                rr.passed[rr.n] = ph->passed[s];
-                rr.lives[rr.n] = ph->lives[s];
-                rr.revived[rr.n] = ph->revived[s];
-                /* 보너스는 가지(bonus_flags)와 최고 콤보, 연승만 온다. 가지마다의 값은 서버와 같은 규칙(core/combo.h)으로 다시 센다.
-                 * 그 합이 서버가 누적 점수에 더한 bonus다 */
-                int f = ph->bonus_flags[s];
-                rr.max_combo[rr.n] = ph->max_combo[s];
-                rr.streak[rr.n] = ph->streak[s];
-                rr.bonus_comeback[rr.n] = (f & BONUS_F_COMEBACK) ? BONUS_COMEBACK : 0;
-                rr.bonus_perfect[rr.n] = (f & BONUS_F_PERFECT) ? BONUS_PERFECT : 0;
-                rr.bonus_fever[rr.n] = (f & BONUS_F_FEVER) ? combo_fever_bonus(ph->max_combo[s]) : 0;
-                rr.bonus_streak[rr.n] = (f & BONUS_F_STREAK) ? combo_streak_bonus(ph->streak[s]) : 0;
-                /* 기회가 0이어도 다음 라운드를 뛴다(부활전). 마지막 라운드 뒤에는 기회가 남은 사람만 보스전에 간다 */
-                rr.next[rr.n] = ph->round < ph->n_rounds ? NEXT_ROUND : (ph->lives[s] > 0 ? NEXT_BOSS : NEXT_SPECTATE);
-                rr.n++;
-            }
-        }
+        round_result_t rr;
+        result_fill(&rr, t);
         ui_clear(full, C_BG);
         screen_result(full, &rr);
         break;
@@ -1622,6 +1691,57 @@ static int draw_card_hd(void)
     return art_card(hd_img, &c, (double)(now - S.phase_at) / 1000.0);
 }
 
+/* 진행 화면과 판정 화면의 픽셀 그림은 격자 한 칸이 그림의 3픽셀은 되어야 작은 글자가 읽힌다(ui/arcade.h. 한글 한 칸이
+ * 21픽셀). 그보다 작은 창(가로 960 미만)에서는 캔버스 화면을 키운다 */
+#define ART_MIN_W (SCREEN_W * 4)
+
+/* 미니게임 진행 화면을 큰 그림에 바로 그린다(ui/play_hd.c). 글자 칸으로 보낼 때와 같은 hud를 쓴다.
+ * 오른쪽 열에 볼 것(S.watch)은 진행자(-1)에서 시작한다. S.mu를 잡은 채로 부른다 */
+static void draw_play_hd(void)
+{
+    const phase_msg_t *ph = &S.ph;
+    int n = S.head.n_panes < PROTO_PANES ? S.head.n_panes : PROTO_PANES, view = view_pane(ph);
+    if (view >= n) view = 0;
+    if (S.watch != WATCH_FLY && (S.watch >= n || S.watch == view)) S.watch = -1;   /* 볼 칸이 없어졌다: 진행자로 */
+    float stim[BRAIN_GROUP_COUNT], rate[BRAIN_GROUP_COUNT];
+    keycap_press_t keys;
+    hud_t hud;
+    view = play_hud(&hud, stim, rate, &keys);
+    art_play_t v = { .hud = &hud, .n = n, .me = view, .panes = S.panes, .fly = S.fly, .n_rounds = ph->n_rounds,
+                     .phase2 = S.boss_seen, .t = (double)(now_ms() - S.phase_at) / 1000.0 };
+    for (int p = 0; p < n && p < (int)(sizeof v.name / sizeof v.name[0]); p++) {
+        v.name[p] = "";
+        v.color[p] = p % PROTO_SEATS;
+        v.score[p] = S.head.score[p];
+        v.lives[p] = -1;
+    }
+    static char names[PROTO_SEATS][PROTO_NAME_LEN + 1];
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        int p = ph->pane_of[s];
+        if (p < 0 || p >= n || p >= (int)(sizeof v.name / sizeof v.name[0])) continue;
+        snprintf(names[s], sizeof names[s], "%.*s", PROTO_NAME_LEN, ph->name[s]);
+        v.name[p] = names[s];
+        v.color[p] = s;
+        v.lives[p] = ph->lives[s];
+    }
+    if (ph->me < 0 || ph->pane_of[ph->me] < 0) v.watching = v.name[view];     /* 관전 중 */
+    art_play(hd_img, &v);
+}
+
+/* 판정 화면을 큰 그림에 바로 그린다(ui/result_hd.c). 바탕은 네 라운드 묶음마다 넷이 한 번씩, 판마다 다른 차례로 나온다.
+ * 묶음의 첫 라운드를 보지 못했으면(도중에 들어왔다) 이름과 판 수로 만든 열쇠를 쓴다. 보스전 2페이즈의 판정은 마지막
+ * 라운드의 다음 차례를 쓴다. S.mu를 잡은 채로 부른다 */
+static void draw_result_hd(void)
+{
+    const phase_msg_t *ph = &S.ph;
+    round_result_t rr;
+    result_fill(&rr, (double)(now_ms() - S.phase_at) / 1000.0);
+    int round = S.boss_seen ? ph->n_rounds + 1 : ph->round;
+    uint32_t key = S.bg_block == (round - 1) / ART_RESULT_BGS ? S.bg_key
+                                                              : bg_key_of(ph, 0) ^ (uint32_t)ph->n_rounds * 0x9e3779b9u;
+    art_result(hd_img, &rr, art_result_bg(key, round), S.boss_seen ? 0 : ph->round, ph->n_rounds);
+}
+
 static void show_hd(void)
 {
     const term_caps_t *tc = term_caps();
@@ -1807,6 +1927,11 @@ static int run_screen(void)
                    warn_age >= 0 && warn_age < BOSS_VIEW_WARN_MS;
         int rank = S.have_phase && S.ph.phase == PH_RANK && !S.rejoining && !gate;    /* 랭킹은 오로라 위에 얹는다 */
         int card = S.have_phase && S.ph.phase == PH_CARD && !S.rejoining && !gate, card_hd = 0;   /* 규칙 설명도 바로 그린다 */
+        /* 미니게임 진행 화면과 판정 화면도 바로 그린다(창이 너무 작으면 캔버스를 키운다) */
+        int art_ok = hd && hd_img->w >= ART_MIN_W && S.have_phase && !S.rejoining && !gate;
+        int play_art = art_ok && S.ph.phase == PH_PLAY && S.have_frame;
+        int result_art = art_ok && S.ph.phase == PH_VERDICT;
+        atomic_store(&hd_play_art, play_art);
         double rank_t = (double)(now_ms() - S.phase_at - (S.gate == 2 ? GATE_MS : 0)) / 1000.0, wipe = wipe_progress();
         if (rank_t < 0.0) rank_t = 0.0;
         if (hd && warn) {
@@ -1818,6 +1943,10 @@ static int run_screen(void)
             draw_lobby_hd();
         } else if (hd && card && (card_hd = draw_card_hd())) {
             /* 그렸다. 단계가 바뀔 때 쓸고 지나가는 것(wipe)은 아래에서 같이 입힌다 */
+        } else if (play_art) {
+            draw_play_hd();
+        } else if (result_art) {
+            draw_result_hd();
         } else if (hd) {
             ui_text_capture_begin(full);
             draw(full);
@@ -1833,7 +1962,7 @@ static int run_screen(void)
 
         if (hd) {
             if (rank && !fight) hd_rank_from_canvas(full, items, n_items, rank_t);
-            else if (!fight && !lobby && !warn && !card_hd) hd_from_canvas(full, items, n_items);
+            else if (!fight && !lobby && !warn && !card_hd && !play_art && !result_art) hd_from_canvas(full, items, n_items);
             if (wipe >= 0.0 && !fight && !lobby && !warn) wipe_image(hd_img, wipe);
             show_hd();
         } else {
@@ -1870,6 +1999,8 @@ static int run_bot(int wait_players, int drop_at)
     static const uint16_t boss_keys[] = { 'w', IN_K_LEFT, 'e', 'w', '2', 'e', IN_K_RIGHT, 'W', '3', 'e', '1', ' ', 's', 'r' };
     int frames = 0, sent_ready = 0, sent_start = 0, rounds = 0, last_phase = -1, top_n = -1, boss_seen = 0, boss_n = 0;
     int bonus = 0;                                   /* 판정마다 받은 보너스의 합(누적 점수에 이미 들어 있다) */
+    int64_t verdict_at = 0;                          /* 판정 화면이 뜬 때. 가장 짧았던 판정을 적어 둔다(검사가 본다) */
+    int verdict_min = -1;
     alarm((unsigned)bot_sec);                        /* 멈춰 버리면 검사가 끝나지 않으므로(--bot-sec, 기본 120초) */
     for (;;) {
         /* 올 것이 없으면 1초마다 PING을 보낸다(서버가 말 없는 접속을 끊는다) */
@@ -1902,6 +2033,11 @@ static int run_bot(int wait_players, int drop_at)
         phase_msg_t ph;
         memcpy(&ph, body, sizeof ph);
         if (ph.phase != last_phase) {
+            if (last_phase == PH_VERDICT && verdict_at) {    /* 판정 화면이 얼마나 떠 있었나 */
+                int shown = (int)(now_ms() - verdict_at);
+                if (verdict_min < 0 || shown < verdict_min) verdict_min = shown;
+            }
+            if (ph.phase == PH_VERDICT) verdict_at = now_ms();
             if (ph.phase == PH_LOBBY) sent_ready = sent_start = 0;
             if (ph.phase == PH_CARD) send_key(' ');          /* 봇은 규칙 설명을 기다리지 않는다(모두 누르면 건너뛴다) */
             if (ph.phase == PH_VERDICT) {
@@ -1917,8 +2053,8 @@ static int run_bot(int wait_players, int drop_at)
             for (int s = 0; s < PROTO_SEATS; s++) if (ph.seated[s] && !ph.ready[s]) all = 0;
             if (ph.me == ph.host && all && ph.n_seats >= wait_players && !sent_start) { send_key('r'); sent_start = 1; }
         } else if (ph.phase == PH_RANK) {
-            printf("BOT rounds=%d frames=%d me=%d total=%d bonus=%d top=%d boss=%d\n", rounds, frames, ph.me,
-                   ph.me >= 0 ? ph.total[ph.me] : 0, bonus, top_n, boss_seen);
+            printf("BOT rounds=%d frames=%d verdict=%d me=%d total=%d bonus=%d top=%d boss=%d\n", rounds, frames, verdict_min,
+                   ph.me, ph.me >= 0 ? ph.total[ph.me] : 0, bonus, top_n, boss_seen);
             return (rounds > 0 && frames > 0) ? 0 : 1;
         }
     }
