@@ -194,6 +194,13 @@ static void reason(void)
     T_CHECK(fx_end_draw(&r));
     r = one(11, 10);
     T_CHECK(!fx_end_draw(&r));
+    T_CHECK(!fx_end_ot_lost(&r));
+    r = one(10, 10);                                                /* 같은 점수인데 짐: 연장전에서 졌다(core/late.h) */
+    r.passed[0] = 0;
+    T_CHECK(!fx_end_draw(&r));
+    T_CHECK(fx_end_ot_lost(&r));
+    T_EQ_INT(fx_end_reason(&r, s, sizeof s), FX_END_WHY_OT_LOSE);
+    T_CHECK(strstr(s, "10") && strstr(s, "연장전"));
 
     r = one(10, 12);                                                /* 아깝게 짐: 실제 차이를 그대로 */
     T_EQ_INT(fx_end_reason(&r, s, sizeof s), FX_END_WHY_CLOSE);
@@ -226,8 +233,9 @@ static void reason(void)
     /* 가장 긴 글도 화면 가운데 144칸 안에 들어간다(왼쪽 위 보너스 영수증의 오른쪽 끝(70칸)에 닿지 않는다) */
     const int cases[][2] = { { 999, 998 }, { 998, 999 }, { 999, 999 }, { 0, 999 }, { -50, 999 }, { -999, -999 } };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++)
-        for (int g = 0; g < 4; g++) {
+        for (int g = 0; g < 5; g++) {
             r = one(cases[i][0], cases[i][1]);
+            if (g == 4) r.passed[0] = 0;                            /* 같은 점수면 연장전 패 */
             if (g == 0) { r.max_combo[0] = 255; r.bonus_fever[0] = 15; }
             if (g == 1 && r.passed[0]) r.bonus_comeback[0] = 10;
             if (g == 2 && r.passed[0]) r.bonus_perfect[0] = 10;

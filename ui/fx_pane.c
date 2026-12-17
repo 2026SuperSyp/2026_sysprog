@@ -552,7 +552,11 @@ static void start_parts(int s, const fxp_event_t *e, const fxp_target_t *t, int 
 
 void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const canvas_t *fly)
 {
-    if (!h || h->n_ticks <= 0 || !mine || mine->w != PANE_W || mine->h != PANE_H) return;
+    if (!h) return;
+    /* 카운트다운(규칙 카드에서 이어지는 진행 화면, ui/card_hd.c의 art_count)은 판의 길이를 모르고 칸이 비어 있다. 지난 판의
+     * 마지막 틱에 떠 있던 연출(도장, 알갱이, 멈춘 그림, 기호)이 카운트다운 내내 남지 않게 지운다 */
+    if (h->n_ticks <= 0 || h->time_hidden) { fx_pane_reset(); return; }
+    if (!mine || mine->w != PANE_W || mine->h != PANE_H) return;
     int tick = h->n_ticks - 1 - h->ticks_left;
     if (tick < 0) tick = 0;
     if (S.on && tick == S.tick && h->round == S.round && me == S.me) return;

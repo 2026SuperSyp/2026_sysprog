@@ -11,7 +11,8 @@
 
 #include <stdint.h>
 
-#define PROTO_VERSION    11            /* 11: 숨은 보너스(MSG_AWARDS, awards_msg_t), 스테이지 INFO의 flags(INFO_SCORE_AT_END).
+#define PROTO_VERSION    11            /* 11: 숨은 보너스(MSG_AWARDS, awards_msg_t), 스테이지 INFO의 flags(INFO_SCORE_AT_END)와
+                                        *     그것을 클라이언트에 넘기는 phase_msg_t의 flags.
                                         * 10: 판정의 보너스와 연승(phase_msg_t의 bonus, bonus_flags, streak, max_combo).
                                         * 9: 탈락한 뒤의 부활과 넘기기(frame_head_t의 state, FRAME_FAST), HELLO의 bot.
                                         * 8: 할 일 한 마디(info_msg_t와 phase_msg_t의 verb), 부활(phase_msg_t의 revived).
@@ -116,7 +117,9 @@ typedef struct {
     uint8_t  bonus_flags[PROTO_SEATS]; /* 받은 보너스의 가지(core/combo.h의 BONUS_F_*, 판정 단계) */
     uint8_t  streak[PROTO_SEATS];      /* 이번 라운드까지 연달아 이긴 판 수(판정 단계) */
     uint8_t  max_combo[PROTO_SEATS];   /* 이번 라운드의 최고 콤보(판정 단계, 255까지) */
-    uint8_t  pad[3];
+    uint8_t  flags;                    /* 이번 스테이지의 INFO_*(아래 info_msg_t의 flags). INFO_SCORE_AT_END이면 진행 화면이
+                                          마지막 10초의 1.2배(core/late.h)를 알리지 않는다 */
+    uint8_t  pad[2];
     char     name[PROTO_SEATS][PROTO_NAME_LEN];
     char     title[32];                /* 이번 스테이지 */
     char     rule[96];

@@ -149,6 +149,7 @@ static int combo_chip(px_t *p, const juice_view_t *j, int x, int y)
 /* 남은 시간 판: 초시계, 남은 초(소수 한 자리), 라운드("2/4" 밑에 "판", 2페이즈는 "보스" 밑에 "전").
  * 너비는 숫자가 바뀌어도 그대로 둔다(옆의 것이 움직이지 않게): 숫자는 "88.8", 라운드는 "판 수/판 수"의 너비로 잰다 */
 #define TIMER_NUM_X 14                                     /* 판의 왼쪽 끝에서 숫자까지 */
+#define LATE_TEXT "x1.2"                                   /* 마지막 10초의 배율(core/late.h의 LATE_EXTRA). 판 수 밑의 "판" 자리에 */
 static int timer_w(int n_rounds, int phase2, int *num_w, int *round_w)
 {
     char buf[16];
@@ -156,6 +157,7 @@ static int timer_w(int n_rounds, int phase2, int *num_w, int *round_w)
     snprintf(buf, sizeof buf, "%d/%d", n_rounds, n_rounds);
     int nw = px_num(NULL, 0, 0, "88.8", &k), rw = (int)ceilf(tx_w(TS_S, phase2 ? "보스" : buf));
     if (rw < (int)ceilf(tx_w(TS_S, "보스"))) rw = (int)ceilf(tx_w(TS_S, "보스"));
+    if (!phase2 && rw < (int)ceilf(tx_w(TS_S, LATE_TEXT))) rw = (int)ceilf(tx_w(TS_S, LATE_TEXT));   /* 마지막 10초의 "x1.2" */
     if (num_w) *num_w = nw;
     if (round_w) *round_w = rw;
     return TIMER_NUM_X + nw + 3 + rw + 3;
@@ -195,8 +197,18 @@ static void timer(px_t *p, const hud_t *h, int n_rounds, int phase2)
     }
     snprintf(buf, sizeof buf, "%d/%d", h->round, n_rounds > 0 ? n_rounds : h->round);
     tx_c(p, cx, 2.0f, TS_S, buf, &lk);
-    tx_c(p, cx, 10.0f, TS_S, "판", &lk);
+    if (L.last10 && h->late_bonus) {                       /* 마지막 10초에 늘어난 점수는 1.2배(core/late.h): "판" 대신 */
+        tx_ink_t xk = tink(L.flash ? INK : ACC);
+        tx_c(p, cx, 10.0f, TS_S, LATE_TEXT, &xk);
+    } else {
+        tx_c(p, cx, 10.0f, TS_S, "판", &lk);
+    }
 }
+
+/* 판의 마지막 두 틱(남은 틱 1, 0)이다. 이 장이 판정 앞의 멈춘 화면(ui/fx_end.h의 TIME UP!, FINISH!)으로 잡히므로, 지나가는
+ * 연출(칸 안 손맛의 도장, 알갱이, 의성어, 기호, 흰 실루엣과 멈춘 칸, 보상 연출의 "+N"과 큰 글자, 득점의 불꽃)은 그리지 않고
+ * 칸과 점수만 남긴다. 판정 메시지가 마지막 화면보다 한 틱 먼저 닿을 수 있어 두 틱이다. 카운트다운(길이를 모름)은 아니다 */
+static int settling(const hud_t *h) { return !h->time_hidden && h->n_ticks > 0 && h->ticks_left <= 1; }
 
 /* ---- 칸과 덧그림 ---- */
 static const rgb_t RAINBOW[8] = { { 0xf0, 0x2c, 0x44 }, { 0xff, 0x7c, 0x1c }, { 0xff, 0xd8, 0x2a }, { 0x3e, 0xc0, 0x34 },
@@ -295,10 +307,11 @@ static void my_pane(px_t *p, const art_play_t *v, rgb_t seat)
     else if (last && h->ticks_left > 0) body = (h->ticks_left / 5) % 2 ? BAD : ACC;
     px_frame(p, MX, PY, PANE_W, PANE_H, T, body, INK, PAPER);
     if (j->on && j->fever && !h->flip && !(j->loss_age < 4 || j->gain_age < 4)) rainbow_frame(p, MX, PY, PANE_W, PANE_H, T, j->tick);
-    fx_pane_draw(p, FXP_ME, MX, PY, v->panes[v->me]);      /* 멈춤, 흔들림, 흰 실루엣, 자국(ui/fx_pane.c) */
+    if (settling(h)) px_canvas(p, MX, PY, v->panes[v->me], 0);
+    else fx_pane_draw(p, FXP_ME, MX, PY, v->panes[v->me]);  /* 멈춤, 흔들림, 흰 실루엣, 자국(ui/fx_pane.c) */
     /* 마지막 3초: 남은 초를 크게 센다. 초마다 앞의 반 초만 보인다 */
     int count = last && h->ticks_left > 0 && h->hint == 0 && !h->out && !h->fast && h->ticks_left % 20 >= 10;
-    if (j->on) sparks(p, j);
+    if (j->on && !settling(h)) sparks(p, j);
     if (h->verb_big && h->verb && h->verb[0]) shout(p, h->verb);
     if (count) {
         char buf[16];
@@ -334,7 +347,8 @@ static void fly_pane(px_t *p, const art_play_t *v)
     if (j->on && j->fly_age < 2) body = BAD;               /* 초파리가 득점했다 */
     else if (j->on && j->fly_age < 4) body = (rgb_t){ 0x8a, 0x1e, 0x3c };
     px_frame(p, FX, PY, PANE_W, PANE_H, T, body, INK, PAPER);
-    fx_pane_draw(p, FXP_FLY, FX, PY, v->fly);
+    if (settling(v->hud)) px_canvas(p, FX, PY, v->fly, 0);
+    else fx_pane_draw(p, FXP_FLY, FX, PY, v->fly);
 }
 
 /* ---- 명찰 ---- */
@@ -529,7 +543,7 @@ void art_play(image_t *im, const art_play_t *v)
     const hud_t *h = v->hud;
     rgb_t seat = ARCADE_SEAT[v->color[v->me] % 3];
     fx_pane_step(h, v->panes[v->me], v->me, v->n, v->fly);
-    brain_fx_step(h, fx_pane_canvas(FXP_FLY, v->fly));      /* 초파리 칸이 멈춰 있으면 선은 멈춘 그림의 초파리에 닿는다 */
+    brain_fx_step(h, settling(h) ? v->fly : fx_pane_canvas(FXP_FLY, v->fly));   /* 초파리 칸이 멈춰 있으면 선은 멈춘 그림의 초파리에 닿는다 */
     fx_hud_step(v);                                        /* 득점, 콤보 마디, 역전, 마지막 10초(ui/fx_hud.c) */
 
     /* 위 띠. 왼쪽(내 칸 위): 조작 키 두 줄. 관전 중이면 첫 줄에 관전 띠. 가운데: 남은 시간. 오른쪽(초파리 칸 위): 점수 차이와
@@ -548,7 +562,7 @@ void art_play(image_t *im, const art_play_t *v)
     }
     if (h->controls && h->controls[0]) controls(p, h, 3, timer_x0 - 2, ctl_y, ctl_rows, blink);
     timer(p, h, v->n_rounds, v->phase2);
-    int busy = fx_hud_busy();                              /* 알림 자리에 큰 글자가 떠 있으면 두 딱지는 쉰다 */
+    int busy = !settling(h) && fx_hud_busy();              /* 알림 자리에 큰 글자가 떠 있으면 두 딱지는 쉰다 */
     if (!busy) lead_badge(p, h, mid, 1);
     if (h->juice.on && !h->flip && !busy) combo_chip(p, &h->juice, mid, 12);
 
@@ -564,8 +578,10 @@ void art_play(image_t *im, const art_play_t *v)
     column(p, v);
     brain_fx_geo_t g = fx_geo();
     brain_fx_wire(p, &g);                                  /* 광섬유는 맨 위에: 플러그와 소켓이 두 틀에 꽂힌다 */
-    fx_pane_overlay(p, h, MX, FX, PY);                     /* 도장, 알갱이, 의성어, 초파리의 기호 */
-    fx_hud_draw(p, mid, 0, CX - 2 - mid);                  /* 득점의 "+N"과 알림 자리의 큰 글자는 그 위에 */
+    if (!settling(h)) {                                    /* 판의 마지막 두 틱은 칸과 점수만(멈춘 화면으로 잡힌다) */
+        fx_pane_overlay(p, h, MX, FX, PY);                 /* 도장, 알갱이, 의성어, 초파리의 기호 */
+        fx_hud_draw(p, mid, 0, CX - 2 - mid);              /* 득점의 "+N"과 알림 자리의 큰 글자는 그 위에 */
+    }
 
     if (v->watching) {                                     /* 관전: 둘레에 보라 테 */
         px_rect(p, 0, 0, PX_GW, 1, PURPLE);

@@ -96,6 +96,12 @@ int fx_end_draw(const round_result_t *r)
     return r->passed[r->me] && round_i((double)r->score[r->me]) == round_i((double)r->fly_score);
 }
 
+int fx_end_ot_lost(const round_result_t *r)
+{
+    if (!r || r->me < 0 || r->me >= r->n || r->me >= 8) return 0;
+    return !r->passed[r->me] && round_i((double)r->score[r->me]) == round_i((double)r->fly_score);
+}
+
 int fx_end_reason(const round_result_t *r, char *out, size_t cap)
 {
     char buf[160];
@@ -111,6 +117,9 @@ int fx_end_reason(const round_result_t *r, char *out, size_t cap)
         if (fx_end_draw(r)) {
             snprintf(buf, sizeof buf, "%d 대 %d 동점 · 같으면 통과", s, f);
             why = FX_END_WHY_DRAW;
+        } else if (fx_end_ot_lost(r)) {
+            snprintf(buf, sizeof buf, "%d 대 %d 동점 · 연장전 패", s, f);
+            why = FX_END_WHY_OT_LOSE;
         } else if (r->passed[me]) {
             if (r->bonus_comeback[me] > 0) {
                 snprintf(buf, sizeof buf, "%d점 이상 뒤지다 역전 · %d 대 %d", BEHIND_LEAD, s, f);

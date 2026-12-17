@@ -14,6 +14,7 @@
  * 하나씩 더한다(영수증 줄과 사람 옆 "+N"이 늘어난다). 1.6~1.9초는 뜸. 1.9초에 공개: 결과 한 마디, 순위, 왕관, X, 도장,
  * 하트, 시프봇의 표정과 말, 통과한 판(과 관전자)은 바탕의 불이 켜지고 진 사람의 단상은 어두워진다. 1.95초에 이유 한 줄과
  * 딱지. 그 뒤 1초 넘게 다 보인 채로 둔다. 색종이와 전구만 2.5초까지 움직인다. 같은 점수(통과)는 "비겼어요!"로 따로 보인다.
+ * 같은 점수인데 진 것(비긴 뒤 연장전에서 짐)은 이유 한 줄과 "연장전 패" 딱지, 시프봇의 말로 보인다.
  * 글자 칸 화면(screen_result)은 전의 때를 그대로 쓴다.
  *
  * 바탕 넷(팀장 결정 12/17): 하늘 무대와 색종이, 비스듬한 평행 줄무늬와 깃발 줄, 무대 커튼과 위에서 내려오는 조명,
@@ -276,6 +277,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         int nt = 0, w = 0, margin = round_i((double)r->score[me]) - round_i((double)r->fly_score);
         if (r->revived[me]) { tag[nt] = "부활!"; tc[nt++] = ACC2; }
         if (won && !draw && margin <= CLOSE_WIN) { tag[nt] = "아슬아슬!"; tc[nt++] = ACC; }
+        if (fx_end_ot_lost(r) && nt < 3) { tag[nt] = "연장전 패"; tc[nt++] = lighten(BEZEL, 0.55f); }   /* 비긴 뒤 연장전에서 졌다 */
         if (r->streak[me] >= 2) { snprintf(streak, sizeof streak, "%d연승!", r->streak[me]); tag[nt] = streak; tc[nt++] = (rgb_t){ 0xff, 0x8f, 0xc8 }; }
         for (int i = 0; i < nt; i++) w += px_tag(NULL, 0, 0, 10, TS_T, tag[i], INK, INK, 1) + (i ? 3 : 0);
         int x = PX_GW / 2 - w / 2, jump = fx_end_tick(te) - fx_end_tick(FX_END_REASON) < 2;
@@ -373,6 +375,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         int diff = round_i((double)r->score[me]) - round_i((double)r->fly_score);
         if (draw) snprintf(l1, sizeof l1, "동점이에요!");
         else if (won) snprintf(l1, sizeof l1, "%d점 더!", diff);
+        else if (diff == 0) snprintf(l1, sizeof l1, "연장전에서 졌어요");   /* 같은 점수인데 졌다(fx_end_ot_lost) */
         else snprintf(l1, sizeof l1, "%d점 모자라요", diff < 0 ? -diff : diff);
         if (r->next[me] == NEXT_BOSS) snprintf(l2, sizeof l2, "보스전 가요!");
         else if (r->next[me] == NEXT_SPECTATE) snprintf(l2, sizeof l2, "보스전 관전");

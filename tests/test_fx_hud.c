@@ -13,6 +13,8 @@
  *     넘게 뒤집히지 않는다
  *   - 그림: 연출이 떠 있어도 내 칸과 초파리 칸의 안쪽 픽셀은 연출이 없을 때와 같다. 큰 글자는 알림 자리에 그려진다 */
 #include "ui/fx_hud.h"
+#include "ui/fx_pane.h"
+#include "core/late.h"
 #include "t.h"
 
 #include <stdlib.h>
@@ -342,6 +344,13 @@ static void ten(void)
     T_EQ_INT(run_ten(400, 201, 1, 0), FXH_TEN);              /* 10초 바로 앞에서 들어왔다 */
     T_EQ_INT(run_ten(400, 399, 1, 1), -1);                   /* 빨리 감기 */
     T_EQ_INT(run_ten(600, 599, 1, 0), FXH_TEN);
+    /* "마지막 10초" 표시는 1.2배 구간(core/late.h)과 같은 때다. 연장전(OT_TICKS, 10초 판)에는 처음부터 "마지막 10초!"가
+     * 뜨지 않고 시간 판도 커지지 않는다(판 전체가 10초라서) */
+    T_EQ_INT(FXH_TEN, LATE_TICKS);
+    T_EQ_INT(run_ten(OT_TICKS, OT_TICKS - 1, 1, 0), -1);
+    int big = 0;
+    for (int left = OT_TICKS - 1; left >= 0; left--) big += fxh_timer(OT_TICKS, left, -1).last10;
+    T_EQ_INT(big, 0);
 }
 
 static void priority(void)
@@ -510,8 +519,10 @@ static void drawing(void)
     art_play_t v;
     hud_t h;
     /* 기준을 잡고, 득점과 콤보 마디와 역전이 한꺼번에 온 장(a)과 그 장을 처음 본 장(b, 연출 없음)을 견준다.
-     * 남은 시간이 10초보다 많아 시간 판은 같다 */
+     * 남은 시간이 10초보다 많아 시간 판은 같다. 칸 안 손맛(ui/fx_pane.c)도 art_play가 부르므로 덩어리마다 처음부터 센다.
+     * b는 a와 같은 틱이라 칸 안 손맛은 a와 같게 그려진다 */
     fx_hud_reset();
+    fx_pane_reset();
     view(&v, &h, 100, 10, 12, 2, 0);
     art_play(a, &v);
     view(&v, &h, 101, 15, 12, 3, 1);
@@ -526,11 +537,13 @@ static void drawing(void)
     T_CHECK(diff_in(a, b, 140, 0, 85, 21) > 1000);                      /* 알림 자리(시간 판 오른쪽 위 띠) */
     T_CHECK(diff_in(a, b, MX, PY + PANE_H, PANE_W, PX_GH - PY - PANE_H) > 100);   /* 내 점수 위의 "+5" */
 
-    /* 10초 진입 장: 시간 판이 바뀌고, 그래도 칸 안쪽은 그대로 */
+    /* 10초 진입 장: 시간 판이 바뀌고, 그래도 칸 안쪽은 그대로. 초파리는 멀리 앞서게 둔다(초파리가 붙어 있으면 10초에
+     * 칸 안 손맛이 초파리 머리에 땀을 띄워서, 아래의 10초 앞 장과 견줄 때 초파리 칸이 달라진다) */
     fx_hud_reset();
-    view(&v, &h, 400 - 1 - 205, 10, 12, 0, 0);
+    fx_pane_reset();
+    view(&v, &h, 400 - 1 - 205, 10, 30, 0, 0);
     art_play(a, &v);
-    view(&v, &h, 400 - 1 - FXH_TEN, 10, 12, 0, 0);
+    view(&v, &h, 400 - 1 - FXH_TEN, 10, 30, 0, 0);
     art_play(a, &v);
     T_EQ_INT(fx_hud_timer().flash, 1);
     fx_hud_reset();
@@ -541,11 +554,50 @@ static void drawing(void)
     T_CHECK(diff_in(a, b, 80, 0, 64, 21) > 1000);                       /* 시간 판이 밝게 뒤집혔다 */
     /* 마지막 10초의 커진 시간 판도 칸 안쪽을 덮지 않는다: 10초 앞의 장과 견준다 */
     fx_hud_reset();
-    view(&v, &h, 400 - 1 - 205, 10, 12, 0, 0);
+    view(&v, &h, 400 - 1 - 205, 10, 30, 0, 0);
     art_play(b, &v);
     T_EQ_INT(fx_hud_timer().last10, 0);
     T_EQ_INT(diff_in(a, b, MX, PY, PANE_W, PANE_H), 0);
     T_EQ_INT(diff_in(a, b, FXX, PY, PANE_W, PANE_H), 0);
+
+    /* 마지막 10초의 시간 판: 1.2배인 판(late_bonus)이면 판 수 밑에 "x1.2", 점수가 판 끝에 정해지는 판은 "판" 그대로.
+     * 같은 틱을 두 번 그려 견준다(칸 안 손맛과 보상 연출은 같은 틱이면 같게 그린다). 바뀌는 곳은 위 띠의 시간 판뿐이다 */
+    fx_hud_reset();
+    fx_pane_reset();
+    view(&v, &h, 400 - 1 - 150, 10, 30, 0, 0);
+    h.late_bonus = 1;
+    art_play(a, &v);
+    T_EQ_INT(fx_hud_timer().last10, 1);
+    h.late_bonus = 0;
+    art_play(b, &v);
+    T_CHECK(diff_in(a, b, 80, 0, 64, 21) > 50);
+    T_EQ_INT(diff_in(a, b, 0, 21, PX_GW, PX_GH - 21), 0);
+    T_EQ_INT(diff_in(a, b, 0, 0, 72, 21) + diff_in(a, b, 152, 0, PX_GW - 152, 21), 0);   /* 시간 판(테 포함) 밖 */
+    /* 10초 전에는 1.2배인 판이라도 "판" 그대로다 */
+    fx_hud_reset();
+    fx_pane_reset();
+    view(&v, &h, 400 - 1 - 205, 10, 30, 0, 0);
+    h.late_bonus = 1;
+    art_play(a, &v);
+    h.late_bonus = 0;
+    art_play(b, &v);
+    T_EQ_INT(diff_in(a, b, 0, 0, PX_GW, PX_GH), 0);
+
+    /* 판의 마지막 두 틱: 판정 앞의 멈춘 화면(ui/fx_end.h)으로 잡히므로 "+N"과 큰 글자, 칸 안 손맛(도장 등)을 그리지 않는다.
+     * 득점과 콤보 마디와 PERFECT가 남은 1틱에 와도 연출이 없던 장과 같다(사건은 센다) */
+    fx_hud_reset();
+    fx_pane_reset();
+    view(&v, &h, 400 - 1 - 3, 10, 30, 2, 0);
+    art_play(a, &v);
+    view(&v, &h, 400 - 1 - 1, 15, 30, 3, 0);
+    h.juice.judge = JUDGE_PERFECT;
+    h.juice.judge_age = 0;
+    art_play(a, &v);
+    T_EQ_INT(fx_hud_busy(), 1);
+    fx_hud_reset();
+    fx_pane_reset();
+    art_play(b, &v);
+    T_EQ_INT(diff_in(a, b, 0, 0, PX_GW, PX_GH), 0);
 
     /* 작은 그림(960x536)과 큰 그림(2400x1340)에서도 넘치지 않고 그린다 */
     image_t *sm = image_new(960, 536), *bg = image_new(2400, 1340);

@@ -58,10 +58,14 @@ enum {
     FX_END_WHY_CLOSE,        /* 딱 2점 모자랐어요 · 10 대 12 */
     FX_END_WHY_LOSE,         /* 내 3점 · 초파리 22점 */
     FX_END_WHY_LOSE_COMBO,   /* 최고 콤보 6번 · 3 대 22 */
-    FX_END_WHY_WATCH         /* 3명 중 2명 통과 · 초파리 9점 */
+    FX_END_WHY_WATCH,        /* 3명 중 2명 통과 · 초파리 9점 */
+    FX_END_WHY_OT_LOSE       /* 10 대 10 동점 · 연장전 패 */
 };
 int fx_end_reason(const round_result_t *r, char *out, size_t cap);
 int fx_end_draw(const round_result_t *r);     /* 보는 사람이 초파리와 같은 점수다(통과지만 따로 보인다) */
+/* 보는 사람이 초파리와 같은 점수인데 졌다: 비긴 뒤 연장전(core/late.h)에서 초파리가 먼저 1점을 냈다. 판정의 점수에는 연장전의
+ * 점수가 들어가지 않으므로(이긴 쪽만 1점을 더한다) 진 사람은 같은 점수로 보인다 */
+int fx_end_ot_lost(const round_result_t *r);
 
 /* ---- 그리기. 그리는 스레드에서만 부른다 ---- */
 /* 진행 화면의 마지막 장(지금 im에 있는 그림)을 잡아 둔다. word는 끝의 한마디. 잡을 수 없으면 fx_end_drop */

@@ -786,6 +786,7 @@ static void send_phase(void)
     memcpy(m.rule, st.info.rule, sizeof m.rule);
     memcpy(m.controls, st.info.controls, sizeof m.controls);
     memcpy(m.verb, st.info.verb, sizeof m.verb);
+    m.flags = (uint8_t)(st.info.flags & 0xffu);        /* INFO_SCORE_AT_END: 진행 화면이 마지막 10초의 1.2배를 알리지 않는다 */
     for (int i = 0; i < MAX_CONN; i++) {
         if (!members[i].in) continue;
         m.me = (int8_t)members[i].seat;

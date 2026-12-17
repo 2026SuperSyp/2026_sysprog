@@ -1300,6 +1300,7 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
         .verb = ph->verb,
         .verb_big = S.head.tick < VERB_TICKS,
         .host_say = S.head.tick < VERB_TICKS ? "시작!" : NULL,   /* 픽셀 그림의 진행자: 카운트다운에서 이어지는 말 */
+        .late_bonus = !(ph->flags & INFO_SCORE_AT_END),          /* 마지막 10초의 1.2배(core/late.h)를 시간 판에 알린다 */
         .n_ticks = S.head.n_ticks,
     };
     /* 새 라운드에 들어왔으면 지난 라운드의 알림과 콤보를 지운다. 틱이 되돌아가는 것만 보면, 라운드 도중에 끊겼다가
@@ -2066,7 +2067,10 @@ static int run_screen(void)
          * 판정으로 들어가는 넘김은 그쪽의 원 넘김이 맡는다 */
         if (result_art && fin_at != S.phase_at) {
             fin_at = S.phase_at;
-            if (fin_play_w == hd_img->w) fx_end_capture(hd_img, fx_end_word(S.frame_fast));
+            /* 끝의 한마디: 남은 시간을 빨리 감았거나, 시간이 남았는데 끝났으면(연장전은 먼저 1점이 나면 바로 끝난다)
+             * FINISH!, 시간이 다 됐으면 TIME UP!. 판정 메시지가 마지막 화면보다 한 틱 먼저 닿을 수 있어 한 틱은 봐준다 */
+            int early = S.have_frame && S.head.n_ticks - 1 - S.head.tick > 1;
+            if (fin_play_w == hd_img->w) fx_end_capture(hd_img, fx_end_word(S.frame_fast || early));
             else fx_end_drop();
         }
         if (result_art) wipe = -1.0;
