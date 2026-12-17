@@ -8,9 +8,9 @@
 
 <img alt="language: C (gnu11)" src="https://img.shields.io/badge/language-C_(gnu11)-00599C"> <img alt="platform: Linux / WSL2" src="https://img.shields.io/badge/platform-Linux_/_WSL2-FCC624"> <img alt="dependencies: none (syscalls + pthread)" src="https://img.shields.io/badge/dependencies-none_(syscalls_+_pthread)-2ea44f"> <img alt="system calls: 64" src="https://img.shields.io/badge/system_calls-64-8957e5"> <img alt="code: ~30k lines" src="https://img.shields.io/badge/code-%7E30k_lines-555">
 
-<img src="docs/img/demo_boss.gif" width="720" alt="보스전: 경고 화면, 초파리가 도약해 달아나는 3D 보스전, 전멸, 랭킹">
+<img src="docs/img/demo_minigames.gif" width="720" alt="미니게임 여섯 가지를 차례로 녹화한 화면">
 
-<sub>실제 게임 화면을 녹화한 것이다(진짜 뇌). 경고 → 3D 보스전 → 전멸 → 랭킹. 다가가면 초파리가 뛰어올라 달아난다.</sub>
+<sub>실제 게임 화면을 녹화한 것이다(진짜 뇌). 왼쪽 파란 틀이 내 칸, 가운데 붉은 틀이 초파리 칸, 오른쪽 아래가 초파리 뇌다. 미니게임 여섯 가지를 차례로 한다.</sub>
 
 </div>
 
@@ -80,11 +80,13 @@ make test                 # 자동 검사
 
 ### 미니게임 화면
 
-<p align="center"><img src="docs/img/demo_minigames.gif" width="720" alt="미니게임 여섯 가지를 차례로 녹화한 화면"></p>
-
-왼쪽 파란 틀이 내 칸, 가운데 붉은 틀이 초파리 칸이다. 오른쪽에는 시프봇 말풍선, 다른 참가자의 점수, 초파리 뇌 칸이 있다. 뇌 칸과 초파리 칸을 잇는 선으로 감각 신호(초파리 → 뇌)와 명령 신호(뇌 → 초파리)가 지나가고, 뇌 칸 아래 띠에 발화가 기록된다. 맨 위에는 조작 키와 남은 시간, 맨 아래에는 내 하트와 점수, 초파리의 점수가 있다.
+맨 위의 움직이는 그림이 미니게임 화면이다. 왼쪽 파란 틀이 내 칸, 가운데 붉은 틀이 초파리 칸이다. 오른쪽에는 시프봇 말풍선, 다른 참가자의 점수, 초파리 뇌 칸이 있다. 뇌 칸과 초파리 칸을 잇는 선으로 감각 신호(초파리 → 뇌)와 명령 신호(뇌 → 초파리)가 지나가고, 뇌 칸 아래 띠에 발화가 기록된다. 맨 위에는 조작 키와 남은 시간, 맨 아래에는 내 하트와 점수, 초파리의 점수가 있다.
 
 ### 게임 화면 모음
+
+<p align="center"><img src="docs/img/demo_boss.gif" width="720" alt="보스전: 경고 화면, 초파리가 도약해 달아나는 3D 보스전, 전멸, 랭킹"></p>
+
+<p align="center"><sub>미니게임 네 판 뒤의 보스전. 경고 → 3D 보스전 → 전멸 → 랭킹. 다가가면 초파리가 뛰어올라 달아난다.</sub></p>
 
 | 보스전: 걸어오는 초파리 | 보스전: 벽에 붙은 초파리 |
 |---|---|
@@ -96,7 +98,7 @@ make test                 # 자동 검사
 | **거미줄 탈출** | **보트 탈출 (협동)** | **초파리 추격 (보스전 2페이즈)** |
 | ![거미줄 탈출](docs/img/game_web.png) | ![보트 탈출](docs/img/game_boat.png) | ![초파리 추격](docs/img/game_run.png) |
 
-- 그림과 위의 움직이는 그림 두 개는 모두 실제 서버, 진짜 뇌 프로세스, 클라이언트를 띄워 클라이언트가 터미널에 보낸 Sixel 그림을 그대로 받아 만들었다.
+- 그림과 움직이는 그림 두 개는 모두 실제 서버, 진짜 뇌 프로세스, 클라이언트를 띄워 클라이언트가 터미널에 보낸 Sixel 그림을 그대로 받아 만들었다.
 - 미니게임에서는 참가자가 키를 아무렇게나 누르고, 보스전에서는 화면에서 초파리를 찾아 쫓는다.
 
 ### 입장 화면, 로비, 랭킹
