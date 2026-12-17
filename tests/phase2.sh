@@ -2,7 +2,7 @@
 # 보스전 2페이즈. 초파리의 체력이 기준 이하가 되면 스테이지 stages/run(초파리 추격)으로 넘어가고, 그 판정으로
 # 보스전이 끝나 랭킹까지 가는지 본다.
 #   sh tests/phase2.sh [포트]      포트부터 3개를 쓴다(기본 4680~4682)
-#   a. --phase2=1: 보스전이 시작되자마자 2페이즈로 넘어가고, 판정 뒤에 보스전이 끝난다
+#   a. --phase2=1: 보스전이 시작되자마자 2페이즈로 넘어가고, 판정 뒤에 보스전이 끝난다. 넘어가기 전에 잠깐 멈춘다
 #   b. --phase2=0: 2페이즈 없이 전처럼 끝난다
 #   c. 2페이즈 도중에 스테이지를 죽인다(kill -9): 1페이즈로 돌아가 보스전이 끝난다
 PORT=${1:-4680}
@@ -48,6 +48,15 @@ check() {       # check <이름> <설명> <있어야 하는 줄> <없어야 하�
 }
 
 run_case a $PORT --phase2=1 && { end_server; check a "(체력 기준 1: 바로 2페이즈)" "보스전 2페이즈 시작" ""; }
+# 2페이즈 앞의 멈춤: 체력이 기준 이하가 된 틱에 서버가 싸움을 멈추고(로그 한 줄), 그 뒤에 2페이즈가 시작된다
+hold_at=$(grep -n "틱 멈춘 뒤 2페이즈로 갑니다" $L/phase2_a_server.log 2>/dev/null | head -n 1 | cut -d: -f1)
+start_at=$(grep -n "보스전 2페이즈 시작" $L/phase2_a_server.log 2>/dev/null | head -n 1 | cut -d: -f1)
+if [ -n "$hold_at" ] && [ -n "$start_at" ] && [ "$hold_at" -lt "$start_at" ]; then
+    echo "통과 phase2 a2 (2페이즈 앞에서 멈춘 뒤 넘어간다)"
+else
+    echo "실패 phase2 a2 (2페이즈 앞에서 멈춘 뒤 넘어간다): 멈춤 줄 ${hold_at:-없음}, 시작 줄 ${start_at:-없음} (로그: $L/phase2_a_server.log)"
+    fail=$((fail + 1))
+fi
 run_case b $((PORT + 1)) --phase2=0 && { end_server; check b "(2페이즈 없음)" "보스전 시작" "2페이즈"; }
 if run_case c $((PORT + 2)) --phase2=1 --tick-ms=30; then
     if wait_line $L/phase2_c_server.log "보스전 2페이즈 시작" 20; then

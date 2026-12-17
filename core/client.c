@@ -42,6 +42,7 @@
 #include "core/toplist.h"
 #include "boss/boss.h"
 #include "boss/boss_view.h"
+#include "ui/fx_wipe.h"
 #include "brain.h"
 #include "protocol.h"
 #include "screen.h"
@@ -637,14 +638,14 @@ static struct {
 static double look_scale = 1.0;
 
 /* 내 시선을 d만큼(65536이 한 바퀴, 양수가 오른쪽) 돌린다. 싸우는 중이고 내가 살아 있을 때만 돈다(키 안내가 떠 있을
- * 때는 돌지 않는다). 돌았으면 1을 돌려준다 */
+ * 때, 서버가 싸움을 멈춰 둔 동안(hold)은 돌지 않는다). 돌았으면 1을 돌려준다 */
 static int look_turn(double d)
 {
     int ok = 0;
     pthread_mutex_lock(&S.mu);
     int me = (S.ph.me >= 0 && S.ph.me < PROTO_SEATS) ? S.ph.pane_of[S.ph.me] : -1;
     if (S.have_phase && S.ph.phase == PH_BOSS && S.have_boss && S.have_look && !S.boss_help && S.boss.tick > 0 &&
-        S.boss.outcome == BOSS_GOING && me >= 0 && me < S.boss.n_players && me < BOSS_PLAYERS && S.boss.p[me].alive) {
+        S.boss.outcome == BOSS_GOING && !S.boss.hold && me >= 0 && me < S.boss.n_players && me < BOSS_PLAYERS && S.boss.p[me].alive) {
         double a = (double)S.look_ang + d + look.frac, whole = floor(a);
         look.frac = a - whole;
         S.look_ang = (uint16_t)((long long)whole & 0xffff);
@@ -1106,7 +1107,7 @@ static void jump_predict(void)
     pthread_mutex_lock(&S.mu);
     int me = (S.have_phase && S.ph.me >= 0 && S.ph.me < PROTO_SEATS) ? S.ph.pane_of[S.ph.me] : -1;
     int64_t now = now_ms(), dur = (int64_t)boss_cfg.jump_ticks * 50;
-    if (S.have_boss && !S.boss_help && S.boss.tick > 0 && S.boss.outcome == BOSS_GOING && me >= 0 && me < S.boss.n_players &&
+    if (S.have_boss && !S.boss_help && S.boss.tick > 0 && S.boss.outcome == BOSS_GOING && !S.boss.hold && me >= 0 && me < S.boss.n_players &&
         me < BOSS_PLAYERS && S.boss.p[me].alive && dur > 0) {
         if (!S.jump_at) S.jump_at = now;
         else if (now - S.jump_at >= dur - (int64_t)boss_cfg.jump_buffer * 50) S.jump_queued = 1;
@@ -1175,7 +1176,8 @@ static boss_view_t boss_view(const phase_msg_t *ph)
                       .dodge_ms = ms_since(S.boss_dodge_at),
                       .watch = S.boss_watch, .help = S.boss_help, .keys = keys_now(),
                       .age_ms = (int)(now_ms() - S.phase_at) - gate_shift(),    /* 갈림길이 끝난 때부터 */
-                      .look_on = S.have_look, .look_ang = S.have_look ? shown_look() : 0 };
+                      .look_on = S.have_look, .look_ang = S.have_look ? shown_look() : 0,
+                      .cfg = &boss_cfg };
     if (S.have_boss_brain) {
         v.brain_stim = S.boss_stim;
         v.brain_rate = S.boss_rate;
@@ -1935,6 +1937,8 @@ static int run_screen(void)
         int result_art = art_ok && S.ph.phase == PH_VERDICT;
         atomic_store(&hd_play_art, play_art);
         double rank_t = (double)(now_ms() - S.phase_at - (S.gate == 2 ? GATE_MS : 0)) / 1000.0, wipe = wipe_progress();
+        /* 보스전 갈림길의 마지막 FX_SHRINK_MS: 화면이 가운데로 줄어들며 닫히고, 검은 화면에서 등장 컷이 시작된다(ui/fx_wipe.c) */
+        float shrink = gate && S.gate == 1 ? fx_shrink_scale((int)(now_ms() - S.phase_at) - (GATE_MS - FX_SHRINK_MS)) : -1.0f;
         if (rank_t < 0.0) rank_t = 0.0;
         if (hd && warn) {
             boss_view_warning_hd(hd_img, warn_age, S.boss.fly.hp);
@@ -1959,6 +1963,7 @@ static int run_screen(void)
         } else {
             draw(full);
             if (wipe >= 0.0) wipe_canvas(full, wipe);
+            if (shrink >= 0.0f) fx_shrink_canvas(full, shrink);
         }
         pthread_mutex_unlock(&S.mu);
 
@@ -1966,6 +1971,7 @@ static int run_screen(void)
             if (rank && !fight) hd_rank_from_canvas(full, items, n_items, rank_t);
             else if (!fight && !lobby && !warn && !card_hd && !play_art && !result_art) hd_from_canvas(full, items, n_items);
             if (wipe >= 0.0 && !fight && !lobby && !warn) wipe_image(hd_img, wipe);
+            if (shrink >= 0.0f) fx_shrink_image(hd_img, shrink);
             show_hd();
         } else {
             show(shown);

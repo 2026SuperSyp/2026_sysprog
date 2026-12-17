@@ -236,9 +236,22 @@ typedef struct {
     } fly;
     struct { int16_t x, y; } proj[BOSS_PROJ];
     struct { int16_t x, y; uint8_t left, pad; } bait[BOSS_BAITS];      /* 놓인 먹이. left: 남은 양(255가 처음) */
-    uint8_t n_bait, pad;
+    uint8_t n_bait;
+    uint8_t hold;                /* 서버가 싸움을 멈춰 둔 동안의 표시: BOSS_HOLD_*와 남은 틱의 합. 0이면 멈추지 않았다.
+                                  * 계산부는 늘 0으로 채우고 서버가 적는다(core/server.c의 boss_send) */
     boss_event_t ev[BOSS_EVENTS];
 } boss_snap_t;
+
+/* 싸움을 멈춰 두는 것(연출). 계산부의 규칙이 아니라 서버의 진행이다. 멈춘 동안은 틱을 돌리지 않고 키도 받지 않는다.
+ *   2페이즈 앞: 초파리의 체력이 기준(phase2_hp) 이하가 된 틱부터 BOSS_PHASE2_HOLD틱 동안 그 자리에 멈춰 "2페이즈"를
+ *     띄운 뒤 2페이즈(stages/run)로 간다. 상태의 hold는 BOSS_HOLD_PHASE2 + 남은 틱(BOSS_PHASE2_HOLD..1)이다
+ *   결정타: 초파리의 체력을 0으로 만든 일격, 참가자가 모두 쓰러진 순간. 승패가 난 상태가 마지막이라 서버는 더 보내지
+ *     않는다. 클라이언트가 그 장면을 BOSS_FINISH_MS 동안 멈춰 보여 준 뒤 결과를 띄우고, 서버는 결과를 보여 주는 시간에
+ *     그만큼을 더한다. 시간이 다 되어 끝난 것은 결정타가 아니다 */
+#define BOSS_HOLD_PHASE2  0x40
+#define BOSS_HOLD_TICKS   0x3f       /* hold에서 남은 틱을 꺼내는 마스크 */
+#define BOSS_PHASE2_HOLD  20         /* 2페이즈 앞의 멈춤(틱). 처음 6틱은 그대로 멈추고, 그 뒤에 "2페이즈"가 찍힌다 */
+#define BOSS_FINISH_MS    400        /* 결정타 정지(8틱) */
 
 void boss_cfg_default(boss_cfg_t *c);
 void boss_cfg_load(boss_cfg_t *c, const char *path);    /* 기본값에서 시작해 파일에 있는 것만 바꾼다 */
@@ -260,5 +273,8 @@ void boss_body_cfg(const boss_cfg_t *c, body_cfg_t *out);
 
 /* 그리기와 검사용 */
 int  boss_solid(const boss_state_t *s, int cx, int cy);
+/* 돌진의 길: (x, y)에서 ang 방향으로 곧게 달릴 때 벽에 막히기 전까지 갈 수 있는 거리(칸, len에서 자른다).
+ * 돌진이 쓰는 것과 같은 벽 판정이다. 그리는 쪽이 돌진 예고의 띠를 이 길이로 긋는다 */
+float boss_charge_reach(const boss_state_t *s, float x, float y, float ang, float len);
 
 #endif

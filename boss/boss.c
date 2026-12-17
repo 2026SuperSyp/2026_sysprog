@@ -194,6 +194,21 @@ static void slide(const boss_state_t *s, float *x, float *y, float dx, float dy,
     if (!blocked(s, *x, *y + dy, r)) *y += dy;
 }
 
+/* 돌진의 길. 돌진은 틱마다 slide로 charge_speed씩 가다가 벽에 막히면 선다(fly_act). 띠는 곧게 가는 몫만 그리므로
+ * 벽(몸의 반지름 fly_radius까지)에 닿기 전의 마지막 자리까지를 잰다. 0.02칸씩 나아가 본다 */
+float boss_charge_reach(const boss_state_t *s, float x, float y, float ang, float len)
+{
+    const float step = 0.02f, r = s->cfg.fly_radius;
+    float dx = cosf(ang), dy = sinf(ang), d = 0.0f;
+    if (blocked(s, x, y, r)) return 0.0f;
+    while (d < len) {
+        float next = d + step > len ? len : d + step;
+        if (blocked(s, x + dx * next, y + dy * next, r)) break;
+        d = next;
+    }
+    return d;
+}
+
 static int line_clear(const boss_state_t *s, float x0, float y0, float x1, float y1)
 {
     float dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
@@ -810,7 +825,9 @@ static void fly_act(boss_state_t *s, const float rate[BRAIN_GROUP_COUNT])
     }
 
     /* 돌진: 멈춰서 겨누고(windup) 그때의 방향으로 곧게 달린다. 달리는 동안은 방향을 바꾸지 않으므로 피할 수 있다.
-     * 길 위에서 처음 닿은 참가자가 맞는다 */
+     * 길 위에서 처음 닿은 참가자가 맞는다. 겨누는 동안이 돌진의 예고다: 화면에 "!"와 달려갈 길(boss_charge_reach)이
+     * 보인다. 돌진을 하기로 정하는 것은 계산부의 규칙이고, 겨누는 동안에도 뇌의 달아남 출력이 기준을 넘으면 위에서
+     * 이미 뛰어올라 돌진이 끊겼다 */
     if (f->windup > 0) {
         boss_player_t *p = &s->p[f->target];
         if (!p->alive) { f->windup = 0; f->target = -1; f->charge_cool = c->charge_cooldown; return; }

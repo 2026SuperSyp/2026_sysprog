@@ -33,7 +33,8 @@ typedef struct {
     int help;                            /* 1이면 시프봇의 키 안내를 띄운다(H로 켜고 끈다). 시작하기 전에는 이것과 무관하게 띄운다 */
     keycap_press_t keys;                 /* 키 안내가 떠 있는 동안 누른 키. 안내의 자판 그림이 빛난다 */
     int age_ms;                          /* 보스전 단계에 들어온 뒤 지난 시간(ms). 시프봇이 움직이는 데 쓴다 */
-    int end_ms;                          /* 승패가 난 뒤 지난 시간(ms). 아직이면 음수. 끝 연출(폭죽, 붉은 화면)에 쓴다 */
+    int end_ms;                          /* 승패가 난 뒤 지난 시간(ms). 아직이면 음수. 결정타 정지(BOSS_FINISH_MS)와 끝 연출
+                                          * (폭죽, 붉은 화면)에 쓴다 */
     /* 내 눈의 방향. look_on이 1이면 상태에 든 내 방향 대신 look_ang(0..65535가 한 바퀴)으로 그린다.
      * 마우스로 돌린 방향은 서버를 거쳐 돌아오기 전에 화면에 먼저 보여야 해서 클라이언트가 따로 넘긴다 */
     int look_on;
@@ -43,7 +44,38 @@ typedef struct {
     const float *brain_stim, *brain_rate;
     const struct brain_map *brain_map;
     float takeoff;
+    /* 서버와 같은 보스전 수치(boss/config.ini). 돌진의 길이, 겨누는 시간, 날갯짓의 넓이를 그린다. NULL이면 기본값 */
+    const boss_cfg_t *cfg;
 } boss_view_t;
+
+/* ---- 연출에서 계산만 하는 곳(boss_view.c). 두 그리는 쪽이 같이 쓰고 tests/test_boss_fx.c가 본다 ----
+ *
+ * 돌진 예고. 초파리는 돌진하기 전에 멈춰서 겨눈다(계산부의 windup, charge_windup틱). 그 동안이 몸의 준비 동작이고,
+ * 화면은 그것을 보이게 한다: 머리 위의 "!"와, 바닥에 초파리가 달려갈 길을 띠로 긋는다. 띠는 초파리의 자리에서 보는
+ * 방향으로 돌진이 실제로 가는 길이(벽에 막히면 그 앞까지)이고, 너비는 부딪히는 거리(초파리와 참가자의 반지름의 합)다.
+ * 겨누는 동안 초파리는 대상을 따라 돌므로 띠도 따라 돈다. 달리기 시작하면 방향이 정해지고 남은 길만 남는다 */
+typedef struct {
+    float x0, y0, x1, y1;            /* 길의 시작(지금 초파리의 자리)과 끝(칸) */
+    float half;                      /* 띠의 반 너비(칸) */
+    float ready;                     /* 겨누기가 지난 정도(0~1). 달리는 중이면 1 */
+    int   running;                   /* 달리는 중이다 */
+} boss_charge_fx_t;
+int boss_view_charge(const boss_snap_t *b, const boss_cfg_t *c, boss_charge_fx_t *out);   /* 예고가 없으면 0 */
+
+/* 날갯짓 예고: 날갯짓까지 이 틱 수 안으로 남았으면 바닥에 그 넓이의 고리를 긋고 날개를 들기 시작한다 */
+#define BOSS_VIEW_WAVE_WARN 10
+int boss_view_wave_warn(const boss_snap_t *b);         /* 남은 틱. 예고할 때가 아니면 -1 */
+
+/* 2페이즈 앞의 멈춤(boss.h의 BOSS_HOLD_PHASE2): 멈춘 뒤 지난 틱(0..BOSS_PHASE2_HOLD-1). 멈춘 것이 아니면 -1 */
+int boss_view_phase2_age(const boss_snap_t *b);
+
+/* 결정타(boss.h의 BOSS_FINISH_MS): 승패가 일격으로 났는가. 시간이 다 되어 끝난 것은 아니다 */
+enum { BOSS_FINISH_NONE = 0, BOSS_FINISH_BLOW, BOSS_FINISH_WIPE };   /* 초파리를 쓰러뜨렸다, 참가자가 모두 쓰러졌다 */
+int boss_view_finisher(const boss_snap_t *b);
+
+/* 누구의 눈으로 볼지: 내가 살아 있으면 나, 아니면 고른 사람(watch)부터 살아 있는 사람. 모두 쓰러져 끝났으면 마지막 순간을
+ * 보여 주려고 쓰러진 사람의 눈을 쓴다(내가 참가자였으면 나, 관전자면 마지막에 쓰러진 사람). 볼 눈이 없으면 -1 */
+int boss_view_eye(const boss_snap_t *b, const boss_view_t *v);
 
 /* full은 240x134이거나 그것을 배율 N으로 키운 크기(240N x 134N)다. 키운 화면이면 3D는 그 크기에 맞춰
  * 촘촘하게 그리고, 글자와 상태 줄은 화면에 비해 작게 그려서 3D 화면이 넓어진다. */
