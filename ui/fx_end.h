@@ -1,0 +1,77 @@
+/* fx_end.h : 미니게임 한 판이 끝나는 순간과 판정 화면의 순서 (픽셀 그림, 코어 전용)
+ *
+ * 서버가 주는 판정 단계(3초)의 처음을 클라이언트가 이렇게 쓴다. 서버의 단계 시간은 그대로다.
+ *   0.00~0.40초  마지막 진행 화면을 그대로 멈추고 "FINISH!"(빨리 감아 끝났으면) 또는 "TIME UP!"(시간이 다 됐으면)을
+ *                도장처럼 찍는다. 처음 두 장은 크고 하얗고, 그다음 제 크기와 색으로 앉는다
+ *  0.40~0.85초  원이 닫혔다(0.15초) 다 닫힌 채 한 장(0.05초) 있다가 열린다(0.25초). 원이 작을 때(네 장) "ROUND 2/4" 한 줄
+ *  0.60~1.60초  판정 화면: 점수를 센다(단상이 자라고 숫자가 오른다). 보너스가 있으면 본 점수를 다 센 뒤 하나씩 더한다
+ *  1.60~1.90초  뜸(아무것도 바뀌지 않는다)
+ *  1.90초       승자 공개: 결과 한 마디, 순위, 왕관, X, 도장, 바탕의 불이 켜짐(통과했거나 관전), 진 사람의 단상은 어둡게
+ *  1.95초       왜 이겼는지/졌는지 숫자 한 줄. 여기서부터 끝(3초)까지 1초 넘게 모든 것이 보인 채 남는다
+ *  1.90~2.50초  색종이와 전구만 움직이고 멈춘다
+ * 판정 단계를 짧게 받으면(다시 붙은 사람, --fast) 같은 비로 줄인다(fx_end_time).
+ * 시각은 모두 "설계 초"(te, 0~3)이고 틱(50ms)으로 끊어 본다: 같은 틱 안에서 다시 그리면 같은 장이라 터미널로 보낼 것이 없다.
+ * 무작위로 고르는 것이 없다: 같은 단계 메시지를 받은 사람은 같은 것을 본다(이유 한 줄은 보는 사람의 결과다). */
+#ifndef SSP_FX_END_H
+#define SSP_FX_END_H
+
+#include <stddef.h>
+#include "ui/hd.h"
+
+#define FX_END_DESIGN     3.0
+#define FX_END_STAMP_END  0.40      /* 멈춘 화면과 도장 */
+#define FX_END_IRIS_SHUT  0.55      /* 원이 다 닫힌 때 */
+#define FX_END_IRIS_OPEN  0.60      /* 원이 열리기 시작하는 때 */
+#define FX_END_IRIS_END   0.85      /* 원이 다 열린 때 */
+#define FX_END_COUNT_AT   0.60      /* 점수 세기 */
+#define FX_END_COUNT_END  1.60
+#define FX_END_BONUS_LEN  0.30      /* 보너스가 있으면 세기의 끝 이만큼에 하나씩 더한다(본 점수는 그 앞에 다 센다) */
+#define FX_END_REVEAL     1.90      /* 승자 공개 */
+#define FX_END_REASON     1.95      /* 이유 한 줄. 여기서 끝까지 1.05초(공개 장은 크고 그리는 박자가 50ms라 한 틱쯤 늦게 보인다) */
+#define FX_END_SETTLE     2.50      /* 움직이는 것(색종이, 전구)이 멈추는 때 */
+#define FX_END_REASON_TS  7.5f      /* 이유 한 줄의 글자 크기(격자 칸) */
+
+double fx_end_time(double t, double dur);     /* 판정이 뜬 뒤 흐른 초 -> 설계 초. dur은 받은 단계 길이(초, 0이면 3초로 본다) */
+int    fx_end_tick(double te);                /* 설계 초의 틱(50ms). 음수는 0 */
+double fx_end_iris(double te);                /* 원의 반지름(1이면 화면을 다 덮지 않는 크기, 0이면 다 닫힘). 넘김 밖이면 -1 */
+int    fx_end_round_on(double te);            /* 판 수 한 줄을 보이나 */
+int    fx_end_stamp_big(double te);           /* 도장의 처음 두 장(크고 하얗다) */
+double fx_end_count(double te, int n_bonus);  /* 본 점수를 센 몫(0~1, 끝에 느려진다). n_bonus는 보너스 줄의 가장 많은 수 */
+int    fx_end_bonus_shown(double te, int n_bonus);   /* 지금까지 더한 보너스 수 */
+int    fx_end_revealed(double te);
+int    fx_end_reason_on(double te);
+double fx_end_motion(double te);              /* 공개 뒤 움직인 초(멈추면 그대로). 공개 전에는 -1 */
+int    fx_end_blink(double te);               /* 공개 뒤 켜졌다 꺼지는 것의 상태(0, 1). 한 상태를 4틱 이상 유지한다 */
+
+/* 끝의 한마디. fast는 마지막 화면 메시지에 FRAME_FAST가 있었나(모두 탈락했거나 끝내 남은 시간을 빨리 감았다) */
+enum { FX_END_TIME_UP = 0, FX_END_FINISH = 1 };
+int         fx_end_word(int fast);
+const char *fx_end_word_text(int word);
+
+/* 이유 한 줄(판정 화면 위쪽 가운데). 서버가 보내는 값(점수, 보너스의 가지, 최고 콤보)으로만 만든다. 고른 가지를 돌려준다 */
+enum {
+    FX_END_WHY_WIN,          /* 내 12점 · 초파리 9점 */
+    FX_END_WHY_COMEBACK,     /* 5점 이상 뒤지다 역전 · 12 대 9 */
+    FX_END_WHY_PERFECT,      /* 실점 없이 이겼어요 · 12 대 9 */
+    FX_END_WHY_COMBO,        /* 최고 콤보 7번 · 12 대 9 */
+    FX_END_WHY_DRAW,         /* 10 대 10 동점 · 같으면 통과 */
+    FX_END_WHY_CLOSE,        /* 딱 2점 모자랐어요 · 10 대 12 */
+    FX_END_WHY_LOSE,         /* 내 3점 · 초파리 22점 */
+    FX_END_WHY_LOSE_COMBO,   /* 최고 콤보 6번 · 3 대 22 */
+    FX_END_WHY_WATCH         /* 3명 중 2명 통과 · 초파리 9점 */
+};
+int fx_end_reason(const round_result_t *r, char *out, size_t cap);
+int fx_end_draw(const round_result_t *r);     /* 보는 사람이 초파리와 같은 점수다(통과지만 따로 보인다) */
+
+/* ---- 그리기. 그리는 스레드에서만 부른다 ---- */
+/* 진행 화면의 마지막 장(지금 im에 있는 그림)을 잡아 둔다. word는 끝의 한마디. 잡을 수 없으면 fx_end_drop */
+void fx_end_capture(const image_t *im, int word);
+void fx_end_drop(void);
+/* 판정 화면을 그리기 전에 부른다. te가 원이 열리기 전이면 멈춘 화면, 도장, 닫히는 원(다 닫혔으면 검은 화면), 판 수 한 줄을
+ * im에 그리고 1을 돌려준다(판정 화면은 그리지 않는다). 잡아 둔 장이 없거나 크기가 다르면 다 닫힌 원(검은 화면)으로 시작한다.
+ * round가 0이면(보스전 2페이즈) 판 수 한 줄을 쓰지 않는다 */
+int  fx_end_cover(image_t *im, double te, int round, int n_rounds);
+/* 판정 화면을 그린 뒤 부른다. 원이 열리는 중이면 원 밖을 덮고 판 수 한 줄을 얹는다 */
+void fx_end_open(image_t *im, double te, int round, int n_rounds);
+
+#endif
