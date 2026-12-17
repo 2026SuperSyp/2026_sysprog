@@ -1,0 +1,144 @@
+/* fx_pane.h : 미니게임 진행 화면의 칸 안 손맛 (코어 전용, ui/fx_pane.c)
+ *
+ * 내 칸(지금 크게 보는 칸)과 초파리 칸에서 사건이 난 순간을 받은 것만으로 알아내고 그 칸 안에 연출을 얹는다.
+ * 서버와 통신 규격은 그대로다. 스테이지가 보낸 칸 그림, 칸마다의 점수와 상태, 뇌 값만 본다.
+ *
+ *   사건      점수가 오름(판정 한 마디가 나온 틱), 점수가 내림, 스테이지가 칸 전체를 나쁜 색으로 번쩍임(맞음), 탈락,
+ *             부활, 초파리가 맞은 모습(어두운 겹눈)이 됨. 세기는 1~3단계다
+ *   번쩍임    사건이 난 틱에 그 대상(사람 그림, 초파리 그림)을 흰 실루엣으로 한 틱, 2단계 이상은 다음 틱에 흰 외곽선.
+ *             대상을 못 찾으면 칸 안쪽 테두리를 한 틱 밝힌다
+ *   도장      판정 한 마디를 칸 위쪽 띠에 찍는다. 세기마다 판의 모양과 색이 다르다(1 판 없는 글자, 2 판, 3 이중 테의
+ *             큰 판). 좋은 일은 따뜻한 밝은 색에 반짝임을 달고 위로 떠오르며, 나쁜 일은 탁한 보라에 방울을 달고
+ *             아래로 처진다
+ *   멈춤      맞은 칸의 그림만 2~5틱 사건 틱의 그림으로 둔다(다른 칸, 위 띠, 게임 진행은 그대로). 그동안 대상만 1~2칸
+ *             흔들리며 잦아든다(땅 위는 좌우, 공중은 위아래)
+ *   기호      초파리 머리 옆에 "!", 땀방울, 화남 표시, 어지러운 별. 역전, 초파리의 실수, 막판에만 띄운다
+ *   알갱이, 의성어, 자국은 ui/fx_parts.h
+ *
+ * 상태는 하나뿐이다. 그리는 스레드에서만 부른다. 계산만 하는 함수(fxp_*)는 검사(tests/test_fx_pane.c)가 부른다. */
+#ifndef SSP_FX_PANE_H
+#define SSP_FX_PANE_H
+
+#include "ui/arcade.h"
+
+enum { FXP_ME, FXP_FLY, FXP_SUBJECTS };          /* 연출의 주인: 내 칸(크게 보는 칸)과 초파리 칸 */
+
+/* ---- 사건 판정 ---- */
+enum { FXP_NONE, FXP_GAIN, FXP_REVIVE, FXP_LOSS, FXP_HIT, FXP_DOWN };
+/* 도장에 찍는 한 마디. 앞의 넷이 좋은 일, 뒤의 셋이 나쁜 일 */
+enum { FXP_W_NONE, FXP_W_GOOD, FXP_W_CLOSE, FXP_W_PERFECT, FXP_W_REVIVE, FXP_W_OOPS, FXP_W_OUCH, FXP_W_DOWN, FXP_WORDS };
+typedef struct {
+    int kind;                    /* FXP_* */
+    int tier;                    /* 세기 1~3. 사건이 없으면 0 */
+    int good;                    /* 1이면 좋은 일 */
+    int word;                    /* FXP_W_* */
+} fxp_event_t;
+const char *fxp_word_text(int word);
+
+/* 한 틱에 본 것(주인 하나) */
+typedef struct {
+    int tick;
+    int score, rival;            /* 주인의 점수와 상대의 점수(내 칸이면 초파리, 초파리 칸이면 나) */
+    int state;                   /* STAGE_*. 초파리와 상태를 모르는 관전은 STAGE_PLAYING */
+    int flash;                   /* 스테이지가 칸 전체에 입힌 번쩍임: -1 나쁜 색(C_BAD), 1 좋은 색(C_GOOD, C_GREEN), 0 없음 */
+    int hurt;                    /* 초파리: 맞은 모습(어두운 겹눈)이 보인다 */
+    int judge;                   /* 내 칸: 이 틱에 새로 나온 판정 한 마디(ui_internal.h의 JUDGE_*). 없으면 0 */
+} fxp_obs_t;
+
+/* 주인 하나의 기억 */
+typedef struct {
+    int have;
+    fxp_obs_t last;
+    unsigned rise;               /* 최근 틱마다 점수가 올랐는지(맨 아래 비트가 마지막 틱) */
+    unsigned fall;               /* 최근 틱마다 점수가 내려갔는지 */
+    int judge_tick;              /* 초파리: 마지막으로 판정을 고른 틱 */
+    long gain_sum;               /* 초파리: 이번 판 득점의 합과 수(PERFECT를 가린다) */
+    int gain_n;
+    int hurt_tick;               /* 초파리: 마지막으로 맞은 것으로 친 틱 */
+} fxp_track_t;
+void fxp_track_reset(fxp_track_t *t);
+/* 새 틱마다 부른다. 같은 틱이면 사건 없음. 틱이 되돌아가면 새 판으로 보고 기준만 잡는다 */
+fxp_event_t fxp_classify(fxp_track_t *t, int subject, const fxp_obs_t *o);
+int fxp_continuous(unsigned rise);           /* 점수가 쉴 새 없이 바뀌는 중이다(최근 10틱 가운데 5틱 이상) */
+int fxp_steady(unsigned rise, int gain);     /* 꾸준히 조금씩 오르는 판의 작은 득점이다(최근 32틱에 6번 이상, 이번 득점 2점 이하) */
+
+/* ---- 때 ---- */
+#define FXP_SIL_GAP  8           /* 같은 칸의 흰 실루엣 사이 최소 틱(1초에 3번 이하) */
+#define FXP_HOLD_GAP 6           /* 멈춤이 풀린 뒤 다음 멈춤까지 최소 틱 */
+/* 사건 틱의 그림을 보여 주는 틱 수(1이면 멈추지 않는다). 참가자가 많으면 줄인다(3명 0.925배, 4명 0.862배) */
+int  fxp_hold_ticks(int kind, int tier, int n_players);
+/* 멈춤 동안 대상의 흔들림. hold는 멈춤 틱 수, age는 사건 뒤 지난 틱. 좋은 일은 흔들지 않는다 */
+void fxp_shake(const fxp_event_t *e, int hold, int age, int air, int *dx, int *dy);
+
+/* 도장의 모습. age는 찍은 뒤 지난 틱 */
+typedef struct {
+    int visible;
+    int pop;                     /* 막 찍힌 틱: 크게, 밝게 */
+    int dy;                      /* 위아래로 옮긴 칸(좋은 일은 위로 -, 나쁜 일은 아래로 +) */
+    int fade;                    /* 사라지는 중: 색을 어둡게(깜빡이지 않는다) */
+} fxp_look_t;
+int  fxp_stamp_life(int tier, int good);
+fxp_look_t fxp_stamp_look(int tier, int good, int age);
+
+/* 주인 하나의 연출 차례: 사건을 받아 실루엣, 멈춤, 도장을 언제 할지 정한다 */
+typedef struct {
+    fxp_event_t ev;
+    int start;                   /* 지금 연출의 사건 틱 */
+    int hold;                    /* 사건 틱의 그림을 보여 주는 틱 수 */
+    int sil;                     /* 이 사건에 흰 실루엣을 쓴다 */
+    int last_sil, hold_end;      /* 마지막 실루엣의 틱, 마지막 멈춤이 풀리는 틱 */
+    int active;
+} fxp_dir_t;
+void fxp_dir_reset(fxp_dir_t *d);
+/* 사건을 받는다. 받아들였으면 1. 같은 칸의 연출이 진행 중이면 세기가 같거나 높을 때만 바꾼다 */
+int  fxp_direct(fxp_dir_t *d, int tick, const fxp_event_t *e, int n_players);
+int  fxp_frozen(const fxp_dir_t *d, int tick);    /* 이 틱에 칸 그림을 사건 틱의 것으로 둔다 */
+
+/* ---- 초파리의 기호 ---- */
+enum { FXP_SYM_NONE, FXP_SYM_BANG, FXP_SYM_SWEAT, FXP_SYM_ANGER, FXP_SYM_STARS };
+#define FXP_SYM_LIFE 20          /* 기호를 띄워 두는 틱 */
+#define FXP_SYM_GAP  30          /* 기호 사이 최소 틱 */
+typedef struct {
+    int tick, ticks_left;
+    int me, fly;                 /* 내 점수와 초파리 점수 */
+    int flip;                    /* hud->flip: 1 내가 앞질렀다, -1 따라잡혔다, 0 아님 */
+    int fly_hurt;                /* 이 틱에 초파리가 맞았다(사건 판정의 초파리 FXP_HIT) */
+} fxp_sym_in_t;
+typedef struct { int have, tick, sym, start, last_hurt, prev_flip, prev_left; } fxp_sym_t;
+void fxp_sym_reset(fxp_sym_t *s);
+/* 새 틱마다 부른다. 이 틱에 새로 띄울 기호(없으면 FXP_SYM_NONE) */
+int  fxp_symbol(fxp_sym_t *s, const fxp_sym_in_t *in);
+
+/* ---- 칸 그림 읽기 ---- */
+/* 스테이지의 칸 번쩍임(ui/fx.c의 fx_flash: 한 칸 건너 한 칸을 한 색으로 덮는다)을 찾는다. 있으면 1과 그 색, 덮인 칸의
+ * 짝수/홀수(x + y의 나머지) */
+int  fxp_flash_find(const canvas_t *c, color_t *col, int *parity);
+/* 덮인 칸을 되돌린다(멈춤 동안 스테이지의 번쩍임을 늘이지 않는다). prev(앞 틱의 그림, 없으면 NULL)에서 둘레가 그대로인
+ * 칸은 그 색으로, 아니면 이웃 칸에 많은 색으로 */
+void fxp_deflash(canvas_t *c, color_t col, int parity, const canvas_t *prev);
+
+/* 칸 안의 대상(사람 또는 초파리 그림). 그림 한 장과 그 자리다 */
+typedef struct {
+    int found;
+    int x, y, w, h;              /* 그림의 왼쪽 위와 크기(칸 기준) */
+    const color_t *px;           /* 그림 한 장의 픽셀(w x h, 빈 곳은 C_NONE) */
+    int air;                     /* 공중이다(날개 단 사람, 뛰어오르는 초파리): 위아래로 흔든다 */
+    int hurt;                    /* 초파리: 맞은 모습 */
+    int eat;                     /* 초파리: 먹는 모습 */
+} fxp_target_t;
+/* skip은 스테이지의 번쩍임이 덮은 짝(fxp_flash_find의 parity). 그 칸은 맞춰 보지 않는다. 번쩍임이 없으면 -1 */
+int  fxp_find_person(const canvas_t *c, int skip, fxp_target_t *t);
+int  fxp_find_fly(const canvas_t *c, int skip, fxp_target_t *t);
+
+/* ---- 진행 화면에서 부르는 것(ui/play_hd.c) ---- */
+/* 한 장에 한 번, 다른 것을 그리기 전에. me는 크게 보는 칸의 번호, n은 칸 수 */
+void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const canvas_t *fly);
+void fx_pane_reset(void);
+/* 이 칸에 지금 보일 그림(멈춤 중이면 사건 틱의 그림) */
+const canvas_t *fx_pane_canvas(int subject, const canvas_t *live);
+/* 칸 그림을 (x, y)에 놓는다: 멈춤, 대상의 흔들림, 흰 실루엣, 자국 */
+void fx_pane_draw(px_t *p, int subject, int x, int y, const canvas_t *live);
+/* 맨 위에: 도장, 알갱이, 의성어, 초파리의 기호. mx, fx는 내 칸과 초파리 칸의 왼쪽, py는 두 칸의 위 */
+void fx_pane_overlay(px_t *p, const hud_t *h, int mx, int fx, int py);
+
+#endif

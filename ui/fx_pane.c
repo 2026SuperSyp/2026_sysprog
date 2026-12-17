@@ -1,0 +1,903 @@
+/* fx_pane.c : 미니게임 진행 화면의 칸 안 손맛. 무엇이 보이는지는 fx_pane.h에 있다.
+ *
+ * 근거. 아케이드와 닌텐도 게임의 손맛 기법 가운데 20틱/초와 Sixel(바뀐 곳만 보낸다)에 맞는 것을 골랐다.
+ *   - 맞은 순간 대상만 흰 실루엣 한 틱(국소 impact frame). 1틱이 60프레임 게임의 3프레임이라 한 틱이면 충분하다
+ *   - 멈춤(hit stop)은 화면 전체가 아니라 당사자 칸의 그림만. 2~4명이 같이 하므로 다른 사람의 화면은 멈추지 않고, 4명이면
+ *     Smash Ultimate처럼 0.862배로 줄인다. 자주 나는 약한 사건은 멈추지 않는다. 게임 진행은 서버에 있으므로 건드리지 않는다
+ *   - 흔들림은 대상 그림만, 크게 시작해 잦아들고, 땅 위는 좌우, 공중은 위아래(Sakurai의 hit stop 설명)
+ *   - 깜빡임: 같은 칸의 흰 실루엣은 FXP_SIL_GAP틱에 한 번까지(1초에 3번 이하), 도장은 한 번 뜨고 어두워지며 사라진다.
+ *     화면 전체를 번쩍이지 않고, 넓은 빨간 면을 깜빡이지 않는다. 멈춤 동안에는 스테이지의 칸 번쩍임(한 칸 건너 한 칸을
+ *     한 색으로 덮는 것)을 걷어 낸 그림을 둔다(번쩍임을 멈춤만큼 늘이지 않는다)
+ *   - 기호와 큰 연출은 드물게: 초파리의 기호는 역전, 실수, 막판에만, FXP_SYM_GAP틱에 하나
+ *
+ * 사건은 받은 것만으로 가린다. 내 칸의 득점은 콤보의 판정 한 마디(ui/juice.c)가 나온 틱이고 그 세기를 그대로 쓴다.
+ * 실점은 점수가 내려간 틱, 맞음은 스테이지가 칸을 나쁜 색(C_BAD)으로 번쩍인 틱이나 크게 잃은 틱, 탈락과 부활은 상태가
+ * 바뀐 틱이다. 초파리 칸은 판정을 여기서 같은 규칙으로 고르고(24틱에 한 번), 맞음은 초파리 그림이 맞은 모습(어두운 겹눈)이
+ * 된 틱이다. 대상의 자리는 칸 그림에서 그림(.spr)을 맞춰 찾는다: 사람은 피부색 칸에서, 초파리는 뇌 연출(ui/brain_fx.c)이
+ * 찾은 겹눈 자리에서 시작한다. 못 찾으면 칸 테두리에 효과를 준다.
+ *
+ * 그리는 것은 모두 격자 칸(ui/arcade.h)이다. 게임 칸의 한 픽셀이 격자 한 칸이다. */
+#include "ui/fx_pane.h"
+#include "ui/fx_parts.h"
+#include "ui/brain_fx.h"
+#include "brain.h"
+#include "stage.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static const rgb_t INK = { 0x1c, 0x16, 0x30 }, PAPER = { 0xff, 0xff, 0xff };
+
+static rgb_t mixc(rgb_t a, rgb_t b, float k) { return hd_mix(a, b, k); }
+
+/* ---- 사건 판정 ---- */
+static const char *const WORD[FXP_WORDS] = { "", "좋아!", "접전!", "PERFECT", "부활!", "앗!", "실수!", "아웃!" };
+const char *fxp_word_text(int w) { return w > 0 && w < FXP_WORDS ? WORD[w] : ""; }
+
+#define NEVER     (-1000000)
+#define BIG_LOSS  5              /* 한 틱에 이만큼 이상 잃으면 맞은 것으로 친다 */
+#define JUDGE_GAP 24             /* 초파리의 판정은 이만큼(틱)에 한 번까지(ui/juice.c와 같다) */
+#define CLOSE_GAP 2              /* 판정 "접전!"(ui/juice.c의 "아슬!"): 얻은 뒤에도 상대와 이만큼 안쪽(ui/juice.c와 같다) */
+#define HURT_GAP  16             /* 초파리가 맞은 모습이 된 것을 따로 치는 최소 틱 */
+
+void fxp_track_reset(fxp_track_t *t)
+{
+    memset(t, 0, sizeof *t);
+    t->judge_tick = t->hurt_tick = NEVER;
+}
+
+int fxp_continuous(unsigned rise) { return __builtin_popcount(rise & 0x3FFu) >= 5; }
+int fxp_steady(unsigned rise, int gain) { return gain <= 2 && __builtin_popcount(rise) >= 6; }
+
+static fxp_event_t ev(int kind, int tier, int good, int word) { return (fxp_event_t){ kind, tier, good, word }; }
+
+static fxp_event_t gain_event(int tier)
+{
+    return ev(FXP_GAIN, tier, 1, tier == 3 ? FXP_W_PERFECT : (tier == 2 ? FXP_W_CLOSE : FXP_W_GOOD));
+}
+
+fxp_event_t fxp_classify(fxp_track_t *t, int subject, const fxp_obs_t *o)
+{
+    fxp_event_t e = ev(FXP_NONE, 0, 0, FXP_W_NONE);
+    if (!t->have || o->tick < t->last.tick) {
+        fxp_track_reset(t);
+        t->have = 1;
+        t->last = *o;
+        return e;
+    }
+    if (o->tick == t->last.tick) return e;
+    const fxp_obs_t *p = &t->last;
+    int d = o->score - p->score, gap = o->tick - p->tick;
+    t->rise = (gap >= 32 ? 0u : t->rise << gap) | (d > 0 ? 1u : 0u);
+    t->fall = (gap >= 32 ? 0u : t->fall << gap) | (d < 0 ? 1u : 0u);
+    /* 점수가 틱마다 오르는 판(달린 거리, 저은 거리)의 득점과, 틱마다 내려가는 판의 작은 실점은 사건이 아니다 */
+    int rising = fxp_steady(t->rise, d), falling = fxp_continuous(t->fall), bad_flash = o->flash < 0 && p->flash >= 0;
+    if (subject == FXP_ME) {
+        if (p->state == STAGE_PLAYING && o->state == STAGE_DOWN) e = ev(FXP_DOWN, 3, 0, FXP_W_DOWN);
+        else if (p->state == STAGE_DOWN && o->state == STAGE_PLAYING) e = ev(FXP_REVIVE, 2, 1, FXP_W_REVIVE);
+        else if (o->state != STAGE_PLAYING) { /* 탈락했거나 끝났다: 사건 없음 */ }
+        else if (bad_flash || d <= -BIG_LOSS) e = ev(FXP_HIT, 2, 0, FXP_W_OUCH);
+        else if (d < 0) { if (!falling) e = ev(FXP_LOSS, 1, 0, FXP_W_OOPS); }
+        else if (o->judge > JUDGE_NONE && o->judge <= JUDGE_CLOSE && !rising)
+            e = gain_event(o->judge == JUDGE_PERFECT ? 3 : (o->judge == JUDGE_CLOSE ? 2 : 1));
+    } else {
+        /* 초파리: 맞은 모습이 된 틱과 큰 득점(나와 붙은 득점, 평균보다 훨씬 큰 득점)만. 평범한 득점은 상대의 일상이고,
+         * 점수만 내려간 것은 대개 다음 틱에 맞은 모습으로 온다 */
+        int onset = o->hurt && !p->hurt;
+        if ((onset && o->tick - t->hurt_tick >= HURT_GAP) || bad_flash) {
+            e = ev(FXP_HIT, 2, 0, FXP_W_OUCH);
+            t->hurt_tick = o->tick;
+        } else if (d > 0) {
+            if (o->tick - t->judge_tick >= JUDGE_GAP) {
+                int tier = 1;
+                if (t->gain_n >= 2 && (long)d * 10 * t->gain_n >= t->gain_sum * 16) tier = 3;
+                else if (abs(o->score - o->rival) <= CLOSE_GAP) tier = 2;
+                t->judge_tick = o->tick;
+                if (tier >= 2 && !rising) e = gain_event(tier);
+            }
+            t->gain_sum += d;
+            t->gain_n++;
+        }
+    }
+    t->last = *o;
+    return e;
+}
+
+/* ---- 때 ---- */
+int fxp_hold_ticks(int kind, int tier, int n_players)
+{
+    int base = kind == FXP_DOWN ? 5 : (kind == FXP_HIT ? 3 : (kind == FXP_GAIN && tier >= 3 ? 2 : 1));
+    float f = n_players >= 4 ? 0.862f : (n_players == 3 ? 0.925f : 1.0f);
+    int h = (int)lroundf((float)base * f);
+    return h < 1 ? 1 : h;
+}
+
+void fxp_shake(const fxp_event_t *e, int hold, int age, int air, int *dx, int *dy)
+{
+    *dx = *dy = 0;
+    if (!e || e->good || e->kind == FXP_NONE || hold < 1 || age < 0 || age >= hold) return;
+    int amp = e->tier >= 2 ? 2 : 1, m = (int)lroundf((float)amp * (float)(hold - age) / (float)hold);
+    if (age == 0 && m < 1) m = 1;
+    int v = age % 2 ? -m : m;
+    if (air) *dy = v; else *dx = v;
+}
+
+int fxp_stamp_life(int tier, int good)
+{
+    static const int life[2][4] = { { 0, 6, 8, 12 }, { 0, 8, 10, 14 } };
+    return tier >= 1 && tier <= 3 ? life[good ? 1 : 0][tier] : 0;
+}
+
+fxp_look_t fxp_stamp_look(int tier, int good, int age)
+{
+    fxp_look_t l = { 0 };
+    int life = fxp_stamp_life(tier, good);
+    if (age < 0 || age >= life) return l;
+    int m = age >= 2 ? (age - 1) / 2 : 0;                /* 찍힌 뒤 두 틱은 그 자리, 그 뒤로 두 틱에 한 칸 */
+    if (m > 6) m = 6;
+    l.visible = 1;
+    l.pop = age == 0;
+    l.dy = good ? -m : m;
+    l.fade = age >= life - 3;
+    return l;
+}
+
+void fxp_dir_reset(fxp_dir_t *d)
+{
+    memset(d, 0, sizeof *d);
+    d->start = d->last_sil = d->hold_end = NEVER;
+}
+
+int fxp_direct(fxp_dir_t *d, int tick, const fxp_event_t *e, int n_players)
+{
+    if (!e || e->kind == FXP_NONE) return 0;
+    if (d->active && tick >= d->start && tick < d->start + d->hold) return 0;       /* 멈춰 있는 동안은 받지 않는다 */
+    int live = d->active && tick >= d->start && tick - d->start < fxp_stamp_life(d->ev.tier, d->ev.good);
+    if (live && (e->tier < d->ev.tier || (e->tier == d->ev.tier && tick - d->start < 4))) return 0;
+    d->ev = *e;
+    d->start = tick;
+    d->active = 1;
+    int h = fxp_hold_ticks(e->kind, e->tier, n_players);
+    if (h > 1 && tick < d->hold_end + FXP_HOLD_GAP) h = 1;
+    d->hold = h;
+    if (h > 1) d->hold_end = tick + h;
+    d->sil = tick - d->last_sil >= FXP_SIL_GAP;
+    if (d->sil) d->last_sil = tick;
+    return 1;
+}
+
+int fxp_frozen(const fxp_dir_t *d, int tick) { return d->active && d->hold > 1 && tick > d->start && tick < d->start + d->hold; }
+
+/* ---- 초파리의 기호 ---- */
+void fxp_sym_reset(fxp_sym_t *s)
+{
+    memset(s, 0, sizeof *s);
+    s->start = s->last_hurt = NEVER;
+}
+
+int fxp_symbol(fxp_sym_t *s, const fxp_sym_in_t *in)
+{
+    if (!s->have || in->tick < s->tick) {
+        fxp_sym_reset(s);
+        s->have = 1;
+        s->tick = in->tick;
+        s->prev_flip = in->flip;
+        s->prev_left = in->ticks_left;
+        return FXP_SYM_NONE;
+    }
+    if (in->tick == s->tick) return FXP_SYM_NONE;
+    int pick = FXP_SYM_NONE;
+    if (in->fly_hurt) {                                  /* 실수: 뒤지고 있거나 잇따르면 화남, 아니면 어지러움 */
+        pick = in->me - in->fly >= 1 || in->tick - s->last_hurt <= 60 ? FXP_SYM_ANGER : FXP_SYM_STARS;
+        s->last_hurt = in->tick;
+    } else if (in->flip > 0 && s->prev_flip <= 0) {      /* 내가 앞질렀다: 깜짝 */
+        pick = FXP_SYM_BANG;
+    } else if ((s->prev_left > 200 && in->ticks_left <= 200) || (s->prev_left > 60 && in->ticks_left <= 60)) {
+        if (in->fly <= in->me + CLOSE_GAP) pick = FXP_SYM_SWEAT;     /* 막판인데 뒤지거나 붙어 있다: 땀 */
+    }
+    s->tick = in->tick;
+    s->prev_flip = in->flip;
+    s->prev_left = in->ticks_left;
+    if (pick == FXP_SYM_NONE || in->tick - s->start < FXP_SYM_GAP) return FXP_SYM_NONE;
+    s->sym = pick;
+    s->start = in->tick;
+    return pick;
+}
+
+/* ---- 칸 그림 읽기 ---- */
+int fxp_flash_find(const canvas_t *c, color_t *col, int *parity)
+{
+    if (!c || c->w < 4 || c->h < 4) return 0;
+    /* 짝수 쪽과 홀수 쪽에서 가장 많은 색과 그 몫. 덮인 쪽은 거의 다 한 색이다. 거의 빈 칸에서는 덮이지 않은 쪽도 바탕색이
+     * 90%쯤 되므로 더 꽉 찬 쪽을 고른다 */
+    int best[2] = { 0, 0 }, share[2] = { 0, 0 }, tot[2] = { 0, 0 };
+    static int cnt[2][256];
+    memset(cnt, 0, sizeof cnt);
+    for (int y = 0; y < c->h; y++)
+        for (int x = 0; x < c->w; x++) { int q = (x + y) % 2; cnt[q][c->px[y * c->w + x]]++; tot[q]++; }
+    for (int q = 0; q < 2; q++) {
+        for (int k = 1; k < 256; k++) if (cnt[q][k] > cnt[q][best[q]]) best[q] = k;
+        share[q] = cnt[q][best[q]] * 1000 / (tot[q] ? tot[q] : 1);
+    }
+    int par = share[1] > share[0] ? 1 : 0, b = best[par];
+    if (share[par] < 850) return 0;
+    if (cnt[!par][b] * 100 >= tot[!par] * 40) return 0;  /* 다른 쪽도 그 색이면 그냥 한 색 바탕이다 */
+    *col = (color_t)b;
+    *parity = par;
+    return 1;
+}
+
+/* 앞 틱의 그림을 가로로 dx 민 것의 (x, y). 밖이면 -1 */
+static int prev_at(const canvas_t *prev, int dx, int x, int y)
+{
+    int sx = x - dx;
+    return sx < 0 || sx >= prev->w ? -1 : prev->px[y * prev->w + sx];
+}
+
+/* (x, y) 둘레 5x5에서 덮이지 않은 칸이 앞 틱의 그림을 d 민 것과 모두 같은가. 같으면 맞춰 본 칸 수, 아니면 0 */
+static int still_around(const canvas_t *c, const canvas_t *prev, int parity, int d, int x, int y)
+{
+    int n = 0;
+    for (int q = -2; q <= 2; q++)
+        for (int r = -2; r <= 2; r++) {
+            int nx = x + r, ny = y + q;
+            if (nx < 0 || ny < 0 || nx >= c->w || ny >= c->h || ((nx + ny) & 1) == parity) continue;
+            if (prev_at(prev, d, nx, ny) != c->px[ny * c->w + nx]) return 0;
+            n++;
+        }
+    return n;
+}
+
+void fxp_deflash(canvas_t *c, color_t col, int parity, const canvas_t *prev)
+{
+    /* 덮인 칸의 둘레는 덮이지 않은 쪽이다. 둘레 5x5가 앞 틱의 그림과 모두 같으면 그 둘레는 가만히 있었으므로 앞 틱의 색을
+     * 쓴다(가는 획이 그대로 남는다). 스테이지가 같은 틱에 칸을 가로로 흔들었을 수 있고(-3~3칸) 세상이 흘러가는 판도 있어서,
+     * 밀어 보는 양은 칸마다 따로 고른다(칸 전체에서 가장 많이 맞는 양부터). 둘레가 바뀌었으면 네 이웃 가운데 많은 색
+     * (같으면 왼쪽, 오른쪽, 위, 아래 순서) */
+    if (prev && (prev->w != c->w || prev->h != c->h)) prev = NULL;
+    int order[7], no = 0;
+    if (prev) {
+        long best = -1;
+        int dx = 0;
+        for (int d = -3; d <= 3; d++) {
+            long n = 0, m = 0;                           /* 맞춰 본 칸과 맞은 칸(밀려서 밖으로 나간 칸은 세지 않는다) */
+            for (int y = 0; y < c->h; y++)
+                for (int x = (y + parity + 1) % 2; x < c->w; x += 2) {
+                    int v = prev_at(prev, d, x, y);
+                    if (v < 0) continue;
+                    m++;
+                    n += v == c->px[y * c->w + x];
+                }
+            long q = m ? n * 100000 / m : 0;
+            if (q > best || (q == best && abs(d) < abs(dx))) { best = q; dx = d; }
+        }
+        order[no++] = dx;
+        for (int a = 0; a <= 3; a++)
+            for (int sgn = -1; sgn <= 1; sgn += 2)
+                if (a * sgn != dx && !(a == 0 && sgn > 0)) order[no++] = a * sgn;
+    }
+    for (int y = 0; y < c->h; y++)
+        for (int x = (y + parity) % 2; x < c->w; x += 2) {
+            int i = y * c->w + x;
+            if (c->px[i] != col) continue;
+            int was = -1, bn = 0;
+            for (int k = 0; k < no; k++) {               /* 둘레가 가장 넓게 맞는 양(같으면 앞의 것) */
+                int v = prev_at(prev, order[k], x, y), m = v >= 0 ? still_around(c, prev, parity, order[k], x, y) : 0;
+                if (m > bn) { bn = m; was = v; }
+            }
+            if (was >= 0 && bn >= 8) { c->px[i] = (color_t)was; continue; }
+            color_t nb[4];
+            int n = 0;
+            static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+            for (int k = 0; k < 4; k++) {
+                int nx = x + D[k][0], ny = y + D[k][1];
+                if (nx >= 0 && ny >= 0 && nx < c->w && ny < c->h) nb[n++] = c->px[ny * c->w + nx];
+            }
+            int bi = 0, bc = 0;
+            for (int a = 0; a < n; a++) {
+                int k = 0;
+                for (int b = 0; b < n; b++) k += nb[b] == nb[a];
+                if (k > bc) { bc = k; bi = a; }
+            }
+            if (n) c->px[i] = nb[bi];
+        }
+}
+
+/* 그림 한 장(틀): 빈 곳이 아닌 칸과 피부색 칸의 자리 */
+#define TP_MAX 16
+typedef struct { const color_t *px; int w, h, air, n_skin; int8_t sx[96], sy[96]; } tmpl_t;
+static tmpl_t TP[TP_MAX];
+static int n_tp, tp_ready;
+
+static void tmpl_add(sprite_id_t id, int air)
+{
+    for (int f = 0; f < ui_sprite_frames(id) && n_tp < TP_MAX; f++) {
+        tmpl_t *t = &TP[n_tp];
+        t->px = ui_sprite_pixels(id, f, &t->w, &t->h);
+        if (!t->px || t->w > 40 || t->h > 40) continue;
+        t->air = air;
+        t->n_skin = 0;
+        for (int y = 0; y < t->h; y++)
+            for (int x = 0; x < t->w; x++)
+                if (t->px[y * t->w + x] == CX_TAN && t->n_skin < 96) { t->sx[t->n_skin] = (int8_t)x; t->sy[t->n_skin] = (int8_t)y; t->n_skin++; }
+        if (t->n_skin >= 3) n_tp++;
+    }
+}
+
+/* 미니게임의 사람(ui/assets/person.spr)과 플래핑 플라이의 날개 단 사람(그 스테이지의 그림). 파일이 없으면 그 틀은 없다
+ * (읽지 못한 그림은 로그에 경고를 남기므로 먼저 있는지 본다). 날개 단 사람은 스테이지 폴더의 그림이라, 그림을 찾는 곳의
+ * 하나인 ui/assets/ 에서 두 층 올라간 길로 부른다(스테이지 폴더 설정은 건드리지 않는다) */
+static void tmpl_init(void)
+{
+    tp_ready = 1;
+    if (access("ui/assets/person.spr", R_OK) == 0) tmpl_add(ui_sprite_load("person"), 0);
+    if (access("stages/flap/assets/person_wing.spr", R_OK) == 0) tmpl_add(ui_sprite_load("../../stages/flap/assets/person_wing"), 1);
+}
+
+/* 그림을 (x, y)에 놓았을 때 맞는 칸 수와 맞춰 본 칸 수(*seen). skip 짝(번쩍임이 덮은 칸)은 보지 않는다.
+ * 틀린 칸이 lim을 넘으면 그만 센다(-1) */
+static int match(const canvas_t *c, const color_t *px, int w, int h, int x, int y, int skip, int lim, int *seen)
+{
+    int ok = 0, bad = 0, n = 0;
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            color_t s = px[j * w + i];
+            int cx = x + i, cy = y + j;
+            if (s == C_NONE || (skip >= 0 && ((cx + cy) & 1) == skip)) continue;
+            n++;
+            if (cx >= 0 && cy >= 0 && cx < c->w && cy < c->h && c->px[cy * c->w + cx] == s) ok++;
+            else if (++bad > lim) return -1;
+        }
+    *seen = n;
+    return ok;
+}
+
+static int opaque_of(const color_t *px, int w, int h)
+{
+    int n = 0;
+    for (int i = 0; i < w * h; i++) n += px[i] != C_NONE;
+    return n;
+}
+
+/* 맞춘 몫이 먼저(천분율), 같으면 많이 맞은 쪽 */
+static int score_of(int m, int seen) { return m * 1000 / (seen > 0 ? seen : 1) + m; }
+
+int fxp_find_person(const canvas_t *c, int skip, fxp_target_t *t)
+{
+    memset(t, 0, sizeof *t);
+    if (!c || c->w != PANE_W || c->h != PANE_H) return 0;
+    if (!tp_ready) tmpl_init();
+    static int16_t kx[2048], ky[2048];
+    int nk = 0;
+    for (int y = 0; y < PANE_H; y++)
+        for (int x = 0; x < PANE_W && nk < 2048; x++)
+            if (c->px[y * PANE_W + x] == CX_TAN) { kx[nk] = (int16_t)x; ky[nk] = (int16_t)y; nk++; }
+    if (nk < 2) return 0;
+    enum { TW = PANE_W + 80, TH = PANE_H + 80 };
+    static uint16_t tried[TW * TH];                      /* 이 틀로 이미 맞춰 본 자리 */
+    static uint16_t gen;
+    int best = -1, bi = -1, bx = 0, by = 0;
+    for (int f = 0; f < n_tp; f++) {
+        const tmpl_t *tp = &TP[f];
+        if (++gen == 0) { memset(tried, 0, sizeof tried); gen = 1; }
+        int op = opaque_of(tp->px, tp->w, tp->h), lim = skip >= 0 ? op / 8 + 1 : op / 4;
+        for (int k = 0; k < nk; k++)
+            for (int j = 0; j < tp->n_skin; j++) {
+                int x = kx[k] - tp->sx[j], y = ky[k] - tp->sy[j], seen = 0;
+                if (x < -40 || y < -40 || x >= PANE_W || y >= PANE_H) continue;
+                uint16_t *tr = &tried[(y + 40) * TW + x + 40];
+                if (*tr == gen) continue;
+                *tr = gen;
+                int m = match(c, tp->px, tp->w, tp->h, x, y, skip, lim, &seen);
+                if (m < 0 || seen * 5 < op * 2 || m * 4 < seen * 3) continue;
+                int q = score_of(m, seen);
+                if (q > best) { best = q; bi = f; bx = x; by = y; }
+            }
+    }
+    if (bi < 0) return 0;
+    *t = (fxp_target_t){ .found = 1, .x = bx, .y = by, .w = TP[bi].w, .h = TP[bi].h, .px = TP[bi].px, .air = TP[bi].air };
+    return 1;
+}
+
+int fxp_find_fly(const canvas_t *c, int skip, fxp_target_t *t)
+{
+    memset(t, 0, sizeof *t);
+    if (!c || c->w != PANE_W || c->h != PANE_H) return 0;
+    /* 겹눈 덩어리는 번쩍임에 끊기므로 자리는 번쩍임을 걷어 낸 그림에서 찾고, 그림 맞추기는 덮이지 않은 칸으로 한다 */
+    const canvas_t *look = c;
+    static canvas_t *tmp;
+    if (skip >= 0) {
+        if (!tmp) tmp = canvas_new(PANE_W, PANE_H);
+        if (!tmp) return 0;
+        memcpy(tmp->px, c->px, (size_t)PANE_W * PANE_H);
+        int n[256] = { 0 }, b = 0;
+        for (int y = 0; y < PANE_H; y++)
+            for (int x = 0; x < PANE_W; x++) if (((x + y) & 1) == skip) n[c->px[y * PANE_W + x]]++;
+        for (int k = 1; k < 256; k++) if (n[k] > n[b]) b = k;
+        fxp_deflash(tmp, (color_t)b, skip, NULL);
+        look = tmp;
+    }
+    int cx, cy;
+    if (!brain_fx_find_fly(look, &cx, &cy)) return 0;
+    /* 뇌 연출이 준 자리는 두 겹눈의 가운데에서 조금 아래다. 그림의 왼쪽 위는 그 둘레에서 맞춰 본다 */
+    static const sprite_id_t ids[4] = { SPR_FLY_IDLE, SPR_FLY_EAT, SPR_FLY_JUMP, SPR_FLY_HIT };
+    int best = -1, bk = 0, bx = 0, by = 0, bw = 0, bh = 0;
+    const color_t *bpx = NULL;
+    for (int k = 0; k < 4; k++) {
+        int w, h;
+        const color_t *px = ui_sprite_pixels(ids[k], 0, &w, &h);
+        if (!px) continue;
+        int op = opaque_of(px, w, h);
+        for (int y = cy - h / 2 - 5; y <= cy - h / 2 + 5; y++)
+            for (int x = cx - w / 2 - 4; x <= cx - w / 2 + 4; x++) {
+                int seen = 0, m = match(c, px, w, h, x, y, skip, op / 3, &seen);
+                if (m < 0 || m * 10 < seen * 7) continue;
+                int q = score_of(m, seen);
+                if (q > best) { best = q; bk = k; bx = x; by = y; bw = w; bh = h; bpx = px; }
+            }
+    }
+    if (best < 0) return 0;
+    *t = (fxp_target_t){ .found = 1, .x = bx, .y = by, .w = bw, .h = bh, .px = bpx, .air = ids[bk] == SPR_FLY_JUMP,
+                         .hurt = ids[bk] == SPR_FLY_HIT, .eat = ids[bk] == SPR_FLY_EAT };
+    return 1;
+}
+
+/* 대상의 칸(찾은 그림의 빈 곳이 아닌 칸) */
+static int tgt_px(const fxp_target_t *t, int x, int y)
+{
+    int i = x - t->x, j = y - t->y;
+    if (!t->found || i < 0 || j < 0 || i >= t->w || j >= t->h || x < 0 || y < 0 || x >= PANE_W || y >= PANE_H) return 0;
+    return t->px[j * t->w + i] != C_NONE;
+}
+
+/* 번쩍임을 걷어 낸 그림에서 대상을 그림(.spr)대로 다시 칠한다(한 칸 건너 덮였던 가는 획을 되살린다) */
+static void paint_target(canvas_t *c, const fxp_target_t *t)
+{
+    for (int y = t->y; y < t->y + t->h; y++)
+        for (int x = t->x; x < t->x + t->w; x++)
+            if (tgt_px(t, x, y)) c->px[y * PANE_W + x] = t->px[(y - t->y) * t->w + x - t->x];
+}
+
+/* ---- 진행 화면 ---- */
+static struct {
+    int on, tick, round, me, n_ticks, n;
+    fxp_track_t track[FXP_SUBJECTS];
+    fxp_dir_t dir[FXP_SUBJECTS];
+    fxp_target_t tgt[FXP_SUBJECTS];      /* 사건 틱의 그림에서 찾은 대상 */
+    canvas_t *hold[FXP_SUBJECTS];        /* 사건 틱의 그림(스테이지의 번쩍임을 걷어 낸 것) */
+    canvas_t *prev[FXP_SUBJECTS];        /* 번쩍임이 없던 마지막 그림(번쩍임을 걷어 낼 때 가만히 있던 곳의 색) */
+    int has_prev[FXP_SUBJECTS];
+    canvas_t *work;
+    fxp_sym_t sym;
+    int sym_kind, sym_start;
+    fxp_target_t fly_now;                /* 이번 틱의 초파리(기호의 자리) */
+    int judge_tick;                      /* 마지막으로 본 판정 한 마디의 틱 */
+} S;
+
+static uint32_t hash3(uint32_t a, uint32_t b, uint32_t c)
+{
+    uint32_t h = a * 0x9e3779b1u ^ (b + 0x7f4a7c15u) * 0x85ebca6bu ^ (c + 0x165667b1u) * 0xc2b2ae35u;
+    h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12;
+    return h;
+}
+
+static void reset_subject(int s)
+{
+    fxp_track_reset(&S.track[s]);
+    fxp_dir_reset(&S.dir[s]);
+    S.tgt[s].found = 0;
+}
+
+void fx_pane_reset(void)
+{
+    for (int s = 0; s < FXP_SUBJECTS; s++) { reset_subject(s); S.has_prev[s] = 0; }
+    fxp_sym_reset(&S.sym);
+    S.sym_kind = FXP_SYM_NONE;
+    S.sym_start = NEVER;
+    S.fly_now.found = 0;
+    S.judge_tick = NEVER;
+    fxq_reset();
+    fxq_decal_reset();
+}
+
+/* 칸 그림의 번쩍임: 있으면 1과 색, 짝 */
+typedef struct { int on, par; color_t col; } flash_t;
+
+static int flash_sign(const flash_t *f) { return !f->on ? 0 : (f->col == C_BAD ? -1 : (f->col == C_GOOD || f->col == C_GREEN ? 1 : 0)); }
+
+/* 칸 그림을 dst에 옮기고 번쩍임을 걷어 낸다 */
+static void clean_copy(canvas_t *dst, const canvas_t *live, const flash_t *f, int s)
+{
+    memcpy(dst->px, live->px, (size_t)PANE_W * PANE_H);
+    if (f->on) fxp_deflash(dst, f->col, f->par, S.has_prev[s] ? S.prev[s] : NULL);
+}
+
+/* 사건에 맞춰 알갱이, 의성어, 자국을 낸다. t는 대상(못 찾았으면 found가 0이고 도장 자리에서 터뜨린다) */
+static void start_parts(int s, const fxp_event_t *e, const fxp_target_t *t, int tick, const hud_t *h, const canvas_t *clean)
+{
+    float cx = t->found ? (float)t->x + (float)t->w * 0.5f : (float)PANE_W * 0.5f;
+    float cy = t->found ? (float)t->y + (float)t->h * 0.5f : 32.0f;
+    float foot = t->found ? (float)(t->y + t->h - 1) : cy;
+    uint32_t seed = hash3((uint32_t)tick, (uint32_t)s, (uint32_t)e->kind);
+    switch (e->kind) {
+    case FXP_GAIN:
+        fxq_emit(FXQ_POP, e->tier, s, cx, cy, tick, seed);
+        if (e->tier >= 3) fxq_emit(FXQ_CONFETTI, 3, s, cx, cy - 2.0f, tick, seed ^ 0x51u);
+        break;
+    case FXP_REVIVE:
+        fxq_emit(FXQ_POP, 2, s, cx, cy, tick, seed);
+        if (t->found) fxq_emit(FXQ_DUST, 2, s, cx, foot, tick, seed ^ 0x33u);
+        break;
+    case FXP_LOSS:
+        if (t->found) fxq_emit(FXQ_DUST, 1, s, cx, foot, tick, seed);
+        break;
+    case FXP_HIT:
+    case FXP_DOWN:                                       /* 사람은 머리 쪽에서(파리채, 천장, 장애물이 위나 앞에서 온다) */
+        fxq_emit(FXQ_SPARK, e->tier, s, cx, t->found && s == FXP_ME ? (float)t->y + 3.0f : cy, tick, seed);
+        if (e->kind == FXP_DOWN && t->found) fxq_emit(FXQ_DUST, 3, s, cx, foot, tick, seed ^ 0x77u);
+        break;
+    }
+    /* 의성어: 내 칸은 탈락만(스테이지가 맞은 순간의 글("쿵!", 점수)을 이미 그리는 판이 많다). 초파리 칸은 맞음과 먹은 큰
+     * 득점. 대상의 왼쪽 위(스테이지가 그리는 글은 대개 오른쪽이나 바로 위다) */
+    int w = -1;
+    if (e->kind == FXP_DOWN) w = FXQ_W_KWANG;
+    else if (e->kind == FXP_HIT && s == FXP_FLY) w = h->brain_stim && h->brain_stim[BR_BITTER] > 0.05f ? FXQ_W_YUCK : FXQ_W_TAK;
+    else if (e->kind == FXP_GAIN && s == FXP_FLY && t->eat && e->tier >= 2) w = FXQ_W_GULP;
+    if (w >= 0 && t->found && fxq_word_ok(s == FXP_FLY, h->fly_say)) fxq_word(s, t->x - 2, t->y + t->h / 2 + 8, w, tick);
+    /* 자국: 맞은 대상의 발밑 바닥에 */
+    if ((e->kind == FXP_HIT || e->kind == FXP_DOWN) && t->found) fxq_decal_add(s, clean, (int)cx, (int)foot, tick);
+}
+
+void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const canvas_t *fly)
+{
+    if (!h || h->n_ticks <= 0 || !mine || mine->w != PANE_W || mine->h != PANE_H) return;
+    int tick = h->n_ticks - 1 - h->ticks_left;
+    if (tick < 0) tick = 0;
+    if (S.on && tick == S.tick && h->round == S.round && me == S.me) return;
+    if (!S.on || tick < S.tick || h->round != S.round || h->n_ticks != S.n_ticks) fx_pane_reset();
+    else if (me != S.me) { reset_subject(FXP_ME); fxq_decal_reset(); }   /* 관전하는 칸이 바뀌었다 */
+    S.on = 1;
+    S.tick = tick;
+    S.round = h->round;
+    S.me = me;
+    S.n_ticks = h->n_ticks;
+    S.n = n;
+    if (fly && (fly->w != PANE_W || fly->h != PANE_H)) fly = NULL;
+
+    const canvas_t *live[FXP_SUBJECTS] = { mine, fly };
+    flash_t fl[FXP_SUBJECTS] = { { 0 }, { 0 } };
+    for (int s = 0; s < FXP_SUBJECTS; s++) {
+        if (live[s]) fl[s].on = fxp_flash_find(live[s], &fl[s].col, &fl[s].par);
+        if (!S.hold[s]) S.hold[s] = canvas_new(PANE_W, PANE_H);
+        if (!S.prev[s]) S.prev[s] = canvas_new(PANE_W, PANE_H);
+    }
+    if (!S.work) S.work = canvas_new(PANE_W, PANE_H);
+    if (!S.hold[FXP_ME] || !S.hold[FXP_FLY] || !S.prev[FXP_ME] || !S.prev[FXP_FLY] || !S.work) return;
+
+    /* 본 것 */
+    fxp_obs_t o = { .tick = tick, .score = h->my_score, .rival = h->fly_score,
+                    .state = h->out == STAGE_DOWN ? STAGE_DOWN : (h->out == STAGE_DONE ? STAGE_DONE : STAGE_PLAYING),
+                    .flash = flash_sign(&fl[FXP_ME]) };
+    const juice_view_t *j = &h->juice;
+    if (j->on && j->judge > JUDGE_NONE && j->judge_age < JUICE_NEVER) {
+        int jt = j->tick - j->judge_age;
+        if (jt > S.judge_tick) {
+            if (tick - jt <= 2) o.judge = j->judge;
+            S.judge_tick = jt;
+        }
+    }
+    fxp_target_t ft = { 0 };
+    if (fly) fxp_find_fly(fly, fl[FXP_FLY].on ? fl[FXP_FLY].par : -1, &ft);
+    fxp_obs_t fo = { .tick = tick, .score = h->fly_score, .rival = h->my_score, .state = STAGE_PLAYING, .flash = flash_sign(&fl[FXP_FLY]),
+                     .hurt = ft.hurt };
+    fxp_event_t e[FXP_SUBJECTS] = { fxp_classify(&S.track[FXP_ME], FXP_ME, &o), fxp_classify(&S.track[FXP_FLY], FXP_FLY, &fo) };
+    if (!fl[FXP_ME].on) fxq_still_step(FXP_ME, mine, tick);        /* 바닥이 가만히 있는지는 번쩍임이 없는 틱으로만 센다 */
+    if (fly && !fl[FXP_FLY].on) fxq_still_step(FXP_FLY, fly, tick);
+
+    if (h->fast) {                                       /* 빨리 감는 동안은 아무것도 하지 않는다 */
+        fxp_dir_reset(&S.dir[FXP_ME]);
+        fxp_dir_reset(&S.dir[FXP_FLY]);
+        S.sym_kind = FXP_SYM_NONE;
+    }
+    for (int s = 0; s < FXP_SUBJECTS && !h->fast; s++) {
+        if (!live[s] || !fxp_direct(&S.dir[s], tick, &e[s], n)) continue;
+        clean_copy(S.hold[s], live[s], &fl[s], s);       /* 사건 틱의 그림을 잡아 둔다 */
+        fxp_target_t t = { 0 };
+        int skip = fl[s].on ? fl[s].par : -1;
+        if (s == FXP_ME) fxp_find_person(live[s], skip, &t);
+        else fxp_find_fly(live[s], skip, &t);
+        if (t.found && fl[s].on) paint_target(S.hold[s], &t);
+        S.tgt[s] = t;
+        start_parts(s, &e[s], &t, tick, h, S.hold[s]);
+    }
+    /* 멈추지 않는 사건의 다음 틱(흰 외곽선): 대상이 움직였을 수 있어 지금 그림에서 다시 찾는다 */
+    for (int s = 0; s < FXP_SUBJECTS; s++) {
+        fxp_dir_t *d = &S.dir[s];
+        if (d->active && d->hold == 1 && tick - d->start == 1 && live[s]) {
+            if (s == FXP_ME) fxp_find_person(live[s], fl[s].on ? fl[s].par : -1, &S.tgt[s]);
+            else fxp_find_fly(live[s], fl[s].on ? fl[s].par : -1, &S.tgt[s]);
+        }
+    }
+    /* 초파리의 기호와 그 자리 */
+    fxp_sym_in_t si = { .tick = tick, .ticks_left = h->ticks_left, .me = h->my_score, .fly = h->fly_score, .flip = h->flip,
+                        .fly_hurt = e[FXP_FLY].kind == FXP_HIT };
+    int sym = fxp_symbol(&S.sym, &si);
+    if (sym != FXP_SYM_NONE) { S.sym_kind = sym; S.sym_start = tick; }
+    S.fly_now = fxp_frozen(&S.dir[FXP_FLY], tick) ? S.tgt[FXP_FLY] : ft;
+    for (int s = 0; s < FXP_SUBJECTS; s++)
+        if (live[s] && !fl[s].on) { memcpy(S.prev[s]->px, live[s]->px, (size_t)PANE_W * PANE_H); S.has_prev[s] = 1; }
+}
+
+/* 사건 틱의 그림을 보여 주는 동안인가(사건 틱 포함) */
+static int showing_hold(int s)
+{
+    const fxp_dir_t *d = &S.dir[s];
+    return S.on && d->active && S.hold[s] && S.tick >= d->start && S.tick < d->start + d->hold;
+}
+
+const canvas_t *fx_pane_canvas(int subject, const canvas_t *live)
+{
+    if (subject < 0 || subject >= FXP_SUBJECTS) return live;
+    return showing_hold(subject) ? S.hold[subject] : live;
+}
+
+/* 대상만 (dx, dy) 옮긴 그림을 w에 만든다. 대상이 비운 자리는 같은 줄의 가까운 바탕 색으로 메운다 */
+static void move_target(canvas_t *w, const canvas_t *base, const fxp_target_t *t, int dx, int dy)
+{
+    memcpy(w->px, base->px, (size_t)PANE_W * PANE_H);
+    for (int y = t->y; y < t->y + t->h; y++)
+        for (int x = t->x; x < t->x + t->w; x++) {
+            if (!tgt_px(t, x, y)) continue;
+            color_t fill = C_BG;
+            int got = 0;
+            for (int k = 1; k < 24 && !got; k++) {
+                if (x - k >= 0 && !tgt_px(t, x - k, y)) { fill = base->px[y * PANE_W + x - k]; got = 1; }
+                else if (x + k < PANE_W && !tgt_px(t, x + k, y)) { fill = base->px[y * PANE_W + x + k]; got = 1; }
+            }
+            w->px[y * PANE_W + x] = fill;
+        }
+    for (int y = t->y; y < t->y + t->h; y++)
+        for (int x = t->x; x < t->x + t->w; x++) {
+            int nx = x + dx, ny = y + dy;
+            if (tgt_px(t, x, y) && nx >= 0 && ny >= 0 && nx < PANE_W && ny < PANE_H) w->px[ny * PANE_W + nx] = base->px[y * PANE_W + x];
+        }
+}
+
+/* 칸 전체를 옮긴다(대상을 못 찾았을 때). 비는 가장자리는 끝 칸을 늘인다 */
+static void move_all(canvas_t *w, const canvas_t *base, int dx, int dy)
+{
+    for (int y = 0; y < PANE_H; y++)
+        for (int x = 0; x < PANE_W; x++) {
+            int sx = x - dx, sy = y - dy;
+            sx = sx < 0 ? 0 : (sx >= PANE_W ? PANE_W - 1 : sx);
+            sy = sy < 0 ? 0 : (sy >= PANE_H ? PANE_H - 1 : sy);
+            w->px[y * PANE_W + x] = base->px[sy * PANE_W + sx];
+        }
+}
+
+/* 흰 실루엣(fill이 1: 안은 흰색, 둘레 한 칸은 어둡게) 또는 옅은 흰 외곽선(0). 대상을 (dx, dy) 옮긴 자리에 */
+static void silhouette(px_t *p, int ox, int oy, const fxp_target_t *t, int dx, int dy, int fill)
+{
+    for (int y = t->y - 1; y <= t->y + t->h; y++)
+        for (int x = t->x - 1; x <= t->x + t->w; x++) {
+            int in = tgt_px(t, x, y), near = 0;
+            for (int q = -1; q <= 1 && !in && !near; q++)
+                for (int r = -1; r <= 1 && !near; r++) near = (q || r) && tgt_px(t, x + r, y + q);
+            int X = x + dx, Y = y + dy;
+            if (X < 0 || Y < 0 || X >= PANE_W || Y >= PANE_H) continue;
+            if (fill && in) px_dot(p, ox + X, oy + Y, PAPER);
+            else if (fill && near) px_dot(p, ox + X, oy + Y, INK);
+            else if (!fill && near) px_dot(p, ox + X, oy + Y, (rgb_t){ 0xff, 0xf4, 0xc8 });
+        }
+}
+
+void fx_pane_draw(px_t *p, int subject, int x, int y, const canvas_t *live)
+{
+    if (!live) return;
+    if (subject < 0 || subject >= FXP_SUBJECTS || !S.on || live->w != PANE_W || live->h != PANE_H) { px_canvas(p, x, y, live, 0); return; }
+    const fxp_dir_t *d = &S.dir[subject];
+    const fxp_target_t *t = &S.tgt[subject];
+    const canvas_t *ref = fx_pane_canvas(subject, live), *base = ref;   /* ref: 옮기기 전의 그림(대상의 칸을 가린다) */
+    int age = S.tick - d->start, dx = 0, dy = 0;
+    if (d->active) fxp_shake(&d->ev, d->hold, age, t->found && t->air, &dx, &dy);
+    if (!S.work) S.work = canvas_new(PANE_W, PANE_H);
+    if ((dx || dy) && S.work) {
+        if (t->found && ref == S.hold[subject]) move_target(S.work, ref, t, dx, dy);
+        else move_all(S.work, ref, dx, dy);
+        base = S.work;
+    }
+    px_canvas(p, x, y, base, 0);
+    fxq_decal_draw(p, subject, x, y, ref);
+    if (!d->active || !d->sil) return;
+    if (age == 0) {
+        if (t->found) silhouette(p, x, y, t, dx, dy, 1);
+        else {                                           /* 대상을 못 찾았다: 칸 안쪽 테두리 두 칸 */
+            px_blend(p, x, y, PANE_W, 2, PAPER, 0.85f);
+            px_blend(p, x, y + PANE_H - 2, PANE_W, 2, PAPER, 0.85f);
+            px_blend(p, x, y + 2, 2, PANE_H - 4, PAPER, 0.85f);
+            px_blend(p, x + PANE_W - 2, y + 2, 2, PANE_H - 4, PAPER, 0.85f);
+        }
+    } else if (age == 1 && d->ev.tier >= 2 && t->found) {
+        silhouette(p, x, y, t, dx, dy, 0);
+    }
+}
+
+/* ---- 도장 ---- */
+typedef struct { rgb_t fill, fill2, plate, accent; } stamp_ink_t;
+
+static stamp_ink_t stamp_ink(int tier, int good)
+{
+    static const stamp_ink_t g[4] = {
+        { { 0 }, { 0 }, { 0 }, { 0 } },
+        { { 0xff, 0xf2, 0xa8 }, { 0xff, 0xcf, 0x2a }, { 0 }, { 0xff, 0xd8, 0x2a } },               /* 판 없이 노란 글자 */
+        { { 0x1c, 0x16, 0x30 }, { 0x1c, 0x16, 0x30 }, { 0xff, 0xcf, 0x2a }, { 0xff, 0xf2, 0xa8 } }, /* 노란 판 */
+        { { 0xff, 0xfb, 0xe6 }, { 0xff, 0xe0, 0x5a }, { 0xff, 0x8a, 0x1c }, { 0xff, 0xf2, 0xa8 } }, /* 주황 이중 테 판 */
+    }, b[4] = {
+        { { 0 }, { 0 }, { 0 }, { 0 } },
+        { { 0xd8, 0xcc, 0xf0 }, { 0xa8, 0x96, 0xd0 }, { 0 }, { 0x9a, 0x86, 0xd0 } },               /* 판 없이 옅은 보라 글자 */
+        { { 0xec, 0xe4, 0xff }, { 0xc8, 0xb8, 0xf0 }, { 0x5a, 0x3e, 0x8c }, { 0x9a, 0x86, 0xd0 } }, /* 탁한 보라 판 */
+        { { 0xec, 0xe4, 0xff }, { 0xc0, 0xae, 0xec }, { 0x34, 0x22, 0x5c }, { 0x8a, 0x74, 0xc4 } }, /* 짙은 보라 이중 테 판 */
+    };
+    return good ? g[tier] : b[tier];
+}
+
+static rgb_t dim(rgb_t c) { return mixc(c, (rgb_t){ 0x3a, 0x38, 0x4c }, 0.55f); }
+
+/* 작은 반짝임(십자, 3x3)과 처진 방울 */
+static void twinkle(px_t *p, int x, int y, rgb_t c)
+{
+    px_rect(p, x - 1, y, 3, 1, c);
+    px_rect(p, x, y - 1, 1, 3, c);
+}
+
+static void drip(px_t *p, int x, int y, rgb_t c)
+{
+    px_rect(p, x, y, 2, 2, INK);
+    px_rect(p, x - 1, y + 1, 4, 3, INK);
+    px_dot(p, x, y + 1, c);
+    px_rect(p, x, y + 2, 2, 1, c);
+    px_dot(p, x + 1, y + 1, c);
+}
+
+/* 판정 한 마디를 가운데 cx, 위 y에 찍는다. x0은 칸의 왼쪽(판이 칸 밖으로 나가지 않게) */
+static void stamp(px_t *p, int cx, int y, int x0, const fxp_event_t *e, int age)
+{
+    fxp_look_t l = fxp_stamp_look(e->tier, e->good, age);
+    if (!l.visible) return;
+    const char *s = fxp_word_text(e->word);
+    stamp_ink_t k = stamp_ink(e->tier, e->good);
+    if (l.fade) { k.fill = dim(k.fill); k.fill2 = dim(k.fill2); k.plate = dim(k.plate); k.accent = dim(k.accent); }
+    y += l.dy;
+    pf_ink_t pk = { k.fill, k.fill2, INK, INK, 1, 1 };
+    if (e->tier == 1) {                                  /* 판 없는 글자 */
+        if (l.pop) { pk.fill = pk.fill2 = PAPER; pk.sdy = 2; }
+        int w = px_text_c(p, cx, y, s, &pk);
+        if (e->good) twinkle(p, cx + w / 2 + 2, y + 1, k.accent);
+        else drip(p, cx + w / 2 + 1, y + pf_cap() - 2, k.accent);
+        return;
+    }
+    int tw = px_text(NULL, 0, 0, s, &pk), th = pf_cap();
+    int padx = e->tier == 3 ? 7 : 3, pady = e->tier == 3 ? 5 : 3, grow = l.pop ? (e->tier == 3 ? 2 : 1) : 0;
+    int pw = tw + 2 * padx + 2 * grow, ph = th + 2 * pady + 2 * grow - (e->tier == 2 ? 1 : 0);
+    int px0 = cx - pw / 2, py0 = y - grow;
+    if (px0 + pw > x0 + PANE_W - 1) px0 = x0 + PANE_W - 1 - pw;
+    if (px0 < x0 + 1) px0 = x0 + 1;
+    rgb_t plate = k.plate;
+    /* 판 위의 글: 밝은 글자는 판보다 어두운 테, 어두운 글자는 테 없이(테가 획을 메우지 않게). 그림자는 판 안이라 쓰지 않는다 */
+    int dark = k.fill.r + k.fill.g + k.fill.b < 3 * 0x60;
+    pk.line = dark ? plate : mixc(plate, INK, 0.55f);
+    pk.sdy = 0;
+    if (l.pop) { plate = PAPER; pk.fill = pk.fill2 = INK; pk.line = PAPER; }   /* 막 찍힌 틱: 흰 판에 검은 글자 */
+    px_plate(p, px0, py0, pw, ph, plate, INK, 1);
+    if (e->tier == 3) {                                  /* 이중 테 */
+        rgb_t in = l.pop ? INK : k.accent;
+        px_rect(p, px0 + 2, py0 + 2, pw - 4, 1, in);
+        px_rect(p, px0 + 2, py0 + ph - 4, pw - 4, 1, in);
+        px_rect(p, px0 + 2, py0 + 2, 1, ph - 5, in);
+        px_rect(p, px0 + pw - 3, py0 + 2, 1, ph - 5, in);
+    }
+    int tcx = px0 + pw / 2, ty = py0 + (ph - th) / 2 - (e->tier == 3 ? 1 : 0);
+    px_text_c(p, tcx, ty, s, &pk);
+    if (e->good) {                                       /* 좋은 일: 모서리의 반짝임 */
+        twinkle(p, px0 - 1, py0 - 1, k.accent);
+        twinkle(p, px0 + pw, py0 - 1, k.accent);
+        if (e->tier == 3) { twinkle(p, px0 - 1, py0 + ph, k.accent); twinkle(p, px0 + pw, py0 + ph, k.accent); }
+    } else {                                             /* 나쁜 일: 아래로 처진 방울 */
+        drip(p, px0 + pw - 6, py0 + ph - 1, k.accent);
+        if (e->tier == 3) drip(p, px0 + 4, py0 + ph - 1, k.accent);
+    }
+}
+
+/* 도장의 띠(칸의 위에서부터). 내 칸은 마지막 3초의 큰 숫자, 할 일 안내, 부활 안내를 피한다 */
+static int band_y(int s, const hud_t *h)
+{
+    if (s == FXP_FLY) return 24;
+    if (h->out) return 44;
+    if (h->ticks_left < 60) return 50;
+    if (h->hint > 0) return 28;
+    return 24;
+}
+
+/* ---- 초파리의 기호(격자 칸 그림). '#'은 바탕색, 'o'는 밝은 점, 둘레 한 칸은 어두운 테 ---- */
+static void bits(px_t *p, const char *const *rows, int n, int x, int y, rgb_t fill, rgb_t hi)
+{
+    int w = (int)strlen(rows[0]);
+    for (int j = -1; j <= n; j++)
+        for (int i = -1; i <= w; i++) {
+            int on = 0;
+            for (int q = -1; q <= 1 && !on; q++)
+                for (int r = -1; r <= 1 && !on; r++) {
+                    int jj = j + q, ii = i + r;
+                    on = jj >= 0 && jj < n && ii >= 0 && ii < w && rows[jj][ii] != '.';
+                }
+            if (on) px_dot(p, x + i, y + j, INK);
+        }
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < w; i++)
+            if (rows[j][i] == '#') px_dot(p, x + i, y + j, fill);
+            else if (rows[j][i] == 'o') px_dot(p, x + i, y + j, hi);
+}
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+/* (hx, hy)는 머리 꼭대기의 가운데, hw는 그림의 너비, (x0, y0)은 초파리 칸의 왼쪽 위 */
+static void symbol(px_t *p, int kind, int age, int hx, int hy, int hw, int x0, int y0)
+{
+    if (kind == FXP_SYM_NONE || age < 0 || age >= FXP_SYM_LIFE) return;
+    int fade = age >= FXP_SYM_LIFE - 4;
+    const rgb_t yel = { 0xff, 0xd8, 0x2a }, sky = { 0x8a, 0xd4, 0xff }, sky_hi = { 0xe0, 0xf6, 0xff }, red = { 0xff, 0x3a, 0x4a },
+                star = { 0xff, 0xe2, 0x3a };
+    switch (kind) {
+    case FXP_SYM_BANG: {                                 /* 깜짝: 머리 오른쪽 위에 굵은 느낌표. 처음 두 틱은 한 칸 위로 튄다 */
+        static const char *const r[] = { "##", "##", "##", "##", "##", "..", "##" };
+        int x = clampi(hx + hw / 2 + 2, x0 + 2, x0 + PANE_W - 4), y = clampi(hy - 10 - (age < 2), y0 + 2, y0 + PANE_H - 9);
+        bits(p, r, 7, x, y, fade ? dim(yel) : yel, PAPER);
+        break;
+    }
+    case FXP_SYM_SWEAT: {                                /* 땀: 머리 오른쪽에 물방울, 네 틱에 한 칸씩 흘러내린다 */
+        static const char *const r[] = { ".#..", ".##.", "####", "#o##", ".##." };
+        int x = clampi(hx + hw / 2 + 1, x0 + 2, x0 + PANE_W - 6), y = clampi(hy - 3 + age / 4, y0 + 2, y0 + PANE_H - 7);
+        bits(p, r, 5, x, y, fade ? dim(sky) : sky, fade ? dim(sky_hi) : sky_hi);
+        break;
+    }
+    case FXP_SYM_ANGER: {                                /* 화남: 머리 왼쪽 위에 네 갈래 핏줄. 처음 8틱은 두 틱마다 작아졌다 커진다 */
+        static const char *const big[] = { "..#...#..", "..#...#..", "###...###", ".........", "###...###", "..#...#..", "..#...#.." };
+        static const char *const sml[] = { ".#...#.", "##...##", ".......", "##...##", ".#...#." };
+        int x = clampi(hx - hw / 2 - 8, x0 + 2, x0 + PANE_W - 11), y = clampi(hy - 8, y0 + 2, y0 + PANE_H - 9);
+        if (age < 8 && (age / 2) % 2 == 1) bits(p, sml, 5, x + 1, y + 1, fade ? dim(red) : red, PAPER);
+        else bits(p, big, 7, x, y, fade ? dim(red) : red, PAPER);
+        break;
+    }
+    case FXP_SYM_STARS: {                                /* 어지러움: 별 셋이 머리 위를 돈다(12틱에 한 바퀴). 뒤쪽 별은 어둡게 */
+        static const char *const r[] = { ".#.", "###", ".#." };
+        for (int k = 0; k < 3; k++) {
+            float a = (float)age * 6.2831853f / 12.0f + (float)k * 2.0943951f;
+            int x = hx + (int)lroundf(cosf(a) * (float)(hw / 2 + 2)) - 1, y = clampi(hy - 5 + (int)lroundf(sinf(a) * 2.0f), y0 + 2, y0 + PANE_H - 4);
+            rgb_t c = sinf(a) < 0.0f ? mixc(star, INK, 0.35f) : star;
+            bits(p, r, 3, clampi(x, x0 + 2, x0 + PANE_W - 4), y, fade ? dim(c) : c, PAPER);
+        }
+        break;
+    }
+    }
+}
+
+void fx_pane_overlay(px_t *p, const hud_t *h, int mx, int fx, int py)
+{
+    if (!S.on || !h || h->fast) return;
+    int x0[FXP_SUBJECTS] = { mx, fx };
+    for (int s = 0; s < FXP_SUBJECTS; s++) {
+        const fxp_dir_t *d = &S.dir[s];
+        if (d->active && !(s == FXP_ME && h->verb_big)) stamp(p, x0[s] + PANE_W / 2, py + band_y(s, h), x0[s], &d->ev, S.tick - d->start);
+        fxq_draw(p, s, x0[s], py, S.tick);
+        fxq_word_draw(p, s, x0[s], py, S.tick);
+    }
+    int age = S.tick - S.sym_start;
+    if (S.sym_kind != FXP_SYM_NONE && age >= 0 && age < FXP_SYM_LIFE) {
+        int hx, hy, hw;
+        if (S.fly_now.found) { hx = fx + S.fly_now.x + S.fly_now.w / 2; hy = py + S.fly_now.y; hw = S.fly_now.w; }
+        else { hx = fx + PANE_W - 14; hy = py + 22; hw = 8; }     /* 초파리를 못 찾았다(초파리의 눈으로 본 화면): 칸 오른쪽 위 */
+        symbol(p, S.sym_kind, age, hx, hy, hw, fx, py);
+    }
+}
