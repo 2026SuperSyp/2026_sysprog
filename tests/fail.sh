@@ -433,9 +433,11 @@ case_7() {
     wait_exit $F1 21; rf1=$?
     wait_exit $F2 21; rf2=$?
     [ $r1 -eq 0 ] && [ $rf1 -eq 0 ] && [ $rf2 -eq 0 ] || WHY="$WHY 입력 폭주: 봇=$r1 폭주=$rf1 probe=$rf2"
-    # 화면 수는 example 라운드(150틱)에서 본다. 라운드 순서는 서버가 섞으므로 제목으로 찾는다
+    # 화면 수는 example 라운드(150틱)에서 본다. 라운드 순서는 서버가 섞으므로 제목으로 찾는다. 접속자는 단계가 바뀔 때
+    # 앞 단계에서 받은 화면 수를 찍는다. 초파리와 비겨 연장전(core/late.h)이 붙으면 본 라운드의 화면 수는 판정이 아니라
+    # 연장전의 카운트다운(READY)으로 넘어갈 때 찍히므로, 그 라운드에서 진행을 끝낸 줄 가운데 가장 큰 값을 쓴다
     ex=$(sed -n 's/^PROBE round=\([0-9]*\) .* title=돌 피하기$/\1/p' $L/c7.probe.log)
-    f=$(sed -n "s/^PHASE VERDICT round=${ex:-0} .* frames=\([0-9]*\).*/\1/p" $L/c7.flood1.log)
+    f=$(sed -n "s/^PHASE \(READY\|VERDICT\) round=${ex:-0} .* frames=\([0-9]*\).*/\2/p" $L/c7.flood1.log | sort -n | tail -n 1)
     [ "${f:-0}" -ge 100 ] || WHY="$WHY 입력 폭주 중 화면이 ${f:-0}장(150장 중)"
     grep -q 'rounds=3' $L/c7.BOT1.log || WHY="$WHY 입력 폭주 판이 3라운드가 아님($(cat $L/c7.BOT1.log))"
     grep -q '무효' $L/c7.server.log && WHY="$WHY 결과를 낸 라운드가 무효가 됨"
