@@ -6,7 +6,7 @@
 
 2026 시스템프로그래밍(ELEC462) · 5팀(Team 5) · 서진석 · 강연우 · 김고은
 
-<img alt="language: C (gnu11)" src="https://img.shields.io/badge/language-C_(gnu11)-00599C"> <img alt="platform: Linux / WSL2" src="https://img.shields.io/badge/platform-Linux_/_WSL2-FCC624"> <img alt="dependencies: none (syscalls + pthread)" src="https://img.shields.io/badge/dependencies-none_(syscalls_+_pthread)-2ea44f"> <img alt="system calls: 64" src="https://img.shields.io/badge/system_calls-64-8957e5"> <img alt="code: ~30k lines" src="https://img.shields.io/badge/code-%7E30k_lines-555">
+<img alt="language: C (gnu11)" src="https://img.shields.io/badge/language-C_(gnu11)-00599C"> <img alt="platform: Linux / WSL2" src="https://img.shields.io/badge/platform-Linux_/_WSL2-FCC624"> <img alt="dependencies: none (syscalls + pthread)" src="https://img.shields.io/badge/dependencies-none_(syscalls_+_pthread)-2ea44f"> <img alt="system calls: 64" src="https://img.shields.io/badge/system_calls-64-8957e5"> <img alt="code: ~39k lines" src="https://img.shields.io/badge/code-%7E39k_lines-555">
 
 <img src="docs/img/demo_minigames.gif" width="720" alt="미니게임 여섯 가지를 차례로 녹화한 화면">
 
@@ -33,7 +33,7 @@
 | C 언어로 작성 | ✅ 서버, 클라이언트, 미니게임, 뇌 시뮬레이터가 모두 C(gnu11)다 | `core/` `ui/` `boss/` `brain/` `stages/` |
 | 시스템 콜 5종 이상 | ✅ **64종** | `make syscalls` (빌드된 목적 파일에서 센다) |
 | 핵심 기능 3개 이상 | ✅ **6개** | [핵심 기능](#-핵심-기능) |
-| 500줄 이상 | ✅ C 코드 **약 34,800줄**. 주석과 빈 줄을 빼고, 검사 코드 6,900줄쯤을 넣은 수 | `git ls-files '*.c' '*.h' \| xargs cat \| wc -l` (주석과 빈 줄까지 센다) |
+| 500줄 이상 | ✅ C 코드 **약 39,400줄**. 주석과 빈 줄을 빼고, 검사 코드 8,700줄쯤을 넣은 수 | `git ls-files '*.c' '*.h' \| xargs cat \| wc -l` (주석과 빈 줄까지 센다) |
 | 공개 코드 복사 없음 | ✅ 코드는 전부 직접 썼다. 공개된 것에서는 데이터 파일과 논문의 식, 수치만 가져왔다 | [인용한 연구와 쓴 방법](#인용한-연구와-쓴-방법) |
 | Makefile | ✅ `make` 한 번으로 전부 빌드한다(경고 0). 명령 목록은 `make help` | `make` |
 | README | ✅ 이 문서 | — |
@@ -70,13 +70,16 @@ make test                 # 자동 검사
 
 ### 한 판의 흐름
 
-한 판은 **로비 → 미니게임 4라운드 → 보스전 → 랭킹** 순서로 간다.
+한 판은 **로비 → 미니게임 4라운드 → 보스전 → 숨은 보너스 공개 → 랭킹** 순서로 간다.
 
 - 미니게임은 여섯 개 가운데 네 개가 판마다 섞인 순서로 나온다. 순서는 `--order`로 정할 수 있다.
+- 미니게임의 마지막 10초 동안 늘어난 점수는 1.2배가 된다. 참가자와 초파리에 똑같이 붙는다.
 - 미니게임에서 초파리보다 점수가 낮으면 기회가 하나 줄어든다.
+- 초파리와 점수가 같으면 판정 전에 비긴 사람만 같은 미니게임을 10초 동안 다시 한다(연장전). 먼저 1점 앞서는 쪽이 이긴다.
 - 기회를 다 잃어도 남은 라운드를 계속 뛴다. 이것이 부활전이다. 그 라운드에서 초파리를 이기면 기회 하나로 돌아온다.
 - 보스전에는 마지막 라운드가 끝났을 때 기회가 남은 사람이 간다.
-- 콤보와 피버, 보너스 점수, 탈락 뒤의 부활, 남은 시간 빨리 감기, 보스전 2페이즈의 규칙은 아래 [세부 규칙](#세부-규칙)에 있다.
+- 판이 끝나면 랭킹을 보여 주기 전에 숨은 보너스 셋(아까워상, 콤보왕, 막판 역전, 각 +20)을 하나씩 공개하고 누적 점수에 더한다.
+- 콤보와 피버, 보너스 점수, 마지막 10초, 연장전, 숨은 보너스, 탈락 뒤의 부활, 남은 시간 빨리 감기, 보스전 2페이즈의 규칙은 아래 [세부 규칙](#세부-규칙)에 있다.
 
 ### 미니게임 화면
 
@@ -275,7 +278,8 @@ sequenceDiagram
 - 벽은 레이캐스팅으로 그린다. 화면은 터미널에 픽셀 그림(Sixel)이나 글자 칸으로 내보낸다.
 - 보스전의 초파리와 다른 참가자는 둥근 덩어리 모형이다. 초파리는 타원체, 둥근 막대, 얇은 판으로 만들고 픽셀마다 광선으로 맞혀 그린다(`boss/boss_view_hd.c`).
 - 2페이즈에서는 보스전 도중에 서버가 스테이지 프로세스(`stage_run`)를 띄워 미니게임 한 라운드처럼 돌린다. 그 판정으로 보스전의 승패를 정한다.
-- 스테이지를 띄우지 못하거나 도중에 죽으면 보스전(1페이즈)으로 돌아가 끝까지 간다. 이 길은 `tests/phase2.sh`가 검사한다.
+- 넘어가기 전에 게임 마스터가 싸움을 1초(20틱) 멈춘다. 그동안 보스전의 틱을 돌리지 않고 키도 받지 않으며, 같은 상태에 남은 틱을 적어(`boss_snap_t`의 `hold`) 틱마다 다시 보낸다. 클라이언트는 그 일격의 장면을 멈춰 두었다가 "2페이즈"를 찍는다. 다 세면 스테이지 프로세스를 띄운다.
+- 스테이지를 띄우지 못하거나 도중에 죽으면 보스전(1페이즈)으로 돌아가 끝까지 간다. 멈춤과 이 길은 `tests/phase2.sh`가 검사한다.
 
 ### 에어팟
 
@@ -348,6 +352,12 @@ flowchart LR
 | 한 번에 실행 | `play.cmd`(저장소 맨 위), 비정상 종료 때 창을 남기는 `tools/play.sh` |
 | 규칙 카드와 카운트다운 (픽셀 그림) | `ui/card_hd.c`. 부르는 곳은 `core/client.c`의 `run_screen`. 미리보기 자료는 `ui/preview.c`와 `ui/assets/preview/`, 만드는 도구는 `tools/preview_cap.c`. 검사는 `tests/test_card.c` |
 | 보스전 등장 컷 (픽셀 그림) | `boss/boss_intro_hd.c`의 `boss_view_warning_hd` |
+| 판이 끝나는 순간과 판정 화면의 순서 (픽셀 그림) | `ui/fx_end.c`, `ui/result_hd.c`. 부르는 곳은 `core/client.c`의 `run_screen`, `draw_result_hd`. 검사는 `tests/test_fx_end.c` |
+| 진행 화면의 보상 연출 (+N, 콤보 마디, 역전, 마지막 10초) | `ui/fx_hud.c`. 검사는 `tests/test_fx_hud.c` |
+| 진행 화면의 칸 안 손맛 (실루엣, 멈춤, 도장, 알갱이, 기호) | `ui/fx_pane.c`, `ui/fx_parts.c`. 검사는 `tests/test_fx_pane.c` |
+| 보스전 연출 (돌진 예고, 날갯짓 예고, 결정타 정지) | `boss/boss_view.c`의 `boss_view_*`, `boss/boss_view_hd.c`. 2페이즈 앞의 멈춤은 `core/server.c`의 `boss_hold_step`. 보스전에 들어갈 때의 넘김은 `ui/fx_wipe.c`. 검사는 `tests/test_boss_fx.c` |
+| 마지막 10초 1.2배, 연장전 | `core/late.h`. 배율을 붙이는 곳은 `core/stage_host.c`의 `host_play`, 연장전은 `core/server.c`의 `round_over`, `start_overtime`, `ot_frame`. 검사는 `tests/test_late.c`, `tests/rules.sh` |
+| 숨은 보너스 | `core/awards.h`. 정하는 곳은 `core/server.c`의 `give_awards`, 공개 화면은 `ui/award_show.c`. 검사는 `tests/test_awards.c`, `tests/rules.sh` |
 | 등장 컷의 뇌 그림, 글자 찍기 | `ui/brain_art.c`, `ui/art.c`, `ui/art_grid.h` |
 | 그림의 도형 | `ui/hd.c`의 `hd_capsule`, `hd_polyline`, `hd_rrect_stroke` |
 | 뇌 그림 자료 | `ui/assets/brain_front.bin`. 만드는 것은 `tools/brain_front.py` |
@@ -382,9 +392,19 @@ flowchart LR
 - 참가자들과 초파리가 땅 위에 서 있다. 준비하면 깡충 뛰고 머리 위에 체크가 뜬다.
 - 판정 화면은 아래로 떨어지며 카드가 드러난다. 카운트다운은 카드에서 진행 화면으로 이어진다. 시프봇이 진행 화면의 자기 자리로 뛰어가고, 숫자는 내 칸 안에 뜬다.
 - 보스전 앞의 2초짜리 등장 컷은 글자로 그린 거대 초파리와, 실제 뉴런 자리로 그린 뇌가 시엽부터 켜지는 장면이다.
-- 글자 칸 화면, 서버, 통신 규격은 그대로다.
+- 규칙 카드와 카운트다운은 글자 칸 화면, 서버, 통신 규격을 바꾸지 않았다.
 - 한 장 그리는 시간은 등장 컷이 5ms쯤(1440x804), 8.5ms(2400x1340)이고, 규칙 카드가 1.2 / 2.8ms, 카운트다운이 2.8 / 6.7ms다.
 - 자세한 것은 [`docs/guide.md`의 "규칙 카드와 보스전 등장 컷"](docs/guide.md#규칙-카드와-보스전-등장-컷)에 있다.
+
+**판의 끝, 진행 화면, 보스전의 연출 (픽셀 그림).** 사건은 클라이언트가 이미 받는 값(점수, 콤보, 남은 시간, 칸 그림, 보스전 상태)만으로 가린다.
+
+- 판이 끝나면 마지막 진행 화면을 멈추고 "TIME UP!"(시간이 다 됨)이나 "FINISH!"(일찍 끝남)를 찍는다. 원이 닫혔다 열리며 판정 화면으로 넘어가고, 점수를 센 뒤 뜸을 들여 승자를 공개하고, 왜 이겼는지 또는 졌는지를 숫자 한 줄로 보인다. 서버의 판정 단계(3초)는 그대로다.
+- 진행 화면에서는 점수 옆에 "+N"이 떠오르고, 콤보가 3, 5, 10, 20에 닿거나 초파리를 앞지르면 위 띠에 큰 글자가 뜬다. 남은 10초에 들어서면 "마지막 10초!"와 함께 시간 판이 커지고 판 수 밑에 "x1.2"가 붙는다.
+- 칸 안에서는 맞은 대상만 흰 실루엣으로 번쩍이고 그 칸만 잠깐 멈추며 대상이 흔들린다. 세기 3단계의 판정 도장, 초파리 머리 옆의 기호, 알갱이, 의성어, 바닥 자국이 있다. 판의 마지막 두 틱에는 이런 지나가는 연출을 그리지 않아서, 멈춘 화면에는 칸과 점수만 남는다.
+- 보스전에서는 돌진 전 0.6초 동안 초파리 머리 위에 "!"가, 바닥에 달려갈 길이 띠로 깔린다. 발이 그 띠 안에 있으면 맞는다. 날갯짓 앞에는 바닥에 고리가 생긴다. 판을 끝내는 일격과 전멸에는 0.4초 정지가 있고, 보스전에 들어갈 때는 화면이 가운데로 줄어들며 닫힌다.
+- 랭킹 앞의 숨은 보너스 공개는 상마다 이름과 기준을 띄우고, 뜸을 들인 뒤 받은 사람과 "+20"을 보인다. 글자 칸 화면에서도 같은 그림이 나온다.
+- 새 연출은 같은 자리를 1초에 세 번보다 자주 번쩍이지 않는다. 칸 안의 흰 실루엣은 같은 칸에서 8틱(0.4초)에 한 번까지이고, 켜졌다 꺼지는 테와 전구는 한 상태를 4틱(0.2초) 이상 둔다.
+- 자세한 것은 [`docs/guide.md`의 "미니게임 진행 화면과 판정 화면"](docs/guide.md#미니게임-진행-화면과-판정-화면)과 ["보스전 조작"](docs/guide.md#보스전-조작)에 있다.
 
 **뇌 그림 자료.** 등장 컷의 뇌는 저장소에 넣은 31,500바이트짜리 자료 `ui/assets/brain_front.bin`으로 그린다.
 
@@ -407,7 +427,7 @@ flowchart LR
 
 ### make test
 
-먼저 단위 검사 프로그램 19개(`tests/test_*.c`)를 `tests/run.sh`가 차례로 돌린다. 그다음 서버와 봇을 실제로 띄우는 검사 일곱을 돌린다.
+먼저 단위 검사 프로그램 25개(`tests/test_*.c`)를 `tests/run.sh`가 차례로 돌린다. 그다음 서버와 봇을 실제로 띄우는 검사 여덟을 돌린다.
 
 | 검사 | 보는 것 |
 |---|---|
@@ -415,29 +435,37 @@ flowchart LR
 | `tests/brain.sh` | 뇌 프로세스를 `kill -9`로 죽이거나 `SIGSTOP`으로 멈춰도 서버가 다시 띄우고 랭킹까지 간다 |
 | `tests/fallback.sh` | 뇌 자료가 없으면 가짜 뇌로 바꿔 판이 끝난다. `--brain-strict`면 서버가 서지 않는다 |
 | `tests/boss.sh` | 보스전 도중에 참가자가 나가거나 뇌가 죽거나 멈춰도 판이 끝까지 간다 |
-| `tests/phase2.sh` | 2페이즈로 넘어가 판정 뒤에 보스전이 끝난다. 2페이즈 스테이지를 죽이면 1페이즈로 돌아간다 |
+| `tests/phase2.sh` | 2페이즈로 넘어가기 전에 서버가 멈췄다가 넘어가고, 판정 뒤에 보스전이 끝난다. 2페이즈 스테이지를 죽이면 1페이즈로 돌아간다 |
 | `tests/rejoin.sh` | 미니게임이나 보스전 도중에 끊긴 사람이 다시 붙으면 같은 자리로 끝까지 간다 |
 | `tests/verdict.sh` | 보통 진행(주기 타이머)에서 판정 화면이 정해진 3초 동안 떠 있다 |
+| `tests/rules.sh` | 초파리와 비긴 판의 연장전(먼저 1점을 낸 쪽이 이긴다), 숨은 보너스(아까워상), 상을 더한 랭킹 파일. 비기게 만든 검사용 스테이지(`t_tie`, `tests/fail_peer.c`)와 봇 2명으로 본다 |
 
 - `tests/brain.sh`는 서버가 끝난 뒤 뇌와 스테이지 프로세스, `/dev/shm`의 공유 메모리가 남지 않는지도 본다.
 - `tests/fallback.sh`는 진짜 뇌로 돌다가 뇌가 3번 실패하면 가짜 뇌로 바꾸는 것, 뇌가 한 번 죽으면 같은 모델로 다시 띄우는 것도 본다.
 - `tests/rejoin.sh`는 서버가 기다려 주지 않을 때(`--rejoin-ms=0`) 다시 들어온 사람이 관전자가 되는 것도 본다.
 
-단위 검사 19개가 보는 것:
+단위 검사 25개가 보는 것:
 
 | 파일 | 보는 것 |
 |---|---|
 | `test_airpods.c` | 에어팟 요청 패킷이 공개 문서의 패킷과 바이트까지 같은가, 켤 때 다섯 패킷을 순서대로 보내는가 |
+| `test_arcade.c` | 진행 화면과 판정 화면의 픽셀 그림: 판정 바탕의 차례, 진행 화면의 마우스 좌표, 이름 줄이기 |
+| `test_awards.c` | 숨은 보너스: 상 셋의 기준, 공동 수상, 나간 사람, 공개 차례와 시간, 공개 화면이 뜸 뒤에만 받은 사람을 보이는가 |
 | `test_body.c` | 초파리의 몸이 세 다리씩 번갈아 딛고, 명령만큼 걷고, 좌우 명령의 차이로 돌고, 뒤로 걷는가 |
-| `test_boss.c` | 보스전 계산부: 벽, 무기 셋, 끈끈이, 돌진, 날갯짓, 끝나는 조건. 같은 입력이면 같은 결과인가 |
+| `test_boss.c` | 보스전 계산부: 벽, 무기 셋, 끈끈이, 돌진(예고 띠의 길이가 실제로 달리는 거리와 같은가), 날갯짓, 끝나는 조건. 같은 입력이면 같은 결과인가 |
+| `test_boss_fx.c` | 보스전 연출의 계산: 돌진 예고의 띠와 차오름, 날갯짓 예고, 2페이즈 앞 멈춤의 틱, 결정타인지, 전멸 때 누구의 눈으로 볼지, 보스전에 들어갈 때의 넘김 |
 | `test_brain_fx.c` | 진행 화면의 뇌 연출: 뇌 집단의 자리가 뇌 윤곽 안에 있는가, 화면에서 초파리를 찾는가, 발화를 가려내고 묶는가 |
 | `test_btctl.c` | `bluetoothctl`의 출력 읽기: 어댑터, 찾은 에어팟, 페어링의 결과 |
 | `test_card.c` | 규칙 카드: 미리보기 자료를 만들고 읽기(깨진 파일은 읽지 않는다), 게임 이름으로 찾기, 말풍선의 한 글자씩, 넘김과 카운트다운의 때. 여러 크기와 인원으로 그려 보기 |
 | `test_combo.c` | 콤보와 보너스의 규칙(`core/combo.h`) |
 | `test_font.c` | UTF-8 읽기, 글자 경계에서 자르는 복사, 한글 글꼴 |
+| `test_fx_end.c` | 판이 끝나는 순간과 판정 화면: 3초의 시간표, 원 넘김, 점수 세기와 보너스, 깜빡임, TIME UP!과 FINISH!, 이유 한 줄(연장전 패 포함) |
+| `test_fx_hud.c` | 진행 화면의 보상 연출: "+N"의 때와 합치기, 콤보 마디, 역전의 재사용 대기, 10초 진입(연장전에는 없음), 알림 자리의 순서, 깜빡임 횟수, 칸 안쪽을 덮지 않는가, "x1.2", 판의 마지막 두 틱 |
+| `test_fx_pane.c` | 칸 안 손맛: 사건 판정, 멈춤과 흔들림, 도장, 같은 칸의 흰 실루엣이 1초에 3번 이하인가, 초파리의 기호, 칸 그림에서 사람과 초파리 찾기, 알갱이, 의성어, 자국 |
 | `test_headers.c` | 팀원용 헤더를 하나씩만 넣어도 컴파일되는가 |
 | `test_headkeys.c` | 고개 움직임을 키로 바꾸기, 끄덕임 재기(`airpods_nod`) |
 | `test_input.c` | Windows Terminal이 키를 누름과 뗌으로 따로 알릴 때 한글 글자가 빠지지 않는가 |
+| `test_late.c` | 마지막 10초 1.2배: 구간, 반올림, 사람과 초파리, 잃은 점수, 보이는 점수가 늘 느는가. 연장전의 승패 |
 | `test_pods_setup.c` | 에어팟 설정의 순서. `tests/fake_bluetoothctl.sh`와 socketpair로 만든 에어팟으로 본다 |
 | `test_prefs.c` | 설정 화면: 마우스 감도의 배율, 설정 파일 |
 | `test_ranking.c` | 역대 기록 파일: 붙이고 읽기, 정렬, 틀린 줄, 잠금, 쓰다 막혔을 때 되돌리기, 여러 프로세스가 같이 쓰기 |
@@ -948,8 +976,45 @@ cd 2026_sysprog && git pull && make release
   | 피버 | 최고 콤보만큼 15까지 | 최고 콤보가 5 이상 |
   | 연승 | 2연승 +5, 3연승 +10, 4연승부터 +15 | 미니게임 라운드를 연달아 이김 |
 
-- **연출.** 판정 화면(3초)은 점수를 세어 올린 뒤 승패를 크게 띄우고, 받은 보너스를 한 줄씩 보여 준다. 랭킹 화면은 꼴찌부터 한 줄씩 들어와 1등을 금색으로 띄운다.
+- **연출.** 판이 끝나면 화면이 멈추고 "TIME UP!"(또는 "FINISH!")이 찍힌 뒤 판정 화면(3초)으로 넘어간다. 픽셀 그림의 판정 화면은 점수를 세어 올리며 받은 보너스를 한 줄씩 더하고, 뜸을 들인 뒤 승패와 왜 이겼는지 또는 졌는지를 숫자 한 줄로 띄운다. 글자 칸 화면은 점수를 세어 올린 뒤 승패를 크게 띄우고, 받은 보너스를 한 줄씩 보여 준다. 랭킹 화면은 꼴찌부터 한 줄씩 들어와 1등을 금색으로 띄운다.
 - 규칙은 `core/combo.h`에 있고 서버와 화면이 같이 쓴다.
+
+</details>
+
+**마지막 10초와 연장전.** 미니게임의 마지막 10초 동안 늘어난 점수는 1.2배다. 초파리와 점수가 같으면 비긴 사람만 10초 연장전을 해서 먼저 1점 앞서는 쪽이 이긴다.
+
+<details>
+<summary>자세히 보기</summary>
+
+- **마지막 10초.** 남은 시간이 정확히 10초일 때의 점수를 기준으로, 그 뒤에 늘어난 점수에 0.2배를 더 준다. 예를 들어 10초 전 50점, 끝 63점이면 63 + 2.6 = 65.6이고 반올림해 66점이다.
+  - 막판에 점수를 잃었으면 더하지도 빼지도 않는다.
+  - 참가자와 초파리에 똑같이 붙는다. 누가 앞서는지와 같은지는 배율 때문에 바뀌지 않는다.
+  - 점수가 판이 끝날 때 정해지는 미니게임(보트 탈출, 보스전 2페이즈)에는 붙지 않는다.
+  - 화면에서는 남은 10초에 들어설 때 "마지막 10초!"가 뜨고, 그 뒤로 시간 판에 "x1.2"가 붙는다.
+- **연장전.** 미니게임 라운드가 끝났을 때 초파리와 점수가 같은 사람은 판정 전에 같은 미니게임을 처음부터 10초 동안 다시 한다. 규칙 설명 없이 3, 2, 1부터 하고, 제목은 "연장전", 할 일은 "먼저 1점!"이다. 비기지 않은 사람은 그동안 관전한다.
+  - 연장전에서 얻은 점수를 틱마다 견주어 한쪽이 1점이라도 앞서는 순간 그 사람의 승패가 정해진다. 모두 정해지면 바로 판정으로 간다.
+  - 10초 동안 정해지지 않으면 연장전의 끝 점수로 정하고, 그래도 같으면 사람이 이긴다.
+  - 이긴 사람은 그 1점을 라운드 점수에 더한다(51 대 50). 진 사람은 50 대 50으로 지고 판정 화면에 "연장전 패"가 뜬다.
+  - 보스전 2페이즈와 접속이 끊긴 사람에게는 없다.
+- 규칙은 `core/late.h`에 있다.
+
+</details>
+
+**숨은 보너스.** 판이 끝나면 랭킹을 보여 주기 전에 상 셋을 하나씩 공개하고 받은 사람의 누적 점수에 더한다.
+
+<details>
+<summary>자세히 보기</summary>
+
+| 상 | 점수 | 받는 사람 |
+|---|---|---|
+| 아까워상 | +20 | 미니게임에서 초파리에게 10점 차 이하로 진 판(연장전에서 진 판 포함)이 가장 많은 사람. 1판 이상 |
+| 콤보왕 | +20 | 미니게임 한 판의 최고 콤보가 가장 높은 사람. 3 이상 |
+| 막판 역전 | +20 | 마지막 미니게임 판정에서 누적 점수로 앞지른 사람이 가장 많은 사람. 1명 이상 |
+
+- 서버가 판 내내 센 기록으로 정한다. 같은 기록이면 모두 받는다. 받을 사람이 없는 상은 공개하지 않는다.
+- 판이 끝날 때 앉아 있고 접속해 있는 참가자만 받는다. 보스전의 기록은 세지 않는다.
+- 랭킹 파일과 역대 순위에는 상을 더한 점수가 들어간다.
+- 규칙은 `core/awards.h`에 있고 서버와 화면이 같이 쓴다.
 
 </details>
 
@@ -993,7 +1058,7 @@ cd 2026_sysprog && git pull && make release
 <details>
 <summary>자세히 보기</summary>
 
-- 보스전에서 초파리의 체력이 절반 이하가 되면 2페이즈로 넘어간다.
+- 보스전에서 초파리의 체력이 절반 이하가 되면 2페이즈로 넘어간다. 넘어가기 전에 그 자리에서 1초 멈추고(키도 받지 않는다) "2페이즈"가 뜬다.
 - 복도를 30초 동안 달려 초파리에게서 달아나고, 한 명이라도 물리지 않으면 참가자가 이긴다.
 - 기준과 길이는 `boss/config.ini`의 `phase2_hp`, `phase2_ticks`다. `phase2_hp = 0`이면 2페이즈가 없다.
 
@@ -1003,7 +1068,7 @@ cd 2026_sysprog && git pull && make release
 
 **Super Syp Party** is the ELEC462 System Programming team project of Team 5: a multiplayer party game that runs entirely in the terminal. Up to three players join one server and play four 20-second mini-games against a fruit fly driven by a whole-brain simulation (FlyWire v783 wiring data, 138,639 neurons, a leaky integrate-and-fire simulator we wrote ourselves). The survivors then fight a giant fly together in a 3D boss stage.
 
-- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 30,000 lines without comments and blank lines. It uses 64 distinct system calls, counted from the built object files by `make syscalls`.
+- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 39,400 lines without comments and blank lines. It uses 64 distinct system calls, counted from the built object files by `make syscalls`.
 - Key features and the system programming behind them:
   - Multi-client lobby over TCP with spectators and reconnection (`socket`, `accept4`, `poll`, `eventfd`, threads, mutexes, condition variables)
   - Each mini-game runs as its own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)
