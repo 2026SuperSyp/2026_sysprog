@@ -1,0 +1,259 @@
+/* 미니게임 진행 화면의 뇌 연출(ui/brain_fx.c)에서 계산만 하는 곳을 본다.
+ *   - 뇌 집단과 신호 종류: 신호로 보이는 집단만 종류가 있고(전진, 각성, 후진, 착지, 날며 꺾기는 없다), 감각과 명령이 갈린다
+ *   - 색: 종류마다 서로 다르고, 어두운 뇌 칸 위의 이름표로 읽힌다(대비 4.5:1 이상). 감각은 차갑고 명령은 따뜻하다
+ *   - 뇌 지도의 칸: 서버(brain/brain_real.c)와 같은 식이고, 자리 표(ui/brain_spots.h)의 칸이 모두 뇌의 윤곽 안에 있다
+ *   - 초파리 찾기: 초파리 그림 네 장을 칸의 여러 자리에 놓으면 몸의 가운데를 찾고, 사람 그림, 붉은 먹이 하나, 높이가 다른
+ *     붉은 덩어리 둘, 겹눈으로 가득 찬 1인칭 화면에서는 찾지 않는다
+ *   - 발화 판정과 묶기: 값이 기준을 넘어선 틱이 발화이고, 이어지는 동안과 3틱 안에 다른 명령이 넘어선 것은 따로 치지 않는다.
+ *     같은 틱을 다시 주면 아무것도 하지 않고, 틱이 되돌아가거나 라운드가 바뀌면 기록을 지운다. 건너뛴 틱은 앞 틱의 값으로 채운다
+ *   - 띠에 올릴 종류: 켜진 적 있는 것 가운데 최근에 많이 켜진 것, 감각은 둘까지(명령이 셋 이상이면 하나), 감각 다음 명령 */
+#include "ui/brain_fx.h"
+#include "brain.h"
+#include "brain/brain_host.h"
+#include "ui/brain_spots.h"
+#include "t.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void kinds(void)
+{
+    T_EQ_INT(brain_fx_kind(BR_LOOM_L), BFX_LOOM);
+    T_EQ_INT(brain_fx_kind(BR_LOOM_R), BFX_LOOM);
+    T_EQ_INT(brain_fx_kind(BR_OBJECT_L), BFX_OBJECT);
+    T_EQ_INT(brain_fx_kind(BR_OBJECT_R), BFX_OBJECT);
+    T_EQ_INT(brain_fx_kind(BR_SUGAR), BFX_TASTE);
+    T_EQ_INT(brain_fx_kind(BR_BITTER), BFX_TASTE);
+    T_EQ_INT(brain_fx_kind(BR_SALT), BFX_TASTE);
+    T_EQ_INT(brain_fx_kind(BR_WATER), BFX_TASTE);
+    T_EQ_INT(brain_fx_kind(BR_ESCAPE), BFX_ESCAPE);
+    T_EQ_INT(brain_fx_kind(BR_TURN_L), BFX_TURN);
+    T_EQ_INT(brain_fx_kind(BR_STEER_R), BFX_TURN);
+    T_EQ_INT(brain_fx_kind(BR_WALK_L), BFX_WALK);
+    T_EQ_INT(brain_fx_kind(BR_FEED), BFX_FEED);
+    const int none[] = { BR_FORWARD, BR_AROUSAL, BR_BACKWARD, BR_LAND, BR_AIRTURN_L, BR_AIRTURN_R, BR_SURFACE_L,
+                         BR_VALENCE, BR_ODOR_L, BR_REPEL_R, -1, BRAIN_GROUP_COUNT };
+    for (size_t i = 0; i < sizeof none / sizeof none[0]; i++) T_EQ_INT(brain_fx_kind(none[i]), -1);
+    /* 감각 종류는 자극 쪽 집단만, 명령 종류는 반응 쪽 집단만 */
+    for (int g = 0; g < BRAIN_GROUP_COUNT; g++) {
+        int k = brain_fx_kind(g);
+        T_CHECK(k >= -1 && k < BFX_KINDS);
+        int sense = g == BR_LOOM_L || g == BR_LOOM_R || g == BR_OBJECT_L || g == BR_OBJECT_R || g <= BR_WATER;
+        if (k >= 0) T_EQ_INT(k < BFX_SENSES, sense);
+    }
+    for (int k = 0; k < BFX_KINDS; k++) T_CHECK(brain_fx_name(k) && brain_fx_name(k)[0]);
+}
+
+static float lum1(int c)
+{
+    float v = (float)c / 255.0f;
+    return v <= 0.03928f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f);
+}
+static float lum(rgb_t c) { return 0.2126f * lum1(c.r) + 0.7152f * lum1(c.g) + 0.0722f * lum1(c.b); }
+
+static void colors(void)
+{
+    const rgb_t panel = { 0x12, 0x14, 0x22 };                /* 뇌 칸의 바탕(ui/brain_fx.c) */
+    for (int a = 0; a < BFX_KINDS; a++) {
+        rgb_t c = brain_fx_color(a);
+        T_CHECK((lum(c) + 0.05f) / (lum(panel) + 0.05f) >= 4.5f);
+        if (a < BFX_SENSES) T_CHECK(c.b > c.r);
+        else T_CHECK(c.r > c.b);
+        for (int b = a + 1; b < BFX_KINDS; b++) {
+            rgb_t d = brain_fx_color(b);
+            int dist = abs(c.r - d.r) + abs(c.g - d.g) + abs(c.b - d.b);
+            T_CHECK(dist >= 90);
+        }
+    }
+}
+
+static void cells(void)
+{
+    int x = -1, y = -1;
+    T_CHECK(brain_fx_cell(0, 0, &x, &y)); T_EQ_INT(x, 0); T_EQ_INT(y, 0);
+    T_CHECK(brain_fx_cell(255, 0, &x, &y)); T_EQ_INT(x, BRAIN_MAP_W - 1); T_EQ_INT(y, 0);
+    T_CHECK(brain_fx_cell(128, 64, &x, &y)); T_EQ_INT(x, 128 * 46 / 255); T_EQ_INT(y, 64 * 46 / 255);
+    T_CHECK(brain_fx_cell(10, 133, &x, &y)); T_EQ_INT(y, BRAIN_MAP_H - 1);   /* 133 * 46 / 255 = 23: 마지막 줄 */
+    T_CHECK(!brain_fx_cell(10, 139, &x, &y));                                  /* 25줄: 지도 밖 */
+    T_CHECK(!brain_fx_cell(10, 255, &x, &y));                                  /* 위치를 모르는 뉴런 */
+    T_CHECK(!brain_fx_cell(-1, 10, &x, &y));
+    /* 자리 표: 칸이 지도 안이고 뇌의 윤곽 안이다. 신호 종류마다 자리가 하나 이상 있다 */
+    int has[BFX_KINDS] = { 0 }, outside = 0, n = (int)(sizeof BRAIN_SPOTS / sizeof BRAIN_SPOTS[0]);
+    T_CHECK(n > 20);
+    for (int i = 0; i < n; i++) {
+        T_CHECK(BRAIN_SPOTS[i].group < BRAIN_GROUP_COUNT && BRAIN_SPOTS[i].n >= 1);
+        T_CHECK(BRAIN_SPOTS[i].x < BRAIN_MAP_W && BRAIN_SPOTS[i].y < BRAIN_MAP_H);
+        if (!brain_fx_inside(BRAIN_SPOTS[i].x, BRAIN_SPOTS[i].y)) outside++;
+        int k = brain_fx_kind(BRAIN_SPOTS[i].group);
+        if (k >= 0) has[k] = 1;
+    }
+    T_EQ_INT(outside, 0);
+    for (int k = 0; k < BFX_KINDS; k++) T_CHECK(has[k]);
+    /* 윤곽: 가운데는 안, 네 귀퉁이는 밖 */
+    T_CHECK(brain_fx_inside(BRAIN_MAP_W / 2, 10));
+    T_CHECK(!brain_fx_inside(0, 0) && !brain_fx_inside(BRAIN_MAP_W - 1, BRAIN_MAP_H - 1) && !brain_fx_inside(-1, 5));
+}
+
+/* 칸(94x108)을 바탕색으로 비우고 그림 한 장을 놓는다 */
+static void put(canvas_t *c, const char *name, int frame, int x, int y)
+{
+    ui_clear(c, C_BG);
+    ui_sprite(c, ui_sprite_load(name), x, y, frame);
+}
+
+static void find_fly(void)
+{
+    canvas_t *c = canvas_new(PANE_W, PANE_H);
+    int x, y, bad = 0, missed = 0;
+    static const char *const fly[4] = { "fly_idle", "fly_eat", "fly_jump", "fly_hit" };
+    for (int f = 0; f < 4; f++) {
+        sprite_id_t id = ui_sprite_load(fly[f]);
+        int w = ui_sprite_w(id), h = ui_sprite_h(id);
+        T_EQ_INT(w, 16);
+        for (int py = 0; py + h <= PANE_H; py += 13)
+            for (int px = 0; px + w <= PANE_W; px += 11) {
+                put(c, fly[f], 0, px, py);
+                if (!brain_fx_find_fly(c, &x, &y)) { missed++; continue; }
+                if (abs(x - (px + w / 2)) > 1 || abs(y - (py + 5)) > 2) bad++;   /* 몸의 가운데: 가로 가운데, 겹눈 조금 아래 */
+            }
+    }
+    T_EQ_INT(missed, 0);
+    T_EQ_INT(bad, 0);
+    /* 먹이(붉은 덩어리 하나)가 옆에 있어도 초파리를 찾는다 */
+    put(c, "fly_idle", 0, 40, 80);
+    ui_rect(c, 20, 30, 5, 4, C_FLY_EYE);
+    T_CHECK(brain_fx_find_fly(c, &x, &y));
+    T_CHECK(abs(x - 48) <= 1 && abs(y - 85) <= 2);
+    /* 사람 그림만 있으면 찾지 않는다(모든 프레임) */
+    sprite_id_t person = ui_sprite_load("person");
+    for (int f = 0; f < ui_sprite_frames(person); f++) {
+        put(c, "person", f, 30, 40);
+        T_CHECK(!brain_fx_find_fly(c, &x, &y));
+    }
+    /* 붉은 덩어리 하나, 높이가 다른 둘 */
+    ui_clear(c, C_BG);
+    ui_rect(c, 30, 30, 4, 4, C_FLY_EYE);
+    T_CHECK(!brain_fx_find_fly(c, &x, &y));
+    ui_rect(c, 36, 38, 4, 4, C_FLY_EYE);
+    T_CHECK(!brain_fx_find_fly(c, &x, &y));
+    /* 1인칭(초파리의 눈으로 보는 화면): 겹눈 색이 칸을 덮는다 */
+    ui_clear(c, C_BG);
+    for (int yy = 0; yy < PANE_H; yy += 6)
+        for (int xx = (yy / 6) % 2 * 3; xx < PANE_W; xx += 6) ui_rect(c, xx, yy, 4, 4, C_FLY_EYE);
+    T_CHECK(!brain_fx_find_fly(c, &x, &y));
+    T_CHECK(!brain_fx_find_fly(NULL, &x, &y));
+    canvas_free(c);
+}
+
+/* 한 틱: 자극과 반응을 주고 step */
+static float stim[BRAIN_GROUP_COUNT], rate[BRAIN_GROUP_COUNT];
+static void tick(int t, int round)
+{
+    hud_t h = { .ticks_left = 400 - t - 1, .n_ticks = 400, .round = round, .brain_stim = stim, .brain_rate = rate };
+    brain_fx_step(&h, NULL);
+}
+
+static void bursts(void)
+{
+    brain_fx_reset();
+    memset(stim, 0, sizeof stim); memset(rate, 0, sizeof rate);
+    for (int k = 0; k < BFX_KINDS; k++) T_EQ_INT(brain_fx_burst_age(k), -1);
+    tick(0, 1); tick(1, 1);
+    rate[BR_ESCAPE] = 0.53f; tick(2, 1);                     /* 기준(0.49)을 넘었다: 발화 */
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 0);
+    tick(2, 1);                                              /* 같은 틱을 다시: 그대로 */
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 0);
+    rate[BR_ESCAPE] = 1.0f; rate[BR_TURN_R] = 0.5f; tick(3, 1);
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 1);             /* 이어지는 동안은 새 발화가 아니다 */
+    T_EQ_INT(brain_fx_burst_age(BFX_TURN), -1);              /* 달아남 바로 뒤의 방향 전환은 묶는다 */
+    for (int t = 4; t < 20; t++) tick(t, 1);
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 17);
+    rate[BR_ESCAPE] = 0.0f; tick(20, 1);
+    rate[BR_ESCAPE] = 0.9f; tick(21, 1);                     /* 내려갔다가 다시 넘었다: 새 발화 */
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 0);
+    rate[BR_ESCAPE] = 0.0f; tick(22, 1);
+    rate[BR_ESCAPE] = 0.9f; tick(23, 1);                     /* 제 발화 뒤 4틱 안에 다시 넘은 것은 따로 치지 않는다 */
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 2);
+    rate[BR_ESCAPE] = 0.0f; rate[BR_TURN_R] = 0.0f;
+    for (int t = 24; t < 30; t++) tick(t, 1);
+    rate[BR_STEER_L] = 0.6f; tick(30, 1);                    /* 다른 명령이 없을 때의 방향 전환은 발화 */
+    T_EQ_INT(brain_fx_burst_age(BFX_TURN), 0);
+    rate[BR_ESCAPE] = 0.7f; tick(31, 1);                     /* 방향 바로 뒤의 달아남도 묶는다 */
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 10);
+    /* 감각은 낮은 기준(0.1)에서: 다가오는 것은 서서히 오른다 */
+    stim[BR_LOOM_L] = 0.11f; tick(40, 1);
+    T_EQ_INT(brain_fx_burst_age(BFX_LOOM), 0);
+    stim[BR_SUGAR] = 0.05f; tick(41, 1);
+    T_EQ_INT(brain_fx_burst_age(BFX_TASTE), -1);
+    /* 신호가 아닌 집단은 아무것도 일으키지 않는다 */
+    rate[BR_FORWARD] = 1.0f; rate[BR_AROUSAL] = 1.0f; rate[BR_BACKWARD] = 1.0f; tick(42, 1);
+    T_EQ_INT(brain_fx_burst_age(BFX_WALK), -1);
+    /* 틱이 되돌아가면(새 라운드) 지운다. 라운드 번호가 바뀌어도 */
+    memset(stim, 0, sizeof stim); memset(rate, 0, sizeof rate);
+    tick(5, 1);
+    T_EQ_INT(brain_fx_burst_age(BFX_LOOM), -1);
+    T_EQ_INT(brain_fx_burst_age(BFX_TURN), -1);
+    tick(6, 1);
+    stim[BR_LOOM_L] = 0.5f; tick(7, 1);
+    T_EQ_INT(brain_fx_burst_age(BFX_LOOM), 0);
+    stim[BR_LOOM_L] = 0.0f;
+    tick(50, 2);
+    T_EQ_INT(brain_fx_burst_age(BFX_LOOM), -1);
+    tick(51, 2);
+    brain_fx_reset();
+    T_EQ_INT(brain_fx_burst_age(BFX_LOOM), -1);
+    /* 화면이 틱을 건너뛰어도(그리는 쪽이 늦을 때) 건너뛴 틱은 앞 틱의 값으로 채운다: 옛 기록이 섞이지 않는다 */
+    memset(stim, 0, sizeof stim); memset(rate, 0, sizeof rate);
+    for (int t = 0; t < 200; t++) { rate[BR_ESCAPE] = t == 180 ? 0.9f : 0.0f; tick(t, 3); }
+    rate[BR_ESCAPE] = 0.0f; tick(205, 3);
+    tick(300, 3);                                            /* 95틱을 건너뛴다 */
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 120);           /* 180틱의 발화는 그대로 */
+    for (int t = 301; t < 345; t++) tick(t, 3);              /* 기록(160틱)에서 밀려나면 없다 */
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), -1);
+    rate[BR_ESCAPE] = 0.9f; tick(390, 3);                    /* 건너뛴 틱이 0이었으니 넘어섰다 */
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 0);
+}
+
+static void pick(void)
+{
+    float busy[BFX_KINDS] = { 0 };
+    int seen[BFX_KINDS] = { 0 }, out[BFX_KINDS];
+    T_EQ_INT(brain_fx_pick(busy, seen, 4, out), 0);
+    /* 파리채 피하기: 다가옴, 달아남, 방향 */
+    seen[BFX_LOOM] = seen[BFX_ESCAPE] = seen[BFX_TURN] = 1;
+    busy[BFX_LOOM] = 3; busy[BFX_ESCAPE] = 4; busy[BFX_TURN] = 2;
+    T_EQ_INT(brain_fx_pick(busy, seen, 4, out), 3);
+    T_EQ_INT(out[0], BFX_LOOM); T_EQ_INT(out[1], BFX_ESCAPE); T_EQ_INT(out[2], BFX_TURN);
+    /* 음식 골라 먹기: 감각이 둘이고 명령이 셋이면 감각은 하나(더 많이 켜진 맛), 명령 셋 */
+    memset(seen, 0, sizeof seen); memset(busy, 0, sizeof busy);
+    seen[BFX_LOOM] = seen[BFX_TASTE] = seen[BFX_ESCAPE] = seen[BFX_TURN] = seen[BFX_FEED] = 1;
+    busy[BFX_LOOM] = 3; busy[BFX_TASTE] = 9; busy[BFX_ESCAPE] = 4; busy[BFX_TURN] = 5; busy[BFX_FEED] = 8;
+    T_EQ_INT(brain_fx_pick(busy, seen, 4, out), 4);
+    T_EQ_INT(out[0], BFX_TASTE); T_EQ_INT(out[1], BFX_ESCAPE); T_EQ_INT(out[2], BFX_TURN); T_EQ_INT(out[3], BFX_FEED);
+    /* 줄이 셋뿐이면 감각 하나, 명령은 많이 켜진 둘 */
+    T_EQ_INT(brain_fx_pick(busy, seen, 3, out), 3);
+    T_EQ_INT(out[0], BFX_TASTE); T_EQ_INT(out[1], BFX_TURN); T_EQ_INT(out[2], BFX_FEED);
+    /* 명령이 하나면 감각 둘까지 */
+    memset(seen, 0, sizeof seen);
+    seen[BFX_OBJECT] = seen[BFX_TASTE] = seen[BFX_LOOM] = seen[BFX_WALK] = 1;
+    busy[BFX_OBJECT] = 7; busy[BFX_WALK] = 6;
+    T_EQ_INT(brain_fx_pick(busy, seen, 4, out), 3);
+    T_EQ_INT(out[0], BFX_OBJECT); T_EQ_INT(out[1], BFX_TASTE); T_EQ_INT(out[2], BFX_WALK);
+    /* 켜진 적 없는 것은 busy가 커도 올리지 않는다. max가 1이면 명령 하나 */
+    seen[BFX_TASTE] = seen[BFX_LOOM] = 0; busy[BFX_FEED] = 50;
+    T_EQ_INT(brain_fx_pick(busy, seen, 4, out), 2);
+    T_EQ_INT(brain_fx_pick(busy, seen, 1, out), 1);
+    T_EQ_INT(out[0], BFX_WALK);
+}
+
+int main(void)
+{
+    kinds();
+    colors();
+    cells();
+    find_fly();
+    bursts();
+    pick();
+    T_DONE();
+}

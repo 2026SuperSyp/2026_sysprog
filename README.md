@@ -353,6 +353,7 @@ flowchart LR
 | 등장 컷의 뇌 그림, 글자 찍기 | `ui/brain_art.c`, `ui/art.c`, `ui/art_grid.h` |
 | 그림의 도형 | `ui/hd.c`의 `hd_capsule`, `hd_polyline`, `hd_rrect_stroke` |
 | 뇌 그림 자료 | `ui/assets/brain_front.bin`. 만드는 것은 `tools/brain_front.py` |
+| 진행 화면의 뇌 연출 (뇌 칸, 신호선, 발화 기록 띠) | `ui/brain_fx.c`, 뇌 집단의 자리 표 `ui/brain_spots.h`. 검사는 `tests/test_brain_fx.c` |
 | 설정 (`~/.ssp_prefs` 읽고 쓰기) | `ui/prefs.c`의 `prefs_key`. 검사는 `tests/test_prefs.c` |
 | 설정 화면의 그림 | `core/scenes.c`의 `scene_prefs`, `ui/art.c`의 `art_prefs` |
 | 고개 감도 | `ui/pods_setup.c`의 `pods_setup_set_gain` |
@@ -390,7 +391,7 @@ flowchart LR
 - 이 자료는 위치가 있는 뉴런 138,625개를 앞에서 본 256x123칸의 뉴런 수다.
 - 그래서 통신 규격을 바꾸지 않고도 모든 클라이언트가 실제 뇌 모양을 그린다.
 - 처음 쓸 때 파일을 한 번 읽는다. 파일이 없거나 틀리면 식으로 그린 뇌로 대신한다.
-- `tools/brain_front.py`로 다시 만든다.
+- `tools/brain_front.py`로 다시 만든다. 이 도구는 진행 화면이 쓰는 뇌 집단의 자리 표(`ui/brain_spots.h`)도 같이 만든다.
 
 **한 번에 실행 (`play.cmd`).** C가 아닌 윈도우 배치 파일(.cmd)로 된 도구다. `wsl`과 `wt.exe`를 쓴다.
 
@@ -406,7 +407,7 @@ flowchart LR
 
 ### make test
 
-먼저 단위 검사 프로그램 17개(`tests/test_*.c`)를 `tests/run.sh`가 차례로 돌린다. 그다음 서버와 봇을 실제로 띄우는 검사 일곱을 돌린다.
+먼저 단위 검사 프로그램 18개(`tests/test_*.c`)를 `tests/run.sh`가 차례로 돌린다. 그다음 서버와 봇을 실제로 띄우는 검사 일곱을 돌린다.
 
 | 검사 | 보는 것 |
 |---|---|
@@ -422,13 +423,14 @@ flowchart LR
 - `tests/fallback.sh`는 진짜 뇌로 돌다가 뇌가 3번 실패하면 가짜 뇌로 바꾸는 것, 뇌가 한 번 죽으면 같은 모델로 다시 띄우는 것도 본다.
 - `tests/rejoin.sh`는 서버가 기다려 주지 않을 때(`--rejoin-ms=0`) 다시 들어온 사람이 관전자가 되는 것도 본다.
 
-단위 검사 17개가 보는 것:
+단위 검사 18개가 보는 것:
 
 | 파일 | 보는 것 |
 |---|---|
 | `test_airpods.c` | 에어팟 요청 패킷이 공개 문서의 패킷과 바이트까지 같은가, 켤 때 다섯 패킷을 순서대로 보내는가 |
 | `test_body.c` | 초파리의 몸이 세 다리씩 번갈아 딛고, 명령만큼 걷고, 좌우 명령의 차이로 돌고, 뒤로 걷는가 |
 | `test_boss.c` | 보스전 계산부: 벽, 무기 셋, 끈끈이, 돌진, 날갯짓, 끝나는 조건. 같은 입력이면 같은 결과인가 |
+| `test_brain_fx.c` | 진행 화면의 뇌 연출: 뇌 집단의 자리가 뇌 윤곽 안에 있는가, 화면에서 초파리를 찾는가, 발화를 가려내고 묶는가 |
 | `test_btctl.c` | `bluetoothctl`의 출력 읽기: 어댑터, 찾은 에어팟, 페어링의 결과 |
 | `test_combo.c` | 콤보와 보너스의 규칙(`core/combo.h`) |
 | `test_font.c` | UTF-8 읽기, 글자 경계에서 자르는 복사, 한글 글꼴 |
@@ -678,7 +680,7 @@ flowchart LR
 - 뇌 자료 준비
 - 뇌 탐침과 반응 표
 - 문서의 뇌 그림
-- 등장 컷의 뇌 그림 자료 만들기(`brain_front.py`)
+- 뇌 그림 자료와 뇌 집단의 자리 표 만들기(`brain_front.py`)
 - 보스전 봇과 훈련
 - 터미널 속도 측정
 - 스테이지 검사

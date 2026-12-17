@@ -47,6 +47,7 @@
 #include "screen.h"
 #include "stage.h"
 #include "ui/airpods.h"
+#include "ui/brain_fx.h"
 #include "ui/hd.h"
 #include "ui/pods_setup.h"
 #include "ui/prefs.h"
@@ -1293,6 +1294,7 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
         fed_round = ph->round;
         note_reset();
         juice_reset();
+        brain_fx_reset();                        /* 뇌 연출의 선과 띠의 기록 */
     }
     note_update(&S.head, hud->my_score, hud->fly_score);
     /* 콤보와 손맛 효과: 지금 보는 칸의 점수와 상태로 센다(새 틱일 때만 일한다). 관전 중이면 보고 있는 칸의 것이다.

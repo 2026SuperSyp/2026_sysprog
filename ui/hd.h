@@ -153,6 +153,7 @@ int      art_result_bg(uint32_t key, int round);
  * 몇 칸이 번쩍인다. t는 컷이 시작된 뒤 흐른 초다 */
 void brain_art(image_t *im, float cx, float cy, float w, float boot, double t);
 int  brain_art_real(void);                   /* 진짜 위치 파일을 읽었으면 1, 식으로 만든 모양이면 0 */
+const uint8_t *brain_art_front(int *h);     /* 위치 칸(가로 256)마다의 뉴런 수와 세로 칸 수(ui/brain_fx.c가 쓴다) */
 
 /* 받아 둔 것들(ui_text_capture_end가 준 목록: 글자, 말풍선 상자, 시프봇)을 실제 해상도로 그린다(hd_art.c).
  * 캔버스를 n배로 키워 (ox, oy)에 놓았을 때의 자리에 그린다. 받아 둔 순서대로 그린다 */

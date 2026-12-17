@@ -8,12 +8,15 @@
  *   아래        틀 밑의 큰 명찰: 내 것은 "나" 깃발, 남은 기회(하트), 점수. 초파리 것은 톱니 판에 점수
  *   오른쪽 열   진행자 시프봇(말풍선으로 응원하거나 놀란다)과 다른 사람의 명찰, 맨 밑에 초파리 뇌.
  *               TAB으로 시프봇 자리에 다른 사람의 칸(반 크기)이나 키보드 치는 초파리를 볼 수 있다
+ *   뇌 연출     뇌 칸(진짜 뉴런 자리로 그린 뇌와 발화 띠)에서 초파리 칸과 오른쪽 열 사이의 빈 띠를 지나 초파리 몸까지 두 가닥
+ *               광섬유가 이어지고, 감각과 명령이 빛 알갱이로 오간다(ui/brain_fx.c)
  * 덧그림은 글자 칸 화면(ui/compose.c)과 같은 때에 같은 것을 띄운다: 게임이 시작하고 1초의 할 일 한 마디, 마지막 3초의
  * 큰 초, 판정 한 마디(PERFECT, 좋아!, 아슬!), 득점과 실점의 테두리 깜빡임과 불꽃, 실점의 흔들림, 피버의 무지개 테두리,
  * 가만히 있는 사람에게 할 일과 조작 키, 뛰는 중이 아닌 사람에게 부활과 넘기기 안내, 빨리 감기, 관전 띠.
  *
  * 바탕(하늘과 원)은 그림 크기가 바뀔 때만 그려 두고 장마다 옮긴다. 도화선의 불꽃은 2틱마다 바뀐다(보내는 양을 줄인다). */
 #include "ui/arcade.h"
+#include "ui/brain_fx.h"
 #include "core/combo.h"
 #include "brain.h"
 #include "brain/brain_host.h"
@@ -427,22 +430,22 @@ static void other_plate(px_t *p, int y, const art_play_t *v, int q, int hot)
     }
 }
 
-/* 뇌 표시(47x54). compose_brain_panel이 바깥 한 칸에 긋는 테두리는 빼고 옮긴다 */
+/* 뇌 연출(ui/brain_fx.c)의 자리. 광섬유는 초파리 칸 틀의 오른쪽 끝과 오른쪽 열 사이의 빈 띠(여섯 칸) 가운데로 지나간다 */
+static brain_fx_geo_t fx_geo(void)
+{
+    int gap0 = FX + PANE_W + T, gap1 = CX - 1;
+    return (brain_fx_geo_t){ .fx = FX, .fy = PY, .fw = PANE_W, .fh = PANE_H, .t = T,
+                             .bx = CX + (CW - BRAIN_PANEL_W) / 2, .by = BRAIN_Y, .bw = BRAIN_PANEL_W, .bh = BRAIN_PANEL_H,
+                             .lane_x = (gap0 + gap1) / 2 };
+}
+
+/* 뇌 칸(47x54): 진짜 뇌 모양과 발화 띠(ui/brain_fx.c) */
 static void brain(px_t *p, const hud_t *h)
 {
-    static canvas_t *big, *out;
-    if (!big) { big = canvas_new(BRAIN_PANEL_W + 2, BRAIN_PANEL_H + 2); out = canvas_new(BRAIN_PANEL_W, BRAIN_PANEL_H); }
-    if (!big || !out) return;
-    ui_clear(big, C_BG);
-    compose_brain_panel(big, 1, 1, h->brain_stim, h->brain_rate, h->brain_map, h->ticks_left / 2);
-    for (int y = 0; y < BRAIN_PANEL_H; y++)
-        for (int x = 0; x < BRAIN_PANEL_W; x++) {
-            color_t c = big->px[(y + 1) * big->w + x + 1];
-            out->px[y * out->w + x] = c == C_GRAY2 ? C_BG : c;
-        }
-    int bx = CX + (CW - BRAIN_PANEL_W) / 2;
+    brain_fx_geo_t g = fx_geo();
+    int bx = g.bx;
     px_frame(p, bx, BRAIN_Y, BRAIN_PANEL_W, BRAIN_PANEL_H, 2, BEZEL, INK, BEZEL);
-    px_canvas(p, bx, BRAIN_Y, out, 0);
+    brain_fx_panel(p, &g, h);
     /* 이름표. 초파리의 한 마디가 있으면 그 자리에 */
     const char *say = h->fly_say && h->fly_say[0] ? h->fly_say : NULL;
     px_tag(p, bx - 2, BRAIN_Y - 10, 10, TS_T, say ? say : "초파리 뇌", say ? INK : FLY_DARK, say ? ACC : PAPER, 1);
@@ -532,6 +535,7 @@ void art_play(image_t *im, const art_play_t *v)
     px_t P = px_begin(im), *p = &P;
     const hud_t *h = v->hud;
     rgb_t seat = ARCADE_SEAT[v->color[v->me] % 3];
+    brain_fx_step(h, v->fly);
 
     /* 위 띠. 왼쪽(내 칸 위): 조작 키 두 줄. 관전 중이면 첫 줄에 관전 띠. 가운데: 남은 시간. 오른쪽(초파리 칸 위): 점수 차이와
      * 콤보 딱지 */
@@ -559,6 +563,8 @@ void art_play(image_t *im, const art_play_t *v)
     px_fuse(p, MX - T + 1, PY - T, FX + PANE_W + T - 1 - (MX - T + 1), frac, FUSE_A, FUSE_B, HOT, HOT2, h->ticks_left / 2);
     plates(p, v, seat);
     column(p, v);
+    brain_fx_geo_t g = fx_geo();
+    brain_fx_wire(p, &g);                                  /* 광섬유는 맨 위에: 플러그와 소켓이 두 틀에 꽂힌다 */
 
     if (v->watching) {                                     /* 관전: 둘레에 보라 테 */
         px_rect(p, 0, 0, PX_GW, 1, PURPLE);

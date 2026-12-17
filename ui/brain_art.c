@@ -79,6 +79,15 @@ int brain_art_real(void)
     return front_real;
 }
 
+/* 위치 칸마다의 뉴런 수(가로 FRONT_W칸, 세로 *h칸, 한 줄 FRONT_W바이트). 미니게임 진행 화면의 뇌 칸(ui/brain_fx.c)이 같은 모양을
+ * 쓰려고 부른다. 파일이 없으면 식으로 만든 모양이다 */
+const uint8_t *brain_art_front(int *h)
+{
+    if (!front_tried) front_load();
+    *h = front_h;
+    return &front[0][0];
+}
+
 /* 지금 그림의 칸들: 자리와 크기가 바뀔 때만 다시 센다 */
 static float rank[MAXR][MAXC];               /* 빽빽한 정도의 순위(0~1). 0이면 빈 칸 */
 static int c0, r0, nc, nr;
