@@ -1,0 +1,583 @@
+/* 미니게임 진행 화면의 보상 연출(ui/fx_hud.c)을 본다.
+ *   - 콤보 마디: 3, 5, 10, 20에 닿는 순간만 고르고(건너뛴 틱이면 가장 큰 마디), 그 사이와 20 너머는 고르지 않는다
+ *   - 기준과 새 라운드: 처음 본 틱은 기준만 잡고, 같은 틱을 다시 주면 아무 일도 없고, 틱이 되돌아가거나 라운드, 판 길이,
+ *     보스전 2페이즈, 칸 수가 바뀌면 새로 잡는다(지난 라운드의 점수와 견주지 않는다)
+ *   - 득점의 "+N": 점수가 오른 자리(칸마다, 초파리)에만 뜨고, 뜬 뒤 FXH_POP_MERGE틱 안의 득점은 같은 숫자에 더한다.
+ *     실점, 빨리 감기에는 뜨지 않는다. 매 틱 점수가 올라도 새로 뜨는(흰색으로 시작하는) 것은 FXH_POP_MERGE틱에 한 번이다
+ *   - "+N"의 때: 첫 틱만 흰색, 끝 세 틱은 어둡게, 높이는 줄지 않고 FXH_POP_RISE칸까지
+ *   - 역전: 내가 앞지른 알림이 새로 뜬 틱에만, FXH_FLIP_GAP틱 안에는 다시 띄우지 않는다. 따라잡힌 알림은 큰 글자를 띄우지
+ *     않고 떠 있던 콤보 마디 글자를 거둔다(점수 차이 딱지가 보이게)
+ *   - 10초 진입: 10초보다 많이 남았다가 10초 이하가 되는 틱에 한 번. 10초 이하인 판, 도중에 들어온 사람, 빨리 감기에는 없다
+ *   - 알림 자리의 순서: 역전 > 10초 > 콤보 마디. 낮은 것은 높은 것을 밀어내지 못한다
+ *   - 시간 판: 마지막 10초에만 커지고, 진입 때 FXH_FLASH틱만 밝게 뒤집히고, 테두리 색은 FXH_PULSE틱 넘게 머물러 1초에 세 번
+ *     넘게 뒤집히지 않는다
+ *   - 그림: 연출이 떠 있어도 내 칸과 초파리 칸의 안쪽 픽셀은 연출이 없을 때와 같다. 큰 글자는 알림 자리에 그려진다 */
+#include "ui/fx_hud.h"
+#include "t.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* 판 길이 n, 틱 t의 입력. 점수는 모두 0 */
+static fxh_in_t at(int round, int n, int t)
+{
+    fxh_in_t in = { .round = round, .n_ticks = n, .ticks_left = n - 1 - t, .n = 2, .me = 0 };
+    return in;
+}
+
+static void marks(void)
+{
+    T_EQ_INT(fxh_mark(0, 1), 0);
+    T_EQ_INT(fxh_mark(1, 2), 0);
+    T_EQ_INT(fxh_mark(2, 3), 3);
+    T_EQ_INT(fxh_mark(3, 4), 0);
+    T_EQ_INT(fxh_mark(4, 5), 5);
+    T_EQ_INT(fxh_mark(5, 6), 0);
+    T_EQ_INT(fxh_mark(9, 10), 10);
+    T_EQ_INT(fxh_mark(19, 20), 20);
+    T_EQ_INT(fxh_mark(20, 21), 0);
+    T_EQ_INT(fxh_mark(29, 30), 0);           /* 20 너머는 마디가 없다 */
+    T_EQ_INT(fxh_mark(2, 6), 5);             /* 틱을 건너뛰었다: 가장 큰 마디 */
+    T_EQ_INT(fxh_mark(0, 25), 20);
+    T_EQ_INT(fxh_mark(5, 4), 0);             /* 줄었다 */
+    T_EQ_INT(fxh_mark(3, 3), 0);
+    T_EQ_INT(fxh_mark(5, 0), 0);
+    T_EQ_INT(fxh_mark(-3, 3), 3);
+}
+
+static void baseline(void)
+{
+    fxh_state_t s;
+    fxh_reset(&s);
+    fxh_in_t in = at(1, 400, 10);
+    in.score[0] = 30;
+    in.fly = 50;
+    in.combo = 4;
+    T_EQ_INT(fxh_step(&s, &in), FXH_EV_RESET);               /* 처음: 점수가 있어도 득점이 아니다 */
+    int age;
+    T_EQ_INT(fxh_pop_at(&s, 0, &age), 0);
+    T_EQ_INT(fxh_pop_at(&s, FXH_FLY, &age), 0);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_NONE);
+    in.combo = 5;                                            /* 같은 틱을 다시: 콤보가 달라 보여도 아무 일도 없다 */
+    T_EQ_INT(fxh_step(&s, &in), 0);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_NONE);
+    in.combo = 4;
+
+    /* 새 라운드로 보는 것들. 새로 잡은 뒤에는 점수가 달라도 득점이 아니다 */
+    fxh_in_t r = at(1, 400, 5);                              /* 틱이 되돌아갔다 */
+    r.score[0] = 90;
+    T_EQ_INT(fxh_step(&s, &in), 0);
+    T_EQ_INT(fxh_step(&s, &r), FXH_EV_RESET);
+    T_EQ_INT(fxh_pop_at(&s, 0, &age), 0);
+    r = at(2, 400, 6);                                       /* 라운드 */
+    T_EQ_INT(fxh_step(&s, &r), FXH_EV_RESET);
+    r = at(2, 300, 7);                                       /* 판 길이 */
+    T_EQ_INT(fxh_step(&s, &r), FXH_EV_RESET);
+    r.phase2 = 1;                                            /* 보스전 2페이즈 */
+    r.ticks_left--;
+    T_EQ_INT(fxh_step(&s, &r), FXH_EV_RESET);
+    r.n = 3;                                                 /* 칸 수 */
+    r.ticks_left--;
+    T_EQ_INT(fxh_step(&s, &r), FXH_EV_RESET);
+    r.ticks_left--;
+    T_EQ_INT(fxh_step(&s, &r), 0);                           /* 그다음 틱은 평소대로 */
+}
+
+static void gains(void)
+{
+    fxh_state_t s;
+    fxh_reset(&s);
+    fxh_in_t in = at(1, 400, 0);
+    in.n = 3;
+    fxh_step(&s, &in);
+    int age = -1;
+
+    in = at(1, 400, 10); in.n = 3;
+    in.score[0] = 3;
+    T_CHECK(fxh_step(&s, &in) & FXH_EV_GAIN);
+    T_EQ_INT(fxh_pop_at(&s, 0, &age), 3);
+    T_EQ_INT(age, 0);
+    T_EQ_INT(fxh_pop_at(&s, 1, &age), 0);                    /* 다른 칸과 초파리는 그대로 */
+    T_EQ_INT(fxh_pop_at(&s, FXH_FLY, &age), 0);
+
+    in = at(1, 400, 13); in.n = 3;                           /* 3틱 뒤 +2: 같은 숫자에 더한다 */
+    in.score[0] = 5;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_pop_at(&s, 0, &age), 5);
+    T_EQ_INT(age, 3);
+
+    in = at(1, 400, 10 + FXH_POP_MERGE); in.n = 3;           /* 합치는 때가 지났다: 새 "+N" */
+    in.score[0] = 6;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_pop_at(&s, 0, &age), 1);
+    T_EQ_INT(age, 0);
+
+    in = at(1, 400, 20); in.n = 3;                           /* 초파리와 다른 칸 */
+    in.score[0] = 6; in.score[2] = 4; in.fly = 7;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_pop_at(&s, 2, &age), 4);
+    T_EQ_INT(fxh_pop_at(&s, FXH_FLY, &age), 7);
+    T_EQ_INT(fxh_pop_at(&s, 1, &age), 0);
+
+    in = at(1, 400, 21); in.n = 3;                           /* 실점은 "+N"이 아니다(떠 있던 것은 그대로) */
+    in.score[0] = 2; in.score[2] = 4; in.fly = 7;
+    T_CHECK(!(fxh_step(&s, &in) & FXH_EV_GAIN));
+    T_EQ_INT(fxh_pop_at(&s, 0, &age), 1);
+
+    in = at(1, 400, 22 + FXH_POP_LIFE); in.n = 3;            /* 다 떠오른 뒤에는 없다 */
+    in.score[0] = 2; in.score[2] = 4; in.fly = 7;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_pop_at(&s, 0, &age), 0);
+    T_EQ_INT(fxh_pop_at(&s, FXH_FLY, &age), 0);
+
+    /* 빨리 감는 동안 오른 점수는 띄우지 않고, 기준은 따라간다(다음 틱에 몰아서 뜨지 않는다) */
+    in = at(1, 400, 40); in.n = 3;
+    in.score[0] = 50; in.fly = 60; in.quiet = 1;
+    T_CHECK(!(fxh_step(&s, &in) & FXH_EV_GAIN));
+    T_EQ_INT(fxh_pop_at(&s, 0, &age), 0);
+    in = at(1, 400, 41); in.n = 3;
+    in.score[0] = 50; in.fly = 60;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_pop_at(&s, 0, &age), 0);
+    T_EQ_INT(fxh_pop_at(&s, FXH_FLY, &age), 0);
+
+    /* 매 틱 1점씩 오르는 스테이지: 새로 뜨는 것은 FXH_POP_MERGE틱에 한 번, 사이에는 숫자만 는다 */
+    fxh_reset(&s);
+    in = at(1, 400, 0);
+    fxh_step(&s, &in);
+    int last_new = -1000, news = 0, worst_gap = 1000;
+    for (int t = 1; t < 200; t++) {
+        in = at(1, 400, t);
+        in.fly = t;
+        fxh_step(&s, &in);
+        int a, amt = fxh_pop_at(&s, FXH_FLY, &a);
+        T_CHECK(amt > 0);
+        if (a == 0) {
+            if (last_new > -1000 && t - last_new < worst_gap) worst_gap = t - last_new;
+            last_new = t;
+            news++;
+        }
+        T_CHECK(amt == a + 1);                               /* 뜬 뒤 오른 점수를 모두 보인다 */
+    }
+    T_EQ_INT(worst_gap, FXH_POP_MERGE);
+    T_CHECK(news >= 199 / FXH_POP_MERGE);
+}
+
+static void pop_timing(void)
+{
+    T_EQ_INT(fxh_pop_rise(0), 0);
+    int prev = 0, top = 0;
+    for (int a = 0; a < FXH_POP_LIFE; a++) {
+        int r = fxh_pop_rise(a);
+        T_CHECK(r >= prev);                                  /* 내려오지 않는다 */
+        T_CHECK(r >= 0 && r <= FXH_POP_RISE);
+        prev = r;
+        if (r > top) top = r;
+        T_CHECK(fxh_pop_on(a));
+        T_EQ_INT(fxh_pop_shade(a), a == 0 ? 0 : (a >= FXH_POP_LIFE - 3 ? 2 : 1));
+    }
+    T_EQ_INT(top, FXH_POP_RISE);
+    T_CHECK(fxh_pop_rise(2) * 2 >= FXH_POP_RISE);            /* 빨리 올라가서 천천히 멈춘다 */
+    T_CHECK(!fxh_pop_on(FXH_POP_LIFE));
+    T_CHECK(!fxh_pop_on(-1));
+}
+
+/* 콤보를 틱마다 하나씩 올린다 */
+static void combo_marks(void)
+{
+    fxh_state_t s;
+    fxh_reset(&s);
+    fxh_in_t in = at(1, 4000, 0);                            /* 긴 판: 10초 진입이 끼지 않는다 */
+    fxh_step(&s, &in);
+    int age, seen[25] = { 0 };
+    for (int c = 1; c <= 24; c++) {
+        in = at(1, 4000, c * 20);                            /* 앞의 큰 글자가 사라질 만큼 띄운다 */
+        in.combo = c;
+        int ev = fxh_step(&s, &in);
+        int st = fxh_stamp_now(&s, &age);
+        if (ev & FXH_EV_MARK) {
+            seen[c] = 1;
+            T_EQ_INT(st, FXH_STAMP_MARK);
+            T_EQ_INT(s.stamp_val, c);
+            T_EQ_INT(age, 0);
+        } else {
+            T_EQ_INT(st, FXH_STAMP_NONE);
+        }
+    }
+    for (int c = 1; c <= 24; c++) T_EQ_INT(seen[c], c == 3 || c == 5 || c == 10 || c == 20);
+
+    /* 떠 있는 시간: 마디가 클수록 길고, 다 되면 사라진다 */
+    T_CHECK(fxh_stamp_life(FXH_STAMP_MARK, 3) <= fxh_stamp_life(FXH_STAMP_MARK, 5));
+    T_CHECK(fxh_stamp_life(FXH_STAMP_MARK, 5) <= fxh_stamp_life(FXH_STAMP_MARK, 10));
+    T_CHECK(fxh_stamp_life(FXH_STAMP_MARK, 10) <= fxh_stamp_life(FXH_STAMP_MARK, 20));
+    T_CHECK(fxh_stamp_life(FXH_STAMP_MARK, 3) >= 8 && fxh_stamp_life(FXH_STAMP_MARK, 20) <= 20);
+    fxh_reset(&s);
+    in = at(1, 400, 0); in.combo = 2;
+    fxh_step(&s, &in);
+    in = at(1, 400, 1); in.combo = 3;
+    fxh_step(&s, &in);
+    int life = fxh_stamp_life(FXH_STAMP_MARK, 3);
+    in = at(1, 400, life); in.combo = 3;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_MARK);
+    T_EQ_INT(age, life - 1);
+    in = at(1, 400, 1 + life); in.combo = 3;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_NONE);
+
+    /* 끊겼다가 다시 이으면 다시 마디 */
+    in = at(1, 400, 100); in.combo = 0;
+    fxh_step(&s, &in);
+    in = at(1, 400, 101); in.combo = 3;
+    T_CHECK(fxh_step(&s, &in) & FXH_EV_MARK);
+
+    /* 크게 보는 칸이 바뀌었다(관전하던 사람이 바뀜): 그 사람의 콤보로 기준만 옮긴다 */
+    in = at(1, 400, 200); in.combo = 1;
+    fxh_step(&s, &in);
+    in = at(1, 400, 201); in.combo = 6; in.me = 1;
+    T_CHECK(!(fxh_step(&s, &in) & FXH_EV_MARK));
+    in = at(1, 400, 202); in.combo = 10; in.me = 1;
+    T_CHECK(fxh_step(&s, &in) & FXH_EV_MARK);
+
+    /* 빨리 감기에는 없다 */
+    in = at(1, 400, 300); in.combo = 0; in.me = 1;
+    fxh_step(&s, &in);
+    in = at(1, 400, 301); in.combo = 3; in.me = 1; in.quiet = 1;
+    T_CHECK(!(fxh_step(&s, &in) & FXH_EV_MARK));
+}
+
+static void flips(void)
+{
+    fxh_state_t s;
+    fxh_reset(&s);
+    fxh_in_t in = at(1, 400, 0);
+    fxh_step(&s, &in);
+    int age;
+    /* 알림은 client.c가 FLIP_TICKS(14)틱 동안 같은 값으로 준다. 새로 뜬 틱에만 */
+    int t = 50, fired = 0;
+    for (int k = 0; k < 14; k++, t++) {
+        in = at(1, 400, t); in.flip = 1;
+        if (fxh_step(&s, &in) & FXH_EV_FLIP) fired++;
+    }
+    T_EQ_INT(fired, 1);
+    T_EQ_INT(s.flip_tick, 50);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_FLIP);
+    /* 쉬었다가 25틱 뒤에 다시 앞지름: 재사용 대기 안이라 띄우지 않는다 */
+    for (; t < 75; t++) { in = at(1, 400, t); fxh_step(&s, &in); }
+    in = at(1, 400, 75); in.flip = 1;
+    T_CHECK(!(fxh_step(&s, &in) & FXH_EV_FLIP));
+    for (t = 76; t < 50 + FXH_FLIP_GAP - 1; t++) { in = at(1, 400, t); in.flip = 1; fxh_step(&s, &in); }
+    T_EQ_INT(s.flip_tick, 50);
+    in = at(1, 400, 50 + FXH_FLIP_GAP - 1);
+    fxh_step(&s, &in);
+    /* 대기가 끝난 틱에 새로 앞지름: 띄운다 */
+    in = at(1, 400, 50 + FXH_FLIP_GAP); in.flip = 1;
+    T_CHECK(fxh_step(&s, &in) & FXH_EV_FLIP);
+    T_EQ_INT(s.flip_tick, 50 + FXH_FLIP_GAP);
+
+    /* 어떻게 바뀌어도 "역전!" 사이는 FXH_FLIP_GAP틱 이상이다 */
+    fxh_reset(&s);
+    in = at(1, 4000, 0);
+    fxh_step(&s, &in);
+    srand(7);
+    int last = -100000, worst = 100000, flip = 0, n_fired = 0;
+    for (t = 1; t < 3000; t++) {
+        if (rand() % 6 == 0) flip = rand() % 3 - 1;
+        in = at(1, 4000, t); in.flip = flip;
+        if (fxh_step(&s, &in) & FXH_EV_FLIP) {
+            if (t - last < worst) worst = t - last;
+            last = t;
+            n_fired++;
+        }
+    }
+    T_CHECK(n_fired > 10);
+    T_CHECK(worst >= FXH_FLIP_GAP);
+
+    /* 따라잡힘: 큰 글자는 없고, 떠 있던 콤보 마디 글자를 거둔다 */
+    fxh_reset(&s);
+    in = at(1, 400, 0); in.combo = 2;
+    fxh_step(&s, &in);
+    in = at(1, 400, 1); in.combo = 3;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_MARK);
+    in = at(1, 400, 2); in.combo = 3; in.flip = -1;
+    T_CHECK(!(fxh_step(&s, &in) & FXH_EV_FLIP));
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_NONE);
+    /* 따라잡힌 알림에서 바로 앞지른 알림으로 바뀌어도 새로 뜬 것으로 본다 */
+    in = at(1, 400, 3); in.combo = 3; in.flip = 1;
+    T_CHECK(fxh_step(&s, &in) & FXH_EV_FLIP);
+    /* 빨리 감기에는 없다 */
+    fxh_reset(&s);
+    in = at(1, 400, 0);
+    fxh_step(&s, &in);
+    in = at(1, 400, 1); in.flip = 1; in.quiet = 1;
+    T_CHECK(!(fxh_step(&s, &in) & FXH_EV_FLIP));
+}
+
+/* 남은 틱을 차례로 준다. 10초 진입이 뜬 틱(남은 틱)을 돌려준다(없으면 -1) */
+static int run_ten(int n, int from_left, int step, int quiet)
+{
+    fxh_state_t s;
+    fxh_reset(&s);
+    int got = -1;
+    for (int left = from_left; left >= 0; left -= step) {
+        fxh_in_t in = at(1, n, n - 1 - left);
+        in.quiet = quiet;
+        if (fxh_step(&s, &in) & FXH_EV_TEN) {
+            T_EQ_INT(got, -1);                               /* 한 번만 */
+            got = left;
+            int age;
+            T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_TEN);
+        }
+    }
+    return got;
+}
+
+static void ten(void)
+{
+    T_EQ_INT(run_ten(400, 399, 1, 0), FXH_TEN);              /* 10.0초가 보이는 틱 */
+    T_EQ_INT(run_ten(400, 399, 7, 0), 196);                  /* 장을 건너뛰어도 넘어선 첫 장에 */
+    T_EQ_INT(run_ten(200, 199, 1, 0), -1);                   /* 10초 이하인 판 */
+    T_EQ_INT(run_ten(400, 150, 1, 0), -1);                   /* 10초 안쪽에서 들어왔다 */
+    T_EQ_INT(run_ten(400, 201, 1, 0), FXH_TEN);              /* 10초 바로 앞에서 들어왔다 */
+    T_EQ_INT(run_ten(400, 399, 1, 1), -1);                   /* 빨리 감기 */
+    T_EQ_INT(run_ten(600, 599, 1, 0), FXH_TEN);
+}
+
+static void priority(void)
+{
+    fxh_state_t s;
+    int age;
+    /* 10초 글자가 떠 있을 때 콤보 마디는 밀어내지 못하고, 역전은 밀어낸다 */
+    fxh_reset(&s);
+    fxh_in_t in = at(1, 400, 190); in.combo = 2;
+    fxh_step(&s, &in);
+    in = at(1, 400, 199); in.combo = 2;
+    T_CHECK(fxh_step(&s, &in) & FXH_EV_TEN);
+    in = at(1, 400, 201); in.combo = 3;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_TEN);
+    in = at(1, 400, 203); in.combo = 3; in.flip = 1;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_FLIP);
+    T_EQ_INT(age, 0);
+    /* 역전 글자가 떠 있을 때 10초 진입: 글자는 역전 그대로(시간 판은 바뀐다) */
+    fxh_reset(&s);
+    in = at(1, 400, 195);
+    fxh_step(&s, &in);
+    in = at(1, 400, 197); in.flip = 1;
+    fxh_step(&s, &in);
+    in = at(1, 400, 199); in.flip = 1;
+    T_CHECK(fxh_step(&s, &in) & FXH_EV_TEN);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_FLIP);
+    T_EQ_INT(s.ten_tick, 199);
+    /* 콤보 마디가 떠 있을 때 10초 진입: 밀어낸다. 콤보 마디끼리는 새것이 밀어낸다 */
+    fxh_reset(&s);
+    in = at(1, 400, 196); in.combo = 2;
+    fxh_step(&s, &in);
+    in = at(1, 400, 197); in.combo = 3;
+    fxh_step(&s, &in);
+    in = at(1, 400, 199); in.combo = 3;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_TEN);
+    fxh_reset(&s);
+    in = at(1, 400, 10); in.combo = 2;
+    fxh_step(&s, &in);
+    in = at(1, 400, 11); in.combo = 3;
+    fxh_step(&s, &in);
+    in = at(1, 400, 13); in.combo = 5;
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_MARK);
+    T_EQ_INT(s.stamp_val, 5);
+    T_EQ_INT(age, 0);
+}
+
+static void rings(void)
+{
+    /* 3과 5는 고리 하나, 10은 둘, 20은 셋. k번째 고리는 2k틱 늦게 나와 FXH_RING_LIFE틱 동안 퍼진다 */
+    const int val[4] = { 3, 5, 10, 20 }, n_rings[4] = { 1, 1, 2, 3 };
+    for (int i = 0; i < 4; i++)
+        for (int k = 0; k < 4; k++) {
+            int prev = 0;
+            for (int a = -1; a < 30; a++) {
+                int r = fxh_ring(val[i], k, a);
+                int on = k < n_rings[i] && a >= 2 * k && a < 2 * k + FXH_RING_LIFE;
+                T_EQ_INT(r > 0, on);
+                if (on) { T_CHECK(r > prev); prev = r; }      /* 바깥으로만 퍼진다 */
+            }
+        }
+    T_EQ_INT(fxh_ring(4, 0, 0), 0);                          /* 마디가 아니다 */
+}
+
+/* 1초(20틱) 안에서 값이 바뀐 횟수의 가장 큰 값 */
+static int worst_changes(const int *v, int n)
+{
+    int worst = 0;
+    for (int a = 0; a + 20 <= n; a++) {
+        int c = 0;
+        for (int i = a + 1; i < a + 20; i++) c += v[i] != v[i - 1];
+        if (c > worst) worst = c;
+    }
+    return worst;
+}
+
+static void timer_look(void)
+{
+    fxh_timer_t L = fxh_timer(400, 250, -1);
+    T_CHECK(!L.last10 && !L.flash && !L.pulse);
+    L = fxh_timer(400, FXH_TEN, 0);
+    T_CHECK(L.last10 && L.flash);
+    L = fxh_timer(400, FXH_TEN - 1, 1);
+    T_CHECK(L.last10 && L.flash);
+    L = fxh_timer(400, FXH_TEN - 2, FXH_FLASH);
+    T_CHECK(L.last10 && !L.flash);
+    L = fxh_timer(400, FXH_TEN - 30, -1);                    /* 진입을 못 봤어도 마지막 10초의 모양 */
+    T_CHECK(L.last10 && !L.flash);
+    L = fxh_timer(200, 150, -1);                             /* 10초 이하인 판: 내내 그대로 */
+    T_CHECK(!L.last10);
+    L = fxh_timer(400, 0, 199);                              /* 끝났다 */
+    T_CHECK(!L.last10 && !L.flash);
+
+    /* 밝기가 바뀌는 것들: 한 상태를 FXH_PULSE틱 넘게 두고, 1초에 여섯 번(세 번 뒤집힘) 넘게 바뀌지 않는다 */
+    int pulse[400], flash[400], beat[400], n = 0;
+    for (int left = 399; left >= 0; left--, n++) {
+        L = fxh_timer(400, left, left <= FXH_TEN ? FXH_TEN - left : -1);
+        pulse[n] = L.pulse;
+        flash[n] = L.flash;
+        beat[n] = L.beat;
+    }
+    T_CHECK(worst_changes(pulse, n) <= 6);
+    T_CHECK(worst_changes(flash, n) <= 2);
+    int run = 1, first = 1;
+    for (int i = 1; i < n; i++) {
+        if (pulse[i] == pulse[i - 1]) { run++; continue; }
+        if (!first) T_CHECK(run >= FXH_PULSE);
+        first = 0;
+        run = 1;
+    }
+    /* 초 숫자가 바뀐 장에서만 한 칸 뛴다: 마지막 10초에 1초에 한 번 */
+    int beats = 0;
+    for (int i = 0; i < n; i++) beats += beat[i];
+    T_CHECK(beats >= 9 && beats <= 11);
+    T_CHECK(worst_changes(beat, n) <= 2);
+}
+
+/* ---- 그림: 연출이 칸 안쪽을 덮지 않고, 큰 글자는 알림 자리에 그려진다 ---- */
+static canvas_t *panes[3], *fly;
+
+static void view(art_play_t *v, hud_t *h, int t, int my, int fl, int combo, int flip)
+{
+    *h = (hud_t){ .title = "시험", .ticks_left = 400 - 1 - t, .round = 1, .my_score = my, .fly_score = fl, .lives = 3,
+                  .controls = "A D 좌우 이동", .watch = -1, .verb = "피해!", .n_ticks = 400, .flip = flip };
+    h->juice.on = 1;
+    h->juice.tick = t;
+    h->juice.combo = combo;
+    h->juice.gain_age = h->juice.loss_age = h->juice.break_age = h->juice.fly_age = h->juice.judge_age = JUICE_NEVER;
+    h->juice.fever_age = JUICE_NEVER;
+    *v = (art_play_t){ .hud = h, .n = 3, .me = 0, .panes = panes, .fly = fly, .n_rounds = 4 };
+    static const char *names[3] = { "민수", "지우", "하나" };
+    for (int p = 0; p < 3; p++) {
+        v->name[p] = names[p];
+        v->color[p] = p;
+        v->score[p] = p == 0 ? my : 10 + p;
+        v->lives[p] = 3;
+    }
+}
+
+/* 그림 im의 격자 칸 (gx, gy, gw, gh) 안의 픽셀이 둘 사이에 다른 수 */
+static long diff_in(const image_t *a, const image_t *b, int gx, int gy, int gw, int gh)
+{
+    int s = px_scale(a->w), ox = (a->w - PX_GW * s) / 2, oy = (a->h - PX_GH * s) / 2;
+    long n = 0;
+    for (int y = oy + gy * s; y < oy + (gy + gh) * s; y++)
+        for (int x = ox + gx * s; x < ox + (gx + gw) * s; x++)
+            if (memcmp(a->px + ((size_t)y * (size_t)a->w + (size_t)x) * 3, b->px + ((size_t)y * (size_t)b->w + (size_t)x) * 3, 3))
+                n++;
+    return n;
+}
+
+static void drawing(void)
+{
+    fly = canvas_new(PANE_W, PANE_H);
+    for (int p = 0; p < 3; p++) panes[p] = canvas_new(PANE_W, PANE_H);
+    T_CHECK(fly && panes[0] && panes[1] && panes[2]);
+    if (!fly || !panes[0] || !panes[1] || !panes[2]) return;
+    ui_clear(fly, C_BG);
+    for (int p = 0; p < 3; p++) ui_clear(panes[p], C_BG);
+    image_t *a = image_new(1440, 804), *b = image_new(1440, 804);
+    T_CHECK(a && b);
+    if (!a || !b) return;
+    art_play_t v;
+    hud_t h;
+    /* 기준을 잡고, 득점과 콤보 마디와 역전이 한꺼번에 온 장(a)과 그 장을 처음 본 장(b, 연출 없음)을 견준다.
+     * 남은 시간이 10초보다 많아 시간 판은 같다 */
+    fx_hud_reset();
+    view(&v, &h, 100, 10, 12, 2, 0);
+    art_play(a, &v);
+    view(&v, &h, 101, 15, 12, 3, 1);
+    art_play(a, &v);
+    T_EQ_INT(fx_hud_busy(), 1);
+    fx_hud_reset();
+    art_play(b, &v);
+    T_EQ_INT(fx_hud_busy(), 0);
+    const int MX = ART_PLAY_ME_X, PY = ART_PLAY_ME_Y, FXX = 120;
+    T_EQ_INT(diff_in(a, b, MX, PY, PANE_W, PANE_H), 0);                 /* 내 칸 안쪽 */
+    T_EQ_INT(diff_in(a, b, FXX, PY, PANE_W, PANE_H), 0);                /* 초파리 칸 안쪽 */
+    T_CHECK(diff_in(a, b, 140, 0, 85, 21) > 1000);                      /* 알림 자리(시간 판 오른쪽 위 띠) */
+    T_CHECK(diff_in(a, b, MX, PY + PANE_H, PANE_W, PX_GH - PY - PANE_H) > 100);   /* 내 점수 위의 "+5" */
+
+    /* 10초 진입 장: 시간 판이 바뀌고, 그래도 칸 안쪽은 그대로 */
+    fx_hud_reset();
+    view(&v, &h, 400 - 1 - 205, 10, 12, 0, 0);
+    art_play(a, &v);
+    view(&v, &h, 400 - 1 - FXH_TEN, 10, 12, 0, 0);
+    art_play(a, &v);
+    T_EQ_INT(fx_hud_timer().flash, 1);
+    fx_hud_reset();
+    art_play(b, &v);
+    T_EQ_INT(fx_hud_timer().flash, 0);
+    T_EQ_INT(diff_in(a, b, MX, PY, PANE_W, PANE_H), 0);
+    T_EQ_INT(diff_in(a, b, FXX, PY, PANE_W, PANE_H), 0);
+    T_CHECK(diff_in(a, b, 80, 0, 64, 21) > 1000);                       /* 시간 판이 밝게 뒤집혔다 */
+    /* 마지막 10초의 커진 시간 판도 칸 안쪽을 덮지 않는다: 10초 앞의 장과 견준다 */
+    fx_hud_reset();
+    view(&v, &h, 400 - 1 - 205, 10, 12, 0, 0);
+    art_play(b, &v);
+    T_EQ_INT(fx_hud_timer().last10, 0);
+    T_EQ_INT(diff_in(a, b, MX, PY, PANE_W, PANE_H), 0);
+    T_EQ_INT(diff_in(a, b, FXX, PY, PANE_W, PANE_H), 0);
+
+    /* 작은 그림(960x536)과 큰 그림(2400x1340)에서도 넘치지 않고 그린다 */
+    image_t *sm = image_new(960, 536), *bg = image_new(2400, 1340);
+    T_CHECK(sm && bg);
+    if (sm && bg) {
+        fx_hud_reset();
+        for (int t = 150; t < 230; t++) {
+            view(&v, &h, t, t / 3, t / 4, (t / 6) % 22, (t / 30) % 2 ? 1 : 0);
+            art_play(sm, &v);
+            art_play(bg, &v);
+        }
+    }
+    image_free(sm);
+    image_free(bg);
+    image_free(a);
+    image_free(b);
+    for (int p = 0; p < 3; p++) canvas_free(panes[p]);
+    canvas_free(fly);
+}
+
+int main(void)
+{
+    marks();
+    baseline();
+    gains();
+    pop_timing();
+    combo_marks();
+    flips();
+    ten();
+    priority();
+    rings();
+    timer_look();
+    drawing();
+    T_DONE();
+}

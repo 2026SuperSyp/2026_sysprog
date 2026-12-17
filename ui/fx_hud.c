@@ -1,0 +1,308 @@
+/* 미니게임 진행 화면의 보상 연출: 득점의 "+N", 콤보 마디, 역전, 마지막 10초. 설명은 ui/fx_hud.h에 있다.
+ *
+ * 때(틱, 20틱이 1초)는 docs/guide.md의 "보상 연출"에 표로 적었다. 숫자의 근거: 득점 숫자는 8~12틱 동안 떠오르고 끝 몇 틱은
+ * 깜빡이는 대신 어두워진다. 콤보 마디의 강조는 8~10틱, 판세 변화(역전, 마지막 10초)는 10~20틱. 큰 연출은 드물게 두고
+ * 마디 사이의 보통 득점은 작게 둔다(매번 같은 크기의 효과는 금세 배경이 된다). 역전은 점수가 붙어 있을 때 거듭 뒤집히므로
+ * 1.5~2초 다시 띄우지 않는다. 깜빡임은 한 상태를 4틱 이상 둔다(20틱 화면에서 1초에 2.5번).
+ * 무늬는 동심 고리만 쓴다(한 점에서 사방으로 뻗는 햇살 무늬는 쓰지 않는다). */
+#include "ui/fx_hud.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+/* ---- 계산 ---- */
+#define SCORE_CAP 1000000            /* 점수를 이 범위로 잘라서 견준다(core/combo.h의 COMBO_SCORE_CAP과 같다) */
+#define POP_CAP   999                /* "+N"의 N의 한도 */
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+void fxh_reset(fxh_state_t *s)
+{
+    memset(s, 0, sizeof *s);
+    s->tick = s->stamp_tick = s->flip_tick = s->ten_tick = FXH_NEVER;
+    for (int i = 0; i < FXH_SLOTS; i++) s->pop[i].tick = FXH_NEVER;
+}
+
+int fxh_mark(int prev, int cur)
+{
+    static const int M[4] = { 20, 10, 5, 3 };
+    for (int i = 0; i < 4; i++)
+        if (prev < M[i] && cur >= M[i]) return M[i];
+    return 0;
+}
+
+int fxh_pop_rise(int age)
+{
+    static const int R[FXH_POP_LIFE] = { 0, 2, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4 };   /* 빨리 올라가서 머문다 */
+    return R[clampi(age, 0, FXH_POP_LIFE - 1)];
+}
+
+int fxh_pop_on(int age) { return age >= 0 && age < FXH_POP_LIFE; }
+
+int fxh_pop_shade(int age) { return age <= 0 ? 0 : (age >= FXH_POP_LIFE - 3 ? 2 : 1); }
+
+int fxh_pop_at(const fxh_state_t *s, int slot, int *age)
+{
+    *age = 0;
+    if (slot < 0 || slot >= FXH_SLOTS || s->pop[slot].amount <= 0) return 0;
+    int a = s->tick - s->pop[slot].tick;
+    if (!fxh_pop_on(a)) return 0;
+    *age = a;
+    return s->pop[slot].amount;
+}
+
+int fxh_stamp_life(int stamp, int val)
+{
+    switch (stamp) {
+    case FXH_STAMP_MARK: return val >= 20 ? 16 : (val >= 10 ? 14 : (val >= 5 ? 12 : 10));
+    case FXH_STAMP_TEN:  return 20;
+    case FXH_STAMP_FLIP: return 16;
+    default:             return 0;
+    }
+}
+
+static int stamp_at(const fxh_state_t *s, int tick, int *age)
+{
+    *age = 0;
+    if (s->stamp == FXH_STAMP_NONE) return FXH_STAMP_NONE;
+    int a = tick - s->stamp_tick;
+    if (a < 0 || a >= fxh_stamp_life(s->stamp, s->stamp_val)) return FXH_STAMP_NONE;
+    *age = a;
+    return s->stamp;
+}
+
+int fxh_stamp_now(const fxh_state_t *s, int *age) { return stamp_at(s, s->tick, age); }
+
+/* 큰 글자를 띄운다. 떠 있는 것보다 낮은 층이면 띄우지 않는다(같은 층이면 새것이 밀어낸다) */
+static void stamp(fxh_state_t *s, int kind, int val, int tick)
+{
+    int age, cur = stamp_at(s, tick, &age);
+    if (cur != FXH_STAMP_NONE && kind < cur) return;
+    s->stamp = kind;
+    s->stamp_tick = tick;
+    s->stamp_val = val;
+}
+
+int fxh_ring(int val, int k, int age)
+{
+    int n = (val == 3 || val == 5) ? 1 : (val == 10 ? 2 : (val == 20 ? 3 : 0));
+    int a = age - 2 * k;
+    if (k < 0 || k >= n || a < 0 || a >= FXH_RING_LIFE) return 0;
+    return 2 + 2 * a;
+}
+
+fxh_timer_t fxh_timer(int n_ticks, int ticks_left, int ten_age)
+{
+    fxh_timer_t L = { 0 };
+    if (n_ticks <= FXH_TEN || ticks_left <= 0 || ticks_left > FXH_TEN) return L;
+    L.last10 = 1;
+    L.flash = ten_age >= 0 && ten_age < FXH_FLASH;
+    L.pulse = ((FXH_TEN - ticks_left) / FXH_PULSE) % 2;
+    L.beat = (ticks_left + 1) % 20 == 19;                /* 시간 판의 초 숫자((남은 틱 + 1) / 20)가 막 바뀌었다 */
+    return L;
+}
+
+int fxh_step(fxh_state_t *s, const fxh_in_t *in)
+{
+    int tick = in->n_ticks - 1 - in->ticks_left, n = clampi(in->n, 0, FXH_PANES);
+    if (!s->have || in->round != s->round || in->n_ticks != s->n_ticks || in->phase2 != s->phase2 || n != s->n ||
+        tick < s->tick) {
+        fxh_reset(s);
+        s->have = 1;
+        s->round = in->round;
+        s->n_ticks = in->n_ticks;
+        s->phase2 = in->phase2;
+        s->n = n;
+        s->me = in->me;
+        s->tick = tick;
+        for (int q = 0; q < n; q++) s->score[q] = clampi(in->score[q], -SCORE_CAP, SCORE_CAP);
+        s->score[FXH_FLY] = clampi(in->fly, -SCORE_CAP, SCORE_CAP);
+        s->left = s->first_left = in->ticks_left;
+        s->combo = in->combo;
+        s->flip = in->flip;
+        return FXH_EV_RESET;
+    }
+    if (tick == s->tick) return 0;
+
+    int ev = 0;
+    /* 득점: 자리마다 "+N". 뜬 지 얼마 안 됐으면 같은 숫자에 더한다 */
+    for (int slot = 0; slot < FXH_SLOTS; slot++) {
+        if (slot >= n && slot != FXH_FLY) continue;
+        int cur = clampi(slot == FXH_FLY ? in->fly : in->score[slot], -SCORE_CAP, SCORE_CAP), d = cur - s->score[slot];
+        s->score[slot] = cur;
+        if (d <= 0 || in->quiet) continue;
+        fxh_pop_t *pp = &s->pop[slot];
+        if (pp->amount > 0 && tick - pp->tick < FXH_POP_MERGE) pp->amount = clampi(pp->amount + d, 1, POP_CAP);
+        else { pp->amount = clampi(d, 1, POP_CAP); pp->tick = tick; }
+        ev |= FXH_EV_GAIN;
+    }
+    /* 콤보 마디. 크게 보는 칸이 바뀌었으면 그 사람의 콤보로 기준만 옮긴다 */
+    if (in->me == s->me && !in->quiet) {
+        int m = fxh_mark(s->combo, in->combo);
+        if (m) { ev |= FXH_EV_MARK; stamp(s, FXH_STAMP_MARK, m, tick); }
+    }
+    s->me = in->me;
+    s->combo = in->combo;
+    /* 역전: 앞지른 알림이 새로 뜬 틱. 따라잡힌 알림은 점수 차이 딱지가 보이게 콤보 마디 글자를 거둔다 */
+    if (in->flip > 0 && s->flip <= 0 && !in->quiet && tick - s->flip_tick >= FXH_FLIP_GAP) {
+        ev |= FXH_EV_FLIP;
+        s->flip_tick = tick;
+        stamp(s, FXH_STAMP_FLIP, 0, tick);
+    }
+    if (in->flip < 0 && s->flip >= 0 && s->stamp == FXH_STAMP_MARK) s->stamp = FXH_STAMP_NONE;
+    s->flip = in->flip;
+    /* 10초 진입: 10초보다 많이 남은 것을 본 뒤에 10초 이하가 된 틱 */
+    if (!in->quiet && in->n_ticks > FXH_TEN && s->first_left > FXH_TEN && s->left > FXH_TEN && in->ticks_left <= FXH_TEN &&
+        in->ticks_left > 0) {
+        ev |= FXH_EV_TEN;
+        s->ten_tick = tick;
+        stamp(s, FXH_STAMP_TEN, 0, tick);
+    }
+    s->left = in->ticks_left;
+    s->tick = tick;
+    return ev;
+}
+
+/* ---- 그리기 ---- */
+static const rgb_t INK = { 0x1c, 0x16, 0x30 }, PAPER = { 0xff, 0xff, 0xff }, ACC = { 0xff, 0xd8, 0x2a }, ACC2 = { 0xff, 0x7c, 0x1c },
+                   PINK = { 0xff, 0x8f, 0xc8 }, FLY_HI = { 0xff, 0xa6, 0xb8 }, LEAF = { 0x7c, 0xf0, 0x8a }, SHADE = { 0x0e, 0x0a, 0x1a };
+
+#define POP_SIZE   8.0f              /* 큰 명찰 위 "+N"의 글자 크기(격자 칸) */
+#define POP_SIZE_S 5.5f              /* 오른쪽 열 작은 명찰 위 */
+
+static fxh_state_t S;
+static struct { int on, x0, x1, y, small; } A[FXH_SLOTS];      /* 이번 장에 알린 점수 자리 */
+static rgb_t slot_col[FXH_SLOTS];
+
+void fx_hud_reset(void)
+{
+    fxh_reset(&S);
+    memset(A, 0, sizeof A);
+}
+
+void fx_hud_step(const art_play_t *v)
+{
+    const hud_t *h = v->hud;
+    fxh_in_t in = { .round = h->round, .n_ticks = h->n_ticks, .ticks_left = h->ticks_left, .phase2 = v->phase2,
+                    .n = clampi(v->n, 0, FXH_PANES), .me = v->me, .fly = h->fly_score,
+                    .combo = h->juice.on ? h->juice.combo : 0, .flip = h->flip, .quiet = h->fast };
+    for (int q = 0; q < in.n; q++) {
+        in.score[q] = q == v->me ? h->my_score : v->score[q];
+        slot_col[q] = q == v->me ? ACC : hd_mix(ARCADE_SEAT[v->color[q] % 3], PAPER, 0.55f);
+    }
+    slot_col[FXH_FLY] = FLY_HI;
+    fxh_step(&S, &in);
+    memset(A, 0, sizeof A);
+}
+
+void fx_hud_anchor(int slot, int x0, int x1, int y, int small)
+{
+    if (slot < 0 || slot >= FXH_SLOTS) return;
+    A[slot].on = 1;
+    A[slot].x0 = x0;
+    A[slot].x1 = x1;
+    A[slot].y = y;
+    A[slot].small = small;
+}
+
+int fx_hud_busy(void)
+{
+    int age;
+    return S.have && fxh_stamp_now(&S, &age) != FXH_STAMP_NONE;
+}
+
+fxh_timer_t fx_hud_timer(void)
+{
+    if (!S.have) return (fxh_timer_t){ 0 };
+    int ten_age = S.ten_tick > FXH_NEVER ? S.tick - S.ten_tick : -1;
+    return fxh_timer(S.n_ticks, S.left, ten_age);
+}
+
+void fx_hud_fuse_mark(px_t *p, int x, int y, int w)
+{
+    if (!S.have || S.n_ticks <= FXH_TEN || S.left <= FXH_TEN) return;
+    int nx = x + (int)((float)w * (float)FXH_TEN / (float)S.n_ticks + 0.5f);   /* px_fuse가 남은 줄을 재는 것과 같은 반올림 */
+    /* 도화선 위의 작은 표: 아래를 가리키는 세모(윤곽선), 그리고 도화선을 가로지르는 눈금 */
+    px_rect(p, nx - 2, y - 4, 5, 1, INK);
+    px_rect(p, nx - 2, y - 3, 1, 1, INK); px_rect(p, nx - 1, y - 3, 3, 1, ACC2); px_rect(p, nx + 2, y - 3, 1, 1, INK);
+    px_rect(p, nx - 1, y - 2, 1, 1, INK); px_rect(p, nx, y - 2, 1, 1, ACC2); px_rect(p, nx + 1, y - 2, 1, 1, INK);
+    px_rect(p, nx, y - 1, 1, 4, INK);
+}
+
+/* "+N" 하나 */
+static void pop(px_t *p, int slot, int amount, int age)
+{
+    char buf[16];
+    snprintf(buf, sizeof buf, "+%d", amount);
+    int small = A[slot].small, sh = fxh_pop_shade(age);
+    float size = small ? POP_SIZE_S : POP_SIZE, rise = (float)fxh_pop_rise(age) * (small ? 0.75f : 1.0f);
+    rgb_t fill = sh == 0 ? PAPER : (sh == 2 ? hd_mix(slot_col[slot], INK, 0.45f) : slot_col[slot]);
+    tx_ink_t k = { fill, INK, 1, 1, 1 };
+    if (small) {                                         /* 작은 명찰: 점수 숫자 위로 */
+        float cx = (float)(A[slot].x0 + A[slot].x1 + 1) * 0.5f;
+        tx_c(p, cx, (float)A[slot].y - 2.0f - rise, size, buf, &k);
+    } else {                                             /* 큰 명찰: 점수 숫자 왼쪽에서 명찰의 윗변까지 떠오른다 */
+        tx_r(p, (float)A[slot].x0 - 1.5f, (float)A[slot].y + 3.0f - rise, size, buf, &k);
+    }
+}
+
+/* 타원 고리(굵기 한 칸). 위 띠 안(y는 top..bot)만 칠한다 */
+static void ring(px_t *p, float cx, float cy, float rx, float ry, rgb_t c, int x0, int x1, int top, int bot)
+{
+    for (int y = (int)floorf(cy - ry - 1.0f); y <= (int)ceilf(cy + ry + 1.0f); y++)
+        for (int x = (int)floorf(cx - rx - 1.0f); x <= (int)ceilf(cx + rx + 1.0f); x++) {
+            if (x < x0 || x > x1 || y < top || y > bot) continue;
+            float dx = (float)x + 0.5f - cx, dy = (float)y + 0.5f - cy;
+            float f = dx * dx / (rx * rx) + dy * dy / (ry * ry) - 1.0f;
+            float g = 2.0f * sqrtf(dx * dx / (rx * rx * rx * rx) + dy * dy / (ry * ry * ry * ry));
+            if (g > 0.0f && fabsf(f / g) < 0.55f) px_dot(p, x, y, c);
+        }
+}
+
+static void stamp_draw(px_t *p, int x, int y, int w)
+{
+    int age, kind = fxh_stamp_now(&S, &age), val = S.stamp_val;
+    if (kind == FXH_STAMP_NONE) return;
+    char buf[32];
+    rgb_t top = PAPER, bot = ACC, rc = ACC;
+    if (kind == FXH_STAMP_MARK) {
+        snprintf(buf, sizeof buf, "%d콤보!", val);
+        if (val >= 10) { bot = PINK; rc = PINK; }
+        else if (val >= 5) { top = ACC; bot = ACC2; rc = ACC2; }
+    } else if (kind == FXH_STAMP_FLIP) {
+        snprintf(buf, sizeof buf, "역전!");
+        bot = LEAF;
+    } else {
+        snprintf(buf, sizeof buf, "마지막 10초!");
+        bot = ACC2;
+    }
+    int life = fxh_stamp_life(kind, val);
+    if (age == 0) top = bot = PAPER;                         /* 막 떴을 때: 흰 글자로 한 번 */
+    else if (age >= life - 3) { top = hd_mix(top, INK, 0.35f); bot = hd_mix(bot, INK, 0.35f); }
+    pf_ink_t k = { top, bot, INK, SHADE, 1, 2 };
+    int tw = px_text(NULL, 0, 0, buf, &k), x0 = x + (w - tw) / 2, y0 = y + 4 - (age == 0);
+    if (kind == FXH_STAMP_MARK) {                            /* 고리: 글자 둘레에서 바깥으로 퍼진다(글자 뒤에) */
+        static const rgb_t more[3] = { { 0 }, { 0xff, 0xff, 0xff }, { 0xff, 0xd8, 0x2a } };
+        for (int r = 2; r >= 0; r--) {
+            int g = fxh_ring(val, r, age);
+            if (!g) continue;
+            rgb_t c = r == 0 ? rc : more[r];
+            if (age - 2 * r >= FXH_RING_LIFE - 2) c = hd_mix(c, INK, 0.4f);
+            ring(p, (float)x0 + (float)tw * 0.5f, (float)y0 + 6.5f, (float)tw * 0.5f + (float)g, 7.0f + (float)g * 0.5f, c,
+                 x - 1, x + w, y - 3, y + 19);
+        }
+    }
+    px_text(p, x0, y0, buf, &k);
+}
+
+void fx_hud_draw(px_t *p, int x, int y, int w)
+{
+    if (!S.have) return;
+    for (int slot = 0; slot < FXH_SLOTS; slot++) {
+        int age, amount = A[slot].on ? fxh_pop_at(&S, slot, &age) : 0;
+        if (amount > 0) pop(p, slot, amount, age);
+    }
+    stamp_draw(p, x, y, w);
+    memset(A, 0, sizeof A);
+}
