@@ -48,6 +48,7 @@
 #include "stage.h"
 #include "ui/airpods.h"
 #include "ui/brain_fx.h"
+#include "ui/fx_end.h"
 #include "ui/hd.h"
 #include "ui/pods_setup.h"
 #include "ui/prefs.h"
@@ -1809,16 +1810,19 @@ static void draw_play_hd(void)
 
 /* 판정 화면을 큰 그림에 바로 그린다(ui/result_hd.c). 바탕은 네 라운드 묶음마다 넷이 한 번씩, 판마다 다른 차례로 나온다.
  * 묶음의 첫 라운드를 보지 못했으면(도중에 들어왔다) 이름과 판 수로 만든 열쇠를 쓴다. 보스전 2페이즈의 판정은 마지막
- * 라운드의 다음 차례를 쓴다. S.mu를 잡은 채로 부른다 */
+ * 라운드의 다음 차례를 쓴다. 앞부분은 멈춘 진행 화면과 "FINISH!", 원 넘김이다(ui/fx_end.h). S.mu를 잡은 채로 부른다 */
 static void draw_result_hd(void)
 {
     const phase_msg_t *ph = &S.ph;
     round_result_t rr;
     result_fill(&rr, (double)(now_ms() - S.phase_at) / 1000.0);
+    double te = fx_end_time(rr.t, rr.dur);
+    if (fx_end_cover(hd_img, te, S.boss_seen ? 0 : ph->round, ph->n_rounds)) return;
     int round = S.boss_seen ? ph->n_rounds + 1 : ph->round;
     uint32_t key = S.bg_block == (round - 1) / ART_RESULT_BGS ? S.bg_key
                                                               : bg_key_of(ph, 0) ^ (uint32_t)ph->n_rounds * 0x9e3779b9u;
     art_result(hd_img, &rr, art_result_bg(key, round), S.boss_seen ? 0 : ph->round, ph->n_rounds);
+    fx_end_open(hd_img, te, S.boss_seen ? 0 : ph->round, ph->n_rounds);
 }
 
 static void show_hd(void)
@@ -1977,7 +1981,8 @@ static int run_screen(void)
     pthread_create(&t_recv, NULL, recv_main, NULL);
     pthread_create(&t_input, NULL, input_main, NULL);
 
-    int64_t shown_at = 0;
+    int64_t shown_at = 0, fin_at = -1;               /* fin_at: 멈춘 화면을 잡은 판정(그 단계의 phase_at) */
+    int fin_play_w = 0;                              /* 지난 장이 진행 화면이었으면 그 그림의 가로, 아니면 0 */
     for (;;) {
         /* 방금 그렸으면 조금 쉰다. 마우스가 움직이는 동안은 상태가 쉬지 않고 바뀌어서, 그때마다 그리면 터미널이 밀린다 */
         int64_t rest = shown_at + FRAME_MIN_MS - now_ms();
@@ -2015,6 +2020,14 @@ static int run_screen(void)
         atomic_store(&hd_play_art, play_art);
         double rank_t = (double)(now_ms() - S.phase_at - (S.gate == 2 ? GATE_MS : 0)) / 1000.0, wipe = wipe_progress();
         if (rank_t < 0.0) rank_t = 0.0;
+        /* 판정의 첫 장: 지난 장이 진행 화면이었으면 그 그림을 그대로 잡아 둔다(멈춘 화면과 "FINISH!", ui/fx_end.h).
+         * 판정으로 들어가는 넘김은 그쪽의 원 넘김이 맡는다 */
+        if (result_art && fin_at != S.phase_at) {
+            fin_at = S.phase_at;
+            if (fin_play_w == hd_img->w) fx_end_capture(hd_img, fx_end_word(S.frame_fast));
+            else fx_end_drop();
+        }
+        if (result_art) wipe = -1.0;
         if (hd && warn) {
             boss_view_warning_hd(hd_img, warn_age, S.boss.fly.hp);
         } else if (hd && fight) {
@@ -2041,6 +2054,7 @@ static int run_screen(void)
             draw(full);
             if (wipe >= 0.0) wipe_canvas(full, wipe);
         }
+        fin_play_w = play_art ? hd_img->w : 0;           /* 이번 장이 진행 화면이면 다음 장이 판정일 때 잡는다 */
         pthread_mutex_unlock(&S.mu);
 
         if (hd) {
