@@ -94,11 +94,11 @@ static void controls(px_t *p, const hud_t *h, int x0, int x1, int y0, int rows, 
     keycap_group_t g[KEYCAP_GROUPS];
     int n = keycap_parse(h->controls, h->verb, g), x = x0, row = 0;
     uint64_t down = h->keys ? h->keys->down : 0;
-    tx_ink_t lk = { blink ? ACC : PAPER, INK, 1, 1, 1 };   /* 하늘 위의 글: 어두운 테와 아래 그림자로 읽히게 */
+    rgb_t col = blink ? ACC : PAPER;
     for (int i = 0; i < n && row < rows; i++) {
         int kw = 0;
         for (int k = 0; k < g[i].n; k++) kw += px_keycap(NULL, 0, 0, g[i].key[k], 0, PAPER, INK, ACC) + 1;
-        int tw = (int)ceilf(tx_w(TS_T, g[i].what)) + 2;
+        int tw = px_tag(NULL, 0, 0, 9, TS_T, g[i].what, INK, col, 1);
         if (x > x0 && x + kw + tw > x1) { row++; x = x0; }          /* 묶음째 다음 줄로 */
         if (row >= rows) break;
         for (int k = 0; k < g[i].n; k++) {
@@ -109,9 +109,9 @@ static void controls(px_t *p, const hud_t *h, int x0, int x1, int y0, int rows, 
         utf8_copy(what, sizeof what, g[i].what);
         if (x + tw > x1) {                                           /* 키만으로 줄이 찼다: 하는 일은 다음 줄에, 줄이 없으면 줄여서 */
             if (row + 1 < rows) { row++; x = x0; }
-            else tx_fit(TS_T, g[i].what, (float)(x1 - x - 3), what, sizeof what);
+            else tx_fit(TS_T, g[i].what, (float)(x1 - x - 6), what, sizeof what);
         }
-        x += (int)ceilf(tx(p, (float)x + 1.0f, (float)(y0 + row * 10) + 1.0f, TS_T, what, &lk)) + 6;
+        x += px_tag(p, x, y0 + row * 10, 9, TS_T, what, INK, col, 1) + 4;   /* 하는 일은 자판 옆 어두운 판 위에(팀장 결정) */
     }
 }
 
