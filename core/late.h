@@ -1,0 +1,83 @@
+/* late.h : 마지막 10초 배율과 연장전의 규칙
+ *
+ * 마지막 10초: 미니게임의 남은 시간이 10초(LATE_TICKS틱) 아래로 내려간 뒤에 늘어난 점수에는 0.2배를 더 준다(1.2배).
+ *  - 기준은 남은 시간이 정확히 10초일 때(그 틱을 돈 뒤)의 점수다. 그 뒤로 점수가 기준보다 높으면 그 차이의 0.2배를 더한다.
+ *    기준보다 낮으면(막판에 점수를 잃었으면) 더하지도 빼지도 않는다. 잃은 점수를 키우지는 않는다.
+ *  - 참가자와 초파리에 똑같이 붙인다. 앞서던 쪽의 우위를 지우지 않고, 막판에 따라붙는 쪽에 조금 더 기회를 준다.
+ *  - 판이 10초 이하이면 처음부터가 마지막 10초이고 기준은 0점이다.
+ *  - 스테이지 실행기(core/stage_host.c)가 틱마다 스테이지가 낸 점수에 붙여서 내보낸다. 그래서 진행 화면의 점수, 서버의
+ *    콤보와 판정, 누적 점수, 랭킹 파일이 모두 같은 값을 본다. 소수점은 보낼 때 반올림한다(core/host_pipe.c의 lroundf,
+ *    0.5는 0에서 먼 쪽으로).
+ *  - 보이는 점수는 원래 점수가 1 늘면 늘 1 이상 는다(검사로 고정). 그래서 누가 앞서는지와 같은지는 배율 때문에 바뀌지 않는다.
+ *  - 점수가 판이 끝날 때 정해지는 스테이지(stage_info_t의 score_at_end: 보트 탈출, 보스전 2페이즈의 추격)에는 붙이지 않는다.
+ *    판 도중의 점수가 진짜 점수가 아니라 보여 주기용이기 때문이다.
+ *
+ * 연장전(core/server.c의 "연장전"): 미니게임 라운드가 끝났을 때 초파리와 점수가 같은 참가자는 판정 전에 같은 스테이지를
+ * 처음부터 OT_TICKS(10초) 동안 다시 한다. 연장전에서 얻은 점수를 틱마다 견주어 한쪽이 1점이라도 앞서는 순간 정해진다
+ * (ot_decide). 같은 틱에 같은 만큼 얻으면 계속한다. 시간이 다 되면 연장전의 끝 점수로 정하고, 그래도 같으면 지금까지의
+ * 판정 규칙(같으면 사람이 이긴다)대로 사람이 이긴다(ot_final). */
+#ifndef SSP_LATE_H
+#define SSP_LATE_H
+
+#include "stage.h"
+
+#define LATE_TICKS 200           /* 마지막 10초의 틱 수 */
+#define LATE_EXTRA 0.2f          /* 마지막 10초에 늘어난 점수에 더 주는 몫(1.2배) */
+#define OT_TICKS   200           /* 연장전의 길이(10초) */
+
+enum { OT_NONE = 0,              /* 연장전에 가지 않았다 */
+       OT_WAIT,                  /* 연장전에서 아직 정해지지 않았다 */
+       OT_WON, OT_LOST };
+
+/* tick은 0부터 센 틱 번호다. 그 틱을 돈 뒤 남은 틱이 LATE_TICKS보다 적으면 1(마지막 10초 안) */
+static inline int late_window(int tick, int n_ticks)
+{
+    return n_ticks - tick - 1 < LATE_TICKS;
+}
+
+/* 기준(base)보다 늘어난 만큼에 LATE_EXTRA배를 더한 점수 */
+static inline float late_score(float score, float base)
+{
+    return score > base ? score + LATE_EXTRA * (score - base) : score;
+}
+
+typedef struct {
+    int on;                              /* 0이면 붙이지 않는다(점수가 판 끝에 정해지는 스테이지) */
+    float base[STAGE_MAX_PLAYERS];       /* 참가자마다의 기준 */
+    float fly_base;
+} late_t;
+
+static inline void late_reset(late_t *l, int on)
+{
+    *l = (late_t){ .on = on };
+}
+
+/* 틱마다 부른다. 마지막 10초 전의 틱이면 그 틱의 원래 점수를 기준으로 적는다. 창 안에서는 아무것도 하지 않는다 */
+static inline void late_note(late_t *l, int tick, int n_ticks, const stage_result_t *raw)
+{
+    if (late_window(tick, n_ticks)) return;
+    for (int p = 0; p < STAGE_MAX_PLAYERS; p++) l->base[p] = raw->score[p];
+    l->fly_base = raw->fly_score;
+}
+
+/* 그 틱이 마지막 10초 안이면 r의 점수(참가자와 초파리 모두)에 배율을 붙인다 */
+static inline void late_apply(const late_t *l, int tick, int n_ticks, stage_result_t *r)
+{
+    if (!l->on || !late_window(tick, n_ticks)) return;
+    for (int p = 0; p < STAGE_MAX_PLAYERS; p++) r->score[p] = late_score(r->score[p], l->base[p]);
+    r->fly_score = late_score(r->fly_score, l->fly_base);
+}
+
+/* 연장전의 한 틱: 연장전에서 얻은 점수(my_gain, fly_gain)로 정한다. 정해지지 않았으면 OT_WAIT */
+static inline int ot_decide(int my_gain, int fly_gain)
+{
+    return my_gain > fly_gain ? OT_WON : (my_gain < fly_gain ? OT_LOST : OT_WAIT);
+}
+
+/* 연장전이 끝날 때까지 정해지지 않았다: 끝 점수로 정하고, 같으면 사람이 이긴다 */
+static inline int ot_final(int my_gain, int fly_gain)
+{
+    return my_gain >= fly_gain ? OT_WON : OT_LOST;
+}
+
+#endif

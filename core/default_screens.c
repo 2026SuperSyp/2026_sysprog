@@ -114,7 +114,8 @@ WEAK void screen_lobby(canvas_t *full, const lobby_state_t *s)
  * 3초 동안의 순서(아래의 초는 화면이 3초 떠 있을 때다. 판정이 더 짧으면 그만큼 빨리 돌린다):
  *   0     ~ 0.6   점수가 0부터 빠르게 올라간다(참가자와 초파리 모두). 줄은 왼쪽에서 미끄러져 들어온다
  *   0.65          승패가 뜬다. 이겼으면 "WIN!"이 크게 내리꽂히고 잠깐 흔들리며 색종이가 터진다. 졌으면 "LOSE"가 조용히 내려앉는다
- *   0.95          내 승패 아래에 "부활!", "아슬아슬!"(3점 차 이하로 이겼다), "N연승!"(2연승부터)
+ *   0.95          내 승패 아래에 "부활!", "아슬아슬!"(3점 차 이하로 이겼다), "N연승!"(2연승부터),
+ *                 "연장전 패"(초파리와 같은 점수인데 졌다: 연장전에서 먼저 1점을 내줬다, core/late.h)
  *   1.1   ~ 1.97  내 보너스가 한 줄씩(0.18초 간격) 오른쪽에 뜨고 마지막에 합계. 줄마다의 "+N"도 그때 뜬다
  *   2.0   ~       다 보인 채로 멈춰 있다(색종이도 그 전에 다 떨어진다)
  * 화면 배치: 맨 위 스테이지 제목, 왼쪽(보너스가 없으면 가운데)에 내 승패, 오른쪽에 내 보너스, 아래에 초파리 점수와 줄들 */
@@ -249,6 +250,7 @@ WEAK void screen_result(canvas_t *full, const round_result_t *r)
         int margin = round_i((double)r->score[me]) - round_i((double)r->fly_score);
         if (r->revived[me]) { tag[nt] = "부활!"; tcol[nt++] = C_ORANGE; }
         if (win && margin <= CLOSE_WIN) { tag[nt] = "아슬아슬!"; tcol[nt++] = C_WARN; }
+        if (!win && margin == 0) { tag[nt] = "연장전 패"; tcol[nt++] = C_GRAY3; }   /* 비긴 뒤 연장전에서 먼저 1점을 내줬다 */
         if (r->streak[me] >= 2) {
             snprintf(streak, sizeof streak, "%d연승!", r->streak[me]);
             tag[nt] = streak;

@@ -68,6 +68,7 @@ static const stage_info_t info = {
     .rule     = "+ 장애물 피해 [달리기]\n- 초파리에 [물리면] 탈락\n! 한 명만 살아도 승리",
     .controls = "A D 차선 W 점프 S 슬라이드",
     .verb     = "달려!",
+    .score_at_end = 1,      /* 판 도중의 점수는 지난 시간과 초파리와의 거리일 뿐이다(stage_result) */
 };
 
 const stage_info_t *stage_info(void) { return &info; }
