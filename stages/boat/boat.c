@@ -85,6 +85,7 @@ static const stage_info_t info = {
     .rule     = "+ 차례대로 [노 젓기]\n- 초파리에 닿으면 물림\n! [멀리] 갈수록 고득점",
     .controls = "A D 젓기 W 물튀김 F 열매",
     .verb     = "저어!",
+    .score_at_end = 1,      /* 판 도중의 점수는 지난 시간과 초파리와의 거리일 뿐이다(stage_result) */
 };
 
 const stage_info_t *stage_info(void) { return &info; }

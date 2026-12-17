@@ -11,7 +11,8 @@
 
 #include <stdint.h>
 
-#define PROTO_VERSION    10            /* 10: 판정의 보너스와 연승(phase_msg_t의 bonus, bonus_flags, streak, max_combo).
+#define PROTO_VERSION    11            /* 11: 숨은 보너스(MSG_AWARDS, awards_msg_t), 스테이지 INFO의 flags(INFO_SCORE_AT_END).
+                                        * 10: 판정의 보너스와 연승(phase_msg_t의 bonus, bonus_flags, streak, max_combo).
                                         * 9: 탈락한 뒤의 부활과 넘기기(frame_head_t의 state, FRAME_FAST), HELLO의 bot.
                                         * 8: 할 일 한 마디(info_msg_t와 phase_msg_t의 verb), 부활(phase_msg_t의 revived).
                                         * 7: 재접속(HELLO와 WELCOME에 세션 토큰).
@@ -47,6 +48,8 @@ enum {
     MSG_TOP,                           /* S->C  top_msg_t. 접속한 직후와 한 판이 끝났을 때 */
     MSG_BOSS,                          /* S->C  boss_snap_t(boss/boss.h), boss_brain_msg_t, 뇌 지도(flags에 FRAME_HAS_MAP이
                                           있을 때)를 차례로 붙인 것. 보스전 동안 틱마다. 최신 것만 있으면 된다 */
+    MSG_AWARDS,                        /* S->C  awards_msg_t. 판이 끝나 랭킹으로 갈 때 랭킹의 MSG_PHASE보다 먼저, 그리고
+                                          랭킹 단계에 들어온 사람에게 */
     /* 서버 <-> 스테이지 */
     MSG_INFO = 32,                     /* 스테이지->S  info_msg_t. 뜨자마자 한 번 */
     MSG_TICK,                          /* S->스테이지  내용 없음. 한 틱을 진행하라 */
@@ -132,6 +135,22 @@ typedef struct {
     char     name[PROTO_TOP_N][PROTO_NAME_LEN];
 } top_msg_t;
 
+/* 숨은 보너스(core/awards.h). 받은 사람이 있는 상만 공개하는 차례대로 담는다. 랭킹 단계 메시지의 total에는 이미 더해져
+ * 있다. 서버는 랭킹 단계를 core/awards.h의 awards_reveal_ms(n)만큼 늘리고, 클라이언트는 그동안 상을 하나씩 공개한 뒤
+ * 순위를 보여 준다 */
+typedef struct {
+    int32_t  before[PROTO_SEATS];      /* 보너스를 더하기 전의 누적 점수 */
+    uint8_t  n;                        /* 담긴 상의 수(0~3) */
+    uint8_t  pad[3];
+    struct {
+        uint8_t kind;                  /* AWARD_* */
+        uint8_t winners;               /* 받은 자리의 비트(1 << 자리) */
+        uint8_t points;
+        uint8_t stat;                  /* 근거: 아깝게 진 판 수, 최고 콤보, 앞지른 사람 수(255까지) */
+    } award[3];
+} awards_msg_t;
+_Static_assert(sizeof(awards_msg_t) == 28, "awards_msg_t에 채움 바이트가 없어야 한다");
+
 /* 입력. 클라이언트는 해석만 한 원시 사건을 올린다.
  *   C->S        kind, flags, code는 ui의 in_event_t와 같다. 마우스의 x, y는 전체 화면(240x134) 픽셀이다.
  *               보스전에서는 kind가 INPUT_LOOK인 것도 올린다: code가 내가 보는 방향(0..65535가 한 바퀴)이다.
@@ -184,9 +203,10 @@ typedef struct {
     uint8_t  pad;
 } boss_brain_msg_t;
 
+#define INFO_SCORE_AT_END 1            /* info_msg_t의 flags: 점수가 판 끝에만 정해진다(stage_info_t의 score_at_end) */
 typedef struct {
     uint16_t n_ticks;
-    uint16_t reserved;
+    uint16_t flags;                    /* INFO_* */
     char     title[32];
     char     rule[96];
     char     controls[48];

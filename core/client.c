@@ -35,6 +35,7 @@
  * 보스전의 시선은 여기서 정한다. 마우스가 가로로 움직인 만큼 내 방향(S.look_ang)을 돌려 바로 그 방향으로 그리고,
  * 서버에는 결과인 방향만 알린다(INPUT_LOOK). 서버를 거쳐 돌아온 방향으로 그리면 한두 틱 늦어서 마우스가 무겁다.
  * 터미널은 마우스를 가둘 수 없어서 화면 끝에서 더 못 움직이므로, 마우스가 화면 양 끝에 있는 동안은 계속 돈다. */
+#include "core/awards.h"
 #include "core/combo.h"
 #include "core/frame.h"
 #include "core/msg.h"
@@ -47,6 +48,7 @@
 #include "screen.h"
 #include "stage.h"
 #include "ui/airpods.h"
+#include "ui/award_show.h"
 #include "ui/brain_fx.h"
 #include "ui/hd.h"
 #include "ui/pods_setup.h"
@@ -151,6 +153,8 @@ static struct {
     canvas_t *fly, *panes[PROTO_PANES];
     frame_map_t fm;
     top_msg_t top;                   /* 서버가 마지막으로 보낸 역대 순위 */
+    awards_msg_t aw;                 /* 이번 판의 숨은 보너스(랭킹 앞에 공개한다). 로비와 새 판에서 지운다 */
+    int have_aw;
     boss_snap_t boss;                /* 보스전의 마지막 상태 */
     int have_boss, boss_watch;       /* boss_watch: 관전할 때 누구의 눈으로 볼지 */
     int boss_help;                   /* 보스전에서 H로 켠 키 안내 */
@@ -354,6 +358,7 @@ static void *recv_main(void *arg)
                 if (S.ph.phase == PH_LOBBY || (S.ph.phase == PH_CARD && S.ph.round == 1 && !S.boss_seen)) {
                     memset(S.wins, 0, sizeof S.wins);
                     S.rounds_seen = S.boss_seen = 0;
+                    S.have_aw = 0;
                 }
                 if (S.ph.phase == PH_VERDICT && !S.boss_seen) {   /* 미니게임 판정(보스전 2페이즈의 판정은 세지 않는다) */
                     for (int s = 0; s < PROTO_SEATS; s++) S.wins[s] += S.ph.passed[s] != 0;
@@ -387,6 +392,14 @@ static void *recv_main(void *arg)
         } else if (h.type == MSG_TOP && h.len == sizeof(top_msg_t)) {
             pthread_mutex_lock(&S.mu);
             memcpy(&S.top, body, sizeof S.top);
+            S.dirty = 1;
+            pthread_cond_broadcast(&S.cv);
+            pthread_mutex_unlock(&S.mu);
+        } else if (h.type == MSG_AWARDS && h.len == sizeof(awards_msg_t)) {
+            pthread_mutex_lock(&S.mu);
+            memcpy(&S.aw, body, sizeof S.aw);
+            if (S.aw.n > AWARD_KINDS) S.aw.n = AWARD_KINDS;
+            S.have_aw = 1;
             S.dirty = 1;
             pthread_cond_broadcast(&S.cv);
             pthread_mutex_unlock(&S.mu);
@@ -1429,6 +1442,31 @@ static void draw(canvas_t *full)
     }
     case PH_RANK: {
         ranking_t rk = { .me = -1, .t = S.gate == 2 ? (t - GATE_MS / 1000.0 > 0.0 ? t - GATE_MS / 1000.0 : 0.0) : t };   /* 갈림길 뒤부터 */
+        /* 숨은 보너스가 있으면 순위보다 먼저 하나씩 공개한다(ui/award_show.c). 서버가 그만큼 랭킹을 늘려 두었다 */
+        double reveal = S.have_aw ? awards_reveal_ms(S.aw.n) / 1000.0 : 0.0;
+        if (rk.t < reveal) {
+            award_view_t av = { .n = S.aw.n, .me = -1 };
+            int row_of[PROTO_SEATS];
+            char nm[PROTO_SEATS][PROTO_NAME_LEN + 1];                /* 이름은 끝에 0이 없을 수도 있다 */
+            for (int s = 0; s < PROTO_SEATS; s++) {                  /* 줄은 이름이 있는 자리의 차례다 */
+                row_of[s] = -1;
+                if (!ph->name[s][0]) continue;
+                if (s == ph->me) av.me = av.rows;
+                snprintf(nm[s], sizeof nm[s], "%.*s", PROTO_NAME_LEN, ph->name[s]);
+                av.name[av.rows] = nm[s];
+                av.before[av.rows] = S.aw.before[s];
+                row_of[s] = av.rows++;
+            }
+            for (int k = 0; k < av.n; k++) {
+                av.a[k] = (award_t){ S.aw.award[k].kind, 0, S.aw.award[k].stat, S.aw.award[k].points };
+                for (int s = 0; s < PROTO_SEATS; s++)
+                    if (((S.aw.award[k].winners >> s) & 1) && row_of[s] >= 0) av.a[k].winners |= 1 << row_of[s];
+            }
+            ui_clear(full, C_BG);
+            award_show(full, &av, rk.t);
+            break;
+        }
+        rk.t -= reveal;
         int order[PROTO_SEATS], n = 0;
         for (int s = 0; s < PROTO_SEATS; s++) if (ph->name[s][0]) order[n++] = s;
         for (int i = 1; i < n; i++)                                  /* 점수가 큰 순서로 */
@@ -2001,6 +2039,7 @@ static int run_bot(int wait_players, int drop_at)
     static const uint16_t boss_keys[] = { 'w', IN_K_LEFT, 'e', 'w', '2', 'e', IN_K_RIGHT, 'W', '3', 'e', '1', ' ', 's', 'r' };
     int frames = 0, sent_ready = 0, sent_start = 0, rounds = 0, last_phase = -1, top_n = -1, boss_seen = 0, boss_n = 0;
     int bonus = 0;                                   /* 판정마다 받은 보너스의 합(누적 점수에 이미 들어 있다) */
+    awards_msg_t aw = { .n = 0 };                    /* 판 끝의 숨은 보너스(누적 점수에 이미 들어 있다) */
     int64_t verdict_at = 0;                          /* 판정 화면이 뜬 때. 가장 짧았던 판정을 적어 둔다(검사가 본다) */
     int verdict_min = -1;
     alarm((unsigned)bot_sec);                        /* 멈춰 버리면 검사가 끝나지 않으므로(--bot-sec, 기본 120초) */
@@ -2023,6 +2062,7 @@ static int run_bot(int wait_players, int drop_at)
         if (drop_at > 0 && (h.type == MSG_FRAME || h.type == MSG_BOSS) && frames + boss_n == drop_at && rejoin_count == 0)
             shutdown(sock, SHUT_RDWR);
         if (h.type == MSG_TOP && h.len == sizeof(top_msg_t)) top_n = body[offsetof(top_msg_t, n)];
+        if (h.type == MSG_AWARDS && h.len == sizeof aw) memcpy(&aw, body, sizeof aw);
         if (h.type == MSG_FRAME) {
             if (++frames % 4 == 0) send_key(frames % 8 == 0 ? IN_K_LEFT : IN_K_RIGHT);
             continue;
@@ -2055,8 +2095,11 @@ static int run_bot(int wait_players, int drop_at)
             for (int s = 0; s < PROTO_SEATS; s++) if (ph.seated[s] && !ph.ready[s]) all = 0;
             if (ph.me == ph.host && all && ph.n_seats >= wait_players && !sent_start) { send_key('r'); sent_start = 1; }
         } else if (ph.phase == PH_RANK) {
-            printf("BOT rounds=%d frames=%d verdict=%d me=%d total=%d bonus=%d top=%d boss=%d\n", rounds, frames, verdict_min,
-                   ph.me, ph.me >= 0 ? ph.total[ph.me] : 0, bonus, top_n, boss_seen);
+            int award = 0;                           /* 내가 받은 숨은 보너스. award= 칸은 top= 앞에 둔다(검사가 줄 끝을 본다) */
+            for (int k = 0; k < aw.n && k < AWARD_KINDS; k++)
+                if (ph.me >= 0 && ph.me < PROTO_SEATS && ((aw.award[k].winners >> ph.me) & 1)) award += aw.award[k].points;
+            printf("BOT rounds=%d frames=%d verdict=%d me=%d total=%d bonus=%d award=%d top=%d boss=%d\n", rounds, frames,
+                   verdict_min, ph.me, ph.me >= 0 ? ph.total[ph.me] : 0, bonus, award, top_n, boss_seen);
             return (rounds > 0 && frames > 0) ? 0 : 1;
         }
     }

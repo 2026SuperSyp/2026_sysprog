@@ -42,6 +42,9 @@
  *             state[p]에 FRAME_SKIP을 켠다(core/stage_host.c가 하는 일). 서버는 머리만 읽는다. 그림이 없으므로 화면
  *             클라이언트의 frame_unpack은 이 화면을 버리고, 봇은 화면을 풀지 않는다. 끝나면 모두 이기는 RESULT를 보낸다
  *   down      out과 같되 state가 모두 STAGE_DOWN이다(탈락했지만 R로 되살아날 수 있는 판). 아무도 되살아나지 않는다
+ *   tie       비기는 판과 그 연장전(tests/rules.sh). 서버가 --ticks를 주지 않으면(본 라운드) 40틱 동안 모두가 50점인
+ *             frame_head_t로 답하고 참가자와 초파리가 모두 50점인 RESULT를 보낸다. --ticks를 주면(연장전) 그 틱 수 동안
+ *             칸 0이 5틱째에, 초파리가 8틱째에 1점을 얻는다(다른 칸은 0점)
  *
  * 끝나는 값: 0 기대한 대로, 1 접속이 끊겼거나 기대와 다름, 2 사용법, 3 시간 초과 */
 #include "protocol.h"
@@ -511,15 +514,18 @@ static int run_stage(const char *kind, int rfd, int wfd)
 {
     int count = strcmp(kind, "count") == 0, down = strcmp(kind, "down") == 0, out = down || strcmp(kind, "out") == 0;
     int ticks = strcmp(kind, "win") == 0 ? 60 : (count ? 150 : 1), big = strcmp(kind, "bigscore") == 0;
+    int tie = strcmp(kind, "tie") == 0, overtime = tie && stage_ticks > 0;
     int n_panes = stage_players < 1 ? 1 : (stage_players > PROTO_PANES ? PROTO_PANES : stage_players);
     int32_t got[PROTO_PANES] = { 0 };
     uint8_t skip[PROTO_PANES] = { 0 };                           /* out: 스페이스를 누른 참가자 */
     if (out) ticks = stage_ticks > 0 && stage_ticks <= 60000 ? stage_ticks : 120;
+    if (tie) ticks = overtime && stage_ticks <= 60000 ? stage_ticks : 40;
     uint8_t head[64];
     info_msg_t info;
     result_msg_t res;
     msg_hdr_t h;
     if (strcmp(kind, "crash") == 0) return 3;                    /* 뜨자마자 죽는다 */
+    memset(&res, 0, sizeof res);
 
     memset(&info, 0, sizeof info);
     info.n_ticks = (uint16_t)ticks;
@@ -548,13 +554,26 @@ static int run_stage(const char *kind, int rfd, int wfd)
             for (int p = 0; p < n_panes; p++)
                 fh.state[p] = (uint8_t)((down ? STAGE_DOWN : STAGE_DONE) | (skip[p] ? FRAME_SKIP : 0));
             stage_put(wfd, MSG_FRAME, &fh, sizeof fh);
+        } else if (tie) {                                        /* 본 라운드는 모두 50점, 연장전은 칸 0과 초파리가 1점씩 */
+            frame_head_t fh;
+            memset(&fh, 0, sizeof fh);
+            fh.tick = (uint16_t)t;
+            fh.n_ticks = (uint16_t)ticks;
+            fh.n_panes = (uint8_t)n_panes;
+            for (int p = 0; p < n_panes; p++) fh.score[p] = overtime ? (p == 0 && t >= 4 ? 1 : 0) : 50;
+            fh.fly_score = overtime ? (t >= 7 ? 1 : 0) : 50;
+            for (int p = 0; p < PROTO_PANES; p++) res.score[p] = p < n_panes ? fh.score[p] : 0;
+            res.fly_score = fh.fly_score;
+            stage_put(wfd, MSG_FRAME, &fh, sizeof fh);
         } else {
             stage_put(wfd, MSG_FRAME, "abcd", 4);
         }
         t++;
     }
-    memset(&res, 0, sizeof res);
-    for (int p = 0; p < PROTO_PANES; p++) res.score[p] = big ? INT32_MAX : (count ? got[p] : 100);   /* 초파리는 0점 */
+    if (!tie) {                                                  /* tie는 마지막 화면의 점수를 그대로 낸다 */
+        memset(&res, 0, sizeof res);
+        for (int p = 0; p < PROTO_PANES; p++) res.score[p] = big ? INT32_MAX : (count ? got[p] : 100);   /* 초파리는 0점 */
+    }
     if (strcmp(kind, "early") == 0) {                            /* 결과를 내기 전에 읽는 쪽부터 닫는다 */
         close(rfd);
         usleep(300 * 1000);

@@ -27,6 +27,7 @@ int main(void)
     T_EQ_INT(sizeof(((ranking_t *)0)->best_stage[0]), 32);
     T_EQ_INT(UI_KFONT_W, 12);
     T_EQ_INT(sizeof(((stage_result_t *)0)->score) / sizeof(float), STAGE_MAX_PLAYERS);
+    T_EQ_INT(((stage_info_t){ .title = "x" }).score_at_end, 0);       /* 새 칸은 끝에 붙고, 쓰지 않는 스테이지는 0이다 */
     T_CHECK(STAGE_TICK_DT > 0.049 && STAGE_TICK_DT < 0.051);
     T_DONE();
 }

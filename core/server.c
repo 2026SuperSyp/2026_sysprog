@@ -31,11 +31,16 @@
  *
  * 마지막 라운드 뒤에 살아남은 사람이 있으면 보스전을 한다(아래 "보스전"). --boss=초 로 길이를 바꾸고, 0이면 건너뛴다.
  * 보스전에서 초파리의 체력이 처음의 절반(boss/config.ini의 phase2_hp) 이하가 되면 2페이즈(stages/run)로 넘어간다.
- * --phase2=비율 로 그 기준을 바꾼다. 1이면 보스전이 시작되자마자 넘어가고, 0이면 2페이즈가 없다. */
+ * --phase2=비율 로 그 기준을 바꾼다. 1이면 보스전이 시작되자마자 넘어가고, 0이면 2페이즈가 없다.
+ *
+ * 미니게임 라운드에서 초파리와 비긴 사람은 판정 전에 연장전("먼저 1점", 아래 "연장전", 규칙은 core/late.h)을 한다.
+ * 판이 끝나면 랭킹 앞에서 숨은 보너스(core/awards.h)를 정해 누적 점수에 더하고 공개한다(give_awards). */
 #include "boss/boss.h"
 #include "brain/brain_host.h"
+#include "core/awards.h"
 #include "core/brain_sup.h"
 #include "core/combo.h"
+#include "core/late.h"
 #include "core/frame.h"
 #include "core/msg.h"
 #include "core/selfdir.h"
@@ -685,6 +690,7 @@ typedef struct {
     combo_t combo;                   /* 이번 라운드의 콤보(스테이지가 보낸 화면마다 센다, core/combo.h) */
     int streak;                      /* 연달아 이긴 미니게임 라운드 수. 지면 0, 판을 시작할 때 0 */
     int bonus, bonus_flags;          /* 이번 판정에서 누적 점수에 더한 보너스와 그 가지(BONUS_F_*) */
+    award_stats_t aw;                /* 숨은 보너스의 기록(core/awards.h). 판을 시작할 때 0. 다시 들어온 사람은 이어서 쓴다 */
     long join_no;
     uint64_t token;                  /* 이 자리의 세션 토큰. 다시 들어오는 접속이 이것을 대면 자리를 돌려준다 */
     int64_t away_until;              /* 접속이 끊겼다: 이 시각(ms)까지 자리를 남겨 둔다. 0이면 기다리지 않는다 */
@@ -702,6 +708,17 @@ static int game_over;                        /* 한 판이 랭킹까지 갔다(-
 static uint8_t stage_buf[PROTO_MAX_LEN];
 
 static void start_round(void);
+/* 이번 라운드의 결과. 스테이지의 RESULT(마지막 10초 배율은 스테이지 실행기가 이미 붙였다, core/late.h)를 범위로 자른 것이다.
+ * 초파리와 비긴 사람이 있으면 연장전(아래 "연장전")의 승패(ot)와 이긴 사람의 1점을 더한 뒤에 판정한다(enter_verdict) */
+static struct { int score[PROTO_SEATS], fly, ot[PROTO_SEATS]; } rd;
+static struct {
+    int on;                                  /* 지금 도는 스테이지는 연장전이다 */
+    int at_end;                              /* 그 스테이지의 점수는 판 끝에만 정해진다(INFO_SCORE_AT_END) */
+    int pane[PROTO_SEATS];                   /* 본 라운드의 칸. 판정 때 되돌린다 */
+    info_msg_t info;                         /* 본 라운드의 스테이지 정보. 판정 화면에는 이 제목을 쓴다 */
+} ot;
+static void ot_abort(void);
+static awards_msg_t aw_msg;                  /* 이번 판의 숨은 보너스(판이 끝날 때 정한다, give_awards) */
 static int phase2_on;                        /* 지금 도는 스테이지는 보스전의 2페이즈다(아래 "보스전") */
 static int phase2_done;                      /* 이번 보스전에서 2페이즈를 이미 했다(또는 하지 못했다) */
 static void phase2_abort(void);
@@ -839,7 +856,7 @@ static void to_lobby(void)
     stage_kill();
     if (opt.once && game_over) exit(0);
     memset(&st.info, 0, sizeof st.info);
-    phase2_on = 0;
+    phase2_on = ot.on = 0;
     phase = PH_LOBBY;
     deadline = 0;
     for (int s = 0; s < PROTO_SEATS; s++) {
@@ -856,21 +873,58 @@ static void to_lobby(void)
 /* 판이 끝났다. 랭킹으로 간다. */
 static int rank_gate;            /* 1이면 이번 랭킹 앞에 "보스전 실패" 갈림길이 붙는다(GATE_MS만큼 랭킹을 늘린다) */
 
+/* 숨은 보너스(core/awards.h): 판 내내 센 기록으로 상을 정해 누적 점수에 더한다. 랭킹 파일에 적기 전에 한다(적는 점수에
+ * 상이 들어간다). 받을 수 있는 사람은 지금 앉아 있고 접속해 있는 참가자다 */
+static void give_awards(void)
+{
+    award_stats_t stv[PROTO_SEATS];
+    memset(&aw_msg, 0, sizeof aw_msg);
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        stv[s] = seats[s].aw;
+        stv[s].in = seats[s].used && seats[s].connected;
+        aw_msg.before[s] = seats[s].total;
+    }
+    awards_t r = awards_decide(stv, PROTO_SEATS);
+    aw_msg.n = (uint8_t)r.n;
+    for (int k = 0; k < r.n; k++) {
+        char who[PROTO_SEATS * (PROTO_NAME_LEN + 2) + 1] = "";
+        aw_msg.award[k].kind = (uint8_t)r.a[k].kind;
+        aw_msg.award[k].winners = (uint8_t)r.a[k].winners;
+        aw_msg.award[k].points = (uint8_t)r.a[k].points;
+        aw_msg.award[k].stat = (uint8_t)(r.a[k].stat > 255 ? 255 : r.a[k].stat);
+        for (int s = 0; s < PROTO_SEATS; s++)
+            if ((r.a[k].winners >> s) & 1)
+                snprintf(who + strlen(who), sizeof who - strlen(who), "%s%.*s", who[0] ? ", " : "", PROTO_NAME_LEN, seats[s].name);
+        fprintf(stderr, "서버: 숨은 보너스 %s(%d) %s +%d\n", award_name(r.a[k].kind), r.a[k].stat, who, r.a[k].points);
+    }
+    for (int s = 0; s < PROTO_SEATS; s++) seats[s].total += r.bonus[s];
+}
+
 static void finish_game(void)
 {
     stage_kill();
+    ot.on = 0;
     game_over = 1;
+    give_awards();
     save_ranking();
     log_rusage();
     phase = PH_RANK;
-    deadline = now_ms() + opt.rank_ms + (rank_gate && !opt.fast ? GATE_MS : 0);
+    /* 랭킹 앞에 갈림길("보스전 실패")과 숨은 보너스의 공개가 붙으면 그만큼 늘린다 */
+    deadline = now_ms() + opt.rank_ms + (rank_gate && !opt.fast ? GATE_MS : 0) + (opt.fast ? 0 : awards_reveal_ms(aw_msg.n));
     rank_gate = 0;
+    for (int i = 0; i < MAX_CONN; i++)               /* 랭킹의 단계 메시지보다 먼저 간다(접속마다 보내는 차례가 지켜진다) */
+        if (members[i].in) conn_post(i, members[i].gen, MSG_AWARDS, 0, &aw_msg, sizeof aw_msg, 0);
     send_phase();
 }
 
 /* 스테이지가 결과 없이 죽거나 멈췄다. 그 라운드는 무효로 하고 다른 스테이지로 다시 한다. */
 static void stage_failed(const char *why)
 {
+    if (ot.on) {                                 /* 연장전의 스테이지가 고장 났다. 비긴 그대로(사람이 이긴다) 판정한다 */
+        fprintf(stderr, "서버: 연장전 스테이지가 %s. 비긴 그대로 판정합니다\n", why);
+        ot_abort();
+        return;
+    }
     if (phase2_on) {                             /* 2페이즈의 스테이지가 고장 났다. 1페이즈로 돌아가 끝까지 싸운다 */
         fprintf(stderr, "서버: 2페이즈 스테이지가 %s. 보스전을 이어 갑니다\n", why);
         stage_kill();
@@ -918,6 +972,12 @@ static void card_check(void)
     deadline = now_ms();
 }
 
+/* 이번 라운드의 스테이지 이름. 연장전도 같은 스테이지를 띄운다 */
+static const char *round_stage(void)
+{
+    return opt.order[(round_no + void_count) % opt.n_order];
+}
+
 static void start_round(void)
 {
     int n = 0;
@@ -927,8 +987,8 @@ static void start_round(void)
         seats[s].pane = present(s) ? n++ : -1;
     }
     if (n == 0) { finish_game(); return; }
-    const char *name = opt.order[(round_no + void_count) % opt.n_order];
-    if (stage_spawn(name, game_seed + (uint32_t)round_no * 7919u + (uint32_t)void_count, n) != 0) {
+    ot.on = 0;
+    if (stage_spawn(round_stage(), game_seed + (uint32_t)round_no * 7919u + (uint32_t)void_count, n) != 0) {
         stage_failed("뜨지 않았습니다");
         return;
     }
@@ -960,6 +1020,7 @@ static void start_game(void)
     for (int s = 0; s < PROTO_SEATS; s++) {
         seats[s].lives = opt.lives;
         seats[s].total = seats[s].streak = 0;
+        seats[s].aw = (award_stats_t){ 0 };
     }
     /* 스테이지 순서를 섞는다 */
     stage_rng_t r;
@@ -1003,30 +1064,36 @@ static void award_bonus(int s)
     fprintf(stderr, "서버: %s 님 보너스 +%d (%s), 누적 %d\n", p->name, b.amount, why, p->total);
 }
 
+/* 판정. 라운드의 결과(rd)로 승패와 기회, 누적 점수, 보너스를 정한다. 미니게임 라운드이면 숨은 보너스의 기록도 남긴다 */
 static void enter_verdict(void)
 {
-    /* 초파리 점수도 참가자 점수와 같은 한도로 자른다. 한쪽만 자르면 비교가 뒤집힌다 */
-    int fly = st.result.fly_score > SCORE_MAX ? SCORE_MAX
-            : (st.result.fly_score < -SCORE_MAX ? -SCORE_MAX : st.result.fly_score);
     for (int s = 0; s < PROTO_SEATS; s++) {
+        int before = seats[s].total;
         seats[s].bonus = seats[s].bonus_flags = 0;
         if (!seats[s].used || seats[s].pane < 0) {
-            if (!phase2_on) seats[s].streak = 0;             /* 이번 라운드를 뛰지 않았다. 연승이 끊긴다 */
+            if (!phase2_on) {
+                seats[s].streak = 0;                         /* 이번 라운드를 뛰지 않았다. 연승이 끊긴다 */
+                award_snap(&seats[s].aw, before, before);
+            }
             continue;
         }
-        /* 스테이지가 터무니없는 점수를 보내도 누적 점수가 넘치지 않게 범위를 자른다 */
-        int32_t sc = st.result.score[seats[s].pane];
-        seats[s].score = sc > SCORE_MAX ? SCORE_MAX : (sc < -SCORE_MAX ? -SCORE_MAX : sc);
-        /* 같거나 높으면 이긴 것이다. 도중에 나간 사람은 진 것으로 한다 */
-        seats[s].passed = seats[s].connected && seats[s].score >= fly;
+        seats[s].score = rd.score[s];
+        /* 높으면 이긴 것이다. 같으면 연장전에서 지지 않은 것이 이긴 것이다(연장전을 하지 않았으면 사람이 이긴다).
+         * 도중에 나간 사람은 진 것으로 한다 */
+        seats[s].passed = seats[s].connected && (rd.score[s] > rd.fly || (rd.score[s] == rd.fly && rd.ot[s] != OT_LOST));
         /* 기회가 0인 사람(부활전)은 이기면 기회 1개로 돌아오고 지면 0 그대로다. 보스전 2페이즈에는 부활이 없다 */
         seats[s].revived = !phase2_on && seats[s].lives <= 0 && seats[s].passed;
         if (seats[s].revived) seats[s].lives = 1;
         else if (!seats[s].passed && seats[s].lives > 0) seats[s].lives--;
         seats[s].total += seats[s].score;
-        if (!phase2_on) award_bonus(s);
+        if (!phase2_on) {
+            award_bonus(s);
+            award_snap(&seats[s].aw, before, seats[s].total);
+            award_note_round(&seats[s].aw, seats[s].connected, seats[s].combo.max_combo, seats[s].passed,
+                             seats[s].score, rd.fly);
+        }
     }
-    fly_score = fly;
+    fly_score = rd.fly;
     stage_close();                               /* 스테이지는 스스로 끝난다. 거두는 것은 SIGCHLD에서 */
     phase = PH_VERDICT;
     deadline = now_ms() + opt.verdict_ms;
@@ -1094,6 +1161,7 @@ static void start_boss(void)
     boss_cfg_t c;
     int n = 0, lives[BOSS_PLAYERS];
     stage_kill();
+    ot.on = 0;                                       /* 연장전 도중에 방장이 B를 눌렀다 */
     boss_cfg_load(&c, "boss/config.ini");
     if (opt.boss_sec > 0) c.ticks = opt.boss_sec * 20;
     if (opt.phase2 >= 0.0f) c.phase2_hp = opt.phase2;
@@ -1247,13 +1315,128 @@ static int clamp_score(int32_t v) { return v > SCORE_MAX ? SCORE_MAX : (v < -SCO
 
 static void combo_track(const frame_head_t *fh)
 {
-    if (phase != PH_PLAY) return;
+    if (phase != PH_PLAY || ot.on) return;           /* 연장전의 화면은 세지 않는다(틱이 0부터 다시 시작한다) */
     for (int s = 0; s < PROTO_SEATS; s++) {
         int p = seats[s].pane;
         if (!seats[s].used || p < 0 || p >= fh->n_panes || p >= PROTO_PANES) continue;
         combo_step(&seats[s].combo, fh->tick, clamp_score(fh->score[p]), clamp_score(fh->fly_score),
                    fh->state[p] & FRAME_STATE_MASK);
     }
+}
+
+/* ---- 연장전 ------------------------------------------------------------------
+ * 미니게임 라운드의 결과에서 초파리와 점수가 같은 참가자가 있으면 판정 전에 연장전을 한다(규칙은 core/late.h).
+ * 같은 스테이지를 비긴 사람만 데리고 처음부터 OT_TICKS(10초) 동안 다시 띄운다(씨앗은 본 라운드와 다르다). 스테이지는
+ * 고치지 않는다: 보통의 라운드와 같이 틱을 받고 화면을 보낸다. 규칙 설명은 건너뛰고 준비(3, 2, 1)부터 한다. 제목은
+ * "연장전", 할 일 한 마디는 "먼저 1점!"이다. 비기지 않은 사람은 그동안 관전한다.
+ *  - 틱마다 연장전에서 얻은 점수(새 판이라 0에서 시작한다)를 견주어 한쪽이 1점이라도 앞서는 순간 그 사람의 승패가 정해진다.
+ *    모두 정해지면 남은 틱을 돌리지 않고 스테이지를 끝내고 판정으로 간다.
+ *  - 10초가 다 되도록 정해지지 않으면 연장전의 끝 점수로 정하고, 그래도 같으면 사람이 이긴다.
+ *  - 점수가 판 끝에만 정해지는 스테이지(INFO_SCORE_AT_END)는 도중의 점수로 정하지 않고 끝 점수로만 정한다.
+ *  - 이긴 사람은 먼저 앞선 1점을 라운드 점수에 더한다(판정에 51 대 50으로 보인다). 진 사람의 라운드 점수는 그대로다.
+ *    연장전의 점수는 그 밖에는 어디에도 더하지 않고, 콤보와 보너스로도 세지 않는다.
+ *  - 보스전 2페이즈, 접속이 끊긴 사람에게는 없다. 연장전 스테이지가 고장 나면 비긴 그대로(사람이 이긴다) 판정한다 */
+static void ot_label(void)
+{
+    snprintf(st.info.title, sizeof st.info.title, "연장전");
+    snprintf(st.info.rule, sizeof st.info.rule, "! 먼저 [1점] 앞서면 승리\n! 10초 동안 같으면 사람 승리");
+    snprintf(st.info.verb, sizeof st.info.verb, "먼저 1점!");
+}
+
+/* 비긴 사람(rd.ot가 OT_WAIT)만 데리고 연장전 스테이지를 띄운다. 띄우지 못하면 -1 */
+static int start_overtime(void)
+{
+    int n = 0, at_end = (st.info.flags & INFO_SCORE_AT_END) != 0;
+    ot.info = st.info;
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        ot.pane[s] = seats[s].pane;
+        seats[s].pane = rd.ot[s] == OT_WAIT ? n++ : -1;
+    }
+    spawn_ticks = OT_TICKS;
+    if (stage_spawn(round_stage(), game_seed + (uint32_t)round_no * 7919u + (uint32_t)void_count + 0x0E7Au, n) != 0) {
+        spawn_ticks = 0;
+        for (int s = 0; s < PROTO_SEATS; s++) seats[s].pane = ot.pane[s];
+        st.info = ot.info;
+        return -1;
+    }
+    ot.on = 1;
+    ot.at_end = at_end;
+    ot_label();
+    fly_score = 0;
+    phase = PH_READY;
+    deadline = now_ms() + opt.ready_ms;
+    fprintf(stderr, "서버: 초파리와 %d점으로 비긴 %d명이 연장전을 합니다(먼저 1점)\n", rd.fly, n);
+    send_phase();
+    return 0;
+}
+
+/* 연장전이 끝났다: 칸과 스테이지 정보를 본 라운드로 되돌리고, 이긴 사람에게 1점을 더해 판정한다 */
+static void ot_finish(void)
+{
+    stage_kill();                                    /* 다 정해졌으면 남은 틱은 돌리지 않는다 */
+    ot.on = 0;
+    st.info = ot.info;
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        seats[s].pane = ot.pane[s];
+        if (rd.ot[s] == OT_WON && rd.score[s] < SCORE_MAX) rd.score[s]++;
+    }
+    enter_verdict();
+}
+
+static void ot_abort(void)
+{
+    for (int s = 0; s < PROTO_SEATS; s++) if (rd.ot[s] == OT_WAIT) rd.ot[s] = OT_NONE;
+    ot_finish();
+}
+
+/* 연장전의 화면마다: 앞서는 쪽이 생긴 사람의 승패를 정한다 */
+static void ot_frame(const frame_head_t *fh)
+{
+    int left = 0;
+    if (ot.at_end) return;
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        int p = seats[s].pane;
+        if (rd.ot[s] != OT_WAIT) continue;
+        if (p >= 0 && p < fh->n_panes && p < PROTO_PANES)
+            rd.ot[s] = ot_decide(clamp_score(fh->score[p]), clamp_score(fh->fly_score));
+        if (rd.ot[s] == OT_WAIT) left++;
+        else fprintf(stderr, "서버: 연장전 %s 님 %s (%d틱째)\n", seats[s].name, rd.ot[s] == OT_WON ? "승" : "패", fh->tick + 1);
+    }
+    if (left == 0) ot_finish();
+}
+
+/* 연장전의 시간이 다 되었다(스테이지의 RESULT): 남은 사람은 끝 점수로 정한다 */
+static void ot_result(void)
+{
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        int p = seats[s].pane;
+        if (rd.ot[s] != OT_WAIT) continue;
+        rd.ot[s] = (p >= 0 && p < PROTO_PANES) ? ot_final(clamp_score(st.result.score[p]), clamp_score(st.result.fly_score)) : OT_WON;
+        fprintf(stderr, "서버: 연장전 %s 님 %s (시간이 다 됨)\n", seats[s].name, rd.ot[s] == OT_WON ? "승" : "패");
+    }
+    ot_finish();
+}
+
+/* 라운드의 스테이지가 결과를 보냈다. 점수를 범위로 잘라 rd에 적고, 초파리와 비긴 사람이 있으면 연장전, 없으면 판정으로 간다 */
+static void round_over(void)
+{
+    int tied = 0;
+    /* 스테이지가 터무니없는 점수를 보내도 누적 점수가 넘치지 않게 자른다. 초파리 점수도 같은 한도로 자른다(한쪽만 자르면
+     * 비교가 뒤집힌다) */
+    rd.fly = clamp_score(st.result.fly_score);
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        int p = seats[s].pane;
+        rd.ot[s] = OT_NONE;
+        rd.score[s] = (seats[s].used && p >= 0 && p < PROTO_PANES) ? clamp_score(st.result.score[p]) : 0;
+        if (!phase2_on && seats[s].used && p >= 0 && seats[s].connected && rd.score[s] == rd.fly) {
+            rd.ot[s] = OT_WAIT;
+            tied++;
+        }
+    }
+    stage_close();
+    if (tied > 0 && start_overtime() == 0) return;
+    for (int s = 0; s < PROTO_SEATS; s++) if (rd.ot[s] == OT_WAIT) rd.ot[s] = OT_NONE;    /* 연장전을 띄우지 못했다 */
+    enter_verdict();
 }
 
 static void on_stage_readable(void)
@@ -1270,12 +1453,14 @@ static void on_stage_readable(void)
         memcpy(&st.info, stage_buf, sizeof st.info);
         st.info.title[sizeof st.info.title - 1] = st.info.rule[sizeof st.info.rule - 1] = '\0';
         st.info.controls[sizeof st.info.controls - 1] = st.info.verb[sizeof st.info.verb - 1] = '\0';
+        if (ot.on) ot_label();                       /* 연장전: 제목과 할 일 한 마디를 바꿔 단다 */
         st.got_info = 1;
         send_phase();
     } else if (h.type == MSG_FRAME) {
+        frame_head_t fh;
+        int have = h.len >= sizeof fh;
         st.awaiting = 0;
-        if (h.len >= sizeof(frame_head_t)) {
-            frame_head_t fh;
+        if (have) {
             memcpy(&fh, stage_buf, sizeof fh);
             skip_check(&fh);
             combo_track(&fh);
@@ -1283,11 +1468,13 @@ static void on_stage_readable(void)
         uint8_t flags = (uint8_t)(h.flags | (st.fast ? FRAME_FAST : 0) | ((st.auto_secs << FRAME_AUTO_SHIFT) & FRAME_AUTO_MASK));
         for (int i = 0; i < MAX_CONN; i++)
             if (members[i].in) conn_post(i, members[i].gen, MSG_FRAME, flags, stage_buf, h.len, 1);
+        if (have && ot.on && phase == PH_PLAY) ot_frame(&fh);    /* 이 화면을 보낸 뒤에 정한다(판정이 화면보다 뒤에 가게) */
         if (opt.fast && !opt.tick_ms && phase == PH_PLAY) deadline = now_ms();   /* 검사용: 기다리지 않고 다음 틱 */
     } else if (h.type == MSG_RESULT && h.len == sizeof st.result) {
         memcpy(&st.result, stage_buf, sizeof st.result);
         st.got_result = 1;
-        enter_verdict();
+        if (ot.on) ot_result();
+        else round_over();
     }
 }
 
@@ -1412,6 +1599,7 @@ static void on_join(const event_t *e)
     }
     /* 판이 진행 중일 때 들어온 사람은 관전자다. 로비에서는 빈 자리에 앉는다 */
     if (phase == PH_LOBBY) fill_seats();
+    if (phase == PH_RANK) conn_post(e->slot, e->gen, MSG_AWARDS, 0, &aw_msg, sizeof aw_msg, 0);    /* 랭킹 단계의 숨은 보너스 */
     send_top(e->slot);
     send_phase();
 }

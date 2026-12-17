@@ -1,6 +1,7 @@
 /* 스테이지 실행기. 스테이지의 함수들을 부르는 루프는 여기 하나뿐이다. */
 #include "core/host.h"
 #include "core/cfg.h"
+#include "core/late.h"
 #include "core/log.h"
 #include "ui/ui_internal.h"
 
@@ -60,6 +61,10 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
     stage_start(&ctx);
 
     stage_result_t res;
+    /* 마지막 10초 배율(core/late.h): 스테이지가 낸 점수에 여기서 붙인다. 앞단(서버로 가는 화면과 결과, 터미널, 봇)이
+     * 모두 붙인 점수를 받는다. 점수가 판 끝에 정해지는 스테이지에는 붙이지 않는다 */
+    late_t late;
+    late_reset(&late, !stage_info()->score_at_end);
     uint8_t skip[STAGE_MAX_PLAYERS] = {0};       /* 뛰는 중이 아닌 참가자가 "넘기기"(스페이스)를 눌렀다 */
     uint8_t state[STAGE_MAX_PLAYERS] = {0};
     for (int tick = 0; tick < o->n_ticks; tick++) {
@@ -88,6 +93,14 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
         stage_tick(STAGE_TICK_DT);
         brain_host_end_tick();
 
+        /* 마지막 10초 전의 틱이면 이 틱의 점수를 배율의 기준으로 적는다(아래의 그리기 횟수와 무관하게 한 번 읽는다) */
+        if (!late_window(tick, o->n_ticks)) {
+            stage_result_t raw;
+            memset(&raw, 0, sizeof raw);
+            stage_result(&raw);
+            late_note(&late, tick, o->n_ticks, &raw);
+        }
+
         /* 5~6. 점수를 읽고 그린다. */
         memset(&res, 0, sizeof res);
         for (int d = 0; d < o->draws_per_tick; d++) {
@@ -106,6 +119,7 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
             }
             fx_set_in_draw(0);
         }
+        late_apply(&late, tick, o->n_ticks, &res);
         if (o->draws_per_tick > 0) {
             fx_apply(PANE_FLY, fly);
             for (int p = 0; p < n; p++) fx_apply(p, panes[p]);
@@ -125,6 +139,7 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
 
     memset(final, 0, sizeof *final);
     stage_result(final);
+    late_apply(&late, o->n_ticks - 1, o->n_ticks, final);       /* 마지막 틱은 늘 마지막 10초 안이다 */
 
     canvas_free(fly);
     canvas_free(fly_check);
