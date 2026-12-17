@@ -157,6 +157,7 @@ static struct {
     top_msg_t top;                   /* 서버가 마지막으로 보낸 역대 순위 */
     awards_msg_t aw;                 /* 이번 판의 숨은 보너스(랭킹 앞에 공개한다). 로비와 새 판에서 지운다 */
     int have_aw;
+    int overtime;                    /* 지금 카운트다운과 진행은 연장전이다(규칙 카드 없이 진행 다음에 카운트다운이 왔다) */
     boss_snap_t boss;                /* 보스전의 마지막 상태 */
     int have_boss, boss_watch;       /* boss_watch: 관전할 때 누구의 눈으로 볼지 */
     int boss_help;                   /* 보스전에서 H로 켠 키 안내 */
@@ -347,6 +348,8 @@ static void *recv_main(void *arg)
                 S.phase_at = now_ms();
                 S.phase_len = S.ph.ms_left;
                 if (S.ph.phase != PH_PLAY) S.have_frame = 0;
+                if (S.ph.phase == PH_READY) S.overtime = was == PH_PLAY;   /* 연장전(core/late.h)만 진행 다음에 카운트다운이 온다 */
+                else if (S.ph.phase != PH_PLAY) S.overtime = 0;
                 if (S.ph.phase != PH_BOSS) {
                     S.have_boss = S.have_look = S.have_boss_brain = S.look_shown_ok = 0;
                     S.boss_hit_at = S.boss_hurt_at = S.boss_wave_at = S.boss_block_at = S.boss_dodge_at = S.boss_end_at = 0;
@@ -1721,6 +1724,7 @@ static void card_fill(art_card_t *c, int counting)
     *c = (art_card_t){
         .title = ph->title, .rule = ph->rule, .controls = ph->controls, .verb = ph->verb,
         .round = ph->round, .n_rounds = ph->n_rounds, .phase2 = S.boss_seen, .keys_down = press.down,
+        .overtime = counting && S.overtime,
     };
     for (int s = 0; s < PROTO_SEATS && s < (int)(sizeof c->seat / sizeof c->seat[0]); s++) {
         art_card_seat_t *st = &c->seat[s];

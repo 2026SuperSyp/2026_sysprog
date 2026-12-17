@@ -108,6 +108,8 @@ typedef struct {
     const char *title, *rule, *controls, *verb;     /* 스테이지가 정한 글(include/stage.h). rule은 "+ - !"로 시작하는 줄들 */
     int round, n_rounds;
     int phase2;                      /* 보스전 2페이즈의 규칙 설명이다(판 수 대신 그렇게 쓴다) */
+    int overtime;                    /* 연장전의 카운트다운이다(규칙 카드 없이 진행 화면 다음에 온다, core/late.h). 카운트다운의
+                                        시프봇이 "연장전!"을 알린다 */
     art_card_seat_t seat[3];
     uint64_t keys_down;              /* 지금 눌려 있는 키(keycap_bit의 비트). 그 자판이 눌린 모양이 된다 */
 } art_card_t;

@@ -408,7 +408,7 @@ static void draw_smoke(void)
                 for (int who = -1; who < 2; who++) {                /* -1 관전자, 0 첫 자리, 1 둘째 자리 */
                     art_card_t c = { .title = titles[ti], .rule = "+ 차례대로 [노 젓기]\n- 초파리에 닿으면 물림\n! [멀리] 갈수록 고득점",
                                      .controls = "A D 젓기 W 물튀김 F 열매", .verb = "저어!", .round = 2, .n_rounds = 4,
-                                     .phase2 = who == 1 && people == 3 };
+                                     .phase2 = who == 1 && people == 3, .overtime = ti == 0 && people == 2 };
                     static const char *const names[3] = { "ABCDEFGHIJKLMNOP", "가나다라마바사아자", "지우" };
                     for (int s = 0; s < 3; s++) {
                         c.seat[s].name = names[s];
@@ -431,6 +431,13 @@ static void draw_smoke(void)
                     for (double t = 0.0; t < 2.0; t += 0.11) art_count(im, &c, &v, t);
                     T_CHECK(sum_px(im) != before);
                     T_CHECK(hud.host_hide == 0 && hud.host_say == NULL);   /* 부른 쪽의 것은 바꾸지 않는다 */
+                    if (c.overtime) {                                       /* 연장전: 시프봇이 셋 대신 "연장전!"을 알린다 */
+                        art_count(im, &c, &v, 1.0);
+                        uint64_t ot = sum_px(im);
+                        c.overtime = 0;
+                        art_count(im, &c, &v, 1.0);
+                        T_CHECK(sum_px(im) != ot);
+                    }
                 }
         /* 너무 작은 그림은 그리지 않는다(부르는 쪽이 캔버스를 키운다) */
         image_free(im);

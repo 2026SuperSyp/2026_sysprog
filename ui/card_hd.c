@@ -574,7 +574,8 @@ static void draw_card(image_t *im, const art_card_t *c, const card_opt_t *o)
         tail_to(p, bx + 34, by + bh - 1, 12, CARD_HOST_X + dx + 28, CARD_HOST_Y + 2);
         if (o->say) {
             tx_ink_t ik = { INK, INK, 1, 0, 0 };
-            tx_c(p, (float)(bx + bw / 2), (float)(by + bh / 2) - 5.0f, 9.0f, "다 준비됐죠? 셋 세면 시작!", &ik);
+            tx_c(p, (float)(bx + bw / 2), (float)(by + bh / 2) - 5.0f, 9.0f,
+                 c->overtime ? "연장전이에요! 셋 세면 시작!" : "다 준비됐죠? 셋 세면 시작!", &ik);
         } else {
             rule_lines(p, (float)bx + 6.0f, (float)by + 5.0f, c->rule, reveal);
             if (reveal >= total && pv) {
@@ -649,7 +650,9 @@ void art_count(image_t *im, const art_card_t *c, const art_play_t *play, double 
         if (!pl) return;
     }
     hud.host_hide = !m.landed;
-    hud.host_say = m.landed ? (m.digit == 2 ? "둘!" : "하나!") : NULL;
+    /* 연장전은 규칙 카드 없이 오므로 게임 이름("연장전")이 금세 빠진다. 시프봇이 셋을 세는 대신 연장전과 할 일을 알린다 */
+    if (c->overtime) hud.host_say = m.landed ? (m.digit == 2 ? "연장전!" : "먼저 1점!") : NULL;
+    else hud.host_say = m.landed ? (m.digit == 2 ? "둘!" : "하나!") : NULL;
     art_play(pl, &v);
     card_opt_t o = { .t = 99.0, .right_out = 400, .exit_t = t, .still = 1, .dim = 1, .people = 1 };   /* 이름과 판 수는 이미 빠졌다 */
     draw_card(im, c, &o);
