@@ -1283,6 +1283,7 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
         .brain_map = S.fm.has_map ? &S.fm.map : NULL,
         .verb = ph->verb,
         .verb_big = S.head.tick < VERB_TICKS,
+        .host_say = S.head.tick < VERB_TICKS ? "시작!" : NULL,   /* 픽셀 그림의 진행자: 카운트다운에서 이어지는 말 */
         .n_ticks = S.head.n_ticks,
     };
     /* 새 라운드에 들어왔으면 지난 라운드의 알림과 콤보를 지운다. 틱이 되돌아가는 것만 보면, 라운드 도중에 끊겼다가
@@ -1559,6 +1560,7 @@ static void write_later(const char *p, size_t n)
 }
 
 static image_t *hd_img;              /* 터미널에 보내는 그림(240n x 134n) */
+static int hd_shown;                 /* hd_img에 마지막으로 보낸 그림이 그대로 들어 있다(새로 만들면 0) */
 static sixel_state_t *sx;
 
 /* 지금 창에 들어가는 가장 큰 그림을 마련한다. 창 크기가 바뀌면 다시 만든다. 못 만들면 0 */
@@ -1574,6 +1576,7 @@ static int hd_prepare(void)
     if (!hd_img || hd_img->w != SCREEN_W * n) {
         image_free(hd_img);
         hd_img = image_new(SCREEN_W * n, SCREEN_H * n);
+        hd_shown = 0;
         if (!hd_img) return 0;
     }
     atomic_store(&hd_n, n);
@@ -1607,7 +1610,8 @@ static void hd_rank_from_canvas(const canvas_t *full, const ui_text_item_t *item
 }
 
 /* 라운드 사이의 넘김 효과: 규칙 설명, 판정, 랭킹이 뜰 때 WIPE_MS 동안 화면이 왼쪽부터 드러나고, 드러나는 경계에
- * 노란 선이 지나간다. 아직 덮인 곳은 검다. 효과가 없으면 -1, 있으면 0~1(드러난 몫)을 돌려준다. S.mu를 잡은 채로 부른다 */
+ * 노란 선이 지나간다. 아직 덮인 곳은 검다. 효과가 없으면 -1, 있으면 0~1(드러난 몫)을 돌려준다. S.mu를 잡은 채로 부른다.
+ * 규칙 카드를 픽셀 그림(art_card)으로 그릴 때는 이 대신 앞 화면이 아래로 떨어진다(art_card_drop) */
 #define WIPE_MS 320
 static double wipe_progress(void)
 {
@@ -1661,41 +1665,114 @@ static void draw_lobby_hd(void)
     art_lobby(hd_img, seat, n, top, top_lines(&S.top, top, 6), (double)(now_ms() - S.phase_at) / 1000.0);
 }
 
-/* 규칙 설명을 큰 그림에 바로 그린다. 그림이 너무 작아 못 그렸으면 0이다(그때는 캔버스에 그린 scene_card를 키운다).
- * 뛰는 사람이 모두 스페이스를 눌러야 게임이 시작하므로(서버의 start_card) 자리마다 눌렀는지 보여 준다. 이 단계에서
- * ready[]는 "다 읽었다"이다. 자리에 있지만 뛰지 않는 사람(보스전 2페이즈에서 쓰러진 사람)은 관전으로 둔다 */
-static int draw_card_hd(void)
+/* 규칙 카드(ui/card_hd.c)에 쓸 것을 채운다. 규칙 카드와 카운트다운이 같이 쓴다. 뛰는 사람이 모두 스페이스를 눌러야
+ * 게임이 시작하므로(서버의 start_card) 자리마다 눌렀는지 보여 준다. 이 단계에서 ready[]는 "다 읽었다"이다. 자리에 있지만
+ * 뛰지 않는 사람(보스전 2페이즈에서 쓰러진 사람)은 관전으로 둔다. counting이면 카운트다운이다(뛰는 사람은 모두 준비했다).
+ * S.mu를 잡은 채로 부른다 */
+static void card_fill(art_card_t *c, int counting)
 {
     const phase_msg_t *ph = &S.ph;
-    static int64_t ready_at[PROTO_SEATS], seen_at = -1;  /* 자리마다 준비한 것을 처음 본 때. 그때부터 자리를 칠해 보인다 */
+    static int64_t ready_at[PROTO_SEATS], seen_at = -1;  /* 자리마다 준비한 것을 처음 본 때. 그때부터 0.35초 동안 깡충 뛴다 */
     int64_t now = now_ms();
-    if (seen_at != S.phase_at) { memset(ready_at, 0, sizeof ready_at); seen_at = S.phase_at; }
+    if (!counting && seen_at != S.phase_at) { memset(ready_at, 0, sizeof ready_at); seen_at = S.phase_at; }
     keycap_press_t press = keys_now();
-    art_card_t c = {
+    *c = (art_card_t){
         .title = ph->title, .rule = ph->rule, .controls = ph->controls, .verb = ph->verb,
         .round = ph->round, .n_rounds = ph->n_rounds, .phase2 = S.boss_seen, .keys_down = press.down,
     };
-    for (int s = 0; s < PROTO_SEATS && s < (int)(sizeof c.seat / sizeof c.seat[0]); s++) {
-        art_card_seat_t *st = &c.seat[s];
+    for (int s = 0; s < PROTO_SEATS && s < (int)(sizeof c->seat / sizeof c->seat[0]); s++) {
+        art_card_seat_t *st = &c->seat[s];
         st->name = ph->name[s];
         st->color = s;
         st->me = s == ph->me;
         if (!ph->seated[s]) st->state = ART_SEAT_EMPTY;
         else if (ph->pane_of[s] < 0) st->state = ART_SEAT_OUT;
+        else if (counting) { st->state = ART_SEAT_READY; st->fill = 1.0f; }
         else if (!ph->ready[s]) { st->state = ART_SEAT_WAIT; ready_at[s] = 0; }
         else {
             if (!ready_at[s]) ready_at[s] = now;
-            float k = (float)(now - ready_at[s]) / 250.0f;
+            float k = (float)(now - ready_at[s]) / 350.0f;
             st->state = ART_SEAT_READY;
-            st->fill = k >= 1.0f ? 1.0f : 1.0f - (1.0f - k) * (1.0f - k);
+            st->fill = k >= 1.0f ? 1.0f : k;
         }
     }
-    return art_card(hd_img, &c, (double)(now - S.phase_at) / 1000.0);
+}
+
+/* 규칙 카드를 큰 그림에 바로 그린다. 그림이 너무 작아 못 그렸으면 0이다(그때는 캔버스에 그린 scene_card를 키운다).
+ * 처음 ART_CARD_DROP초 동안은 카드가 뜨기 직전에 보이던 그림(보통 판정 화면)을 아래로 떨어뜨린다 */
+static image_t *drop_from;           /* 규칙 카드가 뜨기 직전에 보이던 그림 */
+static int64_t drop_for = -1;        /* 그 그림을 받아 둔 규칙 카드(S.phase_at). 받아 두지 못했으면 drop_ok가 0 */
+static int drop_ok;
+static int draw_card_hd(void)
+{
+    if (drop_for != S.phase_at) {                        /* 이 카드의 첫 장: hd_img에는 아직 앞 화면이 들어 있다 */
+        drop_for = S.phase_at;
+        drop_ok = 0;
+        if (hd_shown && hd_img) {
+            if (!drop_from || drop_from->w != hd_img->w || drop_from->h != hd_img->h) {
+                image_free(drop_from);
+                drop_from = image_new(hd_img->w, hd_img->h);
+            }
+            if (drop_from) {
+                memcpy(drop_from->px, hd_img->px, (size_t)hd_img->w * (size_t)hd_img->h * 3);
+                drop_ok = 1;
+            }
+        }
+    }
+    art_card_t c;
+    card_fill(&c, 0);
+    double t = (double)(now_ms() - S.phase_at) / 1000.0;
+    if (!art_card(hd_img, &c, t)) return 0;
+    if (drop_ok) art_card_drop(hd_img, drop_from, t);
+    return 1;
 }
 
 /* 진행 화면과 판정 화면의 픽셀 그림은 격자 한 칸이 그림의 3픽셀은 되어야 작은 글자가 읽힌다(ui/arcade.h. 한글 한 칸이
  * 21픽셀). 그보다 작은 창(가로 960 미만)에서는 캔버스 화면을 키운다 */
 #define ART_MIN_W (SCREEN_W * 4)
+
+/* 카운트다운(READY)을 큰 그림에 바로 그린다: 규칙 카드에서 진행 화면으로 이어진다(ui/card_hd.c의 art_count). 이 라운드의
+ * 화면은 아직 오지 않았으므로 칸은 비워 그리고, 이번 판의 길이도 아직 모르므로 남은 시간은 "--"로 둔다(첫 화면이 오면 숫자).
+ * t는 카운트다운이 뜬 뒤 흐른 초다(진행 단계인데 아직 화면이 오지 않았으면 GO 자리). S.mu를 잡은 채로 부른다 */
+static void draw_count_hd(double t)
+{
+    const phase_msg_t *ph = &S.ph;
+    static canvas_t *blank;
+    if (!blank && (blank = canvas_new(PANE_W, PANE_H))) ui_clear(blank, C_BG);
+    if (!blank) return;
+    art_card_t c;
+    card_fill(&c, 1);
+    canvas_t *panes[PROTO_PANES];
+    int n = 0;
+    for (int s = 0; s < PROTO_SEATS; s++) if (ph->pane_of[s] >= n) n = ph->pane_of[s] + 1;
+    if (n < 1) n = 1;
+    if (n > PROTO_PANES) n = PROTO_PANES;
+    for (int p = 0; p < PROTO_PANES; p++) panes[p] = blank;
+    int view = view_pane(ph), playing = ph->me >= 0 && ph->pane_of[ph->me] >= 0;
+    if (view < 0 || view >= n) view = 0;
+    static float stim[BRAIN_GROUP_COUNT], rate[BRAIN_GROUP_COUNT];
+    static keycap_press_t keys;
+    keys = keys_now();
+    keys.tried = 0;
+    hud_t hud = { .title = ph->title, .keys = playing ? &keys : NULL, .time_hidden = 1, .round = ph->round,
+                  .lives = playing ? ph->lives[ph->me] : -1, .controls = ph->controls, .watch = -1, .brain_stim = stim,
+                  .brain_rate = rate, .brain_map = S.fm.has_map ? &S.fm.map : NULL, .verb = ph->verb };
+    hud.juice.loss_age = hud.juice.break_age = hud.juice.fly_age = hud.juice.fever_age = hud.juice.gain_age = JUICE_NEVER;
+    art_play_t v = { .hud = &hud, .n = n, .me = view, .panes = panes, .fly = blank, .n_rounds = ph->n_rounds,
+                     .phase2 = S.boss_seen, .t = t };
+    static char names[PROTO_SEATS][PROTO_NAME_LEN + 1];
+    for (int p = 0; p < n; p++) { v.name[p] = ""; v.color[p] = p % PROTO_SEATS; v.lives[p] = -1; }
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        int p = ph->pane_of[s];
+        if (p < 0 || p >= n) continue;
+        snprintf(names[s], sizeof names[s], "%.*s", PROTO_NAME_LEN, ph->name[s]);
+        v.name[p] = names[s];
+        v.color[p] = s;
+        v.lives[p] = ph->lives[s];
+    }
+    if (!playing) v.watching = v.name[view];
+    art_count(hd_img, &c, &v, t);
+}
 
 /* 미니게임 진행 화면을 큰 그림에 바로 그린다(ui/play_hd.c). 글자 칸으로 보낼 때와 같은 hud를 쓴다.
  * 오른쪽 열에 볼 것(S.watch)은 진행자(-1)에서 시작한다. S.mu를 잡은 채로 부른다 */
@@ -1933,6 +2010,8 @@ static int run_screen(void)
         int art_ok = hd && hd_img->w >= ART_MIN_W && S.have_phase && !S.rejoining && !gate;
         int play_art = art_ok && S.ph.phase == PH_PLAY && S.have_frame;
         int result_art = art_ok && S.ph.phase == PH_VERDICT;
+        /* 카운트다운도 바로 그린다: 규칙 카드에서 진행 화면으로 이어진다. 진행 단계인데 첫 화면이 아직 안 왔으면 그 끝(GO) */
+        int count_art = art_ok && (S.ph.phase == PH_READY || (S.ph.phase == PH_PLAY && !S.have_frame));
         atomic_store(&hd_play_art, play_art);
         double rank_t = (double)(now_ms() - S.phase_at - (S.gate == 2 ? GATE_MS : 0)) / 1000.0, wipe = wipe_progress();
         if (rank_t < 0.0) rank_t = 0.0;
@@ -1944,7 +2023,9 @@ static int run_screen(void)
         } else if (hd && lobby) {
             draw_lobby_hd();
         } else if (hd && card && (card_hd = draw_card_hd())) {
-            /* 그렸다. 단계가 바뀔 때 쓸고 지나가는 것(wipe)은 아래에서 같이 입힌다 */
+            /* 그렸다. 처음 0.3초는 앞 화면이 아래로 떨어진다(draw_card_hd 안에서) */
+        } else if (count_art) {
+            draw_count_hd(S.ph.phase == PH_READY ? (double)(now_ms() - S.phase_at) / 1000.0 : 1.9);
         } else if (play_art) {
             draw_play_hd();
         } else if (result_art) {
@@ -1964,9 +2045,10 @@ static int run_screen(void)
 
         if (hd) {
             if (rank && !fight) hd_rank_from_canvas(full, items, n_items, rank_t);
-            else if (!fight && !lobby && !warn && !card_hd && !play_art && !result_art) hd_from_canvas(full, items, n_items);
-            if (wipe >= 0.0 && !fight && !lobby && !warn) wipe_image(hd_img, wipe);
+            else if (!fight && !lobby && !warn && !card_hd && !count_art && !play_art && !result_art) hd_from_canvas(full, items, n_items);
+            if (wipe >= 0.0 && !fight && !lobby && !warn && !card_hd) wipe_image(hd_img, wipe);
             show_hd();
+            hd_shown = 1;
         } else {
             show(shown);
         }

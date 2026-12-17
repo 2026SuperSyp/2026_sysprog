@@ -61,6 +61,8 @@ int  px_num_c(px_t *p, int cx, int y, const char *s, const pf_ink_t *k);
 /* 두 배로 키운 글자와 큰 숫자. 가로 가운데가 cx다(할 일 한 마디, 마지막 3초처럼 칸 가운데에 크게 띄우는 것) */
 int  px_text_x2(px_t *p, int cx, int y, const char *s, const pf_ink_t *k);
 int  px_num_x2(px_t *p, int cx, int y, const char *s, const pf_ink_t *k);
+/* 큰 숫자를 scale배로(규칙 카드의 카운트다운 3, 2, 1). 윤곽선과 그림자는 격자 칸 단위로 키우지 않는다. 너비를 돌려준다 */
+int  px_num_big(px_t *p, int cx, int y, const char *s, int scale, const pf_ink_t *k);
 
 /* ---- 매끈한 글자 (ui/arcade.c): 읽어야 하는 글 ----
  * size는 한글 한 글자 칸의 높이(격자 칸, 소수여도 된다). x, y는 그 칸의 왼쪽 위다. 영문과 숫자 조각은 칸을 1.38배로 키워

@@ -22,7 +22,8 @@
 #   make boss-train [BRAIN=real] 보스전의 수치를 봇과의 대전으로 맞춤(CPU 수만큼 프로세스를 띄움. 결과는 boss/trained.ini)
 #   make brain-figs              문서에 넣는 뇌 그림을 다시 만듦 (docs/img/brain_*.png. 뇌 자료 필요)
 #   make brain-compare           대조 실험: 진짜 배선과 섞은 배선의 반응을 나란히 봄 (BRAIN=shuffled로 실행도 됨)
-#   make release                 발표용 빌드를 build/release/ 에 만듦 (make MODE=release 와 같다)
+#   make previews                규칙 카드의 미리보기 자료를 다시 만듦 (ui/assets/preview/. 스테이지를 정해 둔 키로 돌려 찍는다)
+#   make release                발표용 빌드를 build/release/ 에 만듦 (make MODE=release 와 같다)
 #
 # 빌드 방식은 두 가지다. 위의 어느 명령에나 MODE=release 를 붙일 수 있다(예: make server MODE=release).
 #   MODE=dev (기본)              build/dev/ 에 만든다. 메모리 검사를 켠다. 만들고 검사할 때 쓴다
@@ -109,7 +110,7 @@ endif
 
 ALL_SRC := $(KIT_SRC) $(HOST_SRC) $(NET_SRC) $(SCREEN_SRC) $(TEST_SRC) $(STAGE_SRC) $(wildcard tools/*.c)
 
-.PHONY: help syscalls test-stage brain-table bossbot boss-train brain-figs all test run bot screen log termbench brain-data brain-groups brain-check brainprobe server client demo-local clean need-stage need-screen test-fail release
+.PHONY: previews help syscalls test-stage brain-table bossbot boss-train brain-figs all test run bot screen log termbench brain-data brain-groups brain-check brainprobe server client demo-local clean need-stage need-screen test-fail release
 all: $(KIT_OBJ) $(STAGE_BIN) $(TOOL_BIN)
 
 # 빌드된 목적 파일에서 부르는 시스템 콜을 세어 보여 준다(tools/syscalls.sh).
@@ -143,6 +144,20 @@ $(B)/stage_$(1): $$(HOST_OBJ) $$(KIT_OBJ) $$(SCREEN_OBJ) $$(patsubst %.c,$(B)/%.
 	$$(CC) $$(LDFLAGS) -o $$@ $$^ $$(LDLIBS)
 endef
 $(foreach s,$(STAGES),$(eval $(call STAGE_RULE,$(s))))
+
+# 규칙 카드의 미리보기 자료를 만드는 도구(tools/preview_cap.c). 스테이지를 이 프로세스 안에서 돌려야 해서 스테이지마다
+# 하나다. 스테이지 실행 파일의 main(core/stage_main.c)은 빼고 붙인다
+PREVIEW_BIN := $(addprefix $(B)/preview_cap_,$(STAGES))
+define PREVIEW_RULE
+$(B)/preview_cap_$(1): $(B)/tools/preview_cap.o $$(filter-out $(B)/core/stage_main.o,$$(HOST_OBJ)) $$(KIT_OBJ) $$(SCREEN_OBJ) $$(patsubst %.c,$(B)/%.o,$$(wildcard stages/$(1)/*.c))
+	@mkdir -p $$(@D)
+	$$(CC) $$(LDFLAGS) -o $$@ $$^ $$(LDLIBS)
+endef
+$(foreach s,$(STAGES),$(eval $(call PREVIEW_RULE,$(s))))
+
+previews: $(PREVIEW_BIN)
+	@mkdir -p ui/assets/preview
+	@for s in $(STAGES); do $(B)/preview_cap_$$s $$s ui/assets/preview/$$s.pvw || exit 1; done
 
 $(B)/screen_preview: $(B)/tools/screen_preview.o $(B)/core/default_screens.o $(KIT_OBJ) $(SCREEN_OBJ)
 	@mkdir -p $(@D)

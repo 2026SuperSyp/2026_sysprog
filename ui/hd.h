@@ -88,16 +88,21 @@ void art_prefs(image_t *im, const prefs_view_t *v, double t);
 void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *const top[], int n_top, double t);
 int  art_backdrop(image_t *im, double t);
 
-/* 미니게임 앞의 규칙 설명(card_hd.c). 할 일 한 마디를 가장 크게, 그 밑에 규칙 세 줄, 오른쪽에 키보드의 생김새대로
- * 놓은 자판(쓰는 키만 밝다), 아래에 누가 준비했는지(자리 셋과 초파리). 글자 칸으로 보낼 때는 scene_card가 그린다.
- * 그림이 너무 작으면(가로 480 미만) 그리지 않고 0을 돌려준다. t는 규칙 설명이 뜬 뒤 흐른 초다 */
+/* 미니게임 앞의 규칙 카드(card_hd.c, 12/18). 진행 화면과 같은 하늘 무대(픽셀 격자)에 그린다. 글자 칸으로 보낼 때는
+ * scene_card와 scene_count가 그린다.
+ *   왼쪽   진행 화면의 내 칸과 같은 자리, 같은 틀에 그 게임의 미리보기(실제 칸을 찍은 장면 2~4장을 되풀이하고 장면마다
+ *          누르는 키를 키 묶음(card_key_layout)에서 눌린 모양으로. ui/preview.h). 미리보기 자료가 없으면 그 칸에 할 일 한마디와 키보드 모양의 큰 자판
+ *   오른쪽 게임 이름(가장 크게), 몇째 판과 할 일, 시프봇의 흰 말풍선(규칙을 한 글자씩 말하고 맨 밑 줄에 누를 키),
+ *          그 밑에 시프봇, 그 옆 땅 위에 참가자들과 초파리가 서 있다(준비하면 깡충 뛰고 머리 위에 체크)
+ *   넘김   앞 화면(보통 판정 화면)이 아래로 떨어지며 카드가 드러난다(art_card_drop)
+ * 그림이 너무 작으면(가로 960 미만, 진행 화면과 같은 한도) 그리지 않고 0을 돌려준다. t는 규칙 카드가 뜬 뒤 흐른 초다 */
 enum { ART_SEAT_EMPTY, ART_SEAT_WAIT, ART_SEAT_READY, ART_SEAT_OUT };   /* 빈 자리, 아직, 준비함, 이번 판은 뛰지 않음 */
 typedef struct {
     const char *name;
     int state;                       /* ART_SEAT_* */
     int color;                       /* 참가자 색의 번호(0~2) */
     int me;                          /* 내 자리 */
-    float fill;                      /* 준비한 뒤 자리가 칠해진 정도(0~1). 막 준비했을 때 왼쪽부터 칠해 보인다 */
+    float fill;                      /* 준비한 뒤 흐른 정도(0~1, 0.35초에 1). 막 준비한 사람이 깡충 뛴다 */
 } art_card_seat_t;
 typedef struct {
     const char *title, *rule, *controls, *verb;     /* 스테이지가 정한 글(include/stage.h). rule은 "+ - !"로 시작하는 줄들 */
@@ -107,6 +112,42 @@ typedef struct {
     uint64_t keys_down;              /* 지금 눌려 있는 키(keycap_bit의 비트). 그 자판이 눌린 모양이 된다 */
 } art_card_t;
 int art_card(image_t *im, const art_card_t *c, double t);
+/* 넘김: 규칙 카드를 그린 im 위에 앞 화면 from(같은 크기)을 아래로 떨어뜨려 얹는다. t가 ART_CARD_DROP 이상이면 아무것도
+ * 하지 않는다 */
+#define ART_CARD_DROP 0.3
+void art_card_drop(image_t *im, const image_t *from, double t);
+/* 규칙 카드와 카운트다운의 때(계산만 한다. tests/test_card.c가 본다) */
+#define CARD_TALK_AT  0.5            /* 말풍선이 말하기 시작하는 때(오른쪽이 들어온 뒤) */
+#define CARD_TALK_CPS 22.0           /* 한 초에 말하는 글자 수 */
+int card_rule_chars(const char *rule);              /* 말풍선에 나오는 글자 수("+ ", "[", "]"와 줄바꿈은 세지 않는다) */
+int card_reveal(double t, int total);               /* t초에 말풍선에 나와 있는 글자 수(0~total) */
+float card_drop_at(double t);                       /* 넘김: 앞 화면이 떨어진 몫(0~1) */
+typedef struct {
+    int say;                         /* 1이면 카드 자리의 말풍선에 "다 준비됐죠? 셋 세면 시작!" */
+    float right_out;                 /* 카드 오른쪽(이름, 규칙)이 오른쪽으로 빠진 격자 칸 수 */
+    float slide;                     /* 진행 화면의 나머지가 들어온 몫(0~1) */
+    int landed;                      /* 1이면 다 들어왔다: 진행 화면의 시프봇을 그대로 쓴다 */
+    float sx, sy;                    /* landed가 아닐 때 시프봇의 자리(격자 칸, 그림의 왼쪽 위) */
+    int digit;                       /* 내 칸에 띄울 숫자(3, 2, 1). GO이면 0 */
+    int go;                          /* 1.5초부터 1: 진행 화면 그대로 */
+} card_count_t;
+card_count_t card_count_at(double t);
+/* 카운트다운의 처음에 참가자 i(0~3, 3은 초파리)가 깡충 뛰어 아래로 빠질 때 올라간 높이(격자 칸, 아래가 +). 떨어지는
+ * 동안 커진다. 0.6초가 지나면 화면 밖이다 */
+float card_exit_dy(int i, double t);
+#define CARD_HOST_X 117              /* 카드에서 시프봇이 서는 자리(격자 칸) */
+#define CARD_HOST_Y 113
+/* 키 묶음: 게임이 쓰는 키(controls)를 키보드에 놓인 모양대로 늘어놓는다. W는 위 줄 가운데, A S D는 아래 줄(F를 쓰면 D 옆),
+ * 스페이스를 쓰면 그 밑에 세 칸 너비. W A S D는 쓰지 않아도 자리를 알게 빈 키로 둔다(used가 0). 미리보기 위와
+ * 미리보기가 없을 때의 큰 자판이 같이 쓴다. 키의 수를 돌려준다(쓰는 키가 하나도 없으면 0) */
+#define CARD_KEYS_MAX 6
+typedef struct {
+    char label[8];                   /* "W", "A", "S", "D", "F", "SPACE" */
+    int col, row, w;                 /* 키 칸 단위의 자리와 너비(스페이스는 3) */
+    int used;                        /* 이 게임이 쓰는 키 */
+} card_key_t;
+int card_key_layout(const char *controls, const char *verb, card_key_t out[CARD_KEYS_MAX]);
+int card_key_is(const card_key_t *k, const char *label);    /* 장면의 키 이름("A", "SPACE", "스페이스")이 이 키인가 */
 
 /* 미니게임 진행 화면(play_hd.c)과 판정 화면(result_hd.c)을 픽셀 격자 그림으로 그린다. 글자 칸으로 보낼 때는
  * compose_stage_frame과 screen_result가 그린다. 그림이 너무 작으면(가로 960 미만) 부르는 쪽이 캔버스를 키운다.
@@ -135,6 +176,20 @@ typedef struct {
 void art_play(image_t *im, const art_play_t *v);
 /* 그림(img_w x img_h)의 픽셀 (px, py)가 내 칸 안이면 1을 돌려주고 칸 기준 좌표를 채운다(마우스) */
 int  art_play_pane_xy(int img_w, int img_h, int px, int py, int *x, int *y);
+/* 진행 화면에서 진행자 시프봇(sipbot_face)이 서는 자리(격자 칸, 그림의 왼쪽 위). 규칙 카드의 카운트다운이 이리로 뛴다 */
+void art_play_host_xy(int *x, int *y);
+/* 위 가운데 판에 쓰는 남은 시간("20.0"). hud->time_hidden이면 "--" */
+void art_play_time_text(const hud_t *h, char *buf, size_t n);
+
+/* 카운트다운(READY 2초)을 규칙 카드에서 진행 화면으로 이어 그린다(card_hd.c). t는 카운트다운이 뜬 뒤 흐른 초다.
+ *   0~0.35초    시프봇의 말풍선에 "다 준비됐죠? 셋 세면 시작!". 게임 이름과 규칙은 오른쪽으로 빠지고 참가자들은 깡충 뛰어
+ *               아래로 빠진다
+ *   0.30~0.55초 시프봇이 빈 하늘을 건너 진행 화면에서 서는 자리(art_play_host_xy)로 뛴다
+ *   0.45~0.75초 진행 화면의 나머지가 들어온다: 위 띠는 위에서, 초파리 칸은 아래에서, 오른쪽 열은 오른쪽에서, 내 명찰은
+ *               아래에서. 다 들어오면 시프봇의 말풍선에 "둘!", "하나!"
+ *   내 칸        카드의 칸을 어둡게 하고 3, 2, 1(0.5초씩). 1.5초부터는 진행 화면 그대로(시프봇 "시작!")
+ * play는 진행 화면을 그릴 것(art_play와 같다. 칸은 비어 있어도 된다. play->hud는 바꾸지 않는다) */
+void art_count(image_t *im, const art_card_t *c, const art_play_t *play, double t);
 
 /* 판정 화면: 참가자마다 단상(높이 = 점수), 초파리 점수의 선, 결과 한 마디와 딱지, 시프봇의 말, 내 보너스 영수증.
  * screen_result가 보이는 것을 모두 같은 때에 보인다. bg는 바탕(0 하늘과 색종이, 1 평행 줄무늬와 깃발 줄, 2 무대 커튼과

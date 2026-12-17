@@ -158,13 +158,20 @@ static int timer_w(int n_rounds, int phase2, int *num_w, int *round_w)
     return TIMER_NUM_X + nw + 3 + rw + 3;
 }
 
+void art_play_time_text(const hud_t *h, char *buf, size_t n)
+{
+    if (h->time_hidden) { snprintf(buf, n, "--"); return; }
+    int left = h->ticks_left > 0 ? h->ticks_left : 0, tenths = (left + 1) / 2;   /* 20틱이 1초: 0.1초 단위 */
+    snprintf(buf, n, "%d.%d", tenths / 10, tenths % 10);
+}
+
 static void timer(px_t *p, const hud_t *h, int n_rounds, int phase2)
 {
     char buf[16];
     int left = h->ticks_left > 0 ? h->ticks_left : 0;
     float frac = h->n_ticks > 0 ? (float)left / (float)h->n_ticks : 0.0f;
-    int tenths = (left + 1) / 2;                           /* 20틱이 1초: 0.1초 단위 */
-    snprintf(buf, sizeof buf, "%d.%d", tenths / 10, tenths % 10);
+    art_play_time_text(h, buf, sizeof buf);
+    if (h->time_hidden) { left = 1 << 20; frac = 1.0f; }  /* 길이를 모를 때는 가득 남은 모습(빨갛게 하지 않는다) */
     int last = left < 60;
     rgb_t top = last ? BAD : PAPER, bot = last ? BAD : (frac < 0.34f ? ACC : lighten(ACC, 0.5f));
     pf_ink_t k = ink_num(top, bot);
@@ -495,15 +502,18 @@ static void column(px_t *p, const art_play_t *v)
         else if (d > 0) { snprintf(buf, sizeof buf, "%d점 앞서요!", d); col = good; }
         else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤져요", -d); col = bad; }
         else snprintf(buf, sizeof buf, "같아요!");
+        if (h->host_say) { snprintf(buf, sizeof buf, "%s", h->host_say); col = INK; }   /* 카운트다운의 "둘!", GO의 "시작!" */
         int sw, sh;                                        /* 시프봇을 먼저 그린다: 귀가 말풍선 뒤로 숨는다 */
         px_sprite_size("sipbot_face", &sw, &sh);
-        int frame = (h->flip > 0 || (h->flip == 0 && d > 0)) ? 1 : ((h->flip < 0 || d < 0) ? 5 : 0);
-        px_sprite(p, "sipbot_face", frame, CX + (CW - sw) / 2, 17, INK, INK, NULL, NULL);
-        px_dialog(p, CX, 8, CW, 15, NULL, BAD, PAPER, INK, CX + CW / 2);
-        column_head(p, "시프봇", darken(BAD, 0.25f), h);
-        tx_fit(TS_T, buf, (float)(CW - 4), fit, sizeof fit);
-        tx_ink_t ck = tink(col);
-        tx_c(p, (float)CX + (float)CW * 0.5f, 8.0f + (15.0f - TS_T) * 0.5f + 0.5f, TS_T, fit, &ck);
+        int frame = h->host_say ? 1 : (h->flip > 0 || (h->flip == 0 && d > 0)) ? 1 : ((h->flip < 0 || d < 0) ? 5 : 0);
+        if (!h->host_hide) {                               /* 카운트다운에서 시프봇이 이 자리로 뛰어오는 동안은 비워 둔다 */
+            px_sprite(p, "sipbot_face", frame, CX + (CW - sw) / 2, 17, INK, INK, NULL, NULL);
+            px_dialog(p, CX, 8, CW, 15, NULL, BAD, PAPER, INK, CX + CW / 2);
+            column_head(p, "시프봇", darken(BAD, 0.25f), h);
+            tx_fit(TS_T, buf, (float)(CW - 4), fit, sizeof fit);
+            tx_ink_t ck = tink(col);
+            tx_c(p, (float)CX + (float)CW * 0.5f, 8.0f + (15.0f - TS_T) * 0.5f + 0.5f, TS_T, fit, &ck);
+        }
         int y = 17 + sh + 1;
         for (int q = 0; q < v->n; q++) {
             if (q == v->me) continue;
@@ -526,6 +536,14 @@ static void lead_badge(px_t *p, const hud_t *h, int x0, int y)
     else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤짐", -d); c = BAD_T; }
     else { snprintf(buf, sizeof buf, "같은 점수"); c = PAPER; }
     px_tag(p, x0, y, 10, TS_T, buf, INK, c, 1);
+}
+
+void art_play_host_xy(int *x, int *y)
+{
+    int sw, sh;
+    px_sprite_size("sipbot_face", &sw, &sh);
+    *x = CX + (CW - sw) / 2;
+    *y = 17;
 }
 
 void art_play(image_t *im, const art_play_t *v)
@@ -560,6 +578,7 @@ void art_play(image_t *im, const art_play_t *v)
     fly_pane(p, v);
     /* 도화선: 두 틀의 윗변에 놓인다(탄 자리는 틀이 그대로 보인다). 불꽃의 자리는 2틱마다 바뀐다 */
     float frac = h->n_ticks > 0 ? (float)(h->ticks_left > 0 ? h->ticks_left : 0) / (float)h->n_ticks : 0.0f;
+    if (h->time_hidden) frac = 1.0f;                       /* 카운트다운: 아직 타기 전 */
     px_fuse(p, MX - T + 1, PY - T, FX + PANE_W + T - 1 - (MX - T + 1), frac, FUSE_A, FUSE_B, HOT, HOT2, h->ticks_left / 2);
     plates(p, v, seat);
     column(p, v);

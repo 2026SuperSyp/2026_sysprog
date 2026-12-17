@@ -209,6 +209,24 @@ int px_num_x2(px_t *p, int cx, int y, const char *s, const pf_ink_t *k)
     return w;
 }
 
+int px_num_big(px_t *p, int cx, int y, const char *s, int scale, const pf_ink_t *k)
+{
+    if (scale < 1) scale = 1;
+    int nw = num_mask(s), w = nw * scale, o = k->outline;
+    if (!p) return w + 2 * o;
+    int x0 = cx - w / 2, lim = used_w + 2 * PAD < MW ? used_w + 2 * PAD : MW;
+    for (int pass = 0; pass < 3; pass++)                    /* 그림자, 윤곽선, 몸통(위 절반 fill, 아래 절반 fill2) */
+        for (int j = PAD; j < PAD + PX_NUM_H; j++)
+            for (int i = PAD; i < lim; i++) {
+                if (!body[j * MW + i]) continue;
+                int gx = x0 + (i - PAD) * scale, gy = y + (j - PAD) * scale;
+                if (pass == 0 && k->sdy) px_rect(p, gx - o, gy - o + k->sdy, scale + 2 * o, scale + 2 * o, k->shadow);
+                if (pass == 1 && o) px_rect(p, gx - o, gy - o, scale + 2 * o, scale + 2 * o, k->line);
+                if (pass == 2) px_rect(p, gx, gy, scale, scale, (j - PAD) * 2 < PX_NUM_H ? k->fill : k->fill2);
+            }
+    return w + 2 * o;
+}
+
 /* ---- 매끈한 글자: 윤곽선 글꼴(hd_text)을 실제 해상도로 ----
  * 글자 하나를 그릴 때마다 작업 그림에 흰 글자로 그려 진하기를 얻고(굵게는 가로로 밀어 한 번 더), 윤곽선은 그 진하기를
  * 사방으로 r픽셀 넓혀 만든다(가로로 넓히고 세로로 넓힌다). 진하기 둘을 적어 두고 같은 글자, 크기, 꾸밈이면 다시 쓴다:
