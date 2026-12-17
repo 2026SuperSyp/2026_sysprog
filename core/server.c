@@ -85,7 +85,8 @@
 #define EVQ_KEEP      64         /* 사건 큐에서 입력이 쓰지 못하게 남겨 두는 칸 */
 #define SCORE_MAX     1000000    /* 한 라운드 점수로 받아 주는 한도 */
 #define BOSS_WIN_BONUS 100       /* 보스전에서 이기고 살아남은 사람에게 더하는 점수 */
-#define BOSS_END_MS    3000      /* 보스전이 끝난 뒤 결과(이겼다, 졌다)를 보여 주는 시간. 그 뒤에 랭킹으로 간다 */
+#define BOSS_END_MS    3000      /* 보스전이 끝난 뒤 결과(이겼다, 졌다)를 보여 주는 시간. 그 뒤에 랭킹으로 간다.
+                                    결정타 정지(boss.h의 BOSS_FINISH_MS)는 따로 더한다 */
 #define BOSS_INTRO_MS  7000      /* 보스전을 시작하기 전에 등장 컷(2초, boss_view.h의 BOSS_VIEW_WARN_MS)과 키 안내(5초)를
                                     보여 주는 시간. 그동안 초파리는 움직이지 않는다 */
 #define BOSS_START_HP  3         /* 보스전에 들어간 사람의 체력. 미니게임에서 남은 기회와 무관하게 모두 같다 */
@@ -704,6 +705,7 @@ static uint8_t stage_buf[PROTO_MAX_LEN];
 static void start_round(void);
 static int phase2_on;                        /* 지금 도는 스테이지는 보스전의 2페이즈다(아래 "보스전") */
 static int phase2_done;                      /* 이번 보스전에서 2페이즈를 이미 했다(또는 하지 못했다) */
+static int phase2_hold;                      /* 2페이즈로 넘어가기 전에 싸움을 멈춰 둔 남은 틱(boss.h의 BOSS_PHASE2_HOLD) */
 static void phase2_abort(void);
 
 /* 그 자리에 사람이 있는 것으로 치는가. 접속해 있거나, 끊겼지만 아직 기다려 주는 중이다 */
@@ -1073,6 +1075,7 @@ static void boss_send(const float *stim, const float *rate)
     boss_brain_msg_t head;
     uint8_t flags = 0;
     boss_snapshot(&boss, &snap);
+    if (phase2_hold > 0) snap.hold = (uint8_t)(BOSS_HOLD_PHASE2 | (phase2_hold & BOSS_HOLD_TICKS));
     memcpy(buf, &snap, sizeof snap);
     memset(&head, 0, sizeof head);
     for (int g = 0; stim && rate && g < BRAIN_GROUP_COUNT && g < PROTO_GROUPS; g++) {
@@ -1109,7 +1112,7 @@ static void start_boss(void)
     }
     if (n == 0) { finish_game(); return; }
     boss_over = 0;
-    phase2_done = phase2_on = 0;
+    phase2_done = phase2_on = phase2_hold = 0;
     boss_init(&boss, &c, game_seed ^ 0xB055u, n, lives);
     brain_host_reset(game_seed, boss_brain);
     memset(&st.info, 0, sizeof st.info);
@@ -1189,21 +1192,40 @@ static void finish_phase2(void)
     finish_boss();
 }
 
+/* 한 틱. 뇌는 이번 틱의 자극과 반응을 적어 둔다(멈춘 동안 같은 뇌 표시를 다시 보낸다) */
+static float boss_stim[BRAIN_GROUP_COUNT], boss_rate[BRAIN_GROUP_COUNT];
+
 static void boss_step(void)
 {
-    float stim[BRAIN_GROUP_COUNT], rate[BRAIN_GROUP_COUNT];
+    float *stim = boss_stim, *rate = boss_rate;
     brain_host_begin_tick();
     boss_stimulus(&boss, stim);
     for (int g = 0; g < BRAIN_GROUP_COUNT; g++) if (stim[g] > 0.0f) brain_stimulate((brain_group_t)g, stim[g]);
     for (int g = 0; g < BRAIN_GROUP_COUNT; g++) rate[g] = brain_rate((brain_group_t)g);
     brain_host_end_tick();
     boss_tick(&boss, rate);
+    /* 초파리의 체력이 기준 이하가 됐다: 그 자리에서 싸움을 멈추고(BOSS_PHASE2_HOLD틱) 2페이즈로 간다. 멈춘 동안은
+     * 틱을 돌리지 않고 키도 받지 않으며, 같은 상태에 남은 틱을 적어 보낸다. 클라이언트는 처음 몇 틱을 그대로 멈춰 두었다가
+     * "2페이즈"를 찍는다. 넘어가는 일은 on_deadline이 남은 틱을 다 센 뒤에 한다 */
+    if (boss.outcome == BOSS_GOING && !phase2_done && boss.cfg.phase2_hp > 0.0f &&
+        (float)boss.fly.hp <= (float)boss.fly.hp_max * boss.cfg.phase2_hp) {
+        phase2_hold = BOSS_PHASE2_HOLD;
+        fprintf(stderr, "서버: 초파리 체력 %d/%d, 2페이즈 기준 이하. %d틱 멈춘 뒤 2페이즈로 갑니다\n",
+                boss.fly.hp, boss.fly.hp_max, BOSS_PHASE2_HOLD);
+    }
     boss_send(stim, rate);
-    /* 승패가 났으면 여기서 멈춘다. 방금 보낸 상태에 결과가 들어 있어서 클라이언트가 그것을 그린다.
-     * 점수를 매기고 랭킹으로 넘어가는 일(finish_boss)은 BOSS_END_MS 뒤에 한다 */
+    /* 승패가 났으면 여기서 멈춘다. 방금 보낸 상태에 결과가 들어 있어서 클라이언트가 그것을 그린다(결정타면 그 장면을
+     * BOSS_FINISH_MS 동안 멈춰 보여 준 뒤에 결과를 띄운다). 점수를 매기고 랭킹으로 넘어가는 일(finish_boss)은 그 뒤에 한다 */
     if (boss.outcome != BOSS_GOING) boss_over = 1;
-    else if (!phase2_done && boss.cfg.phase2_hp > 0.0f && (float)boss.fly.hp <= (float)boss.fly.hp_max * boss.cfg.phase2_hp)
-        start_phase2();
+}
+
+/* 2페이즈 앞의 멈춤을 한 틱 센다. 다 셌으면 2페이즈로 간다. 다시 보내는 상태에는 사건을 싣지 않는다: 멈춘 틱의 사건
+ * (맞힘 등)이 거듭 오면 클라이언트가 그때마다 새 사건으로 알고 맞은 번쩍임을 멈춤 내내 이어 그린다 */
+static void boss_hold_step(void)
+{
+    boss.n_ev = 0;
+    if (--phase2_hold > 0) { boss_send(boss_stim, boss_rate); return; }
+    start_phase2();
 }
 
 /* ---- 남은 시간 넘기기 -----------------------------------------------------------
@@ -1359,9 +1381,10 @@ static void on_deadline(void)
     }
     case PH_BOSS:
         if (boss_over) { finish_boss(); break; }         /* 결과를 보여 준 시간이 지났다. 랭킹으로 간다 */
-        boss_step();
+        if (phase2_hold > 0) boss_hold_step();           /* 2페이즈 앞에서 멈춰 있다 */
+        else boss_step();
         if (phase != PH_BOSS) break;                     /* 2페이즈로 넘어갔다 */
-        if (boss_over) { deadline = now + (opt.fast ? 100 : BOSS_END_MS); break; }
+        if (boss_over) { deadline = now + (opt.fast ? 100 : BOSS_END_MS + BOSS_FINISH_MS); break; }
         if (opt.tick_ms > 0 || opt.fast) deadline = opt.tick_ms > 0 ? now + opt.tick_ms : now;
         else tick_by_timer(now);
         break;
@@ -1524,6 +1547,8 @@ static void on_input(const event_t *e)
         /* 못 보낸 입력은 버린다. 통로가 가득 찼거나 스테이지가 이미 끝낸 것이다. 여기서 라운드를 무효로
          * 하면 스테이지가 끝내면서 보낸 결과까지 버리게 된다. 결과 없이 끝난 것인지는 읽는 쪽이 가린다 */
         (void)msg_send_once(st.to, MSG_INPUT, 0, 0, &out, sizeof out);
+    } else if (phase == PH_BOSS && phase2_hold > 0) {
+        return;                                          /* 2페이즈 앞에서 멈춘 동안은 키와 시선을 받지 않는다 */
     } else if (phase == PH_BOSS && seats[s].pane >= 0 && ie.kind == IN_KEY) {
         /* 보스전의 키. A와 D는 옆걸음이고 방향키 좌우는 도는 키다(마우스가 없을 때와 봇이 쓴다).
          * C는 살금살금을 켜고 끈다. R은 막기, 스페이스는 뛰어오르기, E는 무기 쓰기다(마우스 왼쪽 버튼도 E로 온다).

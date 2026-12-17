@@ -92,6 +92,79 @@ float boss_view_fly_lift(const boss_snap_t *b)
     return shown + (want > 0.2f && !perch ? 0.06f * sinf((float)b->tick * 0.45f) : 0.0f);
 }
 
+/* ---- 연출에서 계산만 하는 곳(boss_view.h) -------------------------------------------- */
+static const boss_cfg_t *cfg_or_default(const boss_cfg_t *c)
+{
+    static boss_cfg_t def;
+    static int have;
+    if (c) return c;
+    if (!have) { boss_cfg_default(&def); have = 1; }
+    return &def;
+}
+
+int boss_view_charge(const boss_snap_t *b, const boss_cfg_t *c, boss_charge_fx_t *o)
+{
+    static boss_state_t map;                         /* 벽 배치만 쓴다(boss_charge_reach가 계산부와 같은 벽 판정을 한다) */
+    static int have;
+    memset(o, 0, sizeof *o);
+    if (b->outcome != BOSS_GOING || b->fly.hp <= 0 || b->fly.stun || b->fly.air) return 0;
+    if (!b->fly.windup && !b->fly.charging) return 0;
+    c = cfg_or_default(c);
+    if (!have) { boss_cfg_t d; boss_cfg_default(&d); boss_init(&map, &d, 0, 1, NULL); have = 1; }
+    map.cfg = *c;
+    map.cfg.fly_radius -= 0.01f;                     /* 받은 자리는 1/256칸 단위라 벽에 붙은 초파리가 벽 안으로 반올림될 수 있다 */
+    float a = (float)b->fly.ang * TWO_PI / 65536.0f, x = (float)b->fly.x / BOSS_FIX, y = (float)b->fly.y / BOSS_FIX;
+    int left = b->fly.windup ? c->charge_ticks : b->fly.charging;          /* 겨누는 중이면 다 달릴 길, 달리는 중이면 남은 길 */
+    float reach = boss_charge_reach(&map, x, y, a, c->charge_speed * (float)left);
+    o->x0 = x;
+    o->y0 = y;
+    o->x1 = x + cosf(a) * reach;
+    o->y1 = y + sinf(a) * reach;
+    o->half = c->fly_radius + c->player_radius;
+    o->running = b->fly.windup == 0;
+    o->ready = o->running ? 1.0f : clamp01(1.0f - (float)b->fly.windup / (float)(c->charge_windup > 0 ? c->charge_windup : 1));
+    return 1;
+}
+
+/* 날갯짓까지의 시계(wave_in)는 초파리가 붙어 있거나 떠 있는 동안 서 있다. 그때는 예고하지 않는다 */
+int boss_view_wave_warn(const boss_snap_t *b)
+{
+    if (b->outcome != BOSS_GOING || b->fly.hp <= 0 || b->fly.stun || b->fly.air || b->fly.wave_in > BOSS_VIEW_WAVE_WARN) return -1;
+    return b->fly.wave_in;
+}
+
+int boss_view_phase2_age(const boss_snap_t *b)
+{
+    int left = b->hold & BOSS_HOLD_TICKS;
+    if ((b->hold & ~BOSS_HOLD_TICKS) != BOSS_HOLD_PHASE2 || left < 1 || left > BOSS_PHASE2_HOLD) return -1;
+    return BOSS_PHASE2_HOLD - left;
+}
+
+int boss_view_finisher(const boss_snap_t *b)
+{
+    int alive = 0;
+    if (b->outcome == BOSS_PLAYERS_WIN && b->fly.hp <= 0) return BOSS_FINISH_BLOW;
+    if (b->outcome != BOSS_FLY_WINS) return BOSS_FINISH_NONE;
+    for (int i = 0; i < b->n_players && i < BOSS_PLAYERS; i++) alive += b->p[i].alive != 0;
+    return alive ? BOSS_FINISH_NONE : BOSS_FINISH_WIPE;
+}
+
+int boss_view_eye(const boss_snap_t *b, const boss_view_t *v)
+{
+    int n = b->n_players < BOSS_PLAYERS ? b->n_players : BOSS_PLAYERS, watch;
+    if (n <= 0) return -1;
+    if (v->me >= 0 && v->me < n && b->p[v->me].alive) return v->me;
+    watch = (v->watch % n + n) % n;
+    for (int k = 0; k < n; k++)                      /* 고른 사람부터 차례로, 살아 있는 사람을 찾는다 */
+        if (b->p[(watch + k) % n].alive) return (watch + k) % n;
+    if (b->outcome == BOSS_GOING) return -1;
+    if (v->me >= 0 && v->me < n) return v->me;      /* 모두 쓰러져 끝났다: 쓰러진 눈으로 마지막 순간을 본다 */
+    int last = -1;
+    for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
+        if (b->ev[k].kind == BOSS_EV_DEATH && b->ev[k].who < n) last = b->ev[k].who;
+    return last >= 0 ? last : watch;
+}
+
 /* ---- 벽 ---------------------------------------------------------------------------- */
 /* 거리에 따른 밝기 단계(0이 가장 밝다). 단계가 n개다 */
 static int shade_of(float d, int n)
@@ -206,7 +279,8 @@ static void draw_fly(canvas_t *c, const boss_snap_t *b, const thing_t *t, float 
     float front = len > 1e-4f ? (hx * tx + hy * ty) / len : 1.0f, cross = len > 1e-4f ? (hx * ty - hy * tx) / len : 0.0f;
     int face = front > 0.5f ? 0 : (front < -0.5f ? 1 : 2), turn = cross > 0.0f ? -1 : 1;
     color_t body = b->fly.stun ? C_GRAY2 : C_FLY_BODY;
-    if ((b->fly.windup || b->fly.charging) && (b->tick / 2) % 2) body = C_RED;          /* 돌진하려 한다 */
+    /* 돌진하려 한다: 4틱씩 붉어졌다 돌아온다(초당 2.5번. 그보다 자주 깜빡이면 눈에 해롭다) */
+    if ((b->fly.windup || b->fly.charging) && (b->tick / 4) % 2) body = C_RED;
     for (int x = cx - half; x <= cx + half; x++) {
         if (x < 0 || x >= VW || t->depth >= zbuf[x]) continue;
         for (int y = cy - half; y <= cy + half; y++) {
@@ -402,13 +476,17 @@ static void draw_weapon(canvas_t *c, const boss_snap_t *b, int me)
 }
 
 /* 오른쪽 위의 작은 지도. my_ang은 내가 보는 방향이다(me가 0 이상일 때) */
-static void draw_minimap(canvas_t *c, const boss_snap_t *b, int me, float my_ang)
+static void draw_minimap(canvas_t *c, const boss_snap_t *b, const boss_view_t *v, int me, float my_ang)
 {
     const int cell = 2 * BIG, dot = BIG, ox = VW - BOSS_MAP * cell - 2, oy = VY + 2;
+    boss_charge_fx_t lane;
     ui_rect(c, ox - 1, oy - 1, BOSS_MAP * cell + 2, BOSS_MAP * cell + 2, C_BLACK);
     for (int y = 0; y < BOSS_MAP; y++)
         for (int x = 0; x < BOSS_MAP; x++)
             if (wall[y][x]) ui_rect(c, ox + x * cell, oy + y * cell, cell, cell, C_GRAY2);
+    if (boss_view_charge(b, v->cfg, &lane))          /* 돌진이 달려갈 길 */
+        ui_line(c, ox + (int)(lane.x0 * (float)cell), oy + (int)(lane.y0 * (float)cell),
+                ox + (int)(lane.x1 * (float)cell), oy + (int)(lane.y1 * (float)cell), C_ORANGE);
     ui_rect(c, ox + b->fly.x * cell / BOSS_FIX - dot, oy + b->fly.y * cell / BOSS_FIX - dot, 3 * dot, 3 * dot,
             b->fly.stun ? C_ORANGE : (b->fly.air ? C_YELLOW : C_RED));
     for (int i = 0; i < b->n_players && i < BOSS_PLAYERS; i++) {
@@ -586,7 +664,7 @@ static void draw_bars(canvas_t *c, const boss_snap_t *b, const boss_view_t *v, i
     ui_text(c, CW - 2 - ui_text_w(line), 3, line, b->ticks_left < 600 ? C_WARN : C_TEXT);
 
     int y = VY + VH + 2;
-    if (eye < 0) { ui_text(c, 2, y, "모두 쓰러졌다", C_GRAY3); return; }
+    if (eye < 0 || !b->p[eye].alive) { ui_text(c, 2, y, "모두 쓰러졌다", C_GRAY3); return; }
     if (eye != v->me) {
         snprintf(line, sizeof line, "관전 %.10s   Tab 다른 사람", v->name[eye] ? v->name[eye] : "");
         ui_text(c, 2, y, line, pcol[eye]);
@@ -718,7 +796,9 @@ static void draw_death(canvas_t *c, float t)
 static void draw_outcome(canvas_t *c, const boss_snap_t *b, int end_ms)
 {
     if (b->outcome == BOSS_GOING) return;
-    float t = end_ms < 0 ? 0.0f : (float)end_ms / 1000.0f;
+    if (boss_view_finisher(b) != BOSS_FINISH_NONE) end_ms -= BOSS_FINISH_MS;      /* 결정타: 멈춘 장면을 먼저 */
+    if (end_ms < 0) return;
+    float t = (float)end_ms / 1000.0f;
     int win = b->outcome == BOSS_PLAYERS_WIN, alive = 0;
     if (win) draw_fireworks(c, t);
     else draw_death(c, t);
@@ -735,19 +815,33 @@ static void draw_outcome(canvas_t *c, const boss_snap_t *b, int end_ms)
     ui_text(c, (VW - sw) / 2, by + 26, sub, C_TEXT);
 }
 
+/* 2페이즈 앞의 멈춤: 처음 6틱은 그대로 두고, 그 뒤에 가운데의 검은 띠에 "2페이즈"를 찍는다(boss_view_hd.c의 draw_phase2) */
+static void draw_phase2(canvas_t *c, int age)
+{
+    if (age < 6) return;
+    const char *sub = "초파리가 쫓아온다! 한 명만 살아도 이긴다";
+    int cy = VY + VH * 2 / 5, sw = ui_text_w(sub);
+    ui_rect(c, 0, cy - 22, VW, 46, C_BLACK);
+    ui_rect(c, 0, cy - 22, VW, 1, C_YELLOW);
+    ui_rect(c, 0, cy + 23, VW, 1, C_YELLOW);
+    compose_shout(c, VW / 2, cy - 19, VW - 8, "2페이즈", C_YELLOW);
+    ui_text(c, (VW - sw) / 2, cy + 8, sub, C_TEXT);
+}
+
 /* 3D 화면 위에 얹는 것: 손에 든 무기, 가운데 표시, 작은 지도, 뇌 표시, 짧은 키 안내, 알림, 상태 줄, 결과.
  * 얹는 면의 좌표로 그린다(set_view를 얹는 면의 크기로 부른 뒤). eye_ang은 지금 보는 눈의 방향이다 */
 static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v, int eye, float eye_ang)
 {
     if (eye < 0) {                                   /* 볼 사람이 없다: 지도와 뇌만 */
         ui_rect(c, 0, VY, VW, VH, C_BG);
-        draw_minimap(c, b, -1, 0.0f);
+        draw_minimap(c, b, v, -1, 0.0f);
         draw_brain_box(c, b, v);
         draw_bars(c, b, v, eye);
         draw_outcome(c, b, v->end_ms);
         return;
     }
-    if (eye == v->me) {
+    int p2 = boss_view_phase2_age(b);
+    if (eye == v->me && b->p[eye].alive) {
         /* 가운데 표시. 방금 맞혔으면 빨갛고, 살금살금이 켜져 있으면 하늘색이다 */
         const int a = 3 * BIG, cx = VW / 2, cy = VY + VH / 2;
         color_t col = v->hit_ms >= 0 && v->hit_ms < 250 ? C_RED : (b->p[eye].sneak ? C_CYAN : C_WHITE);
@@ -755,9 +849,9 @@ static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v
         ui_rect(c, cx - a, cy, 2 * a + BIG, BIG, col);
         ui_rect(c, cx, cy - a, BIG, 2 * a + BIG, col);
     }
-    draw_minimap(c, b, eye, eye_ang);
+    draw_minimap(c, b, v, eye, eye_ang);
     int left = draw_brain_box(c, b, v), right = VW - BOSS_MAP * 2 * BIG - 6;
-    if (eye == v->me && b->outcome == BOSS_GOING) draw_legend(c, b->p[eye].sneak);
+    if (eye == v->me && b->p[eye].alive && b->outcome == BOSS_GOING && p2 < 0) draw_legend(c, b->p[eye].sneak);
 
     /* 알림: 내가 맞았다(테두리), 돌진이 나를 겨눈다, 날갯짓, 끈끈이에 붙었다 */
     if (v->hurt_ms >= 0 && v->hurt_ms < 300) {
@@ -774,7 +868,7 @@ static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v
     else if (b->fly.feeding) { note = "먹고 있다! C 살금살금"; note_col = C_GOOD; }
     else if (b->fly.stun) note = "붙었다! 지금이다";
     else if (b->fly.air) note = "달아났다! C 살금살금";
-    if (note && b->outcome == BOSS_GOING) {          /* 가운데에 놓되, 왼쪽의 뇌 표시와 오른쪽의 작은 지도를 피한다 */
+    if (note && b->outcome == BOSS_GOING && p2 < 0) {   /* 가운데에 놓되, 왼쪽의 뇌 표시와 오른쪽의 작은 지도를 피한다 */
         int w = ui_text_w(note), x = (VW - w) / 2;
         if (x + w > right) x = right - w;
         if (x < left + 2) x = left + 2;
@@ -782,6 +876,7 @@ static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v
         ui_text(c, x, VY + 4, note, note_col);
     }
     draw_bars(c, b, v, eye);
+    if (p2 >= 0) draw_phase2(c, p2);
     draw_outcome(c, b, v->end_ms);
 }
 
@@ -853,12 +948,8 @@ void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v)
         return;
     }
 
-    if (v->me >= 0 && v->me < b->n_players && b->p[v->me].alive) eye = v->me;
-    int n = b->n_players < BOSS_PLAYERS ? b->n_players : BOSS_PLAYERS;
-    for (int k = 0; eye < 0 && k < n; k++) {         /* 고른 사람부터 차례로, 살아 있는 사람을 찾는다 */
-        int i = ((v->watch % n + n) % n + k) % n;
-        if (b->p[i].alive) eye = i;
-    }
+    eye = boss_view_eye(b, v);
+    int fin = v->end_ms >= 0 ? boss_view_finisher(b) : BOSS_FINISH_NONE;
 
     float eye_ang = 0.0f;
     ui_clear(full, C_BLACK);
@@ -868,7 +959,12 @@ void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v)
         eye_ang = (float)(eye == v->me && v->look_on ? v->look_ang : b->p[eye].ang) * TWO_PI / 65536.0f;
         EZ = BOSS_VIEW_EYE_H + (eye == v->me && v->z_on ? v->z : (float)b->p[eye].z / 100.0f);      /* 뛰어오른 만큼 올라간다 */
         set_view(W, H, hud);
-        draw_walls(full, px, py, cosf(eye_ang), sinf(eye_ang));
+        if (fin != BOSS_FINISH_NONE) {               /* 결정타: 벽과 바닥을 단색으로 바꿔 초파리와 사람만 남긴다 */
+            ui_rect(full, 0, VY, VW, VH, fin == BOSS_FINISH_BLOW ? CX_SLATE : CX_MAROON);
+            for (int x = 0; x < VW; x++) zbuf[x] = 1e9f;
+        } else {
+            draw_walls(full, px, py, cosf(eye_ang), sinf(eye_ang));
+        }
         draw_things(full, b, eye, px, py, cosf(eye_ang), sinf(eye_ang));
     }
     if (hud == 1) {

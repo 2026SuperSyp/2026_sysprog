@@ -1,0 +1,207 @@
+/* 보스전 연출에서 계산만 하는 곳을 본다(boss/boss_view.c의 boss_view_* 와 ui/fx_wipe.c).
+ *   - 돌진 예고: 겨누는 동안과 달리는 동안에만 있다. 띠는 초파리의 자리에서 보는 방향으로 돌진이 실제로 가는 길이
+ *     (boss_charge_reach)만큼이고, 너비는 부딪히는 거리다. 겨누기가 지난 정도는 처음 0, 절반이면 0.5, 달리면 1이다
+ *   - 날갯짓 예고: 날갯짓까지 BOSS_VIEW_WAVE_WARN틱 안이고 초파리가 붙거나 떠 있지 않을 때만 남은 틱을 준다
+ *   - 2페이즈 앞의 멈춤: 서버가 적은 hold에서 멈춘 뒤 지난 틱을 꺼낸다
+ *   - 결정타: 초파리를 쓰러뜨린 것과 모두 쓰러진 것만이다(시간이 다 된 것, 아직 싸우는 것은 아니다)
+ *   - 모두 쓰러졌을 때 볼 눈: 내가 참가자였으면 내 눈, 관전자면 마지막에 쓰러진 사람의 눈
+ *   - 보스전에 들어갈 때의 넘김: 단계마다 화면이 가운데로 줄어들고 끝에는 다 검다. 바깥은 검고 가운데는 원래 그림이다 */
+#include "boss/boss_view.h"
+#include "ui/fx_wipe.h"
+#include "ui/hd.h"
+#include "t.h"
+
+#include <math.h>
+#include <string.h>
+
+static boss_state_t S;
+static boss_cfg_t C;
+
+static void fresh(boss_snap_t *b, int n)
+{
+    int lives[3] = { 3, 3, 3 };
+    boss_cfg_default(&C);
+    boss_init(&S, &C, 7, n, lives);
+    boss_snapshot(&S, b);
+}
+
+static void place_fly(boss_snap_t *b, float x, float y, float ang)
+{
+    b->fly.x = (int16_t)(x * BOSS_FIX);
+    b->fly.y = (int16_t)(y * BOSS_FIX);
+    b->fly.ang = (uint16_t)((int)(ang / 6.2831853f * 65536.0f) & 0xffff);
+}
+
+static void charge(void)
+{
+    boss_snap_t b;
+    boss_charge_fx_t fx;
+    fresh(&b, 1);
+    place_fly(&b, 8.5f, 4.0f, 1.5707963f);                       /* 아래(+y)를 본다 */
+    T_EQ_INT(boss_view_charge(&b, &C, &fx), 0);                  /* 겨누지도 달리지도 않는다 */
+
+    b.fly.windup = (uint8_t)C.charge_windup;                     /* 겨누기 시작 */
+    b.fly.target = 0;
+    T_EQ_INT(boss_view_charge(&b, &C, &fx), 1);
+    T_EQ_INT(fx.running, 0);
+    T_CHECK(fabsf(fx.ready) < 1e-4f);
+    T_CHECK(fabsf(fx.x0 - 8.5f) < 0.01f && fabsf(fx.y0 - 4.0f) < 0.01f);
+    float full = C.charge_speed * (float)C.charge_ticks;
+    float want = boss_charge_reach(&S, 8.5f, 4.0f, 1.5707963f, full);
+    T_CHECK(fabsf(fx.x1 - 8.5f) < 0.02f && fabsf(fx.y1 - (4.0f + want)) < 0.02f);
+    T_CHECK(fabsf(fx.half - (C.fly_radius + C.player_radius)) < 1e-4f);
+
+    b.fly.windup = (uint8_t)(C.charge_windup / 2);
+    boss_view_charge(&b, &C, &fx);
+    T_CHECK(fabsf(fx.ready - 0.5f) < 0.01f);
+
+    /* 달리는 중: 남은 틱만큼만 간다. 벽 가까이면 벽 앞에서 끝난다 */
+    b.fly.windup = 0;
+    b.fly.charging = 4;
+    T_EQ_INT(boss_view_charge(&b, &C, &fx), 1);
+    T_EQ_INT(fx.running, 1);
+    T_CHECK(fabsf(fx.ready - 1.0f) < 1e-4f);
+    T_CHECK(fabsf(fx.y1 - (4.0f + 4.0f * C.charge_speed)) < 0.02f);
+    place_fly(&b, 8.5f, 15.0f, 1.5707963f);
+    b.fly.charging = (uint8_t)C.charge_ticks;
+    boss_view_charge(&b, &C, &fx);
+    T_CHECK(fx.y1 < 16.45f && fx.y1 > 15.9f);                    /* 아래 벽(y 17)에 몸(0.6)이 닿기 전 */
+
+    /* 끈끈이에 붙었거나 쓰러졌으면 예고가 없다 */
+    b.fly.stun = 30;
+    T_EQ_INT(boss_view_charge(&b, &C, &fx), 0);
+    b.fly.stun = 0;
+    b.fly.hp = 0;
+    T_EQ_INT(boss_view_charge(&b, &C, &fx), 0);
+    /* 설정이 없으면 기본값으로 센다 */
+    b.fly.hp = 10;
+    T_EQ_INT(boss_view_charge(&b, NULL, &fx), 1);
+}
+
+static void wave(void)
+{
+    boss_snap_t b;
+    fresh(&b, 1);
+    b.fly.wave_in = 200;
+    T_EQ_INT(boss_view_wave_warn(&b), -1);
+    b.fly.wave_in = BOSS_VIEW_WAVE_WARN;
+    T_EQ_INT(boss_view_wave_warn(&b), BOSS_VIEW_WAVE_WARN);
+    b.fly.wave_in = 3;
+    T_EQ_INT(boss_view_wave_warn(&b), 3);
+    b.fly.stun = 10;                                              /* 붙어 있으면 날갯짓까지의 시계가 서 있다 */
+    T_EQ_INT(boss_view_wave_warn(&b), -1);
+    b.fly.stun = 0;
+    b.fly.air = 5;                                                /* 떠 있어도 */
+    T_EQ_INT(boss_view_wave_warn(&b), -1);
+}
+
+static void phase_hold(void)
+{
+    boss_snap_t b;
+    fresh(&b, 2);
+    T_EQ_INT(boss_view_phase2_age(&b), -1);
+    b.hold = BOSS_HOLD_PHASE2 | BOSS_PHASE2_HOLD;                 /* 멈춘 첫 틱 */
+    T_EQ_INT(boss_view_phase2_age(&b), 0);
+    b.hold = BOSS_HOLD_PHASE2 | 1;                                /* 마지막 틱 */
+    T_EQ_INT(boss_view_phase2_age(&b), BOSS_PHASE2_HOLD - 1);
+    b.hold = 5;                                                   /* 종류가 없는 값은 멈춤이 아니다 */
+    T_EQ_INT(boss_view_phase2_age(&b), -1);
+}
+
+static void finisher(void)
+{
+    boss_snap_t b;
+    fresh(&b, 2);
+    T_EQ_INT(boss_view_finisher(&b), BOSS_FINISH_NONE);
+    b.outcome = BOSS_PLAYERS_WIN;
+    b.fly.hp = 0;
+    T_EQ_INT(boss_view_finisher(&b), BOSS_FINISH_BLOW);
+    b.outcome = BOSS_FLY_WINS;                                    /* 시간이 다 됐다: 살아 있는 사람이 있다 */
+    b.fly.hp = 30;
+    T_EQ_INT(boss_view_finisher(&b), BOSS_FINISH_NONE);
+    b.p[0].alive = b.p[1].alive = 0;                              /* 모두 쓰러졌다 */
+    T_EQ_INT(boss_view_finisher(&b), BOSS_FINISH_WIPE);
+}
+
+static void eye(void)
+{
+    boss_snap_t b;
+    boss_view_t v;
+    fresh(&b, 3);
+    memset(&v, 0, sizeof v);
+    v.me = 1;
+    T_EQ_INT(boss_view_eye(&b, &v), 1);                           /* 살아 있으면 내 눈 */
+    b.p[1].alive = 0;
+    v.watch = 2;
+    T_EQ_INT(boss_view_eye(&b, &v), 2);                           /* 쓰러졌으면 고른 사람부터 살아 있는 사람 */
+    b.p[0].alive = b.p[2].alive = 0;
+    b.outcome = BOSS_FLY_WINS;
+    T_EQ_INT(boss_view_eye(&b, &v), 1);                           /* 모두 쓰러졌다: 내 눈으로 마지막 순간을 본다 */
+    v.me = -1;                                                    /* 관전자: 마지막에 쓰러진 사람 */
+    b.n_ev = 1;
+    b.ev[0] = (boss_event_t){ BOSS_EV_DEATH, 2, 0, 0 };
+    T_EQ_INT(boss_view_eye(&b, &v), 2);
+    b.n_ev = 0;                                                   /* 사건을 놓쳤으면 고른 사람 */
+    v.watch = 0;
+    T_EQ_INT(boss_view_eye(&b, &v), 0);
+    b.outcome = BOSS_GOING;                                       /* 아직 끝나지 않았는데 아무도 없다: 볼 눈이 없다 */
+    T_EQ_INT(boss_view_eye(&b, &v), -1);
+}
+
+static void shrink(void)
+{
+    T_CHECK(fx_shrink_scale(-1) < 0.0f);
+    T_CHECK(fx_shrink_scale(FX_SHRINK_MS) < 0.0f);
+    float last = 1.0f;
+    for (int ms = 0; ms < FX_SHRINK_MS; ms += 10) {               /* 줄어들기만 한다 */
+        float s = fx_shrink_scale(ms);
+        T_CHECK(s >= 0.0f && s < 1.0f && s <= last);
+        last = s;
+    }
+    T_CHECK(fx_shrink_scale(FX_SHRINK_MS - 1) == 0.0f);           /* 끝에는 다 검다 */
+    int steps = 0;
+    float prev = -1.0f;
+    for (int ms = 0; ms < FX_SHRINK_MS; ms++)
+        if (fx_shrink_scale(ms) != prev) { steps++; prev = fx_shrink_scale(ms); }
+    T_CHECK(steps >= 4 && steps <= 8);                            /* 몇 단계로 끊어 그린다(장마다 다 보내지 않게) */
+
+    image_t *im = image_new(240, 134);
+    T_CHECK(im != NULL);
+    if (!im) return;
+    for (int i = 0; i < 240 * 134 * 3; i++) im->px[i] = (uint8_t)(100 + i % 7);
+    uint8_t mid[3];
+    memcpy(mid, im->px + (67 * 240 + 120) * 3, 3);
+    fx_shrink_image(im, 0.5f);
+    T_CHECK(im->px[0] == 0 && im->px[1] == 0 && im->px[2] == 0);                /* 바깥은 검다 */
+    const uint8_t *m = im->px + (67 * 240 + 120) * 3;
+    T_CHECK(m[0] == mid[0] && m[1] == mid[1] && m[2] == mid[2]);                 /* 가운데는 원래 그림 */
+    fx_shrink_image(im, 0.0f);
+    int lit = 0;
+    for (int i = 0; i < 240 * 134 * 3; i++) lit += im->px[i] != 0;
+    T_EQ_INT(lit, 0);
+    image_free(im);
+
+    canvas_t *c = canvas_new(240, 134);
+    T_CHECK(c != NULL);
+    if (!c) return;
+    ui_clear(c, C_WHITE);
+    fx_shrink_canvas(c, 0.5f);
+    T_EQ_INT(c->px[0], C_BLACK);
+    T_EQ_INT(c->px[67 * 240 + 120], C_WHITE);
+    fx_shrink_canvas(c, 0.0f);
+    int white = 0;
+    for (int i = 0; i < 240 * 134; i++) white += c->px[i] == C_WHITE;
+    T_EQ_INT(white, 0);
+    canvas_free(c);
+}
+
+int main(void)
+{
+    charge();
+    wave();
+    phase_hold();
+    finisher();
+    eye();
+    shrink();
+    T_DONE();
+}

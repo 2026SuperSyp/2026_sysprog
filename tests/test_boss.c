@@ -194,6 +194,42 @@ static void test_charge(void)
     }
 }
 
+/* 돌진의 길(boss_charge_reach): 화면의 예고 띠는 이 길이로 긋는다. 실제 돌진이 그 끝까지 가서 서는지 본다.
+ * 겨누기가 끝나 방향이 정해진 뒤에 참가자를 길에서 치워, 초파리가 아무에게도 닿지 않고 끝까지 달리게 한다 */
+static void charge_to_end(float fx, float fy, float px, float py, float *reach, float *went)
+{
+    boss_cfg_t c;
+    boss_cfg_default(&c);
+    c.wave_period = 1000000;
+    setup(&c, 1);
+    put_fly(fx, fy);
+    put_player(0, px, py, NORTH);
+    for (int k = 0; k < c.charge_windup + 2 && S.fly.charging == 0; k++) boss_tick(&S, still);
+    T_CHECK(S.fly.charging == c.charge_ticks);                    /* 겨누기가 막 끝났다(아직 달리지 않았다) */
+    put_player(0, 2.0f, 2.0f, NORTH);                             /* 길에서 치운다(구석) */
+    float x0 = S.fly.x, y0 = S.fly.y, ang = S.fly.ang;
+    *reach = boss_charge_reach(&S, x0, y0, ang, c.charge_speed * (float)c.charge_ticks);
+    for (int k = 0; k < c.charge_ticks + 2 && S.fly.charging > 0; k++) boss_tick(&S, still);
+    *went = sqrtf((S.fly.x - x0) * (S.fly.x - x0) + (S.fly.y - y0) * (S.fly.y - y0));
+}
+
+static void test_charge_reach(void)
+{
+    boss_cfg_t c;
+    boss_cfg_default(&c);
+    float reach, went, full = c.charge_speed * (float)c.charge_ticks;
+    /* 방 가운데에서 아래로: 벽이 멀어서 끝까지(7칸) 달린다 */
+    charge_to_end(8.5f, 4.0f, 8.5f, 8.5f, &reach, &went);
+    T_CHECK(fabsf(reach - full) < 1e-3f);
+    T_CHECK(fabsf(went - reach) < 0.05f);
+    /* 아래 벽 가까이에서 아래로: 벽에 막혀 그 앞에서 선다. 한 틱에 가는 거리만큼은 어긋날 수 있다 */
+    charge_to_end(8.5f, 12.5f, 8.5f, 15.5f, &reach, &went);
+    T_CHECK(reach < full - 1.0f);
+    T_CHECK(fabsf(went - reach) <= c.charge_speed + 0.05f);
+    /* 벽 안에서 시작하면 0이다 */
+    T_CHECK(boss_charge_reach(&S, 0.5f, 0.5f, 0.0f, full) == 0.0f);
+}
+
 static void test_wave(void)
 {
     boss_cfg_t c = calm();
@@ -887,6 +923,7 @@ int main(void)
     test_spray();
     test_trap();
     test_charge();
+    test_charge_reach();
     test_wave();
     test_end();
     test_players();
