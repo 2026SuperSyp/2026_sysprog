@@ -12,13 +12,15 @@
  *               광섬유가 이어지고, 감각과 명령이 빛 알갱이로 오간다(ui/brain_fx.c)
  *   보상 연출   득점의 "+N", 콤보 마디(3, 5, 10, 20), 역전, 마지막 10초의 시간 판과 도화선 눈금(ui/fx_hud.c)
  * 덧그림은 글자 칸 화면(ui/compose.c)과 같은 때에 같은 것을 띄운다: 게임이 시작하고 1초의 할 일 한 마디, 마지막 3초의
- * 큰 초, 판정 한 마디(PERFECT, 좋아!, 아슬!), 득점과 실점의 테두리 깜빡임과 불꽃, 실점의 흔들림, 피버의 무지개 테두리,
- * 가만히 있는 사람에게 할 일과 조작 키, 뛰는 중이 아닌 사람에게 부활과 넘기기 안내, 빨리 감기, 관전 띠.
+ * 큰 초, 득점과 실점의 테두리 깜빡임과 불꽃, 피버의 무지개 테두리, 가만히 있는 사람에게 할 일과 조작 키, 뛰는 중이 아닌
+ * 사람에게 부활과 넘기기 안내, 빨리 감기, 관전 띠.
+ * 칸 안 손맛(ui/fx_pane.c): 판정 한 마디의 도장, 맞은 대상의 흰 실루엣과 멈춤과 흔들림, 알갱이, 의성어, 자국, 초파리의 기호.
  *
  * 바탕(하늘과 원)은 그림 크기가 바뀔 때만 그려 두고 장마다 옮긴다. 도화선의 불꽃은 2틱마다 바뀐다(보내는 양을 줄인다). */
 #include "ui/arcade.h"
 #include "ui/brain_fx.h"
 #include "ui/fx_hud.h"
+#include "ui/fx_pane.h"
 #include "core/combo.h"
 #include "brain.h"
 #include "brain/brain_host.h"
@@ -55,7 +57,6 @@ static const rgb_t BAD_T = { 0xff, 0x5a, 0x6e }, PURPLE_D = { 0x5a, 0x2e, 0xa8 }
 #define TS_T 6.5f                /* 높이 10칸 판 위의 글 */
 #define TS_S 6.0f                /* 남은 시간 판의 라운드, "점" */
 
-static pf_ink_t ink_col(rgb_t c) { return (pf_ink_t){ c, c, INK, INK, 1, 1 }; }
 static pf_ink_t ink_num(rgb_t top, rgb_t bot) { return (pf_ink_t){ top, bot, INK, INK, 1, 1 }; }
 static tx_ink_t tink(rgb_t c) { return (tx_ink_t){ c, INK, 1, 0, 0 }; }
 static rgb_t lighten(rgb_t c, float k) { return hd_mix(c, PAPER, k); }
@@ -263,25 +264,6 @@ static int note(px_t *p, int y, const char *s, rgb_t col)
     return 12;
 }
 
-/* 판정 한 마디: 내 칸 위쪽 가운데에 튀어나왔다가 떠오르며 사라진다(0.6초). low이면 마지막 3초의 큰 숫자가 떠 있어서
- * 그 밑에 띄운다 */
-static void judge(px_t *p, const juice_view_t *j, int low)
-{
-    static const char *const word[] = { "", "PERFECT", "좋아!", "아슬!" };
-    const rgb_t col[] = { PAPER, ACC, GOOD, ACC2 };
-    if (j->judge <= JUDGE_NONE || j->judge > JUDGE_CLOSE || j->judge_age >= 12) return;
-    int a = j->judge_age, y0 = low ? PY + 50 : PY + 24;
-    pf_ink_t k = ink_col(a >= 9 ? GRAY : col[j->judge]);
-    if (a < 2) {                                           /* 막 떴을 때 두 배로 튀어나온다(두 배가 칸에 안 들어가면 그대로) */
-        k.sdy = 2;
-        if (px_text_x2(NULL, 0, 0, word[j->judge], &k) <= PANE_W - 4) {
-            px_text_x2(p, MX + PANE_W / 2, y0, word[j->judge], &k);
-            return;
-        }
-    }
-    px_text_c(p, MX + PANE_W / 2, y0 + 6 - (a < 2 ? 2 : (a - 2) / 2), word[j->judge], &k);
-}
-
 /* 할 일 한 마디를 내 칸 가운데에 두 배로(게임이 시작하고 1초). 넓으면 빈칸에서 두 줄로 */
 static void shout(px_t *p, const char *s)
 {
@@ -299,9 +281,6 @@ static void shout(px_t *p, const char *s)
     for (int i = 0; i < n; i++) px_text_x2(p, MX + PANE_W / 2, y + i * lh, line[i], &k);
 }
 
-/* 실점의 흔들림(가로, 세로 칸). 점점 잦아든다 */
-static const int shake_dx[5] = { 3, -3, 2, -1, 1 }, shake_dy[5] = { -1, 1, 0, 1, 0 };
-
 static void my_pane(px_t *p, const art_play_t *v, rgb_t seat)
 {
     const hud_t *h = v->hud;
@@ -316,22 +295,10 @@ static void my_pane(px_t *p, const art_play_t *v, rgb_t seat)
     else if (last && h->ticks_left > 0) body = (h->ticks_left / 5) % 2 ? BAD : ACC;
     px_frame(p, MX, PY, PANE_W, PANE_H, T, body, INK, PAPER);
     if (j->on && j->fever && !h->flip && !(j->loss_age < 4 || j->gain_age < 4)) rainbow_frame(p, MX, PY, PANE_W, PANE_H, T, j->tick);
-    int a = j->on && !h->fast ? j->loss_age : JUICE_NEVER;
-    if (a >= 0 && a < 5) {                                 /* 흔들린다: 칸 밖으로 나간 곳은 자르고 빈 곳은 검게 */
-        static canvas_t *sh;
-        if (!sh) sh = canvas_new(PANE_W, PANE_H);
-        if (sh) {
-            ui_clear(sh, C_BLACK);
-            canvas_blit(sh, shake_dx[a], shake_dy[a], v->panes[v->me]);
-            px_canvas(p, MX, PY, sh, 0);
-        }
-    } else {
-        px_canvas(p, MX, PY, v->panes[v->me], 0);
-    }
+    fx_pane_draw(p, FXP_ME, MX, PY, v->panes[v->me]);      /* 멈춤, 흔들림, 흰 실루엣, 자국(ui/fx_pane.c) */
     /* 마지막 3초: 남은 초를 크게 센다. 초마다 앞의 반 초만 보인다 */
     int count = last && h->ticks_left > 0 && h->hint == 0 && !h->out && !h->fast && h->ticks_left % 20 >= 10;
     if (j->on) sparks(p, j);
-    if (j->on && !h->out && !h->fast && !h->verb_big) judge(p, j, count);
     if (h->verb_big && h->verb && h->verb[0]) shout(p, h->verb);
     if (count) {
         char buf[16];
@@ -367,7 +334,7 @@ static void fly_pane(px_t *p, const art_play_t *v)
     if (j->on && j->fly_age < 2) body = BAD;               /* 초파리가 득점했다 */
     else if (j->on && j->fly_age < 4) body = (rgb_t){ 0x8a, 0x1e, 0x3c };
     px_frame(p, FX, PY, PANE_W, PANE_H, T, body, INK, PAPER);
-    px_canvas(p, FX, PY, v->fly, 0);
+    fx_pane_draw(p, FXP_FLY, FX, PY, v->fly);
 }
 
 /* ---- 명찰 ---- */
@@ -561,7 +528,8 @@ void art_play(image_t *im, const art_play_t *v)
     px_t P = px_begin(im), *p = &P;
     const hud_t *h = v->hud;
     rgb_t seat = ARCADE_SEAT[v->color[v->me] % 3];
-    brain_fx_step(h, v->fly);
+    fx_pane_step(h, v->panes[v->me], v->me, v->n, v->fly);
+    brain_fx_step(h, fx_pane_canvas(FXP_FLY, v->fly));      /* 초파리 칸이 멈춰 있으면 선은 멈춘 그림의 초파리에 닿는다 */
     fx_hud_step(v);                                        /* 득점, 콤보 마디, 역전, 마지막 10초(ui/fx_hud.c) */
 
     /* 위 띠. 왼쪽(내 칸 위): 조작 키 두 줄. 관전 중이면 첫 줄에 관전 띠. 가운데: 남은 시간. 오른쪽(초파리 칸 위): 점수 차이와
@@ -596,6 +564,7 @@ void art_play(image_t *im, const art_play_t *v)
     column(p, v);
     brain_fx_geo_t g = fx_geo();
     brain_fx_wire(p, &g);                                  /* 광섬유는 맨 위에: 플러그와 소켓이 두 틀에 꽂힌다 */
+    fx_pane_overlay(p, h, MX, FX, PY);                     /* 도장, 알갱이, 의성어, 초파리의 기호 */
     fx_hud_draw(p, mid, 0, CX - 2 - mid);                  /* 득점의 "+N"과 알림 자리의 큰 글자는 그 위에 */
 
     if (v->watching) {                                     /* 관전: 둘레에 보라 테 */
