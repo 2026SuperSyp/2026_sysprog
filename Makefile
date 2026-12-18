@@ -118,6 +118,10 @@ ALL_SRC := $(KIT_SRC) $(HOST_SRC) $(NET_SRC) $(SCREEN_SRC) $(TEST_SRC) $(STAGE_S
 .PHONY: previews help syscalls test-stage brain-table bossbot boss-train all test run bot screen log termbench brain-data brain-groups brain-check brainprobe server client demo-local clean need-stage need-screen test-fail release
 all: $(KIT_OBJ) $(STAGE_BIN) $(TOOL_BIN)
 
+# 검사가 띄우는 클라이언트는 소리를 내지 않는다(SSP_SOUND=0). 검사를 돌릴 때마다 스피커에서 효과음이 나지 않게 하려는
+# 것이다. 소리 모듈의 계산과 통신 꾸러미는 tests/test_snd.c가 소리 서버 없이 본다
+test test-fail test-stage: export SSP_SOUND := 0
+
 # 빌드된 목적 파일에서 부르는 시스템 콜을 세어 보여 준다(tools/syscalls.c).
 syscalls: all
 	@$(B)/syscalls $(B)
