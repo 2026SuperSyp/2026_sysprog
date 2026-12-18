@@ -1,4 +1,4 @@
-/* 에어팟 설정의 순서(ui/pods_setup.c): 블루투스 없이, 가짜 bluetoothctl(tests/fake_bluetoothctl.sh)과
+/* 에어팟 설정의 순서(ui/pods_setup.c): 블루투스 없이, 가짜 bluetoothctl(tests/fake_bluetoothctl.c)과
  * 가짜 에어팟(socketpair의 반대쪽 끝)으로 본다.
  *   처음 연결: 어댑터 확인, 찾기, 짝짓기, 통로 열기, 센서 켜기를 순서대로 하고 표본을 받아 각도를 쌓는가
  *   기억:      표본이 온 뒤에야 주소를 파일에 적는가, 다음에는 bluetoothctl 없이 그 주소로 바로 접속하는가
@@ -61,7 +61,7 @@ static pods_hooks_t scene(const char *mode, int (*open_begin)(const char *, char
     setenv("FAKE_BT_LOG", log_path, 1);
     opens = 0;
     opened[0] = '\0';
-    return (pods_hooks_t){ .bluetoothctl = "tests/fake_bluetoothctl.sh", .save_path = save_path, .open_begin = open_begin };
+    return (pods_hooks_t){ .bluetoothctl = FAKE_DIR "/fake_bluetoothctl", .save_path = save_path, .open_begin = open_begin };
 }
 
 /* 그 단계가 될 때까지 걸음을 밟는다. 되면 1 */
@@ -527,7 +527,7 @@ static pods_hooks_t wsl_scene(const char *state, int (*open_begin)(const char *,
     unsetenv("FAKE_HANG");
     h.sysfs = sys_dir;
     h.handover = 1;
-    h.wsl = (wslbt_hooks_t){ .usbipd = "tests/fake_usbipd.sh", .powershell = "tests/fake_powershell.sh", .wsl = "tests/fake_wsl.sh",
+    h.wsl = (wslbt_hooks_t){ .usbipd = FAKE_DIR "/fake_usbipd", .powershell = FAKE_DIR "/fake_powershell", .wsl = FAKE_DIR "/fake_wsl",
                              .distro = "Test", .sysfs = sys_dir, .settle_ms = 50 };
     return h;
 }

@@ -1,12 +1,12 @@
-/* 방 만들기와 방 참가(ui/room.c): 윈도우 프로그램은 가짜 스크립트로, 서버는 진짜(build/dev/server)로 본다.
+/* 방 만들기와 방 참가(ui/room.c): 윈도우 프로그램은 가짜 프로그램으로, 서버는 진짜(build/dev/server)로 본다.
  *   방 번호   room_code, room_resolve가 맞게 풀고 틀린 것을 거르는가
  *   이름      파일에서 읽고, 키로 고치고(한글은 UTF-8의 바이트가 하나씩 온다), 적어 두는가
  *   방 만들기 서버를 띄우는가(이미 떠 있으면 그것을 쓰는가, 실행 파일이 없으면 FAIL인가), 주소를 알아내는가, WSL이면 표시
  *             파일을 만들고 포트를 여는 관리자 스크립트를 맞게 싸서 띄우는가(허락함, 거절함, 답이 없음), 끝낼 때 다 거두는가
  *   방 참가   UDP로 물어 이 컴퓨터의 서버를 찾는가, 답이 끊긴 방을 지우는가, 친 방 번호로 들어가는가
  *   화면      안내 세 줄과 알림이 236픽셀(한글 12, 영문 6)을 넘지 않는가. 밟는 틱과 누르는 키마다 본다
- * 가짜 powershell, netsh(tests/fake_room_powershell.sh, fake_room_netsh.sh)는 받은 명령을 한 파일에 한 줄씩 적는다.
- * 뜨기만 하고 포트를 열지 않는 서버는 tests/fake_room_server.sh다.
+ * 가짜 powershell, netsh(tests/fake_room_powershell.c, fake_room_netsh.c)는 받은 명령을 한 파일에 한 줄씩 적는다.
+ * 뜨기만 하고 포트를 열지 않는 서버는 tests/fake_room_server.c다.
  * 서버의 포트는 4761이다(다른 검사는 4620, 4720~4730). 시간은 실제로 흐른다. 긴 한도(15초, 40초)는 시계를 앞으로 돌려 본다 */
 #include "ui/room.h"
 #include "ui/ui_internal.h"
@@ -34,8 +34,8 @@ int room_pick_ip(const uint32_t *addr, const unsigned *flags, int n);
 #define PORT       4761
 #define PORT_ARG   "--port=4761"
 #define SERVER     "build/dev/server"
-#define FAKE_PS    "tests/fake_room_powershell.sh"
-#define FAKE_NETSH "tests/fake_room_netsh.sh"
+#define FAKE_PS    FAKE_DIR "/fake_room_powershell"
+#define FAKE_NETSH FAKE_DIR "/fake_room_netsh"
 #define ADDR_CMD   "powershell -NoProfile -Command (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and " \
                    "$_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1).IPv4Address.IPAddress\n"
 #define ASK_CMD    "powershell -NoProfile -Command Start-Process powershell -Verb RunAs -WindowStyle Hidden " \
@@ -826,7 +826,7 @@ static void test_host_gone(void)
     T_CHECK(!can_connect());
     T_CHECK(no_children());
 
-    h.server = "tests/fake_room_server.sh";
+    h.server = FAKE_DIR "/fake_room_server";
     room_init(&r, &h);
     room_set_name(&r, "Host");
     room_host_begin(&r, now_ms());

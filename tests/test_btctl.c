@@ -168,7 +168,7 @@ static void test_spawn(void)
     btctl_t b;
     setenv("FAKE_BT_MODE", "ok", 1);
     unsetenv("FAKE_BT_LOG");
-    T_EQ_INT(btctl_spawn(&b, "tests/fake_bluetoothctl.sh"), 0);
+    T_EQ_INT(btctl_spawn(&b, FAKE_DIR "/fake_bluetoothctl"), 0);
     T_CHECK(b.pid > 0);
     T_EQ_INT(btctl_send(&b, "show"), 0);
     T_EQ_INT(read_until(&b, &b.powered, 1, 3000), 1);

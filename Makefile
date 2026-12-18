@@ -205,6 +205,20 @@ $(B)/tests/%: $(B)/tests/%.o $(KIT_OBJ)
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
+# 단위 검사가 바깥 프로그램(usbipd, powershell 등) 대신 띄우는 가짜(tests/fake_*.c). 게임 코드는 링크하지 않는다
+FAKE_BIN := $(patsubst tests/%.c,$(B)/tests/%,$(wildcard tests/fake_*.c))
+
+$(B)/tests/fake_%: $(B)/tests/fake_%.o
+	@mkdir -p $(@D)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+# 가짜를 띄우는 단위 검사는 가짜의 자리(빌드 방식마다 다르다)를 컴파일할 때 받고, 가짜가 먼저 빌드되어 있어야 한다
+FAKE_USERS := test_wslbt test_btctl test_pods_setup test_room
+$(patsubst %,$(B)/tests/%.o,$(FAKE_USERS)): CFLAGS += -DFAKE_DIR='"$(B)/tests"'
+$(patsubst %,$(B)/tests/%,$(FAKE_USERS)): | $(FAKE_BIN)
+
+-include $(patsubst %.c,$(B)/%.d,$(wildcard tests/fake_*.c))
+
 # ---- 실행 ------------------------------------------------------------------
 test: $(TEST_BIN) $(STAGE_BIN) $(B)/server $(B)/client $(B)/brain_proc
 	@sh tests/run.sh $(TEST_BIN)
