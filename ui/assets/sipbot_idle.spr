@@ -1,4 +1,4 @@
-; 진행자 시프봇. 구상안 그림에서 tools/sheet_to_spr.py로 옮겼다.
+; 진행자 시프봇. 구상안 그림에서 옮겼다.
 size 44 40
 frames 6
 palette . C_NONE w C_WHITE o C_ORANGE g C_GRAY3 p C_PINK y C_YELLOW m C_GOOD

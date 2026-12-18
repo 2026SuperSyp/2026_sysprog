@@ -1,5 +1,7 @@
 /* brain_spots.h : 게임이 읽는 뉴런 집단이 뇌 지도(47x24칸)의 어느 칸에 있는가.
- * tools/brain_front.py 가 data/brain_map.bin 과 data/brain_groups.txt 로 만든다. 손으로 고치지 않는다.
+ * data/brain_map.bin(뉴런 위치)과 data/brain_groups.txt(뉴런 집단)에서 뽑은 표다. 칸은 brain/brain_real.c 와 같은 식
+ * (칸 = 위치 * 46 / 255)으로 정하고 집단마다 뉴런이 많은 칸부터 적었다. 뉴런이 여덟보다 많은 집단(감각 뉴런)은 뉴런이
+ * 둘 이상인 칸만 여덟 칸까지, 그보다 적은 집단(명령 뉴런)은 뉴런마다 적었다. 손으로 고치지 않는다.
  * 한 줄이 { 집단, 칸 가로, 칸 세로, 그 칸에 있는 그 집단의 뉴런 수 } 이다(ui/brain_fx.c 가 쓴다). */
 static const struct { uint8_t group, x, y, n; } BRAIN_SPOTS[] = {
     { BR_LOOM_L, 16, 8, 19 },
