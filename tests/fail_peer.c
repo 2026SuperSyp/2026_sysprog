@@ -1,6 +1,6 @@
 /* 실패 상황 검사에 쓰는 접속자. 서버에 여러 방식으로 접속해 보고 결과를 줄로 찍는다.
  * 잘못 구는 가짜 스테이지 노릇도 한다(아래).
- * tests/fail.sh가 빌드해서 쓴다. 통신 규격(protocol.h)만 쓰고 다른 코드는 링크하지 않는다.
+ * make test-fail이 빌드하고 tests/failrun.c가 쓴다. 통신 규격(protocol.h)만 쓰고 다른 코드는 링크하지 않는다.
  *
  *   build/dev/tests/fail_peer --port=N --mode=이름 [--name=이름] [--sec=초] [--n=개수] [--rcvbuf=바이트]
  *                             [--until=단계] [--after=ms] [--bot]

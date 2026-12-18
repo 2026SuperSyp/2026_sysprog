@@ -265,9 +265,15 @@ demo-local: all brain-check
 	 sleep 0.2; $(B)/client --port=$(or $(PORT),4620) --name=$(or $(NAME),YOU); st=$$?; $(RESTORE); \
 	 kill $$sv $$b1 $$b2 2>/dev/null; exit $$st
 
-# 서버와 클라이언트가 고장 상황을 버티는지 본다. 포트 4720~4730을 쓴다.
-test-fail: all
-	@SSP_BUILD=$(B) sh tests/fail.sh
+# 서버와 클라이언트가 고장 상황을 버티는지 본다. 포트 4720~4730을 쓴다(tests/failrun.c).
+test-fail: all $(B)/tests/failrun $(B)/tests/fail_peer
+	@SSP_BUILD=$(B) $(B)/tests/failrun
+
+# 고장 상황 검사의 실행기(tests/failrun.c)와 검사용 접속자이자 가짜 스테이지(tests/fail_peer.c). 둘 다 파일 하나로 되고
+# 다른 코드를 링크하지 않는다. 검사 도구는 켜지 않는다(검사하는 것은 이것들이 띄우는 서버와 클라이언트다)
+$(B)/tests/failrun $(B)/tests/fail_peer: $(B)/tests/%: tests/%.c include/protocol.h include/stage.h
+	@mkdir -p $(@D)
+	$(CC) -std=gnu11 -Wall -Wextra -g -O1 -D_GNU_SOURCE -Iinclude -I. -o $@ $<
 
 # 진짜 뇌에 필요한 자료를 받아 data/ 에 준비한다(tools/brain_data.sh). 파이썬은 쓰지 않는다: 배선(data/brain.bin)은
 # 미리 바꿔 둔 파일을 저장소의 Release에서 받아 sha256을 맞춰 보고, 뉴런 집단과 위치는 C 도구(tools/brain_groups.c)가
