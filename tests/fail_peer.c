@@ -42,7 +42,7 @@
  *             state[p]에 FRAME_SKIP을 켠다(core/stage_host.c가 하는 일). 서버는 머리만 읽는다. 그림이 없으므로 화면
  *             클라이언트의 frame_unpack은 이 화면을 버리고, 봇은 화면을 풀지 않는다. 끝나면 모두 이기는 RESULT를 보낸다
  *   down      out과 같되 state가 모두 STAGE_DOWN이다(탈락했지만 R로 되살아날 수 있는 판). 아무도 되살아나지 않는다
- *   tie       비기는 판과 그 연장전(tests/rules.sh). 서버가 --ticks를 주지 않으면(본 라운드) 40틱 동안 모두가 50점인
+ *   tie       비기는 판과 그 연장전(tests/scn_rules.c). 서버가 --ticks를 주지 않으면(본 라운드) 40틱 동안 모두가 50점인
  *             frame_head_t로 답하고 참가자와 초파리가 모두 50점인 RESULT를 보낸다. --ticks를 주면(연장전) 그 틱 수 동안
  *             칸 0이 5틱째에, 초파리가 8틱째에 1점을 얻는다(다른 칸은 0점)
  *
