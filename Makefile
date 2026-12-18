@@ -20,7 +20,7 @@
 #   make brain-table [BRAIN=real] 자극의 세기별로 뇌의 반응을 표로 봄(스테이지 수치를 정할 때)
 #   make bossbot [BRAIN=real]    보스전 계산부를 화면 없이 여러 판 돌려 전략별 승률을 표로 봄
 #   make boss-train [BRAIN=real] 보스전의 수치를 봇과의 대전으로 맞춤(CPU 수만큼 프로세스를 띄움. 결과는 boss/trained.ini)
-#   make brain-compare           대조 실험: 진짜 배선과 섞은 배선의 반응을 나란히 봄 (BRAIN=shuffled로 실행도 됨. 섞은 배선을 만들 때만 파이썬 3 필요)
+#   make brain-compare           대조 실험: 진짜 배선과 섞은 배선의 반응을 나란히 봄 (섞은 배선이 없으면 씨앗 1로 만듦. BRAIN=shuffled로 실행도 됨)
 #   make previews                규칙 카드의 미리보기 자료를 다시 만듦 (ui/assets/preview/. 스테이지를 정해 둔 키로 돌려 찍는다)
 #   make release                발표용 빌드를 build/release/ 에 만듦 (make MODE=release 와 같다)
 #
@@ -108,7 +108,7 @@ TOOL_BIN   += $(B)/braintable
 endif
 TOOL_BIN   += $(B)/brain_groups
 # 혼자 링크하는 작은 도구들(tools/이름.c 하나가 실행 파일 하나). 다른 프로그램을 띄우는 일은 tools/spawn.h로 한다
-SOLO_TOOLS := brain_data stagecheck syscalls botcheck
+SOLO_TOOLS := brain_data stagecheck syscalls botcheck brain_compare
 TOOL_BIN   += $(addprefix $(B)/,$(SOLO_TOOLS))
 
 ALL_SRC := $(KIT_SRC) $(HOST_SRC) $(NET_SRC) $(SCREEN_SRC) $(TEST_SRC) $(STAGE_SRC) $(wildcard tools/*.c)
@@ -315,8 +315,8 @@ brainprobe:
 # 섞은 배선(data/shuffled)이 없으면 만들고, 두 배선의 반응을 나란히 찍는다.
 .PHONY: brain-compare
 brain-compare:
-	@$(MAKE) --no-print-directory $(B)/brainprobe
-	@SSP_BUILD=$(B) sh tools/brain_compare.sh data data/shuffled
+	@$(MAKE) --no-print-directory $(B)/brainprobe $(B)/brain_compare
+	@$(B)/brain_compare data data/shuffled
 
 log: need-stage
 	@tail -n 50 -f build/logs/stage_$(STAGE).log
