@@ -210,17 +210,41 @@ $(B)/tests/%: $(B)/tests/%.o $(KIT_OBJ)
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
+# 시나리오 검사(tests/scn_*.c, 도우미 tests/scn.c), 단위 검사를 차례로 돌리는 것(tests/run_units.c),
+# 단위 검사가 바깥 프로그램(usbipd, powershell 등) 대신 띄우는 가짜(tests/fake_*.c). 게임 코드는 링크하지 않는다
+SCN_BIN  := $(patsubst tests/%.c,$(B)/tests/%,$(wildcard tests/scn_*.c))
+FAKE_BIN := $(patsubst tests/%.c,$(B)/tests/%,$(wildcard tests/fake_*.c))
+
+$(B)/tests/scn_%: $(B)/tests/scn_%.o $(B)/tests/scn.o
+	@mkdir -p $(@D)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(B)/tests/fake_%: $(B)/tests/fake_%.o
+	@mkdir -p $(@D)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(B)/tests/run_units: $(B)/tests/run_units.o
+	@mkdir -p $(@D)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+# 가짜를 띄우는 단위 검사는 가짜의 자리(빌드 방식마다 다르다)를 컴파일할 때 받고, 가짜가 먼저 빌드되어 있어야 한다
+FAKE_USERS := test_wslbt test_btctl test_pods_setup test_room
+$(patsubst %,$(B)/tests/%.o,$(FAKE_USERS)): CFLAGS += -DFAKE_DIR='"$(B)/tests"'
+$(patsubst %,$(B)/tests/%,$(FAKE_USERS)): | $(FAKE_BIN)
+
+-include $(patsubst %.c,$(B)/%.d,$(wildcard tests/scn*.c tests/fake_*.c tests/run_units.c))
+
 # ---- 실행 ------------------------------------------------------------------
-test: $(TEST_BIN) $(STAGE_BIN) $(B)/server $(B)/client $(B)/brain_proc
-	@sh tests/run.sh $(TEST_BIN)
-	@SSP_BUILD=$(B) sh tests/e2e.sh
-	@SSP_BUILD=$(B) sh tests/brain.sh
-	@SSP_BUILD=$(B) sh tests/fallback.sh
-	@SSP_BUILD=$(B) sh tests/boss.sh
-	@SSP_BUILD=$(B) sh tests/phase2.sh
-	@SSP_BUILD=$(B) sh tests/rejoin.sh
-	@SSP_BUILD=$(B) sh tests/verdict.sh
-	@SSP_BUILD=$(B) sh tests/rules.sh
+test: $(TEST_BIN) $(STAGE_BIN) $(B)/server $(B)/client $(B)/brain_proc $(B)/tests/run_units $(SCN_BIN)
+	@$(B)/tests/run_units $(TEST_BIN)
+	@SSP_BUILD=$(B) $(B)/tests/scn_e2e
+	@SSP_BUILD=$(B) $(B)/tests/scn_brain
+	@SSP_BUILD=$(B) $(B)/tests/scn_fallback
+	@SSP_BUILD=$(B) $(B)/tests/scn_boss
+	@SSP_BUILD=$(B) $(B)/tests/scn_phase2
+	@SSP_BUILD=$(B) $(B)/tests/scn_rejoin
+	@SSP_BUILD=$(B) $(B)/tests/scn_verdict
+	@SSP_BUILD=$(B) $(B)/tests/scn_rules
 
 need-stage:
 	@if [ -z "$(STAGE)" ]; then echo "STAGE=이름 을 주세요. 있는 스테이지: $(STAGES)"; exit 2; fi
@@ -295,8 +319,8 @@ brain-check: $(B)/brain_groups
 	@if [ "$(BRAIN)" = real ] && [ -f data/brain.bin ]; then $(B)/brain_groups data/raw data --if-stale; fi
 
 # 그 스테이지가 서버에서도 도는지 본다. 포트 4670을 쓴다.
-test-stage: need-stage all
-	@SSP_BUILD=$(B) sh tests/stage.sh $(STAGE) $(or $(PORT),4670) $(or $(BRAIN),fast)
+test-stage: need-stage all $(B)/tests/scn_stage
+	@SSP_BUILD=$(B) $(B)/tests/scn_stage $(STAGE) $(or $(PORT),4670) $(or $(BRAIN),fast)
 
 # 자극의 세기별로 뇌의 반응을 표로 본다. BRAIN=real이면 진짜 뇌의 표도 찍는다
 brain-table:

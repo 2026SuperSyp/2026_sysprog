@@ -1,9 +1,9 @@
-/* WSL에서 블루투스 어댑터를 넘겨받기(ui/wslbt.c): 진짜 usbipd와 WSL 명령 없이 가짜 스크립트로 본다.
+/* WSL에서 블루투스 어댑터를 넘겨받기(ui/wslbt.c): 진짜 usbipd와 WSL 명령 없이 가짜 프로그램으로 본다.
  *   목록 읽기: usbipd list 의 출력에서 블루투스 어댑터의 자리와 상태를 맞게 읽어 내는가. 출력은 실제 usbipd-win이
  *              한국어 윈도우에서 찍은 것을 옮겨 적었다
  *   순서:      이미 Shared, 이미 Attached, 허락함, 거절함, usbipd 없음(깔림, 못 깖), 어댑터 없음, attach 실패, 오래 걸림에서
  *              맞는 명령을 맞는 차례로 돌리고 맞는 데서 끝나는가. 우리가 넘겨받은 것만 돌려주는가. 자식이 남지 않는가
- * 가짜 usbipd, powershell, wsl(tests/fake_usbipd.sh, fake_powershell.sh, fake_wsl.sh)은 받은 명령을 한 파일에 한 줄씩
+ * 가짜 usbipd, powershell, wsl(tests/fake_usbipd.c, fake_powershell.c, fake_wsl.c)은 받은 명령을 한 파일에 한 줄씩
  * 적는다. 시간은 실제로 흐른다(가짜가 프로세스라서). 기다림의 한도(15초, 30초, 180초)는 시계를 앞으로 돌려 본다 */
 #include "ui/wslbt.h"
 #include "t.h"
@@ -165,7 +165,7 @@ static wslbt_hooks_t scene(const char *state, const char *ps, const char *attach
     setenv("FAKE_HANG", hang, 1);
     unsetenv("FAKE_INSTALL_TO");
     skew = 0;
-    return (wslbt_hooks_t){ "tests/fake_usbipd.sh", "tests/fake_powershell.sh", "tests/fake_wsl.sh", "Test-Distro", sysfs, 50 };
+    return (wslbt_hooks_t){ FAKE_DIR "/fake_usbipd", FAKE_DIR "/fake_powershell", FAKE_DIR "/fake_wsl", "Test-Distro", sysfs, 50 };
 }
 
 /* DONE이나 FAIL이 될 때까지 밟는다(ms까지). 밟은 걸음을 trace에 적는다 */
@@ -442,8 +442,8 @@ static void test_no_device(void)
     const char *p = getenv("PATH");
     snprintf(old_path, sizeof old_path, "%s", p ? p : "/usr/bin:/bin");
     wslbt_hooks_t h = scene("none", "accept", "ok", "");
-    h.usbipd = "fake_usbipd.sh";
-    setenv("PATH", "tests:/usr/local/bin:/usr/bin:/bin", 1);
+    h.usbipd = "fake_usbipd";
+    setenv("PATH", FAKE_DIR ":/usr/local/bin:/usr/bin:/bin", 1);
     wslbt_t w;
     wslbt_init(&w, &h);
     wslbt_begin(&w, now_ms());
