@@ -38,6 +38,11 @@ const char *fxq_word_text(int w);
 /* 띄워도 되는가: 초파리 칸의 말은 뇌 칸 이름표(hud->fly_say)가 떠 있으면 띄우지 않는다(같은 순간 두 말이 뜨지 않게) */
 int  fxq_word_ok(int pane_is_fly, const char *fly_say);
 void fxq_word(int pane, int x, int y, int w, int tick);   /* (x, y)는 칸 기준, 글자의 오른쪽 아래(칸 안으로 당긴다) */
+int  fxq_word_h(int w);                      /* 의성어 글자의 높이(떠오르는 칸까지, 격자 칸) */
+/* 의성어가 쓰는 줄(아래 끝 y, 높이 th)이 금지 줄(도장의 띠, 부활 안내)과 겹치면 그 아래로, 아래에 자리가 없으면 위로
+ * 옮긴 아래 끝을 돌려준다. 도장과 의성어가 서로 다른 줄을 쓴다 */
+typedef struct { int y0, y1; } fxq_rows_t;
+int  fxq_word_fit(int y, int th, const fxq_rows_t *ban, int n);
 void fxq_word_draw(px_t *p, int pane, int ox, int oy, int tick);
 int  fxq_word_live(int tick);                /* 그 틱에 떠 있는 의성어(없으면 -1) */
 

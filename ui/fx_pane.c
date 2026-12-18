@@ -189,13 +189,13 @@ int fxp_symbol(fxp_sym_t *s, const fxp_sym_in_t *in)
     }
     if (in->tick == s->tick) return FXP_SYM_NONE;
     int pick = FXP_SYM_NONE;
-    if (in->fly_hurt) {                                  /* 실수: 뒤지고 있거나 잇따르면 화남, 아니면 어지러움 */
+    if (in->fly_hurt) {                                  /* 실수: 뒤처지고 있거나 잇따르면 화남, 아니면 어지러움 */
         pick = in->me - in->fly >= 1 || in->tick - s->last_hurt <= 60 ? FXP_SYM_ANGER : FXP_SYM_STARS;
         s->last_hurt = in->tick;
     } else if (in->flip > 0 && s->prev_flip <= 0) {      /* 내가 앞질렀다: 깜짝 */
         pick = FXP_SYM_BANG;
     } else if ((s->prev_left > 200 && in->ticks_left <= 200) || (s->prev_left > 60 && in->ticks_left <= 60)) {
-        if (in->fly <= in->me + CLOSE_GAP) pick = FXP_SYM_SWEAT;     /* 막판인데 뒤지거나 붙어 있다: 땀 */
+        if (in->fly <= in->me + CLOSE_GAP) pick = FXP_SYM_SWEAT;     /* 막판인데 뒤처지거나 붙어 있다: 땀 */
     }
     s->tick = in->tick;
     s->prev_flip = in->flip;
@@ -475,6 +475,7 @@ static struct {
     fxp_target_t fly_now;                /* 이번 틱의 초파리(기호의 자리) */
     int judge_tick;                      /* 마지막으로 본 판정 한 마디의 틱 */
     int band[FXP_SUBJECTS];              /* 지금 도장의 띠(칸의 위에서부터). 찍힐 때 정한다 */
+    uint32_t hist[FXP_SUBJECTS][PANE_H]; /* 줄마다 최근 32틱에 바빴는지(fxp_rows_note) */
 } S;
 
 static uint32_t hash3(uint32_t a, uint32_t b, uint32_t c)
@@ -494,6 +495,7 @@ static void reset_subject(int s)
 void fx_pane_reset(void)
 {
     for (int s = 0; s < FXP_SUBJECTS; s++) { reset_subject(s); S.has_prev[s] = 0; }
+    memset(S.hist, 0, sizeof S.hist);
     fxp_sym_reset(&S.sym);
     S.sym_kind = FXP_SYM_NONE;
     S.sym_start = NEVER;
@@ -513,6 +515,60 @@ static void clean_copy(canvas_t *dst, const canvas_t *live, const flash_t *f, in
 {
     memcpy(dst->px, live->px, (size_t)PANE_W * PANE_H);
     if (f->on) fxp_deflash(dst, f->col, f->par, S.has_prev[s] ? S.prev[s] : NULL);
+}
+
+/* ---- 도장의 띠 ----
+ * 찍힐 때 한 번 정하고 그 도장이 사라질 때까지 둔다(떠 있는 동안 남은 시간이나 안내가 바뀌어도 뛰지 않는다). 내 칸의 기본
+ * 자리는 스테이지가 칸 위쪽 띠 바로 밑에 쓰는 한 줄("이제 혼자서!", "좋아요!". 30째 줄까지)보다 밑인 38째 줄이다: 가장 높이
+ * 떠오른 PERFECT(6칸 위, 윤곽선 1칸)도 그 줄에 닿지 않는다. 할 일 안내(25째 줄까지)도 그 위다. 칸 그림의 그 자리나 바로
+ * 옆에 글(음식 골라 먹기의 탑 위 "콤보!", 달리기의 "쿵!", 보트의 "지금!")이 있으면 비어 있는 다음 후보로 간다 */
+#define BAND_ME  38
+#define BAND_FLY 24
+#define BAND_MARGIN 3            /* 도장 둘레에서 비어 있어야 하는 줄 */
+#define NOTE_Y0  13              /* 탈락한 사람에게 뜨는 안내(ui/play_hd.c의 note, 15째 줄부터 두 줄). 의성어가 피한다 */
+#define NOTE_Y1  41
+static const int CAND_ME[] = { BAND_ME, 44, 50, 56, 62, 68, 30, 22 };   /* 68 밑은 스테이지의 아래 띠(단, 쓴, 짠 같은 줄) 자리라 쓰지 않는다 */
+static const int CAND_FLY[] = { BAND_FLY, 32, 40, 48, 56, 64, 16 };
+
+int fxp_row_busy(const canvas_t *c, int y)
+{
+    if (!c || y < 0 || y >= c->h) return 0;
+    int x0 = c->w / 2 - 40 < 0 ? 0 : c->w / 2 - 40, x1 = c->w / 2 + 40 > c->w ? c->w : c->w / 2 + 40, n = 0;
+    const color_t *row = c->px + (size_t)y * (size_t)c->w;
+    for (int x = x0 + 1; x < x1; x++) n += row[x] != row[x - 1];
+    return n;
+}
+
+void fxp_rows_note(uint32_t hist[], const canvas_t *c)
+{
+    for (int y = 0; y < PANE_H; y++) hist[y] = (hist[y] << 1) | (uint32_t)(c && fxp_row_busy(c, y) >= FXP_BUSY_EDGES);
+}
+
+static int row_taken(uint32_t h) { return (h & 1u) || __builtin_popcount(h) > FXP_BUSY_TICKS; }
+
+void fxp_band_rows(int band, int good, int *y0, int *y1)
+{
+    int th = pf_cap() + 2, m = 6;                        /* 글자 높이(윤곽선 포함)와 떠오르거나 처지는 칸(fxp_stamp_look) */
+    *y0 = good ? band - m - 1 : band - 1;                /* 좋은 일: 떠오른 자리와 반짝임. 나쁜 일: 처진 자리와 방울, 그림자 */
+    *y1 = good ? band + th + 1 : band + m + th + 5;
+}
+
+int fxp_band_pick(const uint32_t hist[], int subject, int good, int lo)
+{
+    const int *cand = subject == FXP_FLY ? CAND_FLY : CAND_ME;
+    int n = subject == FXP_FLY ? (int)(sizeof CAND_FLY / sizeof CAND_FLY[0]) : (int)(sizeof CAND_ME / sizeof CAND_ME[0]);
+    int best = -1, best_score = 1 << 30;
+    for (int i = 0; i < n; i++) {
+        int b = cand[i], y0, y1, score = 0;
+        if (b < lo) continue;
+        fxp_band_rows(b, good, &y0, &y1);
+        if (y0 < 0 || y1 >= PANE_H) continue;
+        for (int y = y0 - BAND_MARGIN; y <= y1 + BAND_MARGIN; y++)
+            if (y >= 0 && y < PANE_H) score += row_taken(hist[y]);
+        score = score * 3 + i;                           /* 바쁜 줄 하나는 후보 세 칸만큼: 기본 자리 가까이를 고른다 */
+        if (score < best_score) { best = b; best_score = score; }
+    }
+    return best >= 0 ? best : (lo > cand[0] ? lo : cand[0]);
 }
 
 /* 사건에 맞춰 알갱이, 의성어, 자국을 낸다. t는 대상(못 찾았으면 found가 0이고 도장 자리에서 터뜨린다) */
@@ -546,22 +602,25 @@ static void start_parts(int s, const fxp_event_t *e, const fxp_target_t *t, int 
     if (e->kind == FXP_DOWN) w = FXQ_W_KWANG;
     else if (e->kind == FXP_HIT && s == FXP_FLY) w = h->brain_stim && h->brain_stim[BR_BITTER] > 0.05f ? FXQ_W_YUCK : FXQ_W_TAK;
     else if (e->kind == FXP_GAIN && s == FXP_FLY && t->eat && e->tier >= 2) w = FXQ_W_GULP;
-    if (w >= 0 && t->found && fxq_word_ok(s == FXP_FLY, h->fly_say)) fxq_word(s, t->x - 2, t->y + t->h / 2 + 8, w, tick);
+    if (w >= 0 && t->found && fxq_word_ok(s == FXP_FLY, h->fly_say)) {
+        /* 도장과 다른 줄에: 도장의 띠와 (내 칸이면) 탈락 뒤에 뜨는 부활 안내를 피해 그 아래로(없으면 위로) */
+        fxq_rows_t ban[2];
+        int nb = 0;
+        if (S.dir[s].active) { fxp_band_rows(S.band[s], e->good, &ban[0].y0, &ban[0].y1); nb++; }
+        if (s == FXP_ME) { ban[nb].y0 = NOTE_Y0; ban[nb].y1 = NOTE_Y1; nb++; }
+        fxq_word(s, t->x - 2, fxq_word_fit(t->y + t->h / 2 + 8, fxq_word_h(w), ban, nb), w, tick);
+    }
     /* 자국: 맞은 대상의 발밑 바닥에 */
     if ((e->kind == FXP_HIT || e->kind == FXP_DOWN) && t->found) fxq_decal_add(s, clean, (int)cx, (int)foot, tick);
 }
 
-/* 도장의 띠(칸의 위에서부터). 찍힐 때 한 번 정하고 그 도장이 사라질 때까지 둔다(떠 있는 동안 남은 시간이나 안내가 바뀌어도
- * 뛰지 않는다). 내 칸은 스테이지가 칸 위쪽 띠 바로 밑에 쓰는 한 줄("이제 혼자서!", "좋아요!", "쿵!". 30째 줄까지)보다 밑에
- * 둔다: 가장 높이 떠오른 PERFECT(6칸 위, 윤곽선 1칸)도 그 줄에 닿지 않는다. 할 일 안내(25째 줄까지)도 그 위다.
- * 부활 안내(15~38째 줄)와 마지막 3초의 큰 숫자(16~42째 줄)가 떠 있으면 그 밑에 찍는다 */
-#define BAND_ME 38
-static int band_y(int s, const hud_t *h)
+/* 도장의 띠를 고르는 아래 한계: 부활 안내(15~38째 줄)와 마지막 3초의 큰 숫자(16~42째 줄)가 떠 있으면 그 밑에서만 */
+static int band_lo(int s, const hud_t *h)
 {
-    if (s == FXP_FLY) return 24;
+    if (s == FXP_FLY) return 0;
     if (h->out) return 44;
     if (h->ticks_left < 60) return 50;
-    return BAND_ME;
+    return 0;
 }
 
 void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const canvas_t *fly)
@@ -611,6 +670,11 @@ void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const can
     fxp_obs_t fo = { .tick = tick, .score = h->fly_score, .rival = h->my_score, .state = STAGE_PLAYING, .flash = flash_sign(&fl[FXP_FLY]),
                      .hurt = ft.hurt };
     fxp_event_t e[FXP_SUBJECTS] = { fxp_classify(&S.track[FXP_ME], FXP_ME, &o), fxp_classify(&S.track[FXP_FLY], FXP_FLY, &fo) };
+    for (int s = 0; s < FXP_SUBJECTS; s++) {                     /* 줄마다 바쁜가(도장의 띠). 번쩍임은 걷어 내고 본다 */
+        if (!live[s]) continue;
+        if (fl[s].on) { clean_copy(S.work, live[s], &fl[s], s); fxp_rows_note(S.hist[s], S.work); }
+        else fxp_rows_note(S.hist[s], live[s]);
+    }
     if (!fl[FXP_ME].on) fxq_still_step(FXP_ME, mine, tick);        /* 바닥이 가만히 있는지는 번쩍임이 없는 틱으로만 센다 */
     if (fly && !fl[FXP_FLY].on) fxq_still_step(FXP_FLY, fly, tick);
 
@@ -621,7 +685,7 @@ void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const can
     }
     for (int s = 0; s < FXP_SUBJECTS && !h->fast; s++) {
         if (!live[s] || !fxp_direct(&S.dir[s], tick, &e[s], n)) continue;
-        S.band[s] = band_y(s, h);                        /* 도장의 높이는 지금 정해 사라질 때까지 둔다 */
+        S.band[s] = fxp_band_pick(S.hist[s], s, e[s].good, band_lo(s, h));   /* 높이는 지금 정해 사라질 때까지 둔다 */
         clean_copy(S.hold[s], live[s], &fl[s], s);       /* 사건 틱의 그림을 잡아 둔다 */
         fxp_target_t t = { 0 };
         int skip = fl[s].on ? fl[s].par : -1;

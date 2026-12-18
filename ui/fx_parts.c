@@ -212,6 +212,34 @@ void fxq_word(int pane, int x, int y, int w, int tick)
 
 int fxq_word_live(int tick) { return W.on && tick >= W.tick && tick - W.tick < FXQ_WORD_LIFE ? W.w : -1; }
 
+/* 높이: 글자(쾅!만 두 배)와 윤곽선, 그림자 한 칸, 마지막 두 틱에 떠오르는 칸(fxq_word_draw) */
+int fxq_word_h(int w) { return (w == FXQ_W_KWANG ? 2 : 1) * pf_cap() + 2 + 1 + (FXQ_WORD_LIFE - 3); }
+
+static int rows_hit(int y, int th, const fxq_rows_t *ban, int n, int *lo, int *hi)
+{
+    int hit = 0;
+    *lo = PANE_H;
+    *hi = -1;
+    for (int i = 0; i < n; i++)
+        if (y - th + 1 <= ban[i].y1 + 1 && ban[i].y0 <= y + 1) {      /* 한 줄 안으로 붙어도 겹친 것으로 본다 */
+            hit = 1;
+            if (ban[i].y0 < *lo) *lo = ban[i].y0;
+            if (ban[i].y1 > *hi) *hi = ban[i].y1;
+        }
+    return hit;
+}
+
+int fxq_word_fit(int y, int th, const fxq_rows_t *ban, int n)
+{
+    int lo, hi, d = y;
+    for (int k = 0; k < 4 && rows_hit(d, th, ban, n, &lo, &hi); k++) d = hi + 2 + th - 1;   /* 아래로 */
+    if (d <= PANE_H - 2 && !rows_hit(d, th, ban, n, &lo, &hi)) return d;
+    int u = y;
+    for (int k = 0; k < 4 && rows_hit(u, th, ban, n, &lo, &hi); k++) u = lo - 2;           /* 위로 */
+    if (u - th + 1 >= 1 && !rows_hit(u, th, ban, n, &lo, &hi)) return u;
+    return y;
+}
+
 void fxq_word_draw(px_t *p, int pane, int ox, int oy, int tick)
 {
     int w = fxq_word_live(tick);

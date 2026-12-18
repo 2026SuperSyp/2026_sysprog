@@ -33,7 +33,7 @@
 /* 알림 자리의 큰 글자. 번호가 클수록 높은 층이다 */
 enum { FXH_STAMP_NONE, FXH_STAMP_MARK, FXH_STAMP_TEN, FXH_STAMP_FLIP };
 /* fxh_step이 돌려주는 사건(여러 개가 함께 올 수 있다) */
-enum { FXH_EV_RESET = 1, FXH_EV_GAIN = 2, FXH_EV_MARK = 4, FXH_EV_FLIP = 8, FXH_EV_TEN = 16 };
+enum { FXH_EV_RESET = 1, FXH_EV_GAIN = 2, FXH_EV_MARK = 4, FXH_EV_FLIP = 8, FXH_EV_TEN = 16, FXH_EV_BANNER = 32 };
 
 /* 한 틱에 보는 것 */
 typedef struct {
@@ -45,6 +45,7 @@ typedef struct {
     int combo;                       /* 크게 보이는 칸의 콤보(juice) */
     int flip;                        /* 앞뒤가 바뀐 알림(hud->flip): 1 내가 앞지름, -1 따라잡힘, 0 없음 */
     int quiet;                       /* 빨리 감는 중: 새 연출을 띄우지 않는다(값만 따라간다) */
+    int fever;                       /* 크게 보이는 칸이 피버 중이다(juice) */
 } fxh_in_t;
 
 typedef struct { int amount, tick; } fxh_pop_t;   /* amount가 0이면 없다 */
@@ -59,6 +60,9 @@ typedef struct {
     int stamp, stamp_tick, stamp_val;/* 알림 자리의 큰 글자(FXH_STAMP_*), 뜬 틱, 콤보 마디의 값 */
     int flip_tick;                   /* 마지막으로 "역전!"을 띄운 틱 */
     int ten_tick;                    /* 10초에 들어선 틱 */
+    int fever, fever_n;              /* 지난번에 본 피버, 이 라운드에서 피버에 들어간 수 */
+    int sky, sky_from, sky_tick;     /* 하늘(FXH_SKY_*), 바뀌기 전의 하늘, 바뀌기 시작한 틱 */
+    int banner, banner_tick;         /* 위 띠를 가로지르는 큰 글자(FXH_BANNER_*)와 뜬 틱 */
 } fxh_state_t;
 
 #define FXH_NEVER (-1000000)
@@ -94,6 +98,19 @@ typedef struct {
 /* ten_age는 10초에 들어선 뒤 지난 틱(못 봤으면 음수) */
 fxh_timer_t fxh_timer(int n_ticks, int ticks_left, int ten_age);
 
+/* 피버(ui/fx_big.h의 4). 피버에 들어가면 하늘이 아래에서 위로 세 걸음에 달아오르고(FXH_SKY_FEVER), 20콤보에 닿으면
+ * 무지개 하늘(FXH_SKY_RAINBOW)이 된다. 피버가 끊기면 바로 보통 하늘이다. 큰 글자는 위 띠를 오른쪽 밖에서 왼쪽 밖으로
+ * 가로지르며 가운데에서 머문다: 라운드의 첫 피버에 "FEVER!", 20콤보에 "20콤보!". 떠 있는 동안 알림 자리의 작은 글자와
+ * 두 딱지는 쉬고, 같은 때의 콤보 마디 글자는 띄우지 않는다(큰 글자가 대신한다) */
+enum { FXH_SKY_PLAIN, FXH_SKY_FEVER, FXH_SKY_RAINBOW };
+enum { FXH_BANNER_NONE, FXH_BANNER_FEVER, FXH_BANNER_20 };
+#define FXH_BANNER_LIFE 28           /* 큰 글자가 가로지르는 틱 */
+#define FXH_SKY_STEP    2            /* 하늘이 바뀌는 한 걸음(틱). 세 걸음이다 */
+int   fxh_banner_now(const fxh_state_t *s, int *age);
+float fxh_banner_cx(int age, int w);         /* 너비 w(격자 칸)인 큰 글자의 가운데 자리 */
+/* 지금 하늘. 바뀌는 중이면 from에 앞의 하늘, fill에 아래부터 바뀐 몫(0~1). 다 바뀌었으면 fill이 1 */
+int   fxh_sky_now(const fxh_state_t *s, int *from, float *fill);
+
 /* ---- 진행 화면(ui/play_hd.c)이 부르는 것. 그리는 스레드에서만 ---- */
 void fx_hud_reset(void);
 void fx_hud_step(const art_play_t *v);       /* 장마다 한 번, 그리기 전에 */
@@ -106,5 +123,8 @@ fxh_timer_t fx_hud_timer(void);              /* 지금 장의 시간 판 모양 
 void fx_hud_fuse_mark(px_t *p, int x, int y, int w);
 /* 다른 것을 다 그린 뒤 맨 위에: "+N"들과 알림 자리의 큰 글자. 알림 자리는 (x, y)부터 너비 w */
 void fx_hud_draw(px_t *p, int x, int y, int w);
+/* 지금 장의 하늘(fxh_sky_now)과 맨 위에 그리는 가로지르는 큰 글자 */
+int  fx_hud_sky(int *from, float *fill);
+void fx_hud_banner(px_t *p);
 
 #endif

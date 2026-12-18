@@ -80,6 +80,21 @@ typedef struct {
 int  fxp_stamp_life(int tier, int good);
 fxp_look_t fxp_stamp_look(int tier, int good, int age);
 
+/* 도장의 띠: 칸 그림에서 비어 있는 줄을 찾는다. 스테이지가 칸에 쓰는 글(음식 골라 먹기의 "콤보!", 달리기의 "쿵!", 보트의
+ * "지금!")과 붙지 않게 한다. 틱마다 칸 그림의 줄마다 글자처럼 바쁜지(가운데 넓이에서 색이 FXP_BUSY_EDGES번 넘게
+ * 바뀌는지)를 적어 두고(hist, 줄마다 32틱. 맨 아래 비트가 이번 틱), 띠 후보 가운데 도장이 떠오르고 처지는 줄까지
+ * 바쁜 줄이 가장 적은 곳을 고른다. 이번 틱에 바쁘거나 최근 32틱에 FXP_BUSY_TICKS번 넘게 바빴던 줄이 바쁜 줄이다
+ * (깜빡이는 글은 잡고 지나가는 물건은 넘긴다. 물건 하나는 색이 FXP_BUSY_EDGES번까지 바뀌지 않는다). 바쁜 줄 하나는
+ * 후보 세 칸 뒤로 가는 값이다: 지금까지의 자리(내 칸 38, 초파리 칸 24)에서 너무 멀리 가지 않는다. lo는 그보다
+ * 위로 올리지 않는 줄(부활 안내, 마지막 3초의 큰 숫자 밑) */
+#define FXP_BUSY_EDGES 8
+#define FXP_BUSY_TICKS 4
+int  fxp_row_busy(const canvas_t *c, int y);
+void fxp_rows_note(uint32_t hist[], const canvas_t *c);    /* hist는 PANE_H줄 */
+int  fxp_band_pick(const uint32_t hist[], int subject, int good, int lo);
+/* 띠 band의 도장이 쓰는 줄(떠오르거나 처진 자리, 윤곽선, 그림자, 방울까지) */
+void fxp_band_rows(int band, int good, int *y0, int *y1);
+
 /* 주인 하나의 연출 차례: 사건을 받아 실루엣, 멈춤, 도장을 언제 할지 정한다 */
 typedef struct {
     fxp_event_t ev;

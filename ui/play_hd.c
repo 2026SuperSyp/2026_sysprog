@@ -10,7 +10,8 @@
  *               TAB으로 시프봇 자리에 다른 사람의 칸(반 크기)이나 키보드 치는 초파리를 볼 수 있다
  *   뇌 연출     뇌 칸(진짜 뉴런 자리로 그린 뇌와 발화 띠)에서 초파리 칸과 오른쪽 열 사이의 빈 띠를 지나 초파리 몸까지 두 가닥
  *               광섬유가 이어지고, 감각과 명령이 빛 알갱이로 오간다(ui/brain_fx.c)
- *   보상 연출   득점의 "+N", 콤보 마디(3, 5, 10, 20), 역전, 마지막 10초의 시간 판과 도화선 눈금(ui/fx_hud.c)
+ *   보상 연출   득점의 "+N", 콤보 마디(3, 5, 10, 20), 역전, 마지막 10초의 시간 판과 도화선 눈금(ui/fx_hud.c).
+ *               피버에는 하늘이 달아오르고(20콤보는 무지개 하늘) 큰 글자가 위 띠를 가로지른다
  * 덧그림은 글자 칸 화면(ui/compose.c)과 같은 때에 같은 것을 띄운다: 게임이 시작하고 1초의 할 일 한 마디, 마지막 3초의
  * 큰 초, 득점과 실점의 테두리 깜빡임과 불꽃, 피버의 무지개 테두리, 가만히 있는 사람에게 할 일과 조작 키, 뛰는 중이 아닌
  * 사람에게 부활과 넘기기 안내, 빨리 감기, 관전 띠.
@@ -74,23 +75,68 @@ int art_play_pane_xy(int img_w, int img_h, int px, int py, int *x, int *y)
     return 1;
 }
 
-/* ---- 바탕: 하늘과 큰 원. 그림 크기가 바뀔 때만 그린다 ---- */
-static void background(image_t *im)
+/* ---- 바탕: 하늘과 큰 원. 그림 크기가 바뀔 때만 그린다 ----
+ * 하늘은 셋이다(ui/fx_hud.h의 피버): 보통의 파란 하늘, 피버의 달아오른 하늘(위는 분홍, 아래는 주황), 20콤보의 무지개 하늘
+ * (한 방향으로 기운 옅은 무지개 줄무늬). 바뀔 때는 아래에서 위로 세 걸음에 바뀐다 */
+static void sky_draw(px_t *p, int sky)
 {
-    static uint8_t *bg;
-    static int bg_w, bg_h;
-    size_t n = (size_t)im->w * (size_t)im->h * 3;
-    if (bg && bg_w == im->w && bg_h == im->h) { memcpy(im->px, bg, n); return; }
-    px_t P = px_begin(im), *p = &P;
     int x0, y0, w, h;
     px_bounds(p, &x0, &y0, &w, &h);
-    px_rect(p, x0, y0, w, h, SKY);
     static const int C[7][3] = { { 20, 20, 34 }, { 70, 150, 26 }, { 150, 40, 22 }, { 250, 30, 40 }, { 236, 130, 30 }, { 120, 100, 14 }, { 196, 150, 18 } };
+    if (sky == FXH_SKY_RAINBOW) {
+        static const rgb_t pastel[7] = { { 0xff, 0x9a, 0xa8 }, { 0xff, 0xbc, 0x86 }, { 0xff, 0xe4, 0x86 }, { 0xa8, 0xe8, 0x9a },
+                                         { 0x96, 0xe6, 0xf0 }, { 0x9c, 0xc4, 0xff }, { 0xc8, 0xa8, 0xf4 } };
+        for (int y = y0; y < y0 + h; y++) {
+            int run = x0, cur = -1;
+            for (int x = x0; x <= x0 + w; x++) {
+                int b = x < x0 + w ? (((x + y + 4000) / 10) % 7) : -1;
+                if (b != cur) { if (cur >= 0) px_rect(p, run, y, x - run, 1, pastel[cur]); run = x; cur = b; }
+            }
+        }
+        return;
+    }
+    if (sky == FXH_SKY_FEVER) {
+        static const rgb_t warm[6] = { { 0xff, 0x6e, 0xb4 }, { 0xff, 0x7c, 0xa4 }, { 0xff, 0x8c, 0x90 }, { 0xff, 0x9c, 0x7a },
+                                       { 0xff, 0xac, 0x62 }, { 0xff, 0xbc, 0x4c } };
+        px_bands(p, x0, y0, w, h, warm, 6);
+        for (int k = 0; k < 7; k++) px_disc(p, C[k][0], C[k][1], C[k][2], lighten(warm[k % 6], k % 2 ? 0.18f : 0.3f), lighten(warm[k % 6], k % 2 ? 0.18f : 0.3f));
+        return;
+    }
+    px_rect(p, x0, y0, w, h, SKY);
     for (int k = 0; k < 7; k++) px_disc(p, C[k][0], C[k][1], C[k][2], k % 2 ? SKY_B : SKY_C, k % 2 ? SKY_B : SKY_C);
-    uint8_t *q = realloc(bg, n);
-    if (!q) return;
+}
+
+static const uint8_t *sky_cached(image_t *im, int sky)
+{
+    static uint8_t *bg[3];
+    static int bg_w[3], bg_h[3];
+    size_t n = (size_t)im->w * (size_t)im->h * 3;
+    if (sky < 0 || sky > 2) sky = 0;
+    if (bg[sky] && bg_w[sky] == im->w && bg_h[sky] == im->h) return bg[sky];
+    px_t P = px_begin(im);
+    sky_draw(&P, sky);
+    uint8_t *q = realloc(bg[sky], n);
+    if (!q) return NULL;
     memcpy(q, im->px, n);
-    bg = q; bg_w = im->w; bg_h = im->h;
+    bg[sky] = q; bg_w[sky] = im->w; bg_h[sky] = im->h;
+    return q;
+}
+
+static void background(image_t *im)
+{
+    int from;
+    float fill;
+    int sky = fx_hud_sky(&from, &fill);
+    const uint8_t *a = sky_cached(im, sky);
+    if (!a) return;                                      /* 그려 둘 곳이 없다: im에 바로 그린 하늘이 그대로 있다 */
+    if (fill >= 1.0f || from == sky) { memcpy(im->px, a, (size_t)im->w * (size_t)im->h * 3); return; }
+    const uint8_t *b = sky_cached(im, from);
+    a = sky_cached(im, sky);
+    if (!a || !b) return;
+    size_t row = (size_t)im->w * 3;
+    int split = im->h - (int)((float)im->h * fill);      /* 이 줄부터 아래가 새 하늘 */
+    memcpy(im->px, b, row * (size_t)split);
+    memcpy(im->px + row * (size_t)split, a + row * (size_t)split, row * (size_t)(im->h - split));
 }
 
 /* ---- 위 띠 ---- */
@@ -483,13 +529,13 @@ static void column(px_t *p, const art_play_t *v)
             other_plate(p, vy + PANE_H / 2 + 5, v, watch, 0);
         }
     } else {
-        /* 진행자: 말풍선과 시프봇. 앞서면 응원, 뒤지면 놀란다. 그 밑에 다른 사람의 명찰 */
-        char buf[32], fit[64];
+        /* 진행자: 말풍선과 시프봇. 앞서면 응원, 뒤처지면 놀란다. 그 밑에 다른 사람의 명찰 */
+        char buf[48], fit[64];
         rgb_t col = INK, good = darken(GOOD, 0.45f), bad = darken(BAD, 0.25f);   /* 흰 말풍선 위에서 대비 4.5:1 이상 */
         if (h->flip > 0) { snprintf(buf, sizeof buf, "역전!"); col = good; }
         else if (h->flip < 0) { snprintf(buf, sizeof buf, "추월당했어요!"); col = bad; }
         else if (d > 0) { snprintf(buf, sizeof buf, "%d점 앞서요!", d); col = good; }
-        else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤져요", -d); col = bad; }
+        else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤처졌어요", -d); col = bad; }   /* "뒤처지고 있어요"는 한 줄(56칸)을 넘는다 */
         else snprintf(buf, sizeof buf, "같아요!");
         if (h->host_say) { snprintf(buf, sizeof buf, "%s", h->host_say); col = INK; }   /* 카운트다운의 "둘!", GO의 "시작!" */
         int sw, sh;                                        /* 시프봇을 먼저 그린다: 귀가 말풍선 뒤로 숨는다 */
@@ -522,7 +568,7 @@ static void lead_badge(px_t *p, const hud_t *h, int x0, int y)
     int d = h->my_score - h->fly_score;
     if (h->flip) { snprintf(buf, sizeof buf, h->flip > 0 ? "역전!" : "추월당함!"); c = h->flip > 0 ? GOOD : BAD_T; }
     else if (d > 0) { snprintf(buf, sizeof buf, "%d점 앞섬", d); c = GOOD; }
-    else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤짐", -d); c = BAD_T; }
+    else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤처짐", -d); c = BAD_T; }
     else { snprintf(buf, sizeof buf, "같은 점수"); c = PAPER; }
     px_tag(p, x0, y, 10, TS_T, buf, INK, c, 1);
 }
@@ -538,13 +584,13 @@ void art_play_host_xy(int *x, int *y)
 void art_play(image_t *im, const art_play_t *v)
 {
     if (!im || !v || !v->hud || v->n < 1 || v->me < 0 || v->me >= v->n) return;
+    fx_hud_step(v);                                        /* 득점, 콤보 마디, 역전, 마지막 10초, 피버의 하늘(ui/fx_hud.c) */
     background(im);
     px_t P = px_begin(im), *p = &P;
     const hud_t *h = v->hud;
     rgb_t seat = ARCADE_SEAT[v->color[v->me] % 3];
     fx_pane_step(h, v->panes[v->me], v->me, v->n, v->fly);
     brain_fx_step(h, settling(h) ? v->fly : fx_pane_canvas(FXP_FLY, v->fly));   /* 초파리 칸이 멈춰 있으면 선은 멈춘 그림의 초파리에 닿는다 */
-    fx_hud_step(v);                                        /* 득점, 콤보 마디, 역전, 마지막 10초(ui/fx_hud.c) */
 
     /* 위 띠. 왼쪽(내 칸 위): 조작 키 두 줄. 관전 중이면 첫 줄에 관전 띠. 가운데: 남은 시간. 오른쪽(초파리 칸 위): 점수 차이와
      * 콤보 딱지 */
@@ -581,6 +627,7 @@ void art_play(image_t *im, const art_play_t *v)
     if (!settling(h)) {                                    /* 판의 마지막 두 틱은 칸과 점수만(멈춘 화면으로 잡힌다) */
         fx_pane_overlay(p, h, MX, FX, PY);                 /* 도장, 알갱이, 의성어, 초파리의 기호 */
         fx_hud_draw(p, mid, 0, CX - 2 - mid);              /* 득점의 "+N"과 알림 자리의 큰 글자는 그 위에 */
+        fx_hud_banner(p);                                  /* 피버와 20콤보의 큰 글자가 위 띠를 가로지른다(맨 위) */
     }
 
     if (v->watching) {                                     /* 관전: 둘레에 보라 테 */

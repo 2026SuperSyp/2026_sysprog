@@ -14,7 +14,7 @@
  *
  * 보너스: 미니게임 한 판의 판정 때 참가자의 누적 점수(순위 점수)에만 더한다. 초파리와 겨루는 그 판의 점수는
  * 바꾸지 않으므로 누가 이겼는지는 그대로다.
- *   역전승  BONUS_COMEBACK          이겼고, 어느 틱엔가 초파리에게 BEHIND_LEAD점 이상 뒤졌었다
+ *   역전승  BONUS_COMEBACK          이겼고, 어느 틱엔가 초파리에게 BEHIND_LEAD점 이상 뒤처졌었다
  *   퍼펙트  BONUS_PERFECT           이겼고, 점수가 한 번도 내려가지 않았고, 한 번도 탈락(STAGE_DOWN)하지 않았다
  *   피버    최고 콤보(BONUS_FEVER_CAP까지)   최고 콤보가 FEVER_AT에 닿았다(이기든 지든)
  *   연승    BONUS_STREAK_STEP x (연승 - 1)(BONUS_STREAK_CAP까지)   이번 판까지 2판 이상 연달아 이겼다
@@ -29,7 +29,7 @@
 #define COMBO_WINDOW    50       /* 앞의 득점에서 이만큼(틱) 안에 다음 득점이 있어야 콤보가 이어진다 */
 #define COMBO_STEP_GAP  10       /* 콤보 숫자는 이만큼(틱)에 한 번까지만 오른다 */
 #define FEVER_AT        5        /* 콤보가 이 이상이면 피버 */
-#define BEHIND_LEAD     5        /* 초파리가 이만큼 이상 앞서면 "뒤졌었다"로 친다 */
+#define BEHIND_LEAD     5        /* 초파리가 이만큼 이상 앞서면 "뒤처졌었다"로 친다 */
 #define COMBO_SCORE_CAP 1000000  /* 점수를 이 범위로 잘라서 센다(서버의 SCORE_MAX와 같다) */
 
 #define BONUS_COMEBACK    10     /* 역전승 */

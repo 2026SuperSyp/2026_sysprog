@@ -1,0 +1,113 @@
+/* fx_big.h : 게임의 가장 큰 순간에 화면 전체를 쓰는 연출 (픽셀 그림, 코어 전용, ui/fx_big.c)
+ *
+ * 한 판에 몇 번 오지 않는 순간만 크게 만든다. 모두 클라이언트의 그림이고 서버의 때와 점수와 통신 규격은 그대로다.
+ *   1. 미니게임을 이긴 판정(ui/result_hd.c)      예고 -> 뜸 -> 터짐 -> 쏟아짐 -> 여운
+ *   2. 최종 랭킹의 1등 발표(art_champion)          랭킹 단계의 앞 FXB_CHAMP_TICKS틱. 그 뒤에 랭킹 표
+ *   3. 숨은 보너스 공개의 "+20"(art_award_fx)      글자 칸으로 그린 공개 화면 위에 조명과 터짐을 얹는다
+ *   4. 피버와 20콤보(ui/fx_hud.c, ui/play_hd.c)    하늘이 달아오르고 큰 글자가 위 띠를 가로지른다
+ *   5. 보스 격파(boss/boss_view_hd.c)              결정타 정지 뒤 큰 "격파!"와 터지는 고리, 금빛 쏟아짐
+ * 구조는 대당첨 연출의 뼈대를 따른다(조사 노트 vfx_effect_design의 T4, staging_presentation의 1위 앞 뜸, reward_loops의
+ * "결과 직전의 뜸이 공개만큼 중요하다"): 조명을 낮춘 뜸, 한 틱의 흰 화면(연출 하나에 한 번), 배경색이 단계적으로 바뀜,
+ * 큰 글자가 두 틱에 한 글자씩 박힘(처음 한 틱은 한 배 더 크고 희다), 위에서 내려오는 빛 기둥, 무지개 고리의 색 순환
+ * (4틱에 한 단계), 쏟아지는 별과 메달과 꽃가루, 점으로 터지는 불꽃 고리.
+ * 빛은 세로 기둥, 가로 띠, 원 고리, 점 알갱이로만 그린다. 한 점에서 사방으로 뻗는 줄무늬(햇살)는 쓰지 않는다.
+ * 밝기가 뒤집히는 것은 한 상태를 4틱 이상 둔다(1초에 3번 이하). 진 판은 조용하게 둔다(대비가 보상이다).
+ * 계산(fxb_*)은 상태가 없고 검사(tests/test_fx_big.c)가 부른다. 그리는 함수는 그리는 스레드에서만 부른다. */
+#ifndef SSP_FX_BIG_H
+#define SSP_FX_BIG_H
+
+#include "ui/arcade.h"
+#include "ui/award_show.h"
+
+/* ---- 큰 글자: 한 글자씩 박힌다 ---- */
+#define FXB_LETTER_GAP 2             /* 글자 사이 틱 */
+/* 시작 뒤 k틱에 i번째 글자가 박힌 뒤 지난 틱(아직이면 -1). 첫 글자는 k가 1일 때 박힌다(k 0은 흰 장의 자리) */
+int fxb_letter_age(int k, int i);
+int fxb_letters_shown(int k, int n);
+/* 박힌 뒤 age틱의 배율: 처음 한 틱은 base + 1, 그 뒤 base */
+int fxb_letter_scale(int age, int base);
+
+/* 무지개 고리의 색이 돈 단계: 4틱에 하나, stop틱에서 멈춘다 */
+#define FXB_CYCLE 4
+int fxb_cycle(int k, int stop);
+/* 빛 기둥 i(0부터)가 내려온 몫(0~1). i번째는 k가 1 + i일 때 내려오기 시작해 세 틱에 바닥에 닿는다 */
+float fxb_pillar(int i, int k);
+
+/* ---- 1. 이긴 판정 (설계 초 te, ui/fx_end.h의 시간표 위) ----
+ *  1.50~1.90  뜸: 바탕의 조명이 두 단계(4틱씩) 낮아진다. 단상은 그대로 밝다. 이기든 지든 같다(결과를 미리 알리지 않는다)
+ *  1.90       터짐(이긴 판만): 한 틱 하얀 화면
+ *  1.95~      금빛 바탕과 무지개 고리, 위에서 내려오는 빛 기둥 여섯(한 틱씩 늦게), 큰 "이겼어요!"가 두 틱에 한 글자씩,
+ *             화면 위에서 별과 메달과 꽃가루가 쏟아지고 불꽃 고리 셋이 터진다. 이긴 사람이 단상에서 뛰고 시프봇이 환호한다
+ *  2.90~3.00  여운: 모두 멈춘 채 남는다
+ * 비긴 판(통과), 진 판, 관전자는 지금처럼 둔다 */
+#define FXB_DIM1     1.50
+#define FXB_DIM2     1.70
+#define FXB_WIN_STOP 2.90
+int fxb_win_on(const round_result_t *r);      /* 대당첨을 쓰는 판정인가: 보는 사람이 초파리를 이겼다 */
+int fxb_dim_level(double te);                 /* 뜸의 어둡기(0, 1, 2). 공개 뒤에는 0 */
+int fxb_win_k(double te);                     /* 공개 뒤 지난 틱(공개 전 -1) */
+int fxb_win_flash(double te);                 /* 흰 장(공개 틱 하나) */
+int fxb_win_motion(double te);                /* 움직임의 틱(FXB_WIN_STOP에서 멈춘다). 공개 전 -1 */
+
+/* ---- 2. 1등 발표 (랭킹 단계의 처음, 숨은 보너스 공개 뒤) ----
+ *  0~9틱     뜸: 어두운 무대에 단상 셋. 2등과 3등은 이름과 점수가 보이고 1등 자리는 비어 있다. 조명 둘이 양 끝에서
+ *            1등 자리로 한 번에 미끄러져 온다(되돌아가지 않는다)
+ *  10틱      발표: 한 틱 하얀 화면
+ *  11~      금빛 바탕과 무지개 고리, 빛 기둥, 1등이 빛 기둥을 타고 단상에 내려앉아 뛴다, 왕관, 큰 이름이 한 글자씩,
+ *            양옆의 트로피, 퍼지는 고리, 쏟아지는 꽃가루와 불꽃 고리
+ *  52틱      끝. 그 뒤로는 랭킹 표(서버의 랭킹 단계 6초 가운데 3초 넘게 남는다) */
+#define FXB_CHAMP_TICKS 52
+#define FXB_CHAMP_HIT   10
+#define FXB_CHAMP_LEN   (FXB_CHAMP_TICKS * 0.05)
+int   fxb_champ_tick(double t);               /* 장면이 뜬 뒤 t초의 틱. 장면 밖이면 -1 */
+int   fxb_champ_flash(int c);
+float fxb_slide(int c, int c0, int c1, float from, float to);   /* c0~c1틱에 from에서 to로 미끄러진다(앞뒤로 멈춤) */
+
+typedef struct {
+    int n;                           /* 참가자 수(1~3) */
+    const char *name[3];             /* 점수가 큰 차례 */
+    int total[3];
+    int color[3];                    /* 자리 색 번호(0~2) */
+    int me;                          /* 내 차례(관전자 -1) */
+} art_champ_t;
+/* 순위(같은 점수는 같은 등수). place[i]에 1부터 */
+void fxb_places(const art_champ_t *v, int place[3]);
+/* 그림이 너무 작으면(가로 960 미만) 그리지 않고 0을 돌려준다 */
+int  art_champion(image_t *im, const art_champ_t *v, double t);
+
+/* ---- 3. 숨은 보너스 "+20" (상마다 상이 들어온 뒤의 틱 k, ui/award_show.h) ----
+ *  4~15틱  뜸: 아래 띠(이름과 누적 점수)가 어두워지고 조명이 이름들 위를 한 방향으로 훑어 받는 사람에게 와서 멈춘다
+ *          (상은 정해져 있으므로 오가며 고르는 모습을 보이지 않는다)
+ *  16틱    터짐: 받는 사람의 자리가 한 틱 밝게, 고리 둘이 퍼지고, 큰 "+20" 둘레에 고리, 누적 점수 위로 "+20"이 떠오르고,
+ *          금빛 별과 메달이 그 자리에 쏟아지며 위 양옆에서 불꽃 고리가 터진다 */
+#define FXB_AW_SWEEP 4
+float fxb_award_beam(int k, float from, float to);    /* 조명의 자리 */
+int   fxb_award_burst(int k);                          /* 터진 뒤 지난 틱(아직 -1) */
+/* 글자 칸으로 그린 공개 화면(award_show)이 놓인 그림 위에 얹는다. cs는 캔버스 한 픽셀의 크기, (ox, oy)는 캔버스의 자리 */
+void art_award_fx(image_t *im, const award_view_t *v, double t, int cs, int ox, int oy);
+
+/* ---- 5. 보스 격파 (결정타 정지가 끝난 뒤 지난 ms) ----
+ *  0       한 틱 하얀 화면
+ *  0~      초파리 자리에서 고리 셋이 퍼지고 점 알갱이가 터진다, 큰 "격파!"가 한 글자씩, 금빛 별과 메달이 쏟아진다
+ *  FXB_KO_MS 뒤에 결과 띠("초파리를 잡았다!")와 불꽃이 이어진다(큰 "격파!"는 그 위에 남는다) */
+#define FXB_KO_MS 900
+int  fxb_ko_flash(int e_ms);
+/* (fx, fy)는 초파리의 자리(그림 픽셀). 모르면 음수 */
+void fxb_ko_draw(image_t *im, int e_ms, float fx, float fy);
+
+/* ---- 그리는 조각(격자 칸) ---- */
+/* 큰 글자(픽셀 글꼴)를 가운데 cx, 위 y에 scale배로. k가 0 이상이면 두 틱에 한 글자씩 박힌다(fxb_letter_age).
+ * 윤곽선 한 칸, 아래 그림자. 너비를 돌려준다(p가 NULL이면 재기만) */
+int  fxb_word(px_t *p, int cx, int y, const char *s, int scale, int k, rgb_t top, rgb_t bot);
+/* 글자마다 아래 절반이 무지개 색(shift만큼 돈다). k는 fxb_word와 같다(음수이면 한꺼번에 보인다) */
+int  fxb_word_rainbow(px_t *p, int cx, int y, const char *s, int scale, int k, int shift);
+void fxb_gold(px_t *p, float a);                                      /* 금빛 바탕 */
+void fxb_arch(px_t *p, int cx, int cy, int r, int band, int cycle, float a);   /* 무지개 고리(띠 일곱) */
+void fxb_beam(px_t *p, int cx, int w, int y0, int y1, rgb_t c, float a);       /* 세로 빛 기둥(가장자리가 흐리다) */
+/* 쏟아지는 별, 메달, 꽃가루 n개. x0~x1에서, k틱 동안 떨어졌다(음수이면 그리지 않는다) */
+void fxb_shower(px_t *p, int x0, int x1, int n, uint32_t seed, int k);
+void fxb_burst(px_t *p, int cx, int cy, int age, rgb_t c);           /* 점 열둘의 불꽃 고리(8틱) */
+void fxb_ring(px_t *p, int cx, int cy, int r, rgb_t c);              /* 굵기 한 칸의 원 고리 */
+void fxb_trophy(px_t *p, int x, int y);                              /* 트로피 16x18 */
+
+#endif
