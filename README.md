@@ -6,13 +6,12 @@
 
 2026 시스템프로그래밍(ELEC462) · 5팀(Team 5) · 서진석 · 강연우 · 김고은
 
-<img src="docs/img/demo_minigames.gif" width="720" alt="미니게임 여섯 가지를 차례로 녹화한 화면">
+<img src="docs/img/demo_minigames.gif" width="720" alt="미니게임 셋을 녹화한 화면: 음식 골라 먹기의 역전!, PERFECT, FEVER!와 TIME UP! 뒤 금빛 이겼어요!, 초파리 추격의 20콤보!, 파리채 피하기의 규칙 카드, 3, 2, 1, PERFECT, TIME UP! 뒤 이겼어요!">
 
-<sub>실제 게임 화면을 녹화한 것입니다(진짜 뇌). 왼쪽 파란 틀이 내 칸, 가운데 붉은 틀이 초파리 칸, 오른쪽 아래가 초파리 뇌입니다. 미니게임 여섯 가지를 차례로 합니다.</sub>
+<sub>실제 게임을 녹화한 화면입니다(진짜 뇌). 음식 골라 먹기 → 초파리 추격 → 파리채 피하기 순서이고, 왼쪽 파란 틀이 내 칸, 가운데 붉은 틀이 초파리 칸입니다.</sub>
 
-<img src="docs/img/fig_numbers.png" width="900" alt="평가 기준과 나란히 본 숫자: C 코드 약 40,000줄(기준 500줄), 시스템 콜 64종(기준 5종), 핵심 기능 8개(기준 3개, 복잡도 5개 초과), 서버의 스레드 8종류(pthread, 클라이언트는 넷 + 워커), 소켓 3종류(TCP, UDP, 블루투스 L2CAP), 초파리 뇌의 뉴런 138,639개(공개된 실제 뇌 배선)">
+<img src="docs/img/fig_numbers.png" width="900" alt="평가 기준과 나란히 본 숫자: C 코드 약 41,000줄(기준 500줄), 시스템 콜 64종(기준 5종), 핵심 기능 8개(기준 3개, 복잡도 5개 초과), 서버의 스레드 8종류(pthread, 클라이언트는 넷 + 워커), 소켓 3종류(TCP, UDP, 블루투스 L2CAP), 초파리 뇌의 뉴런 138,639개(공개된 실제 뇌 배선)">
 
-<sub>평가 기준과 나란히 본 숫자입니다. C 코드 약 40,000줄(기준 500줄) · 시스템 콜 64종(기준 5종) · 핵심 기능 8개(기준 3개)<br>서버의 스레드 8종류, 클라이언트는 넷 + 워커(pthread) · 소켓 3종류(TCP · UDP · 블루투스 L2CAP) · 초파리 뇌의 뉴런 138,639개</sub>
 
 **[핵심 기능 8가지](#2-핵심-기능-8가지-방-만들기부터-서버-관리까지) &nbsp;·&nbsp; [이 프로젝트만의 것](#이-프로젝트만의-것) &nbsp;·&nbsp; [스레드와 소켓](#5-스레드와-소켓-서버-스레드-8종류-소켓-세-가지tcp--udp--블루투스) &nbsp;·&nbsp; [평가 항목별 근거](#8-평가-항목별-근거와-직접-확인하는-방법) &nbsp;·&nbsp; [빌드 · 실행 · 사용](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로) &nbsp;·&nbsp; [상세](#상세)**
 
@@ -68,10 +67,13 @@
 
 <p align="center"><img src="docs/img/fig_input.png" width="900" alt="조작 장치를 직접 읽기. 센서와 장치 → 커널의 소켓과 장치 파일 → 게임의 시선과 키. 에어팟 프로(머리 움직임 센서, 1초에 50번 표본) → 블루투스 L2CAP 소켓(블루투스 라이브러리 없이 커널의 소켓만, socket(AF_BLUETOOTH) setsockopt connect poll recv) → 보스전의 시선(고개를 돌린 만큼), 미니게임의 키(고개로 W A S D). 마우스(리눅스로 부팅한 컴퓨터에서) → 장치 파일 /dev/input/eventN(마우스가 보낸 그대로의 input_event, open ioctl(EVIOCGNAME) read) → 보스전의 시선(가로로 움직인 양), 보스전의 도구(왼쪽 버튼으로 쓰기). 클라이언트의 입력 스레드가 키보드 · 마우스 장치 · 에어팟 소켓을 poll 하나로 같이 지켜봄"></p>
 
-- **에어팟 소켓** `socket(AF_BLUETOOTH, SOCK_SEQPACKET, L2CAP)` → 기다리지 않는 `connect`(`EINPROGRESS`) → `poll`(`POLLOUT`)로 열렸는지 확인 → 입력 스레드가 `recv`로 패킷을 하나씩 읽음
+- **에어팟 소켓 열기** `socket(AF_BLUETOOTH, SOCK_SEQPACKET, L2CAP)`, 기다리지 않는 `connect`(`EINPROGRESS`), 열렸는지는 `poll`(`POLLOUT`)로 확인
+- **에어팟 읽기** 입력 스레드가 `recv`로 패킷을 하나씩 읽음
 - **고개로 키 누르기** 고개를 오른쪽·왼쪽으로 돌림, 숙임, 듦 → 키보드와 같은 `D` `A` `S` `W` 키 누름 (서버와 스테이지는 그대로)
-- **마우스 장치** `client --mouse-dev=/dev/input/eventN` → `ioctl(EVIOCGNAME)`로 장치 확인 → `read`로 `struct input_event`를 읽어 보스전 시선에 바로 씀 (리눅스로 부팅한 컴퓨터에서 동작)
-- **연결 설정 화면** 입장 화면의 "3 에어팟 연결하기" → `bluetoothctl`을 자식 프로세스로 띄워 찾기와 페어링 (`pipe2` 두 개, `fork`, `dup2`, `execlp`). WSL에서는 윈도우에서 어댑터를 넘겨받음
+- **마우스 장치 열기** `client --mouse-dev=/dev/input/eventN`, 장치 확인은 `ioctl(EVIOCGNAME)`
+- **마우스 읽기** `read`로 `struct input_event`를 읽어 보스전 시선에 바로 씀 (리눅스로 부팅한 컴퓨터에서 동작)
+- **연결 설정 화면** 입장 화면의 "3 에어팟 연결하기" → `bluetoothctl`을 자식 프로세스로 띄워 찾기와 페어링 (`pipe2` 두 개, `fork`, `dup2`, `execlp`)
+- **WSL** 윈도우에서 블루투스 어댑터를 넘겨받음
 
 자세히: [A-8. 에어팟](#a-8-에어팟) (읽는 순서, 설정 화면, WSL에서 어댑터 넘겨받기) · [A-3. 기능별로 쓴 시스템 콜](#a-3-기능별로-쓴-시스템-콜) (마우스 장치)
 
@@ -146,25 +148,26 @@ ioctl
 
 **평가 항목마다 이 프로젝트에서 한 것과 직접 확인하는 방법을 적었습니다.**
 
-| 평가 항목 | 이 프로젝트 | 직접 확인 |
-|---|---|---|
-| 코드: 500줄 | C(gnu11) 코드 **약 40,000줄**: 서버, 클라이언트, 미니게임, 뇌 시뮬레이터 | `git ls-files '*.c' '*.h' \| xargs cat \| wc -l` |
-| 코드: 시스템 콜 5종 | **64종**, 기능마다 어디에 썼는지 적음 | `make syscalls` · [7. 시스템 콜](#7-시스템-콜-64종과-기능마다-쓴-곳) · [A-3](#a-3-기능별로-쓴-시스템-콜) |
-| 코드: 핵심 기능 3개 | 사용자 입장의 기능 **8개**, 기능마다 대표 시스템 콜 | [2. 핵심 기능](#2-핵심-기능-8가지-방-만들기부터-서버-관리까지) · [A-2](#a-2-핵심-기능이-하는-일) |
-| 복잡도: 기능 5개 초과 | 8개: 방 만들기와 참가 · 뇌와 겨루는 미니게임 · 3D 보스전 · 관전 · 재접속 · 랭킹 · 조작 장치 · 서버 관리 | [2. 핵심 기능](#2-핵심-기능-8가지-방-만들기부터-서버-관리까지) |
-| 복잡도: 스레드 | 서버 스레드 **8종류**, 클라이언트 스레드 넷 + 워커. mutex · 조건 변수 · 세마포어 | [5. 스레드와 소켓](#5-스레드와-소켓-서버-스레드-8종류-소켓-세-가지tcp--udp--블루투스) · [A-4](#a-4-전체-구조) |
-| 복잡도: 소켓 | **TCP** 게임 접속 · **UDP** 방 찾기(브로드캐스트) · **블루투스 L2CAP** 에어팟 | [5. 스레드와 소켓](#5-스레드와-소켓-서버-스레드-8종류-소켓-세-가지tcp--udp--블루투스) · [A-6](#a-6-방-만들기와-방-참가) |
-| 복잡도: 프로세스 | 프로세스 4종류(클라이언트 · 서버 · 미니게임 · 뇌), 통신 5가지(소켓 · 파이프 · 공유 메모리 · FIFO · 시그널) | [6. 프로세스](#6-따로-도는-미니게임과-뇌-프로세스-하나가-죽어도-살아-있는-서버) · [A-5](#a-5-미니게임-라운드와-파이프) |
-| 창의성: 초파리 뇌 | 공개된 실제 초파리 뇌 배선(뉴런 138,639개)을 직접 짠 C 코드로 계산하는 상대. 배선을 섞으면 초파리가 움직이지 않음 | `make brain-compare` · [3. 초파리 뇌](#3-상대는-진짜-초파리-뇌-배선을-섞으면-움직이지-않는-초파리) · [C](#c-초파리-뇌) |
-| 창의성: 조작 장치 | 에어팟 프로의 움직임 센서(블루투스 L2CAP 소켓), 마우스 장치(`/dev/input/eventN`) | [4. 조작 장치](#4-게임을-조작하는-장치를-직접-읽기-에어팟의-움직임-센서와-마우스-장치) · [A-8](#a-8-에어팟) |
-| 완성도: UI | 픽셀 그림 화면과 연출, `play.cmd` 한 번으로 설치부터 실행, 방 번호로 참가, 끊겨도 10초 안에 복귀 | [11. 화면 모음](#11-화면-모음) · [9. 빌드 · 실행 · 사용](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로) |
-| 완성도: 검사 | 메모리 검사(ASan, UBSan)를 켠 빌드에서 기능 검사와 고장 상황 검사 | `make test` · `make test-fail` ([10. 자동 검사](#10-자동-검사)) |
-| 문서: README | 빌드 · 실행 · 사용 방법 (이 문서) | [9. 빌드 · 실행 · 사용](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로) · [F. 사용 설명](#f-사용-설명) |
-| 문서: Makefile | `make` 한 번에 전부 빌드, 경고 0 | `make` · 명령 목록은 `make help` |
-| 공개 코드 복사 없음 | 코드는 전부 직접 작성 | [C-5. 인용한 연구와 쓴 방법](#c-5-인용한-연구와-쓴-방법) |
+<table>
+<tr><th width="160">평가 항목</th><th>이 프로젝트</th><th>직접 확인</th></tr>
+<tr><td>코드: 500줄</td><td>C(gnu11) 코드 <b>약 41,000줄</b>: 서버, 클라이언트, 미니게임, 뇌 시뮬레이터</td><td><code>git ls-files '*.c' '*.h' | xargs cat | wc -l</code></td></tr>
+<tr><td>코드: 시스템 콜 5종</td><td><b>64종</b>, 기능마다 어디에 썼는지 적음</td><td><code>make syscalls</code> · <a href="#7-시스템-콜-64종과-기능마다-쓴-곳">7. 시스템 콜</a> · <a href="#a-3-기능별로-쓴-시스템-콜">A-3</a></td></tr>
+<tr><td>코드: 핵심 기능 3개</td><td>사용자 입장의 기능 <b>8개</b>, 기능마다 대표 시스템 콜</td><td><a href="#2-핵심-기능-8가지-방-만들기부터-서버-관리까지">2. 핵심 기능</a> · <a href="#a-2-핵심-기능이-하는-일">A-2</a></td></tr>
+<tr><td>복잡도: 기능 5개 초과</td><td>8개: 방 만들기와 참가 · 뇌와 겨루는 미니게임 · 3D 보스전 · 관전 · 재접속 · 랭킹 · 조작 장치 · 서버 관리</td><td><a href="#2-핵심-기능-8가지-방-만들기부터-서버-관리까지">2. 핵심 기능</a></td></tr>
+<tr><td>복잡도: 스레드</td><td>서버 스레드 <b>8종류</b>, 클라이언트 스레드 넷 + 워커. mutex · 조건 변수 · 세마포어</td><td><a href="#5-스레드와-소켓-서버-스레드-8종류-소켓-세-가지tcp--udp--블루투스">5. 스레드와 소켓</a> · <a href="#a-4-전체-구조">A-4</a></td></tr>
+<tr><td>복잡도: 소켓</td><td><b>TCP</b> 게임 접속 · <b>UDP</b> 방 찾기(브로드캐스트) · <b>블루투스 L2CAP</b> 에어팟</td><td><a href="#5-스레드와-소켓-서버-스레드-8종류-소켓-세-가지tcp--udp--블루투스">5. 스레드와 소켓</a> · <a href="#a-6-방-만들기와-방-참가">A-6</a></td></tr>
+<tr><td>복잡도: 프로세스</td><td>프로세스 4종류(클라이언트 · 서버 · 미니게임 · 뇌), 통신 5가지(소켓 · 파이프 · 공유 메모리 · FIFO · 시그널)</td><td><a href="#6-따로-도는-미니게임과-뇌-프로세스-하나가-죽어도-살아-있는-서버">6. 프로세스</a> · <a href="#a-5-미니게임-라운드와-파이프">A-5</a></td></tr>
+<tr><td>창의성: 초파리 뇌</td><td>공개된 실제 초파리 뇌 배선(뉴런 138,639개)을 직접 짠 C 코드로 계산하는 상대. 배선을 섞으면 초파리가 움직이지 않음</td><td><code>make brain-compare</code> · <a href="#3-상대는-진짜-초파리-뇌-배선을-섞으면-움직이지-않는-초파리">3. 초파리 뇌</a> · <a href="#c-초파리-뇌">C</a></td></tr>
+<tr><td>창의성: 조작 장치</td><td>에어팟 프로의 움직임 센서(블루투스 L2CAP 소켓), 마우스 장치(<code>/dev/input/eventN</code>)</td><td><a href="#4-게임을-조작하는-장치를-직접-읽기-에어팟의-움직임-센서와-마우스-장치">4. 조작 장치</a> · <a href="#a-8-에어팟">A-8</a></td></tr>
+<tr><td>완성도: UI</td><td>픽셀 그림 화면과 연출, <code>play.cmd</code> 한 번으로 설치부터 실행, 방 번호로 참가, 끊겨도 10초 안에 복귀</td><td><a href="#11-화면-모음">11. 화면 모음</a> · <a href="#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로">9. 빌드 · 실행 · 사용</a></td></tr>
+<tr><td>완성도: 검사</td><td>메모리 검사(ASan, UBSan)를 켠 빌드에서 기능 검사와 고장 상황 검사</td><td><code>make test</code> · <code>make test-fail</code> (<a href="#10-자동-검사">10. 자동 검사</a>)</td></tr>
+<tr><td>문서: README</td><td>빌드 · 실행 · 사용 방법 (이 문서)</td><td><a href="#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로">9. 빌드 · 실행 · 사용</a> · <a href="#f-사용-설명">F. 사용 설명</a></td></tr>
+<tr><td>문서: Makefile</td><td><code>make</code> 한 번에 전부 빌드, 경고 0</td><td><code>make</code> · 명령 목록은 <code>make help</code></td></tr>
+<tr><td>공개 코드 복사 없음</td><td>코드는 전부 직접 작성</td><td><a href="#c-5-인용한-연구와-쓴-방법">C-5. 인용한 연구와 쓴 방법</a></td></tr>
+</table>
 
 > [!NOTE]
-> - **40,000줄**: 주석과 빈 줄을 빼고, 검사 코드 8,900줄쯤을 넣은 수 (위 `wc -l`은 주석과 빈 줄까지 셈)
+> - **41,000줄**: 주석과 빈 줄을 빼고, 검사 코드 9,300줄쯤을 넣은 수 (위 `wc -l`은 주석과 빈 줄까지 셈)
 > - **공개된 것에서 가져온 것**: 데이터 파일과 논문의 식, 수치만. 외부 라이브러리는 없음 → 리눅스 시스템 콜과 pthread만 사용
 > - **파이썬**: 빌드, 실행, 진짜 뇌 자료 준비에는 쓰지 않음 (`gcc`, `make`, `curl`만 있으면 됨). 배선 파일을 원본에서 다시 만드는 재현용 도구, 글꼴 변환, 문서 그림에만 사용
 > - **셸 스크립트**: 자료 받기와 검사 실행 도구에만 사용. 윈도우의 `play.cmd`는 설치부터 실행까지 해 주는 도구
@@ -208,7 +211,7 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 **`make test`, `make test-fail`은 기본으로 메모리 검사(ASan, UBSan)를 켠 빌드에서 실행합니다.**
 
-- `make test`: 단위 검사 프로그램 26개(`tests/test_*.c`), 실제 서버와 봇을 띄운 시나리오 8개
+- `make test`: 단위 검사 프로그램 27개(`tests/test_*.c`), 실제 서버와 봇을 띄운 시나리오 8개
 - `make test-fail`: 고장 상황 11가지 (프로세스 강제 종료, 접속 끊김 등)
 
 아래는 `make test`와 `make syscalls`를 실제로 돌린 출력의 일부입니다(… 는 줄임).
@@ -217,7 +220,7 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 $ make test
 …
 통과 test_wslbt
-검사 26개 중 26개 통과
+검사 27개 중 27개 통과
 …
 통과 rejoin 전부
 통과 verdict (판정 화면 3001ms)
@@ -235,9 +238,9 @@ $ make syscalls
 
 ## 11. 화면 모음
 
-**한 판에서 나오는 연출을 모았습니다.** 여러 판에서 연출이 가장 많이 올라온 순간을 골라 묶음마다 모았습니다. 미니게임 여섯 개가 모두 들어 있습니다.
+**한 판에서 나오는 연출을 다섯 묶음으로 모았습니다.** 가장 큰 순간, 판이 시작될 때, 점수를 얻는 순간, 판이 끝나는 3초, 보스전이고 미니게임 여섯 개가 모두 들어 있습니다.
 
-<p align="center"><img src="docs/img/play_scenes_dark.png" width="900" alt="한 판의 연출 네 묶음: 판이 시작될 때(규칙 카드, 카운트다운, 시작 구호), 점수를 얻는 순간(역전!과 PERFECT, 콤보의 고리, 무지개 테두리, 실수!, 쿵!, 아웃!과 쾅!), 판이 끝나는 3초(TIME UP, 원 넘김, 점수 세기, 이긴 판의 조명과 왕관과 꽃가루), 보스전과 판의 끝(돌진 예고와 돌진, 맞은 초파리의 번쩍임, 2페이즈 달리기, 숨은 보너스 +20, 랭킹)"></p>
+<p align="center"><img src="docs/img/play_scenes_dark.png" width="900" alt="한 판의 연출 다섯 묶음 28장: 가장 큰 순간(이긴 판의 금빛 바탕, 무지개 고리, 쏟아지는 별과 메달, 한 글자씩 박히는 이겼어요!, 최종 1등 발표 앞의 조명, 단상에 내려앉은 1등과 왕관과 큰 이름과 트로피, 숨은 보너스 +20, 피버의 FEVER!, 20콤보의 무지개 하늘, 보스 격파!), 판이 시작될 때(규칙 카드, 3, 카드가 걷히며 게임 화면, 구호와 시작), 점수를 얻는 순간(미니게임 여섯의 좋아!, PERFECT, 콤보의 고리, 역전!, 쿵!, 실수!, 엇박!), 판이 끝나는 3초(TIME UP!, ROUND 3/4, 발표 앞의 뜸, 조용한 진 판), 보스전(WARNING, 돌진 예고, 가까이 날아든 거대 초파리, 결정타)"></p>
 <p align="center"><sub>그림을 누르면 크게 보입니다.</sub></p>
 
 **미니게임 여섯 가지**
@@ -549,7 +552,7 @@ $ make syscalls
 
 ### A-9. 코드에서 찾는 곳
 
-**위에 나온 기능마다 구현한 파일과 함수입니다 (서버, 뇌, 랭킹, 클라이언트, 방, 연출, 규칙, 설정, 에어팟, 보스전의 49개 항목).**
+**위에 나온 기능마다 구현한 파일과 함수입니다 (서버, 뇌, 랭킹, 클라이언트, 방, 연출, 규칙, 설정, 에어팟, 보스전의 63개 항목).**
 
 <table>
 <tr><th width="96">분야</th><th>무엇</th><th>파일과 함수</th><th>검사</th></tr>
@@ -579,7 +582,7 @@ $ make syscalls
 <tr><td>방 만들기의 뇌 자료 받기</td><td><code>core/client.c</code>의 <code>brain_fetch_start</code></td><td></td></tr>
 <tr><td>한 번에 실행</td><td><code>play.cmd</code>(저장소 맨 위)</td><td></td></tr>
 <tr><td>비정상 종료 때 창을 남기기</td><td><code>tools/play.sh</code></td><td></td></tr>
-<tr><td rowspan="18" width="96"><b>연출</b></td><td>규칙 카드와 카운트다운 (픽셀 그림)</td><td><code>ui/card_hd.c</code></td><td><code>tests/test_card.c</code></td></tr>
+<tr><td rowspan="19" width="96"><b>연출</b></td><td>규칙 카드와 카운트다운 (픽셀 그림)</td><td><code>ui/card_hd.c</code></td><td><code>tests/test_card.c</code></td></tr>
 <tr><td>규칙 카드를 부르는 곳</td><td><code>core/client.c</code>의 <code>run_screen</code></td><td></td></tr>
 <tr><td>규칙 카드의 미리보기 자료</td><td><code>ui/preview.c</code>와 <code>ui/assets/preview/</code></td><td></td></tr>
 <tr><td>미리보기 자료를 만드는 도구</td><td><code>tools/preview_cap.c</code></td><td></td></tr>
@@ -589,6 +592,7 @@ $ make syscalls
 <tr><td>진행 화면의 보상 연출 (+N, 콤보 마디, 역전, 마지막 10초)</td><td><code>ui/fx_hud.c</code></td><td><code>tests/test_fx_hud.c</code></td></tr>
 <tr><td>진행 화면의 칸 안 손맛 (실루엣, 멈춤, 도장, 알갱이, 기호)</td><td><code>ui/fx_pane.c</code>, <code>ui/fx_parts.c</code></td><td><code>tests/test_fx_pane.c</code></td></tr>
 <tr><td>보스전 연출 (돌진 예고, 날갯짓 예고, 결정타 정지)</td><td><code>boss/boss_view.c</code>의 <code>boss_view_*</code>, <code>boss/boss_view_hd.c</code></td><td><code>tests/test_boss_fx.c</code></td></tr>
+<tr><td>가장 큰 순간 (이긴 판정, 1등 발표, 숨은 보너스 +20, 피버와 20콤보의 하늘, 보스 격파)</td><td><code>ui/fx_big.c</code> (피버와 20콤보의 큰 글자는 <code>ui/fx_hud.c</code>)</td><td><code>tests/test_fx_big.c</code></td></tr>
 <tr><td>2페이즈 앞의 멈춤</td><td><code>core/server.c</code>의 <code>boss_hold_step</code></td><td></td></tr>
 <tr><td>보스전에 들어갈 때의 넘김</td><td><code>ui/fx_wipe.c</code></td><td></td></tr>
 <tr><td>진행 화면의 뇌 연출 (뇌 칸, 신호선, 발화 기록 띠)</td><td><code>ui/brain_fx.c</code></td><td><code>tests/test_brain_fx.c</code></td></tr>
@@ -631,9 +635,9 @@ $ make syscalls
 
 ### B-1. make test
 
-**단위 검사 프로그램 26개와 서버·봇을 실제로 띄우는 시나리오 여덟 개로 이루어집니다.**
+**단위 검사 프로그램 27개와 서버·봇을 실제로 띄우는 시나리오 여덟 개로 이루어집니다.**
 
-1. 단위 검사 26개(`tests/test_*.c`) → `tests/run.sh`가 차례로 실행
+1. 단위 검사 27개(`tests/test_*.c`) → `tests/run.sh`가 차례로 실행
 2. 시나리오 여덟 → 아래 표
 
 <table>
@@ -657,7 +661,7 @@ $ make syscalls
 </table>
 
 <details>
-<summary>단위 검사 26개가 보는 것 (파일별 목록)</summary>
+<summary>단위 검사 27개가 보는 것 (파일별 목록)</summary>
 
 - **`test_airpods.c`** 에어팟 요청 패킷이 공개 문서의 패킷과 바이트까지 같은가, 켤 때 다섯 패킷을 순서대로 보내는가
 - **`test_arcade.c`** 진행 화면과 판정 화면의 픽셀 그림: 판정 바탕의 차례, 진행 화면의 마우스 좌표, 이름 줄이기
@@ -671,6 +675,7 @@ $ make syscalls
 - **`test_card.c`** 규칙 카드: 미리보기 자료를 만들고 읽기(깨진 파일은 읽지 않음), 게임 이름으로 찾기, 말풍선의 한 글자씩, 넘김과 카운트다운의 때. 여러 크기와 인원으로 그려 보기
 - **`test_combo.c`** 콤보와 보너스의 규칙(`core/combo.h`)
 - **`test_font.c`** UTF-8 읽기, 글자 경계에서 자르는 복사, 한글 글꼴
+- **`test_fx_big.c`** 가장 큰 순간의 연출: 이긴 판정·1등 발표·숨은 보너스·보스 격파의 시간표, 진 판·비긴 판·연장전 패·관전에는 뜨지 않는가, 흰 화면은 한 틱이고 밝기가 바뀌는 간격은 4틱 이상인가, 조명이 한 방향으로만 움직이는가, 피버와 20콤보의 큰 글자와 하늘
 - **`test_fx_end.c`** 판이 끝나는 순간과 판정 화면: 3초의 시간표, 원 넘김, 점수 세기와 보너스, 깜빡임, TIME UP!과 FINISH!, 이유 한 줄(연장전 패 포함)
 - **`test_fx_hud.c`** 진행 화면의 보상 연출: "+N"의 때와 합치기, 콤보 마디, 역전의 재사용 대기, 10초 진입(연장전에는 없음), 알림 자리의 순서, 깜빡임 횟수, 칸 안쪽을 덮지 않는가, "x1.2", 판의 마지막 두 틱
 - **`test_fx_pane.c`** 칸 안 손맛: 사건 판정, 멈춤과 흔들림, 도장, 같은 칸의 흰 실루엣이 1초에 3번 이하인가, 초파리의 기호, 칸 그림에서 사람과 초파리 찾기, 알갱이, 의성어, 자국
@@ -1064,13 +1069,13 @@ $ make syscalls
 
 **보스전, 입장 화면, 로비, 랭킹의 실제 화면입니다.** 미니게임 여섯 가지의 화면: 앞면 [11. 화면](#11-화면-모음)
 
-<p align="center"><img src="docs/img/demo_boss.gif" width="720" alt="보스전: 경고 화면, 초파리가 도약해 달아나는 3D 보스전, 전멸, 랭킹"></p>
+<p align="center"><img src="docs/img/demo_boss.gif" width="720" alt="보스전: WARNING, 3D 보스전, 돌진 예고(초파리 머리 위의 !와 바닥에 달려갈 길), 멈춘 뒤 2페이즈, 숨은 보너스 +20, 1등 발표, 랭킹"></p>
 
-<p align="center"><sub>미니게임 네 판 뒤의 보스전입니다. 경고 → 3D 보스전 → 전멸 → 랭킹 순서이고, 다가가면 초파리가 뛰어올라 달아납니다.</sub></p>
+<p align="center"><sub>보스전부터 판의 끝까지입니다. WARNING → 3D 보스전 → 돌진 예고 → 멈춘 뒤 2페이즈 → 숨은 보너스 +20 → 1등 발표 → 랭킹 순서입니다.</sub></p>
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/img/boss_fly.png" alt="걸어오는 초파리"><br><sub><b>보스전: 걸어오는 초파리</b></sub></td>
+<td width="50%" align="center"><img src="docs/img/boss_fly.png" alt="돌진 예고: 초파리 머리 위의 !와 바닥에 달려갈 길, 위에 돌진이 온다! R 막기 SPACE 점프"><br><sub><b>보스전: 돌진 예고</b></sub></td>
 <td width="50%" align="center"><img src="docs/img/boss_wall.png" alt="벽에 붙은 초파리"><br><sub><b>보스전: 벽에 붙은 초파리</b></sub></td>
 </tr>
 <tr>
@@ -1106,7 +1111,7 @@ $ make syscalls
 
 | 보너스 | 점수 | 받는 때 |
 |---|---|---|
-| 역전승 | +10 | 초파리에게 5점 이상 뒤졌다가 이김 |
+| 역전승 | +10 | 초파리에게 5점 이상 뒤처졌다가 이김 |
 | 퍼펙트 | +10 | 점수가 한 번도 내려가지 않고 탈락하지 않고 이김 |
 | 피버 | 최고 콤보만큼 15까지 | 최고 콤보가 5 이상 |
 | 연승 | 2연승 +5, 3연승 +10, 4연승부터 +15 | 미니게임 라운드를 연달아 이김 |
@@ -1117,9 +1122,11 @@ $ make syscalls
 |---|---|---|
 | 콤보가 쌓이는 동안 | 아래 띠의 점수 옆에 콤보 숫자("X5") | 콤보가 이어지는 동안 |
 | 득점 | 내 칸의 테두리가 번쩍이며 가장자리를 따라 불꽃 | 0.5초에 한 번까지 |
-| 피버 | ① 테두리에 무지개가 돎<br>② 처음에 "FEVER!" | ① 피버 동안<br>② 처음 1초 |
+| 피버 | ① 테두리에 무지개가 돎, 하늘이 분홍과 주황으로 달아오름<br>② 그 라운드의 첫 피버에 "FEVER!"가 위 띠를 가로지름 | ① 피버 동안<br>② 1.4초 |
+| 20콤보 | 하늘이 옅은 무지개 줄무늬로 바뀌고 "20콤보!"가 위 띠를 가로지름 | 큰 글자 1.4초 |
 | 판이 끝남 | 화면이 멈추고 "TIME UP!"(또는 "FINISH!") → 판정 화면으로 넘어감 | 판정 화면은 3초 |
 | 판정 화면 (픽셀 그림) | 점수를 세어 올리며 받은 보너스를 한 줄씩 더함<br>뜸을 들인 뒤 승패와, 왜 이겼는지 또는 졌는지를 숫자 한 줄로 | 판정 화면의 3초 안 |
+| 이긴 판정 (픽셀 그림) | 뜸: 바탕 조명이 두 단계 낮아짐 (이기든 지든 같음)<br>공개: 흰 화면 한 장 뒤 금빛 바탕, 무지개 고리, 위에서 내려오는 빛 기둥, 한 글자씩 박히는 "이겼어요!", 쏟아지는 별과 메달<br>진 판, 비긴 판, 관전 → 조용히 | 뜸 1.5~1.9초, 1.9초에 흰 화면, 2.9초에 멈춤 |
 | 판정 화면 (글자 칸) | 점수를 세어 올린 뒤 승패를 크게, 받은 보너스를 한 줄씩 | 판정 화면의 3초 안 |
 | 랭킹 화면 | 꼴찌부터 한 줄씩 들어와 1등을 금색으로 | — |
 
@@ -1231,9 +1238,10 @@ $ make syscalls
 | 규칙 카드와 카운트다운 (픽셀 그림) | 미니게임 앞 → 진행 화면과 같은 하늘 무대에 띄움<br>띄우는 것: 그 게임의 미리보기(실제 장면 2~4장과 누를 키)와 시프봇의 규칙 설명<br>카운트다운 → 카드에서 진행 화면으로 이어짐 | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
 | 보스전 등장 컷 (픽셀 그림) | 보스전 앞 2초 → 글자로 그린 거대 초파리<br>실제 뉴런 자리로 그린 뇌가 시엽부터 켜지는 장면 | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
 | 판의 끝과 판정 화면 (픽셀 그림) | 판이 끝남 → 화면을 멈추고 "TIME UP!"(또는 "FINISH!")<br>원 넘김 뒤 점수 세기, 승자 공개, 이유 한 줄<br>서버의 판정 단계 3초는 그대로 | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면) |
-| 진행 화면 연출 (픽셀 그림) | 득점, 콤보 마디, 역전, 마지막 10초 → 점수 옆 "+N"과 위 띠의 큰 글자<br>칸 안 → 맞은 대상의 흰 실루엣·멈춤·판정 도장·알갱이 | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면) |
+| 진행 화면 연출 (픽셀 그림) | 득점, 콤보 마디, 역전, 마지막 10초 → 점수 옆 "+N"과 위 띠의 큰 글자<br>칸 안 → 맞은 대상의 흰 실루엣·멈춤·판정 도장·알갱이<br>도장은 스테이지가 칸에 쓴 글을 피해 찍히고 의성어는 다른 줄에 뜸 | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면) |
 | 보스전 연출 (픽셀 그림) | 돌진 전 → 초파리 머리 위 "!"와 바닥에 달려갈 길의 띠<br>발이 띠 안에 있음 → 맞음<br>날갯짓 앞 → 바닥의 고리<br>판을 끝내는 일격과 전멸 → 짧은 정지<br>보스전에 들어갈 때 → 가운데로 줄어드는 넘김 | [보스전 조작](docs/guide.md#보스전-조작) |
-| 숨은 보너스 공개 | 랭킹 앞 → 상마다 이름과 기준, 뜸을 들인 뒤 받은 사람과 "+20"<br>글자 칸 화면에서도 같은 그림 | [점수 규칙](docs/guide.md#점수-규칙) |
+| 숨은 보너스 공개 | 랭킹 앞 → 상마다 이름과 기준, 뜸을 들인 뒤 받은 사람과 "+20"<br>글자 칸 화면에서도 같은 그림<br>픽셀 그림의 "+20" → 상 하나(1.6초) 안에서 조명이 이름 위를 한 방향으로 훑다가 받는 사람에서 멈추고 터짐 | [점수 규칙](docs/guide.md#점수-규칙) |
+| 가장 큰 순간 (픽셀 그림) | 이긴 판정 → 금빛 바탕과 "이겼어요!" ([E-4](#e-4-콤보-피버-보너스))<br>1등 발표 → 숨은 보너스 공개 뒤 2.6초(뜸 0.5초), 조명 둘이 1등 자리로 모이고 1등이 단상에 내려앉음, 왕관, 큰 이름, 트로피<br>1등 발표 뒤 → 랭킹 표가 3초 넘게 남음 (서버의 랭킹 단계 길이는 그대로)<br>보스 격파 → 결정타 정지 0.4초 뒤 흰 화면 한 장, 큰 "격파!"와 금빛 쏟아짐, 0.9초 뒤 결과 띠<br>코드 `ui/fx_big.c`, 검사 `tests/test_fx_big.c` | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면)의 "가장 큰 순간" |
 | 뇌 그림 자료 | 저장소에 넣은 작은 자료(`ui/assets/brain_front.bin`) → 모든 클라이언트가 실제 뇌 모양을 그림<br>통신 규격은 바꾸지 않음<br>없거나 틀림 → 식으로 그린 뇌로 대신<br>다시 만들기 → `tools/brain_front.py` | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
 | 한 번에 실행 (`play.cmd`) | 윈도우에서 두 번 누름 → WSL 확인과 설치, 패키지 설치, 코드 받기, `make release`<br>이어서 Windows Terminal 프로필 설치 → 게임을 전체 화면으로 실행<br>C가 아닌 윈도우 배치 파일 (`wsl`과 `wt.exe` 사용) | [한 번에 실행하기](docs/guide.md#한-번에-실행하기-playcmd) |
 
@@ -1509,7 +1517,7 @@ cd 2026_sysprog && git pull && make release
 
 **Super Syp Party** is the ELEC462 System Programming team project of Team 5: a multiplayer party game that runs entirely in the terminal. Up to three players join one server and play four 20-second mini-games against a fruit fly driven by a whole-brain simulation (FlyWire v783 wiring data, 138,639 neurons, a leaky integrate-and-fire simulator we wrote ourselves). The survivors then fight a giant fly together in a 3D boss stage.
 
-- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 40,000 lines without comments and blank lines. It uses 64 distinct system calls, counted from the built object files by `make syscalls`.
+- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 41,000 lines without comments and blank lines. It uses 64 distinct system calls, counted from the built object files by `make syscalls`.
 - Key features and the system programming behind them:
   - Multi-client lobby over TCP with spectators and reconnection (`socket`, `accept4`, `poll`, `eventfd`, threads, mutexes, condition variables)
   - Each mini-game runs as its own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)
