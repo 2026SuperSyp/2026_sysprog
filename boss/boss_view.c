@@ -611,7 +611,7 @@ static void draw_guide(canvas_t *c, int intro, int age_ms, const keycap_press_t 
     };
     static const guide_item_t misc[3] = { { { "H" }, "안내" }, { { "TAB" }, "관전" }, { { "Q" }, "나가기" } };
     const int bx = 4, by = 14, bw = SCREEN_W - 8, bh = 77, row0 = by + 16, pitch = KEYCAP_H + 2;
-    const char *right = intro ? "곧 시작해요" : "H 닫기";
+    const char *right = intro ? "M 소리   곧 시작해요" : "M 소리   H 닫기";      /* M: 효과음을 켜고 끈다 */
     if (cat == SPR_MISSING) cat = ui_sprite_load("sipbot_guide");
 
     ui_rect(c, 0, 0, SCREEN_W, SCREEN_H, C_BG);

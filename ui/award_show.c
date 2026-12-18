@@ -1,5 +1,6 @@
 /* award_show.c : 랭킹 앞의 숨은 보너스 공개. 차례와 배치는 award_show.h에 적었다 */
 #include "ui/award_show.h"
+#include "ui/snd_cue.h"
 #include "ui/ui_internal.h"
 
 #include <stdio.h>
@@ -113,6 +114,7 @@ void award_show_spot(const award_view_t *v, double t, award_spot_t *o)
 void award_show(canvas_t *full, const award_view_t *v, double t)
 {
     if (!full || !v) return;
+    snd_cue_award(v, t);                             /* 받은 사람이 뜨는 틱에 "짠"(ui/snd_cue.h) */
     int tick = t > 0.0 ? (int)(t / TICK_S + 1e-6) : 0;
     int intro = AWARD_INTRO_MS / 50, each = AWARD_EACH_MS / 50;
     int rows = v->rows < 0 ? 0 : (v->rows > AWARD_SEATS ? AWARD_SEATS : v->rows);
