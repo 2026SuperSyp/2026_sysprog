@@ -170,7 +170,15 @@ static const stage_info_t info = {
     .title = "거미줄 탈출",
     .rule = "+ 거미줄 피해 [위로] 탈출\n- 거미줄에 닿으면 감점\n! [빠를수록] 고득점",
     .controls = "W A S D 이동",
-    .verb = "올라가!"
+    .verb = "올라가!",
+
+    /*
+     * Who reached the goal first decides the race with
+     * the fly (see stage_result), so the core's last 10 s
+     * x1.2 is left off: it pays a late arrival more and
+     * turned an earlier arrival into a loss.
+     */
+    .score_at_end = 1
 };
 
 const stage_info_t *stage_info(void)
@@ -1208,19 +1216,56 @@ static float score(const actor_t *a)
     return s > 0.0f ? s : 0.0f;
 }
 
+/*
+ * Arrival order beats penalties against the fly.
+ * Reached the goal before the fly: at least 1 point
+ * above it. The fly got there first (and the player
+ * later or not at all): at least 1 point below it.
+ * 1 point keeps the gap after rounding to whole points.
+ * Same tick, or no one there yet: the score as is.
+ */
+static float order_vs_fly(
+    const actor_t *a,
+    float s,
+    float fly_s
+)
+{
+    int me_first =
+        a->finished &&
+        (!fly.finished ||
+         a->finish_tick < fly.finish_tick);
+
+    int fly_first =
+        fly.finished &&
+        (!a->finished ||
+         fly.finish_tick < a->finish_tick);
+
+    if (me_first && s < fly_s + 1.0f)
+        return fly_s + 1.0f;
+
+    if (fly_first && s > fly_s - 1.0f)
+        return fly_s > 1.0f ? fly_s - 1.0f : 0.0f;
+
+    return s;
+}
+
 void stage_result(stage_result_t *out)
 {
+    out->fly_score = score(&fly);
+
     for (int p = 0;
          p < STAGE_MAX_PLAYERS;
          p++) {
 
         out->score[p] =
             p < n_players
-                ? score(&players[p])
+                ? order_vs_fly(
+                      &players[p],
+                      score(&players[p]),
+                      out->fly_score
+                  )
                 : 0.0f;
     }
-
-    out->fly_score = score(&fly);
 }
 
 /* ---------- Player State ---------- */
