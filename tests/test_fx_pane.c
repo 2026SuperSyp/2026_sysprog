@@ -11,7 +11,8 @@
  *   - 알갱이: 세기가 클수록 많고, 수명은 8틱 이하, 가장 크고 밝은 때가 앞 4분의 1 안, 순수한 흰색은 태어난 틱만,
  *     틀마다 주된 색 하나, 같은 씨앗이면 같은 모습, 배열은 64칸을 넘지 않는다
  *   - 도장의 띠: 빈 칸에서는 지금까지의 자리이고, 스테이지가 칸에 쓴 글(음식 골라 먹기의 "콤보!", 달리기의 "쿵!", 깜빡이는
- *     보트의 "지금!")이 있는 줄과 붙지 않으며, 오래전에 한 번 지나간 물건은 막지 않는다. 아래 한계를 지킨다
+ *     보트의 "지금!")이 있는 줄과 붙지 않으며, 오래전에 한 번 지나간 물건은 막지 않는다. 아래 한계를 지킨다.
+ *     플래핑 플라이(날개 단 사람)의 맞음에는 도장을 찍지 않는다(스테이지가 몸 옆에 "쿵!"을 쓴다). 다른 판의 맞음은 찍는다
  *   - 의성어: 한 번에 하나, 뇌 칸 이름표의 말과 겹치지 않는다. 도장의 띠와 부활 안내의 줄을 피해 아래로(없으면 위로) 간다
  *   - 자국: 가만히 있는 바닥에만 찍고, 칸마다 10개까지, 바탕 색이 그대로인 곳에만 그린다 */
 #include "ui/fx_pane.h"
@@ -819,6 +820,80 @@ static void free_band(void)
     canvas_free(c);
 }
 
+/* 진행 화면의 한 틱(내 칸과 초파리 칸) */
+static void both_tick(hud_t *h, canvas_t *c, canvas_t *fly, int ticks_left, int score, int fly_score)
+{
+    *h = (hud_t){ .n_ticks = 400, .ticks_left = ticks_left, .round = 1, .my_score = score, .fly_score = fly_score, .watch = -1 };
+    h->juice.on = 1;
+    h->juice.tick = 400 - 1 - ticks_left;
+    h->juice.gain_age = h->juice.loss_age = h->juice.break_age = h->juice.fly_age = h->juice.fever_age = JUICE_NEVER;
+    h->juice.judge_age = JUICE_NEVER;
+    fx_pane_step(h, c, 0, 1, fly);
+}
+
+/* 부딪힌 틱의 칸: 사람(또는 날개 단 사람) 옆에 스테이지의 "쿵!", 스테이지의 번쩍임과 흔들림 */
+static void crash_scene(canvas_t *c, sprite_id_t who, int pane)
+{
+    ui_clear(c, C_BG);
+    ui_sprite(c, who, 18, 40, 0);
+    ui_text(c, 34, 40, "쿵!", C_BAD);
+    fx_reset();
+    fx_shake(pane, 2, 200);
+    fx_flash(pane, C_BAD, 80);
+    fx_apply(pane, c);
+    fx_reset();
+}
+
+/* 플래핑 플라이(날개 단 사람의 판)는 부딪힌 순간 스테이지가 몸 옆에 "쿵!"을 쓴다. 그 판의 맞음(내 칸과 초파리 칸)에는 같은
+ * 뜻의 도장 "실수!"를 찍지 않는다(칸이 기둥으로 가득해 비어 있는 줄을 찾지 못하고 "쿵!"에 붙는다). 멈춤과 흰 실루엣은 그대로다.
+ * 날개 없는 사람의 판(다른 미니게임)의 맞음은 지금처럼 도장을 찍는다 */
+static void flap_hit(void)
+{
+    ui_set_stage_dir("stages/flap");
+    sprite_id_t wing = ui_sprite_load("person_wing");
+    ui_set_stage_dir(NULL);
+    sprite_id_t person = ui_sprite_load("person");
+    T_CHECK(wing != SPR_MISSING && person != SPR_MISSING);
+    canvas_t *c = canvas_new(PANE_W, PANE_H), *fly = canvas_new(PANE_W, PANE_H);
+    T_CHECK(c && fly);
+    if (!c || !fly) return;
+    for (int k = 0; k < 2; k++) {
+        sprite_id_t who = k == 0 ? wing : person;
+        hud_t h;
+        fx_pane_reset();
+        ui_clear(c, C_BG);
+        ui_sprite(c, who, 18, 40, 0);
+        ui_clear(fly, C_BG);
+        ui_sprite(fly, SPR_FLY_IDLE, 40, 50, 0);
+        both_tick(&h, c, fly, 300, 10, 10);              /* 기준 */
+        both_tick(&h, c, fly, 299, 10, 10);
+        crash_scene(c, who, 0);                          /* 내가 부딪혔다: 번쩍임과 5점 잃음 */
+        both_tick(&h, c, fly, 298, 5, 10);
+        T_CHECK(fx_pane_canvas(FXP_ME, c) != c);         /* 멈춤은 그대로 */
+        if (k == 0) T_EQ_INT(fx_pane_stamp_y(FXP_ME), -1);
+        else T_CHECK(fx_pane_stamp_y(FXP_ME) >= 0);
+        /* 초파리가 부딪혔다(맞은 모습과 번쩍임). 내 칸은 그동안 가만히 */
+        for (int t = 297; t > 280; t--) {
+            ui_clear(c, C_BG);
+            ui_sprite(c, who, 18, 40, 0);
+            both_tick(&h, c, fly, t, 5, 10);
+        }
+        ui_clear(fly, C_BG);
+        ui_sprite(fly, SPR_FLY_HIT, 40, 50, 0);
+        ui_text(fly, 34, 46, "쿵!", C_BAD);
+        fx_reset();
+        fx_flash(PANE_FLY, C_BAD, 80);
+        fx_apply(PANE_FLY, fly);
+        fx_reset();
+        both_tick(&h, c, fly, 280, 5, 5);
+        if (k == 0) T_EQ_INT(fx_pane_stamp_y(FXP_FLY), -1);
+        else T_CHECK(fx_pane_stamp_y(FXP_FLY) >= 0);
+    }
+    fx_pane_reset();
+    canvas_free(c);
+    canvas_free(fly);
+}
+
 /* 의성어는 도장과 안내 글의 줄을 피해 그 아래(없으면 위)로 간다 */
 static void word_fit(void)
 {
@@ -837,6 +912,7 @@ static void word_fit(void)
 int main(void)
 {
     free_band();
+    flap_hit();
     word_fit();
     classify_me();
     classify_fly();

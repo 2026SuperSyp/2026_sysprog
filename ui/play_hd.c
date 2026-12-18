@@ -198,6 +198,7 @@ static int combo_chip(px_t *p, const juice_view_t *j, int x, int y)
 /* 남은 시간 판: 초시계, 남은 초(소수 한 자리), 라운드("2/4" 밑에 "판", 2페이즈는 "보스" 밑에 "전").
  * 너비는 숫자가 바뀌어도 그대로 둔다(옆의 것이 움직이지 않게): 숫자는 "88.8", 라운드는 "판 수/판 수"의 너비로 잰다 */
 #define TIMER_NUM_X 14                                     /* 판의 왼쪽 끝에서 숫자까지 */
+#define TIMER_CLOCK_W(nw) (TIMER_NUM_X + (nw) + 3)         /* 판의 초시계와 숫자 몫의 너비(가로지르는 큰 글자가 이 뒤로 지난다) */
 #define LATE_TEXT "x1.2"                                   /* 마지막 10초의 배율(core/late.h의 LATE_EXTRA). 판 수 밑의 "판" 자리에 */
 static int timer_w(int n_rounds, int phase2, int *num_w, int *round_w)
 {
@@ -219,7 +220,10 @@ void art_play_time_text(const hud_t *h, char *buf, size_t n)
     snprintf(buf, n, "%d.%d", tenths / 10, tenths % 10);
 }
 
-static void timer(px_t *p, const hud_t *h, int n_rounds, int phase2)
+/* part: TIMER_ALL 다, TIMER_PLAIN 판 수 없이(가로지르는 큰 글자가 그 위를 지나거나 머무는 동안),
+ * TIMER_CLOCK 초시계와 숫자 몫만 판으로(가로지르는 큰 글자 위에 얹는다) */
+enum { TIMER_ALL, TIMER_PLAIN, TIMER_CLOCK };
+static void timer(px_t *p, const hud_t *h, int n_rounds, int phase2, int part)
 {
     char buf[16];
     int left = h->ticks_left > 0 ? h->ticks_left : 0;
@@ -232,11 +236,12 @@ static void timer(px_t *p, const hud_t *h, int n_rounds, int phase2)
     if (L.flash) top = bot = INK;                          /* 10초에 막 들어섰다: 판을 한 번 밝게 뒤집는다 */
     pf_ink_t k = ink_num(top, bot);
     if (L.flash) { k.line = ACC; k.shadow = darken(ACC, 0.3f); }   /* 윤곽선이 숫자 사이를 메우지 않게 판의 색으로 */
-    int nw, rw, pw = timer_w(n_rounds, phase2, &nw, &rw), x0 = TIMER_CX - pw / 2;
-    if (L.last10) px_plate(p, x0 - 2, 0, pw + 4, 21, L.pulse ? HOT2 : ACC2, INK, 0);
-    px_plate(p, x0, 0, pw, 19, L.flash ? ACC : PANEL, INK, 2);
+    int nw, rw, pw = timer_w(n_rounds, phase2, &nw, &rw), x0 = TIMER_CX - pw / 2, dw = part == TIMER_CLOCK ? TIMER_CLOCK_W(nw) : pw;
+    if (L.last10) px_plate(p, x0 - 2, 0, dw + 4, 21, L.pulse ? HOT2 : ACC2, INK, 0);
+    px_plate(p, x0, 0, dw, 19, L.flash ? ACC : PANEL, INK, 2);
     px_watch(p, x0 + 3, 3, last || L.last10 ? BAD : lighten(PANEL, 0.75f), INK);
     px_num_c(p, x0 + TIMER_NUM_X + nw / 2, 2 - L.beat, buf, &k);
+    if (part != TIMER_ALL) return;
     tx_ink_t lk = tink(L.flash ? INK : PAPER);
     float cx = (float)(x0 + pw - 3) - (float)rw * 0.5f;
     if (phase2) {                                          /* 보스전 2페이즈: 판 수 대신 */
@@ -606,7 +611,8 @@ void art_play(image_t *im, const art_play_t *v)
 
     /* 위 띠. 왼쪽(내 칸 위): 조작 키 두 줄. 관전 중이면 첫 줄에 관전 띠. 가운데: 남은 시간. 오른쪽(초파리 칸 위): 점수 차이와
      * 콤보 딱지 */
-    int tw = timer_w(v->n_rounds, v->phase2, NULL, NULL), timer_x0 = TIMER_CX - tw / 2, mid = timer_x0 + tw + 3;
+    int nw, tw = timer_w(v->n_rounds, v->phase2, &nw, NULL), timer_x0 = TIMER_CX - tw / 2, mid = timer_x0 + tw + 3;
+    int clock_x1 = timer_x0 + TIMER_CLOCK_W(nw) + 2;       /* 초시계와 숫자 몫의 오른쪽 끝 다음 칸(마지막 10초의 테까지) */
     int blink = h->hint > 0 && ((h->hint - 1) / 8) % 2 == 0, ctl_y = 1, ctl_rows = 2;
     if (v->watching) {
         if ((int)(v->t * 2.0) % 2 == 0) {
@@ -619,7 +625,10 @@ void art_play(image_t *im, const art_play_t *v)
         ctl_rows = 1;
     }
     if (h->controls && h->controls[0]) controls(p, h, 3, timer_x0 - 2, ctl_y, ctl_rows, blink);
-    timer(p, h, v->n_rounds, v->phase2);
+    /* 가로지르는 큰 글자가 시간 판의 판 수 위에 있으면 판 수는 쉰다(글자 사이로 비치지 않게) */
+    int bx0, bx1, banner = !settling(h) && fx_hud_banner_span(clock_x1, CX - 1, &bx0, &bx1);
+    int round_hid = banner && bx0 < timer_x0 + tw && bx1 > timer_x0 + TIMER_CLOCK_W(nw);
+    timer(p, h, v->n_rounds, v->phase2, round_hid ? TIMER_PLAIN : TIMER_ALL);
     int busy = !settling(h) && fx_hud_busy();              /* 알림 자리에 큰 글자가 떠 있으면 두 딱지는 쉰다 */
     if (!busy) lead_badge(p, h, mid, 1);
     if (h->juice.on && !h->flip && !busy) combo_chip(p, &h->juice, mid, 12);
@@ -633,13 +642,15 @@ void art_play(image_t *im, const art_play_t *v)
     px_fuse(p, fuse_x, PY - T, fuse_w, frac, FUSE_A, FUSE_B, HOT, HOT2, h->ticks_left / 2);
     fx_hud_fuse_mark(p, fuse_x, PY - T, fuse_w);           /* 마지막 10초가 시작되는 자리의 눈금 */
     plates(p, v, seat);
+    /* 피버와 20, 30콤보의 큰 글자가 위 띠를 가로지른다. 남은 시간 숫자 오른쪽부터 시프봇 열 앞까지(판 수와 알림 자리)에서
+     * 머물고, 지나갈 때는 시간 판의 초시계와 숫자, 시프봇 열의 뒤로 지난다(남은 시간과 말풍선은 언제나 보인다) */
+    if (banner && fx_hud_banner(p, clock_x1, CX - 1) < clock_x1) timer(p, h, v->n_rounds, v->phase2, TIMER_CLOCK);
     column(p, v);
     brain_fx_geo_t g = fx_geo();
     brain_fx_wire(p, &g);                                  /* 광섬유는 맨 위에: 플러그와 소켓이 두 틀에 꽂힌다 */
     if (!settling(h)) {                                    /* 판의 마지막 두 틱은 칸과 점수만(멈춘 화면으로 잡힌다) */
         fx_pane_overlay(p, h, MX, FX, PY);                 /* 도장, 알갱이, 의성어, 초파리의 기호 */
         fx_hud_draw(p, mid, 0, CX - 2 - mid);              /* 득점의 "+N"과 알림 자리의 큰 글자는 그 위에 */
-        fx_hud_banner(p);                                  /* 피버와 20, 30콤보의 큰 글자가 위 띠를 가로지른다(맨 위) */
     }
 
     if (v->watching) {                                     /* 관전: 둘레에 보라 테 */
