@@ -788,28 +788,30 @@ $ make syscalls
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/img/brain_escape.png" alt="뛰어올라 달아나기: 왼쪽 눈의 LC4, LPLC2에 넣은 자극과 양쪽 DNp01의 발화"><br><b>뛰어올라 달아나기</b><br><sub>넣은 자극: 왼쪽 눈의 LC4, LPLC2<br>읽은 뉴런: 양쪽 거대 섬유 뉴런(DNp01)</sub></td>
-<td width="50%" align="center"><img src="docs/img/brain_airturn.png" alt="날면서 피해 꺾기: 같은 자극에서 반대쪽 DNp06이 켜진 모습"><br><b>날면서 피해 꺾기</b><br><sub>넣은 자극: 같은 자극<br>읽은 뉴런: 좌우의 DNp06 (자극의 반대쪽이 켜짐)</sub></td>
+<td width="50%" align="center"><img src="docs/img/brain_escape.png" width="430" alt="뛰어올라 달아나기: 왼쪽 눈의 LC4, LPLC2에 넣은 자극과 양쪽 DNp01의 발화"><br><b>뛰어올라 달아나기</b><br><sub>넣은 자극: 왼쪽 눈의 LC4, LPLC2<br>읽은 뉴런: 양쪽 거대 섬유 뉴런(DNp01)</sub></td>
+<td width="50%" align="center"><img src="docs/img/brain_airturn.png" width="430" alt="날면서 피해 꺾기: 같은 자극에서 반대쪽 DNp06이 켜진 모습"><br><b>날면서 피해 꺾기</b><br><sub>넣은 자극: 같은 자극<br>읽은 뉴런: 좌우의 DNp06 (자극의 반대쪽이 켜짐)</sub></td>
 </tr>
 <tr>
-<td width="50%" align="center"><img src="docs/img/brain_walk.png" alt="앞으로 걷기: 왼쪽 눈의 LC9에 넣은 자극과 왼쪽 DNp09의 발화"><br><b>앞으로 걷기</b><br><sub>넣은 자극: 왼쪽 눈의 LC9<br>읽은 뉴런: 왼쪽 걷기 명령 뉴런(DNp09)</sub></td>
-<td width="50%" align="center"><img src="docs/img/brain_steer.png" alt="방향 전환: 같은 자극에서 왼쪽 DNa02의 발화"><br><b>방향 전환</b><br><sub>넣은 자극: 같은 자극<br>읽은 뉴런: 왼쪽 방향 전환 뉴런(DNa02)</sub></td>
+<td width="50%" align="center"><img src="docs/img/brain_walk.png" width="430" alt="앞으로 걷기: 왼쪽 눈의 LC9에 넣은 자극과 왼쪽 DNp09의 발화"><br><b>앞으로 걷기</b><br><sub>넣은 자극: 왼쪽 눈의 LC9<br>읽은 뉴런: 왼쪽 걷기 명령 뉴런(DNp09)</sub></td>
+<td width="50%" align="center"><img src="docs/img/brain_steer.png" width="430" alt="방향 전환: 같은 자극에서 왼쪽 DNa02의 발화"><br><b>방향 전환</b><br><sub>넣은 자극: 같은 자극<br>읽은 뉴런: 왼쪽 방향 전환 뉴런(DNa02)</sub></td>
 </tr>
 <tr>
-<td width="50%" align="center"><img src="docs/img/brain_backward.png" alt="뒤로 걷기: 양쪽 눈의 LC4, LPLC2에 넣은 자극과 MDN의 발화"><br><b>뒤로 걷기</b><br><sub>넣은 자극: 양쪽 눈의 LC4, LPLC2<br>읽은 뉴런: 후진 명령 뉴런(MDN)</sub></td>
-<td width="50%" align="center"><img src="docs/img/brain_land.png" alt="내려앉기: 양쪽 눈의 LPLC4에 넣은 자극과 DNp07의 발화"><br><b>내려앉기</b><br><sub>넣은 자극: 양쪽 눈의 LPLC4<br>읽은 뉴런: 착지 명령 뉴런(DNp07)</sub></td>
+<td width="50%" align="center"><img src="docs/img/brain_backward.png" width="430" alt="뒤로 걷기: 양쪽 눈의 LC4, LPLC2에 넣은 자극과 MDN의 발화"><br><b>뒤로 걷기</b><br><sub>넣은 자극: 양쪽 눈의 LC4, LPLC2<br>읽은 뉴런: 후진 명령 뉴런(MDN)</sub></td>
+<td width="50%" align="center"><img src="docs/img/brain_land.png" width="430" alt="내려앉기: 양쪽 눈의 LPLC4에 넣은 자극과 DNp07의 발화"><br><b>내려앉기</b><br><sub>넣은 자극: 양쪽 눈의 LPLC4<br>읽은 뉴런: 착지 명령 뉴런(DNp07)</sub></td>
 </tr>
 <tr>
 <td colspan="2" align="center"><img src="docs/img/brain_feed.png" width="440" alt="먹기: 단맛 감각 뉴런에 넣은 자극과 MN9의 발화"><br><b>먹기</b><br><sub>넣은 자극: 단맛 감각 뉴런<br>읽은 뉴런: 주둥이를 내미는 운동 뉴런(MN9)</sub></td>
 </tr>
 </table>
 
+<p align="center"><img src="docs/img/brain_legend.png" width="640" alt="범례: 발화 세기는 약함, 중간, 강함의 세 단계(색과 크기), 파란 테는 자극을 넣은 뉴런, 흰 고리는 반응을 읽는 뉴런"></p>
+
 **그림 읽는 법.** 앞에서 본 뇌입니다.
 
-- **회색 점** 뉴런 138,639개의 위치
-- **하늘색** 자극을 넣은 감각 뉴런
-- **주황** 그 자극을 0.5초 넣는 동안 우리 모형에서 실제로 발화한 뉴런 (많이 발화할수록 밝음)
-- **빨간 동그라미** 반응을 읽는 뉴런
+- **회색 바탕** 뉴런 138,639개의 위치
+- **파란 테와 "자극을 넣은 곳"** 자극을 넣은 감각 뉴런
+- **주황에서 밝은 노랑까지의 점** 그 자극을 0.5초 넣는 동안 우리 모형에서 실제로 발화한 뉴런 (세 단계: 약함, 중간, 강함. 강할수록 밝고 큼)
+- **흰 고리와 이름표** 반응을 읽는 뉴런과 그 뉴런의 초당 발화 수 (고리 속의 색 = 발화 세기)
 
 **고른 뉴런의 확인.** 뉴런을 고른 뒤에는 모형에서 실제로 발화하는지 재서 확인했습니다.
 
