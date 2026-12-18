@@ -400,6 +400,9 @@ static void test_output(void)
 
 int main(void)
 {
+    /* make test는 검사가 띄우는 게임이 소리를 내지 않게 SSP_SOUND=0을 준다. 이 검사는 소리 모듈 자체를 보므로 그 값을
+     * 지우고 돈다(진짜 소리 서버에는 붙지 않는다: 없는 주소와 가짜 재생 프로그램만 쓴다) */
+    unsetenv("SSP_SOUND");
     test_synth();
     test_pan_toward();
     test_ring();
