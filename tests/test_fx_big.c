@@ -4,7 +4,8 @@
  *     4틱 이상 둔다. 흰 장은 3초에 꼭 한 틱(공개 틱)이다. 빛 기둥은 차례로 내려와 그대로 있고, 무지개 고리의 색은
  *     4틱보다 자주 바뀌지 않으며, 움직임은 판정이 끝나기 전에 멈춘다
  *   - 1등 발표: 랭킹 단계(6초) 가운데 3초 넘게 표가 남는다. 조명은 한 방향으로만 미끄러져 발표 틱에 1등 자리에 멈추고,
- *     흰 장은 꼭 한 번이다
+ *     흰 장은 꼭 한 번이다. 발표 뒤는 밤 무대다: 바탕은 어두운 남색에서 보라(금빛이 아니다), 조명 줄기 셋은 서로 떨어진
+ *     등에서 살짝 기울어 1등 단상으로 모인다(햇살 무늬가 아니다), 무지개 고리가 지나던 양옆 하늘은 어둡다
  *   - 숨은 보너스: 조명은 받는 사람에게 한 방향으로만 가서 공개 틱에 멈추고(오가며 고르지 않는다), 터짐은 공개 틱부터다
  *   - 보스 격파: 흰 장은 정지가 끝난 첫 틱 하나뿐이다
  *   - 피버: 한 판에 처음 피버에 들어갈 때만 "FEVER!"가 가로지르고 하늘은 들어갈 때마다 바뀐다. 콤보 단계마다 하늘이
@@ -168,6 +169,65 @@ static void champion(void)
     fxb_places(&v, pl);
     T_EQ_INT(pl[1], 2);
     T_EQ_INT(pl[2], 3);
+
+    /* 발표 뒤의 밤 무대: 바탕은 어두운 남색에서 보라로 위아래가 은은하게 다르다(금빛이 아니다) */
+    rgb_t top = fxb_champ_sky(0.0f), bot = fxb_champ_sky(1.0f);
+    for (int i = 0; i <= 10; i++) {
+        rgb_t c = fxb_champ_sky((float)i / 10.0f);
+        T_CHECK(c.b > c.r && c.b > c.g);                     /* 파랑과 보라 쪽 */
+        T_CHECK(c.r * 3 + c.g * 6 + c.b < 100 * 10);         /* 어둡다(밝기 100 미만) */
+    }
+    T_CHECK(abs(top.r - bot.r) + abs(top.g - bot.g) + abs(top.b - bot.b) >= 24);   /* 단색 덩어리가 아니다 */
+    T_CHECK(bot.r > top.r);                                  /* 아래로 갈수록 보라 */
+
+    /* 조명 줄기: 셋뿐이고 모두 1등 단상(가운데 144, 너비 52) 안으로 모인다. 등은 서로 떨어져 있고(한 점에서 퍼지는
+     * 햇살 무늬가 아니다) 줄기는 세로에서 살짝만 기운다 */
+    int tops[FXB_CHAMP_SPOTS], ns = 0;
+    T_EQ_INT(FXB_CHAMP_SPOTS, 3);
+    for (int i = -1; i <= FXB_CHAMP_SPOTS; i++) {
+        int tx = -1000, bx = -1000;
+        int ok = fxb_champ_spot(i, &tx, &bx);
+        T_EQ_INT(ok, i >= 0 && i < FXB_CHAMP_SPOTS);
+        if (!ok) continue;
+        T_CHECK(bx >= 144 - 14 && bx <= 144 + 14);
+        T_CHECK(abs(bx - tx) * 10 <= FXB_CHAMP_FLOOR * 6);    /* 기울기 0.6 이하 */
+        tops[ns++] = tx;
+    }
+    T_EQ_INT(ns, 3);
+    for (int i = 0; i < ns; i++)
+        for (int j = i + 1; j < ns; j++) T_CHECK(abs(tops[i] - tops[j]) >= 40);
+
+    /* 그린 장: 발표 뒤 바탕에 금빛이 깔리지 않는다. 무지개 고리가 지나던 양옆 하늘(트로피와 조명 밖)은 어둡다 */
+    image_t *im = image_new(1440, 804);
+    T_CHECK(im != NULL);
+    if (!im) return;
+    art_champ_t cv = { .n = 3, .name = { "민수", "지우", "하나" }, .total = { 302, 92, 89 }, .color = { 0, 1, 2 }, .me = 0 };
+    for (int f = 0; f < 3; f++) {
+        static const double ts[3] = { 0.62, 1.6, 2.5 };
+        T_EQ_INT(art_champion(im, &cv, ts[f]), 1);
+        px_t P = px_begin(im);
+        long gold = 0, all = 0;
+        for (int y = 0; y < im->h; y += 2)
+            for (int x = 0; x < im->w; x += 2) {
+                const uint8_t *q = im->px + ((size_t)y * im->w + x) * 3;
+                gold += q[0] >= 0xe0 && q[1] >= 0x90 && q[2] <= 0x70;
+                all++;
+            }
+        T_CHECK(gold * 100 < all * 12);                      /* 금빛 바탕이면 절반을 넘는다 */
+        static const int side[2][4] = { { 24, 44, 30, 30 }, { 234, 44, 30, 30 } };
+        for (int s = 0; s < 2; s++) {
+            long sum = 0, cnt = 0;
+            for (int gy = side[s][1]; gy < side[s][1] + side[s][3]; gy++)
+                for (int gx = side[s][0]; gx < side[s][0] + side[s][2]; gx++) {
+                    int x = P.ox + gx * P.s + P.s / 2, y = P.oy + gy * P.s + P.s / 2;
+                    const uint8_t *q = im->px + ((size_t)y * im->w + x) * 3;
+                    sum += (q[0] * 3 + q[1] * 6 + q[2]) / 10;
+                    cnt++;
+                }
+            T_CHECK(sum < cnt * 100);
+        }
+    }
+    image_free(im);
 }
 
 static void award(void)

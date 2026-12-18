@@ -360,7 +360,7 @@ static void twinkle(px_t *p, int x, int y, rgb_t c)
 }
 
 /* ======== 2. 1등 발표 ======== */
-#define FLOOR_Y 150
+#define FLOOR_Y FXB_CHAMP_FLOOR
 static const rgb_t STEP_COL[3] = { { 0xff, 0xc4, 0x30 }, { 0xc8, 0xd4, 0xe8 }, { 0xd8, 0x8c, 0x4c } };
 
 static int step_top(int place) { return place == 1 ? 120 : (place == 2 ? 128 : 134); }
@@ -399,21 +399,93 @@ static void stage_dark(px_t *p)
     px_rect(p, x0, FLOOR_Y, w, 1, (rgb_t){ 0x44, 0x38, 0x78 });
 }
 
+/* 발표 뒤의 밤 무대. 뜸의 어두운 무대(stage_dark)에 불이 들어온 모습이다: 남색에서 보라로 은은하게 바뀌는 바탕,
+ * 양옆의 막, 위에서 1등 단상으로 모이는 조명 줄기 셋, 단상 둘레를 밝히는 바닥의 빛 웅덩이 */
+static const rgb_t SKY_TOP = { 0x0c, 0x10, 0x36 }, SKY_BOT = { 0x3c, 0x1e, 0x70 }, NFLOOR = { 0x30, 0x22, 0x5c },
+                   SPOT_W = { 0xf2, 0xf6, 0xff }, SPOT_B = { 0x9c, 0xd8, 0xff },
+                   CURT = { 0xd0, 0x24, 0x4c }, CURT_LO = { 0x8c, 0x12, 0x34 }, CURT_HI = { 0xf2, 0x5c, 0x7c };
+/* 조명 줄기: 0 가운데(세로), 1 왼쪽, 2 오른쪽. 등의 가로 자리와 바닥의 가로 자리 */
+static const int SPOT[FXB_CHAMP_SPOTS][2] = { { 144, 144 }, { 72, 134 }, { 216, 154 } };
+
+rgb_t fxb_champ_sky(float u)
+{
+    if (u < 0.0f) u = 0.0f;
+    if (u > 1.0f) u = 1.0f;
+    return hd_mix(SKY_TOP, SKY_BOT, u);
+}
+
+int fxb_champ_spot(int i, int *top_x, int *bot_x)
+{
+    if (i < 0 || i >= FXB_CHAMP_SPOTS) return 0;
+    *top_x = SPOT[i][0];
+    *bot_x = SPOT[i][1];
+    return 1;
+}
+
+/* 위가 좁고 아래가 넓은 조명 줄기 하나. y 0에서 y1까지, 가장자리 세 칸은 흐리다 */
+static void spot_cone(px_t *p, int tx, int bx, int w0, int w1, int y1, rgb_t c, float a)
+{
+    for (int y = 0; y < y1; y++) {
+        float u = (float)y / (float)FLOOR_Y, cx = (float)tx + (float)(bx - tx) * u, hw = (float)w0 + (float)(w1 - w0) * u;
+        int xa = (int)lroundf(cx - hw), xb = (int)lroundf(cx + hw);
+        px_blend(p, xa, y, xb - xa, 1, c, a);
+        px_blend(p, xa + (xb - xa) / 4, y, (xb - xa) / 2, 1, c, a * 0.5f);   /* 가운데가 더 밝다 */
+        for (int e = 1; e <= 3; e++) {
+            px_blend(p, xa - e, y, 1, 1, c, a * (1.0f - (float)e / 4.0f));
+            px_blend(p, xb + e - 1, y, 1, 1, c, a * (1.0f - (float)e / 4.0f));
+        }
+    }
+}
+
+/* 막: x에서 w칸, 5칸마다 주름(어두운 골과 밝은 등) */
+static void curtain(px_t *p, int x, int w, int y0, int y1)
+{
+    px_rect(p, x, y0, w, y1 - y0, CURT);
+    for (int i = 0; i < w; i += 5) {
+        px_rect(p, x + i, y0, 1, y1 - y0, CURT_LO);
+        px_rect(p, x + i + 2, y0, 1, y1 - y0, CURT_HI);
+    }
+}
+
 static void stage_lit(px_t *p, int c)
 {
     int x0, y0, w, h, k = c - FXB_CHAMP_HIT;
     px_bounds(p, &x0, &y0, &w, &h);
-    fxb_gold(p, 1.0f);
-    fxb_arch(p, 144, 168, 132, 6, fxb_cycle(k, FXB_CHAMP_TICKS), 0.42f);
-    px_rect(p, x0, FLOOR_Y, w, y0 + h - FLOOR_Y, (rgb_t){ 0xe0, 0x70, 0x2c });
-    px_rect(p, x0, FLOOR_Y, w, 1, INK);
-    for (int x = x0; x < x0 + w; x += 12) px_rect(p, x, FLOOR_Y + 1, 1, y0 + h - FLOOR_Y, darken((rgb_t){ 0xe0, 0x70, 0x2c }, 0.2f));
-    /* 빛 기둥: 1등 자리에 넓게, 2등과 3등 자리에, 양 끝에. 차례로 내려온다 */
-    static const int bx[5] = { 144, 84, 204, 24, 264 }, bw[5] = { 44, 22, 22, 14, 14 };
-    for (int i = 0; i < 5; i++) {
-        float d = fxb_pillar(i, k);
-        if (d > 0.0f) fxb_beam(p, bx[i], bw[i], y0, (int)((float)FLOOR_Y * d), WARM, i == 0 ? 0.55f : 0.42f);
+    for (int i = 0; i < 24; i++) {                       /* 바탕: 위의 남색에서 무대 바닥의 보라로 */
+        int ya = y0 + (FLOOR_Y - y0) * i / 24, yb = y0 + (FLOOR_Y - y0) * (i + 1) / 24;
+        px_rect(p, x0, ya, w, yb - ya, fxb_champ_sky((float)i / 23.0f));
     }
+    px_rect(p, x0, FLOOR_Y, w, y0 + h - FLOOR_Y, NFLOOR);
+    for (int x = x0; x < x0 + w; x += 12) px_rect(p, x, FLOOR_Y + 1, 1, y0 + h - FLOOR_Y, darken(NFLOOR, 0.25f));
+    px_rect(p, x0, FLOOR_Y, w, 1, (rgb_t){ 0x9a, 0x84, 0xf0 });                 /* 무대 앞 끝의 밝은 줄 */
+    curtain(p, x0, 16 - x0, y0, FLOOR_Y);
+    curtain(p, PX_GW - 16, x0 + w - (PX_GW - 16), y0, FLOOR_Y);
+    px_rect(p, 15, y0, 1, FLOOR_Y - y0, INK);
+    px_rect(p, PX_GW - 16, y0, 1, FLOOR_Y - y0, INK);
+    /* 조명 줄기: 가운데가 먼저, 양옆이 한 틱씩 늦게 내려와 1등 단상에 모인다 */
+    for (int i = 0; i < FXB_CHAMP_SPOTS; i++) {
+        float d = fxb_pillar(i, k);
+        if (d <= 0.0f) continue;
+        int y1 = (int)((float)FLOOR_Y * d);
+        if (i == 0) spot_cone(p, SPOT[i][0], SPOT[i][1], 10, 24, y1, SPOT_W, 0.2f);
+        else spot_cone(p, SPOT[i][0], SPOT[i][1], 4, 16, y1, SPOT_B, 0.24f);
+    }
+    if (fxb_pillar(FXB_CHAMP_SPOTS - 1, k) >= 1.0f)      /* 줄기가 다 닿으면 바닥에 빛 웅덩이 */
+        for (int j = 0; j < 6; j++) px_blend(p, 144 - 56 + j * 7, FLOOR_Y + 1 + j, 112 - j * 14, 1, SPOT_W, 0.7f - 0.08f * (float)j);
+    for (int i = 1; i < FXB_CHAMP_SPOTS; i++) {          /* 등: 화면 위 끝의 작은 조명기 */
+        int lx = SPOT[i][0];
+        px_rect(p, lx - 8, -2, 17, 9, INK);
+        px_rect(p, lx - 7, -1, 15, 6, (rgb_t){ 0x4a, 0x50, 0x70 });
+        px_rect(p, lx - 7, 1, 15, 1, (rgb_t){ 0x6a, 0x72, 0x96 });
+        px_rect(p, lx - 6, 5, 13, 2, SPOT_W);
+    }
+}
+
+/* 밤 무대의 1등 단상 둘레: 조명을 받아 둘레가 빛난다(단상 그리기 전에) */
+static void step_glow(px_t *p, int cx, int top, int sw)
+{
+    for (int r = 1; r <= 4; r++)
+        px_blend(p, cx - sw / 2 - r, top - r, sw + 2 * r, FLOOR_Y - top + r + 3, SPOT_W, 0.16f);
 }
 
 int art_champion(image_t *im, const art_champ_t *v, double t)
@@ -443,6 +515,7 @@ int art_champion(image_t *im, const art_champ_t *v, double t)
         int cx = step_cx(i, n), top = step_top(place[i]), sw = 52;
         rgb_t col = STEP_COL[place[i] - 1];
         if (!lit) col = darken(col, 0.45f);
+        else if (place[i] == 1) { step_glow(p, cx, top, sw); col = lighten(col, 0.18f); }
         px_plate(p, cx - sw / 2, top, sw, FLOOR_Y - top + 4, col, INK, 3);
         snprintf(buf, sizeof buf, "%d", place[i]);
         pf_ink_t nk = { PAPER, lighten(col, 0.5f), INK, SHADE, 1, 1 };
@@ -520,7 +593,7 @@ int art_champion(image_t *im, const art_champ_t *v, double t)
         snprintf(who, sizeof who, "%s", nm);
         scale = 2;
     }
-    int nw = fxb_word_rainbow(p, PX_GW / 2, 11, who, scale, k, fxb_cycle(k, FXB_CHAMP_TICKS));
+    int nw = fxb_word(p, PX_GW / 2, 11, who, scale, k, (rgb_t){ 0xff, 0xf6, 0xd0 }, GOLD);   /* 밤 무대에서 금빛 이름 */
     if (k >= 2) {
         int tx0 = PX_GW / 2 - nw / 2 - 24, tx1 = PX_GW / 2 + nw / 2 + 8;
         if (tx0 < 2) tx0 = 2;
@@ -634,7 +707,7 @@ void fxb_ko_draw(image_t *im, int e_ms, float fx, float fy)
 }
 
 /* ======== 4. 콤보 단계의 하늘 ========
- * 피버(주황 하늘), 이긴 판정과 1등 발표(금빛, 무지개 고리), 보스 격파(흰 장, 금빛)와 겹치지 않는 하늘 셋.
+ * 피버(주황 하늘), 이긴 판정(금빛, 무지개 고리), 1등 발표(막과 조명 줄기가 있는 밤 무대), 보스 격파(흰 장, 금빛)와 겹치지 않는 하늘 셋.
  * 바탕은 그림 크기가 바뀔 때만 그리고(ui/play_hd.c가 들고 있다), 움직이는 것은 바탕 위, 칸들 아래에 장마다 작게 그린다.
  * 화면 전체를 장마다 바꾸지 않는다: 움직이는 것은 별똥별, 가는 줄, 작은 구름, 전구뿐이다 */
 int fxb_twinkle(int i, int k)
