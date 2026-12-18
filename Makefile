@@ -109,15 +109,18 @@ ifneq ($(wildcard tools/braintable.c),)
 TOOL_BIN   += $(B)/braintable
 endif
 TOOL_BIN   += $(B)/brain_groups
+# 혼자 링크하는 작은 도구들(tools/이름.c 하나가 실행 파일 하나). 다른 프로그램을 띄우는 일은 tools/spawn.h로 한다
+SOLO_TOOLS := stagecheck syscalls botcheck
+TOOL_BIN   += $(addprefix $(B)/,$(SOLO_TOOLS))
 
 ALL_SRC := $(KIT_SRC) $(HOST_SRC) $(NET_SRC) $(SCREEN_SRC) $(TEST_SRC) $(STAGE_SRC) $(wildcard tools/*.c)
 
 .PHONY: previews help syscalls test-stage brain-table bossbot boss-train brain-figs all test run bot screen log termbench brain-data brain-data-raw brain-groups brain-check brainprobe server client demo-local clean need-stage need-screen test-fail release
 all: $(KIT_OBJ) $(STAGE_BIN) $(TOOL_BIN)
 
-# 빌드된 목적 파일에서 부르는 시스템 콜을 세어 보여 준다(tools/syscalls.sh).
+# 빌드된 목적 파일에서 부르는 시스템 콜을 세어 보여 준다(tools/syscalls.c).
 syscalls: all
-	@sh tools/syscalls.sh $(B)
+	@$(B)/syscalls $(B)
 
 # 이 파일 맨 위의 명령 목록을 그대로 보여 준다.
 help:
@@ -140,9 +143,9 @@ $(B)/%.o: %.c
 
 # 스테이지마다 실행 파일 하나. 목적 파일을 그대로 링크한다(보관 파일로 묶지 않는다).
 define STAGE_RULE
-$(B)/stage_$(1): $$(HOST_OBJ) $$(KIT_OBJ) $$(SCREEN_OBJ) $$(patsubst %.c,$(B)/%.o,$$(wildcard stages/$(1)/*.c))
+$(B)/stage_$(1): $$(HOST_OBJ) $$(KIT_OBJ) $$(SCREEN_OBJ) $$(patsubst %.c,$(B)/%.o,$$(wildcard stages/$(1)/*.c)) | $(B)/stagecheck
 	@mkdir -p $$(@D)
-	@sh tools/stage_check.sh $(1) $$(patsubst %.c,$(B)/%.o,$$(wildcard stages/$(1)/*.c))
+	@$(B)/stagecheck $(1) $$(patsubst %.c,$(B)/%.o,$$(wildcard stages/$(1)/*.c))
 	$$(CC) $$(LDFLAGS) -o $$@ $$^ $$(LDLIBS)
 endef
 $(foreach s,$(STAGES),$(eval $(call STAGE_RULE,$(s))))
@@ -193,6 +196,10 @@ $(B)/brain_groups: $(B)/tools/brain_groups.o
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
+$(addprefix $(B)/,$(SOLO_TOOLS)): $(B)/%: $(B)/tools/%.o
+	@mkdir -p $(@D)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
 $(B)/braintable: $(B)/tools/braintable.o $(KIT_OBJ)
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -234,8 +241,8 @@ run: need-stage
 	 tail -n 10 build/logs/stage_$(STAGE).log; exit $$st
 
 bot: need-stage
-	@$(MAKE) --no-print-directory $(B)/stage_$(STAGE)
-	@SSP_BUILD=$(B) sh tools/bot.sh $(STAGE)
+	@$(MAKE) --no-print-directory $(B)/stage_$(STAGE) $(B)/botcheck
+	@$(B)/botcheck $(STAGE)
 
 screen: need-screen
 	@$(MAKE) --no-print-directory $(B)/screen_preview

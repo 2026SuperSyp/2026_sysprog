@@ -21,7 +21,7 @@
  * 다른 스테이지와 다른 점 (팀장 확인 필요)
  *  - 상태가 참가자마다 따로가 아니라 하나다. 점수도 모두 같다. include/stage.h의 "참가자의 결과는 다른
  *    참가자의 입력에 영향받지 않는다"를 일부러 지키지 않는다. 그래서 make bot의 "혼자 돌린 판과 같은 점수"
- *    검사는 config.ini가 아니라 tools/bot.sh의 협동 스테이지 목록으로 건너뛴다.
+ *    검사는 config.ini의 coop = 1을 보고 tools/botcheck.c가 건너뛴다.
  *  - 초파리의 걷기는 보스전과 같은 집단을 쓴다: 물체 자극(BR_OBJECT_L/R) -> 걷기(BR_WALK_L/R), 방향(BR_STEER_L/R).
  *    냄새 집단은 두 뇌 모두 반응이 없어서 쓰지 않았다. */
 #include "stage.h"

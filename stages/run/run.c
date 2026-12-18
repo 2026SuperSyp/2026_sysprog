@@ -17,7 +17,7 @@
  *       그 위에 겹눈의 벌집 무늬를 얹는다.
  *
  * 다른 스테이지와 다른 점: 초파리 한 마리가 모두를 쫓으므로 한 사람의 결과가 다른 사람의 입력에 따라 달라진다
- * (include/stage.h의 약속을 일부러 지키지 않는다). config.ini의 coop = 1로 tools/bot.sh의 그 검사를 건너뛴다. */
+ * (include/stage.h의 약속을 일부러 지키지 않는다). config.ini의 coop = 1로 tools/botcheck.c의 그 검사를 건너뛴다. */
 #include "stage.h"
 #include "brain.h"
 
