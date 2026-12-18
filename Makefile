@@ -13,16 +13,14 @@
 #   make server                  서버를 띄움 (PORT=, ORDER=이름,이름, BRAIN=. ORDER를 빼면 서버의 기본 순서: 여섯 게임 가운데 네 개가 섞여 나옴)
 #   make client                  서버에 접속 (HOST=, PORT=, NAME=)
 #   make demo-local              한 컴퓨터에서 서버, 봇 2명, 사람 1명으로 한 판
-#   make brain-data              진짜 뇌에 필요한 자료를 받아 data/ 에 준비 (한 번만. 약 126MB. 파이썬 없이 curl과 C 도구로)
+#   make brain-data              진짜 뇌에 필요한 자료를 받아 data/ 에 준비 (한 번만. 약 126MB. curl과 C 도구로)
 #   make brain-groups            뇌 자료 가운데 뉴런 집단 목록과 위치만 다시 만듦 (1초쯤. 서버가 "뇌 자료가 옛것"이라고 할 때)
-#   make brain-data-raw          재현용: 배선(brain.bin)까지 원본에서 다시 만듦 (파이썬 3 필요. Release의 파일과 같은지 알려 줌)
 #   make brainprobe              진짜 뇌에 자극을 넣어 보고 반응과 계산 시간을 표로 봄
 #   make test-stage STAGE=이름   그 스테이지가 서버에서도 도는지 봄(서버 + 봇 2명으로 2라운드). BRAIN=real도 됨
 #   make brain-table [BRAIN=real] 자극의 세기별로 뇌의 반응을 표로 봄(스테이지 수치를 정할 때)
 #   make bossbot [BRAIN=real]    보스전 계산부를 화면 없이 여러 판 돌려 전략별 승률을 표로 봄
 #   make boss-train [BRAIN=real] 보스전의 수치를 봇과의 대전으로 맞춤(CPU 수만큼 프로세스를 띄움. 결과는 boss/trained.ini)
-#   make brain-figs              문서에 넣는 뇌 그림을 다시 만듦 (docs/img/brain_*.png. 뇌 자료와 파이썬 3 필요)
-#   make brain-compare           대조 실험: 진짜 배선과 섞은 배선의 반응을 나란히 봄 (BRAIN=shuffled로 실행도 됨. 섞은 배선을 만들 때만 파이썬 3 필요)
+#   make brain-compare           대조 실험: 진짜 배선과 섞은 배선의 반응을 나란히 봄 (섞은 배선이 없으면 씨앗 1로 만듦. BRAIN=shuffled로 실행도 됨)
 #   make previews                규칙 카드의 미리보기 자료를 다시 만듦 (ui/assets/preview/. 스테이지를 정해 둔 키로 돌려 찍는다)
 #   make release                발표용 빌드를 build/release/ 에 만듦 (make MODE=release 와 같다)
 #
@@ -109,15 +107,18 @@ ifneq ($(wildcard tools/braintable.c),)
 TOOL_BIN   += $(B)/braintable
 endif
 TOOL_BIN   += $(B)/brain_groups
+# 혼자 링크하는 작은 도구들(tools/이름.c 하나가 실행 파일 하나). 다른 프로그램을 띄우는 일은 tools/spawn.h로 한다
+SOLO_TOOLS := brain_data stagecheck syscalls botcheck brain_compare
+TOOL_BIN   += $(addprefix $(B)/,$(SOLO_TOOLS))
 
 ALL_SRC := $(KIT_SRC) $(HOST_SRC) $(NET_SRC) $(SCREEN_SRC) $(TEST_SRC) $(STAGE_SRC) $(wildcard tools/*.c)
 
-.PHONY: previews help syscalls test-stage brain-table bossbot boss-train brain-figs all test run bot screen log termbench brain-data brain-data-raw brain-groups brain-check brainprobe server client demo-local clean need-stage need-screen test-fail release
+.PHONY: previews help syscalls test-stage brain-table bossbot boss-train all test run bot screen log termbench brain-data brain-groups brain-check brainprobe server client demo-local clean need-stage need-screen test-fail release
 all: $(KIT_OBJ) $(STAGE_BIN) $(TOOL_BIN)
 
-# 빌드된 목적 파일에서 부르는 시스템 콜을 세어 보여 준다(tools/syscalls.sh).
+# 빌드된 목적 파일에서 부르는 시스템 콜을 세어 보여 준다(tools/syscalls.c).
 syscalls: all
-	@sh tools/syscalls.sh $(B)
+	@$(B)/syscalls $(B)
 
 # 이 파일 맨 위의 명령 목록을 그대로 보여 준다.
 help:
@@ -140,9 +141,9 @@ $(B)/%.o: %.c
 
 # 스테이지마다 실행 파일 하나. 목적 파일을 그대로 링크한다(보관 파일로 묶지 않는다).
 define STAGE_RULE
-$(B)/stage_$(1): $$(HOST_OBJ) $$(KIT_OBJ) $$(SCREEN_OBJ) $$(patsubst %.c,$(B)/%.o,$$(wildcard stages/$(1)/*.c))
+$(B)/stage_$(1): $$(HOST_OBJ) $$(KIT_OBJ) $$(SCREEN_OBJ) $$(patsubst %.c,$(B)/%.o,$$(wildcard stages/$(1)/*.c)) | $(B)/stagecheck
 	@mkdir -p $$(@D)
-	@sh tools/stage_check.sh $(1) $$(patsubst %.c,$(B)/%.o,$$(wildcard stages/$(1)/*.c))
+	@$(B)/stagecheck $(1) $$(patsubst %.c,$(B)/%.o,$$(wildcard stages/$(1)/*.c))
 	$$(CC) $$(LDFLAGS) -o $$@ $$^ $$(LDLIBS)
 endef
 $(foreach s,$(STAGES),$(eval $(call STAGE_RULE,$(s))))
@@ -193,6 +194,10 @@ $(B)/brain_groups: $(B)/tools/brain_groups.o
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
+$(addprefix $(B)/,$(SOLO_TOOLS)): $(B)/%: $(B)/tools/%.o
+	@mkdir -p $(@D)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
 $(B)/braintable: $(B)/tools/braintable.o $(KIT_OBJ)
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -234,8 +239,8 @@ run: need-stage
 	 tail -n 10 build/logs/stage_$(STAGE).log; exit $$st
 
 bot: need-stage
-	@$(MAKE) --no-print-directory $(B)/stage_$(STAGE)
-	@SSP_BUILD=$(B) sh tools/bot.sh $(STAGE)
+	@$(MAKE) --no-print-directory $(B)/stage_$(STAGE) $(B)/botcheck
+	@$(B)/botcheck $(STAGE)
 
 screen: need-screen
 	@$(MAKE) --no-print-directory $(B)/screen_preview
@@ -269,16 +274,10 @@ demo-local: all brain-check
 test-fail: all
 	@SSP_BUILD=$(B) sh tests/fail.sh
 
-# 진짜 뇌에 필요한 자료를 받아 data/ 에 준비한다(tools/brain_data.sh). 파이썬은 쓰지 않는다: 배선(data/brain.bin)은
-# 미리 바꿔 둔 파일을 저장소의 Release에서 받아 sha256을 맞춰 보고, 뉴런 집단과 위치는 C 도구(tools/brain_groups.c)가
-# 원본 표(data/raw)에서 만든다
-brain-data:
-	@SSP_BUILD=$(B) sh tools/brain_data.sh
-
-# 재현용: Release의 brain.bin을 만든 방법 그대로 원본(parquet)에서 다시 만든다(tools/brain_convert.py). 파이썬 3이 필요하다
-# (data/venv에 numpy와 pyarrow를 깐다). 다 만들면 Release의 파일과 sha256이 같은지 알려 준다
-brain-data-raw:
-	@SSP_BUILD=$(B) sh tools/brain_data.sh --from-raw
+# 진짜 뇌에 필요한 자료를 받아 data/ 에 준비한다(tools/brain_data.c). 배선(data/brain.bin)은 미리 바꿔 둔 파일을
+# 저장소의 Release에서 받아 sha256을 맞춰 보고, 뉴런 집단과 위치는 C 도구(tools/brain_groups.c)가 원본 표(data/raw)에서 만든다
+brain-data: $(B)/brain_data $(B)/brain_groups
+	@$(B)/brain_data
 
 # 뉴런 집단 목록(data/brain_groups.txt)과 위치(data/brain_map.bin)만 다시 만든다. 받아 둔 원본 표(data/raw)에서 만들므로
 # 새로 받는 것은 없다. 코드를 받은 뒤 게임이 쓰는 뉴런 집단(brain/brain_groups.h)이 늘었으면 이것을 돌린다
@@ -313,19 +312,11 @@ brainprobe:
 	@$(MAKE) --no-print-directory $(B)/brainprobe
 	@$(B)/brainprobe data
 
-# 문서에 넣는 뇌 그림을 다시 만든다(docs/img/brain_*.png). 행동마다 자극을 넣어 발화한 뉴런을 기록하고, 뉴런의 위치에 찍는다
-brain-figs:
-	@$(MAKE) --no-print-directory $(B)/brainprobe
-	@mkdir -p build/figs
-	@$(B)/brainprobe data --dump=build/figs
-	@[ -x data/venv/bin/python3 ] || sh tools/brain_data.sh --venv
-	@data/venv/bin/python3 tools/brain_fig.py data/raw data/brain_groups.txt build/figs docs/img
-
 # 섞은 배선(data/shuffled)이 없으면 만들고, 두 배선의 반응을 나란히 찍는다.
 .PHONY: brain-compare
 brain-compare:
-	@$(MAKE) --no-print-directory $(B)/brainprobe
-	@SSP_BUILD=$(B) sh tools/brain_compare.sh data data/shuffled
+	@$(MAKE) --no-print-directory $(B)/brainprobe $(B)/brain_compare
+	@$(B)/brain_compare data data/shuffled
 
 log: need-stage
 	@tail -n 50 -f build/logs/stage_$(STAGE).log

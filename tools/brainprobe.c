@@ -58,7 +58,7 @@ static void run_case(lif_t *l, const char *label, int ms, const stim_t *stims, i
 }
 
 /* 그림용 기록(--dump=폴더): 행동마다 그 자극을 0.5초 넣고, 그동안 발화한 뉴런을 파일에 적는다.
- * 첫 줄은 자극을 넣은 집단, 둘째 줄은 반응을 읽는 집단, 그 뒤는 "뉴런 번호 발화 수"다. tools/brain_fig.py가 그림으로 만든다 */
+ * 첫 줄은 자극을 넣은 집단, 둘째 줄은 반응을 읽는 집단, 그 뒤는 "뉴런 번호 발화 수"다. 문서의 뇌 그림(docs/img/brain_*.png)을 이 기록으로 찍었다 */
 static int dump_all(lif_t *l, const char *out_dir)
 {
     static const struct { const char *name; const char *in[2]; float hz; const char *out[2]; } C[] = {

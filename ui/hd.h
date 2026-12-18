@@ -5,7 +5,7 @@
  * 색이 자유로운 픽셀 그림(image_t)으로 만들어 통째로 보낸다(sixel.c). 여기에는 그 그림에 그리는 함수들이 있다.
  *
  *   - 도형은 가장자리를 픽셀이 덮이는 만큼만 칠해서 계단이 보이지 않는다(좌표는 소수여도 된다).
- *   - 글자는 윤곽선 글꼴(ui/assets/font_outline.fnt, tools/font_hd.py)을 원하는 크기로 채워 그린다. 어떤 크기에서도
+ *   - 글자는 윤곽선 글꼴(ui/assets/font_outline.fnt, 형식은 ui/hd.c)을 원하는 크기로 채워 그린다. 어떤 크기에서도
  *     또렷하다. 글자가 차지하는 칸의 비율은 12x12 글꼴과 같다. 한 칸의 크기(cell)가 12배율이면 ui_text와 같은 자리에 놓인다.
  *   - hd_upscale은 240x134 캔버스(지금까지의 화면)를 그대로 키워 놓는다(섞거나 깎지 않는다).
  * 그림은 화면의 실제 해상도까지 커진다(240x134의 HD_MAX_SCALE배). 그래서 줄 단위로 나눌 수 있는 일은 여러 스레드에
@@ -204,7 +204,7 @@ uint32_t art_result_key(const char *title, const char *const *names, int n);
 int      art_result_bg(uint32_t key, int round);
 
 /* 초파리의 뇌를 앞에서 본 모습을 글자로 찍는다(brain_art.c, 보스전의 등장 컷이 쓴다). 진짜 뉴런의 자리
- * (ui/assets/brain_front.bin, tools/brain_front.py)를 글자 칸마다 세어 빽빽한 곳일수록 획이 많은 글자를 찍는다. 파일이
+ * (ui/assets/brain_front.bin)를 글자 칸마다 세어 빽빽한 곳일수록 획이 많은 글자를 찍는다. 파일이
  * 없거나 틀리면 같은 모양을 식으로 만든다. (cx, cy)는 가운데, w는 너비(픽셀). boot는 뇌가 깨어나기 시작한 뒤 흐른 초
  * (음수이면 그리지 않는다): 바깥의 시신경엽부터 안쪽으로 물결처럼 켜지고, 그 뒤로는 숨 쉬듯 밝아졌다 어두워지며 가끔
  * 몇 칸이 번쩍인다. t는 컷이 시작된 뒤 흐른 초다 */

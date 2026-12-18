@@ -6,7 +6,7 @@
  *
  * 글자는 두 가지다.
  *   - 픽셀 글자: 큰 숫자(손으로 찍은 9x13)와 큰 한마디("이겼어요!", "피해!", "PERFECT"). 격자에 찍는다. 한마디의 글꼴은
- *     Galmuri11 Bold(ui/assets/galmuri.fnt, tools/font_pixel.py)이고, 파일이 없거나 틀리면 12x12 글꼴(ui/font.c)로 찍는다.
+ *     Galmuri11 Bold(ui/assets/galmuri.fnt, 형식은 ui/pixfont.c)이고, 파일이 없거나 틀리면 12x12 글꼴(ui/font.c)로 찍는다.
  *   - 매끈한 글자: 이름, 안내, 말풍선, 쪽지처럼 읽어야 하는 모든 글. 윤곽선 글꼴(ui/hd.c의 hd_text, Freesentation)을
  *     실제 해상도로 그린다. 자리와 크기는 격자 칸으로 주고, 너비도 격자 칸으로 잰다(그림 크기와 무관하다).
  *     작은 픽셀 글자(Galmuri7)는 1440x804에서도 획이 뭉개져 2026-12-17에 이것으로 바꿨다.

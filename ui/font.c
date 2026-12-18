@@ -1,7 +1,7 @@
 /* 픽셀 글자. 영문 대문자, 숫자, 몇 가지 기호는 5x7 글꼴을 6x8 칸에 그린다.
  * 한글은 12x12 칸을 차지하고 그림은 ui/assets/hangul12.fnt에서 읽는다.
  *
- * 한글 글꼴 파일은 tools/font_convert.py가 Freesentation 글꼴(SIL OFL 1.1, ui/assets/FONT_LICENSE.txt)로 만든다.
+ * 한글 글꼴 파일은 Freesentation 글꼴(SIL OFL 1.1, ui/assets/FONT_LICENSE.txt)을 12x12 그림으로 바꿔 만든 것이다.
  * 형식(숫자는 리틀 엔디언):
  *   머리 16바이트 : "SSPF", 버전(1), 칸 너비(12), 칸 높이(12), 구간 수 R (각 1바이트),
  *                   글자 수 N (4바이트), 0 (4바이트)

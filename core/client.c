@@ -851,14 +851,21 @@ static void room_end(void)
     room_shutdown(&room);
 }
 
-/* 방을 만드는 컴퓨터에 진짜 뇌의 자료(data/brain.bin)가 없으면 뒤에서 받아 둔다(tools/brain_data.sh, 모두 126MB쯤).
+/* 방을 만드는 컴퓨터에 진짜 뇌의 자료(data/brain.bin)가 없으면 뒤에서 받아 둔다(이 실행 파일 옆의 brain_data,
+ * tools/brain_data.c. 모두 126MB쯤).
  * 몇 분 걸리므로 기다리지 않는다: 이번 방은 서버가 규칙으로 움직이는 뇌로 바꿔 띄우고, 다 받은 뒤에 만드는 방부터
  * 진짜 뇌가 돈다. 받는 프로세스는 이 프로그램과 떼어 놓아서(두 번 fork, setsid) 게임을 꺼도 끝까지 받고,
  * flock으로 한 번에 하나만 돌게 한다. 기록은 build/logs/brain_data.log */
 static void brain_fetch_start(void)
 {
     static int started;
-    if (started || access("data/brain.bin", F_OK) == 0 || access("tools/brain_data.sh", F_OK) != 0) return;
+    static char tool[4200];
+    if (started || access("data/brain.bin", F_OK) == 0) return;
+    ssize_t len = readlink("/proc/self/exe", tool, sizeof tool - 16);
+    char *slash = len > 0 ? (tool[len] = '\0', strrchr(tool, '/')) : NULL;
+    if (!slash) return;
+    strcpy(slash + 1, "brain_data");
+    if (access(tool, X_OK) != 0) return;
     started = 1;
     mkdir("data", 0755);
     pid_t pid = fork();
@@ -872,7 +879,7 @@ static void brain_fetch_start(void)
     dup2(out, STDOUT_FILENO);
     dup2(out, STDERR_FILENO);
     for (int fd = 3; fd < 256; fd++) close(fd);      /* 터미널, 소켓을 물려받지 않게 */
-    execlp("flock", "flock", "-n", "data/.brain_fetch.lock", "sh", "tools/brain_data.sh", (char *)NULL);
+    execlp("flock", "flock", "-n", "data/.brain_fetch.lock", tool, (char *)NULL);
     _exit(127);
 }
 
