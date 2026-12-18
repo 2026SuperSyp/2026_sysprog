@@ -189,13 +189,13 @@ int fxp_symbol(fxp_sym_t *s, const fxp_sym_in_t *in)
     }
     if (in->tick == s->tick) return FXP_SYM_NONE;
     int pick = FXP_SYM_NONE;
-    if (in->fly_hurt) {                                  /* 실수: 뒤지고 있거나 잇따르면 화남, 아니면 어지러움 */
+    if (in->fly_hurt) {                                  /* 실수: 뒤처지고 있거나 잇따르면 화남, 아니면 어지러움 */
         pick = in->me - in->fly >= 1 || in->tick - s->last_hurt <= 60 ? FXP_SYM_ANGER : FXP_SYM_STARS;
         s->last_hurt = in->tick;
     } else if (in->flip > 0 && s->prev_flip <= 0) {      /* 내가 앞질렀다: 깜짝 */
         pick = FXP_SYM_BANG;
     } else if ((s->prev_left > 200 && in->ticks_left <= 200) || (s->prev_left > 60 && in->ticks_left <= 60)) {
-        if (in->fly <= in->me + CLOSE_GAP) pick = FXP_SYM_SWEAT;     /* 막판인데 뒤지거나 붙어 있다: 땀 */
+        if (in->fly <= in->me + CLOSE_GAP) pick = FXP_SYM_SWEAT;     /* 막판인데 뒤처지거나 붙어 있다: 땀 */
     }
     s->tick = in->tick;
     s->prev_flip = in->flip;

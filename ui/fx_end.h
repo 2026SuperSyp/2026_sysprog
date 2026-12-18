@@ -51,7 +51,7 @@ const char *fx_end_word_text(int word);
 /* 이유 한 줄(판정 화면 위쪽 가운데). 서버가 보내는 값(점수, 보너스의 가지, 최고 콤보)으로만 만든다. 고른 가지를 돌려준다 */
 enum {
     FX_END_WHY_WIN,          /* 내 12점 · 초파리 9점 */
-    FX_END_WHY_COMEBACK,     /* 5점 이상 뒤지다 역전 · 12 대 9 */
+    FX_END_WHY_COMEBACK,     /* 5점 이상 뒤처져 역전 · 12 대 9 */
     FX_END_WHY_PERFECT,      /* 실점 없이 이겼어요 · 12 대 9 */
     FX_END_WHY_COMBO,        /* 최고 콤보 7번 · 12 대 9 */
     FX_END_WHY_DRAW,         /* 10 대 10 동점 · 같으면 통과 */

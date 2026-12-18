@@ -483,13 +483,13 @@ static void column(px_t *p, const art_play_t *v)
             other_plate(p, vy + PANE_H / 2 + 5, v, watch, 0);
         }
     } else {
-        /* 진행자: 말풍선과 시프봇. 앞서면 응원, 뒤지면 놀란다. 그 밑에 다른 사람의 명찰 */
+        /* 진행자: 말풍선과 시프봇. 앞서면 응원, 뒤처지면 놀란다. 그 밑에 다른 사람의 명찰 */
         char buf[32], fit[64];
         rgb_t col = INK, good = darken(GOOD, 0.45f), bad = darken(BAD, 0.25f);   /* 흰 말풍선 위에서 대비 4.5:1 이상 */
         if (h->flip > 0) { snprintf(buf, sizeof buf, "역전!"); col = good; }
         else if (h->flip < 0) { snprintf(buf, sizeof buf, "추월당했어요!"); col = bad; }
         else if (d > 0) { snprintf(buf, sizeof buf, "%d점 앞서요!", d); col = good; }
-        else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤져요", -d); col = bad; }
+        else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤처졌어요", -d); col = bad; }
         else snprintf(buf, sizeof buf, "같아요!");
         if (h->host_say) { snprintf(buf, sizeof buf, "%s", h->host_say); col = INK; }   /* 카운트다운의 "둘!", GO의 "시작!" */
         int sw, sh;                                        /* 시프봇을 먼저 그린다: 귀가 말풍선 뒤로 숨는다 */
@@ -522,7 +522,7 @@ static void lead_badge(px_t *p, const hud_t *h, int x0, int y)
     int d = h->my_score - h->fly_score;
     if (h->flip) { snprintf(buf, sizeof buf, h->flip > 0 ? "역전!" : "추월당함!"); c = h->flip > 0 ? GOOD : BAD_T; }
     else if (d > 0) { snprintf(buf, sizeof buf, "%d점 앞섬", d); c = GOOD; }
-    else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤짐", -d); c = BAD_T; }
+    else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤처짐", -d); c = BAD_T; }
     else { snprintf(buf, sizeof buf, "같은 점수"); c = PAPER; }
     px_tag(p, x0, y, 10, TS_T, buf, INK, c, 1);
 }

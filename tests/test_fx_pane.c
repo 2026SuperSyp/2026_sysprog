@@ -280,8 +280,8 @@ static void symbols(void)
     in = (fxp_sym_in_t){ .tick = 0, .ticks_left = 399, .me = 30, .fly = 10 };
     fxp_symbol(&s, &in);
     in = (fxp_sym_in_t){ .tick = 5, .ticks_left = 394, .me = 30, .fly = 10, .fly_hurt = 1 };
-    T_EQ_INT(fxp_symbol(&s, &in), FXP_SYM_ANGER);        /* 뒤지는데 맞았다: 화남 */
-    /* 막판(남은 10초, 3초): 초파리가 뒤지거나 붙어 있으면 땀 */
+    T_EQ_INT(fxp_symbol(&s, &in), FXP_SYM_ANGER);        /* 뒤처지는데 맞았다: 화남 */
+    /* 막판(남은 10초, 3초): 초파리가 뒤처지거나 붙어 있으면 땀 */
     fxp_sym_reset(&s);
     in = (fxp_sym_in_t){ .tick = 198, .ticks_left = 201, .me = 30, .fly = 29 };
     T_EQ_INT(fxp_symbol(&s, &in), FXP_SYM_NONE);

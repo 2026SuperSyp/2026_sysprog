@@ -1,5 +1,5 @@
 /* 콤보와 보너스의 규칙(core/combo.h): 끊기는 시간, 숫자가 오르는 간격, 실점, 뛰는 중이 아닐 때, 탈락,
- * 뒤졌었는지, 틱이 되돌아갈 때, 보너스 한 가지씩과 한도, 프레임을 못 봤을 때. 화면 쪽(ui/juice.c)도 조금 */
+ * 뒤처졌었는지, 틱이 되돌아갈 때, 보너스 한 가지씩과 한도, 프레임을 못 봤을 때. 화면 쪽(ui/juice.c)도 조금 */
 #include "core/combo.h"
 #include "ui/ui_internal.h"
 #include "t.h"
@@ -277,7 +277,7 @@ static void test_bonus(void)
     T_EQ_INT(b.flags, 0);
     T_EQ_INT(b.amount, 0);
 
-    /* 역전승: 이겼고 뒤졌었다. 실점이 있으면 퍼펙트는 없다 */
+    /* 역전승: 이겼고 뒤처졌었다. 실점이 있으면 퍼펙트는 없다 */
     c = round_of(0, 1, 0, 1);
     b = combo_bonus(&c, 1, 1);
     T_EQ_INT(b.flags, BONUS_F_COMEBACK);

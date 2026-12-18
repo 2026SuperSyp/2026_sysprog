@@ -122,7 +122,7 @@ int fx_end_reason(const round_result_t *r, char *out, size_t cap)
             why = FX_END_WHY_OT_LOSE;
         } else if (r->passed[me]) {
             if (r->bonus_comeback[me] > 0) {
-                snprintf(buf, sizeof buf, "%d점 이상 뒤지다 역전 · %d 대 %d", BEHIND_LEAD, s, f);
+                snprintf(buf, sizeof buf, "%d점 이상 뒤처져 역전 · %d 대 %d", BEHIND_LEAD, s, f);
                 why = FX_END_WHY_COMEBACK;
             } else if (r->bonus_perfect[me] > 0) {
                 snprintf(buf, sizeof buf, "실점 없이 이겼어요 · %d 대 %d", s, f);
