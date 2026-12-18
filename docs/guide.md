@@ -20,7 +20,8 @@
   - 픽셀 그림의 판정 화면도 같은 점수인데 진 것(연장전 패)을 보인다: 결과 "아쉬워요...", 이유 한 줄 "50 대 50 동점 · 연장전 패", 딱지 "연장전 패", 시프봇 "연장전에서 졌어요".
   - 마지막 10초의 시간 판에는 판 수 밑의 "판" 대신 "x1.2"를 쓴다. 점수가 판 끝에 정해지는 스테이지(보트 탈출, 보스전 2페이즈)는 1.2배가 아니라서 쓰지 않는다. 클라이언트는 단계 메시지의 `flags`로 그것을 안다(아래 "통신 규격 11").
 - **통신 규격 11.** 서버가 랭킹의 단계 메시지 앞에 `MSG_AWARDS`(`awards_msg_t`: 보너스 전의 누적 점수, 상마다 종류, 받은 자리, 점수, 근거)를 보낸다. 랭킹 단계에 들어온 사람에게도 보낸다. 스테이지가 서버에 보내는 `info_msg_t`의 `reserved`가 `flags`(`INFO_SCORE_AT_END`)가 됐고, 서버는 그 값을 단계 메시지(`phase_msg_t`)의 `flags`(채움 바이트 한 칸이던 자리. 크기는 그대로)에 실어 보낸다. 서버와 클라이언트를 같이 다시 빌드한다.
-- **검사와 숫자.** 단위 검사 프로그램은 25개다(새로 `tests/test_card.c`, `test_fx_end.c`, `test_fx_hud.c`, `test_fx_pane.c`, `test_boss_fx.c`, `test_late.c`, `test_awards.c`). `make test`는 단위 검사(`tests/run.sh`) 뒤에 서버와 봇을 띄우는 검사 여덟(`e2e`, `brain`, `fallback`, `boss`, `phase2`, `rejoin`, `verdict`, 새로 `rules`)을 돌린다. `tests/phase2.sh`는 2페이즈 앞의 멈춤도, `tests/test_boss.c`는 돌진의 실제 길이(`test_charge_reach`)도 본다. `make syscalls`는 그대로 64종이다.
+- **진짜 뇌 자료를 파이썬 없이.** `make brain-data`가 `gcc`, `make`, `curl`만으로 진짜 뇌까지 준비한다. 배선(`data/brain.bin`)은 미리 바꿔 둔 파일을 저장소의 Release에서 받아 sha256을 맞춰 보고, 뉴런 집단과 위치는 새 C 도구 `tools/brain_groups.c`가 원본 표에서 만든다(파이썬이 만들던 것과 바이트까지 같다). 집단 표는 `brain/brain_groups.h` 하나로 옮겼다(`tools/brain_convert.py`의 `GROUPS`는 없어졌다). `make brain-groups`와 `make server BRAIN=real`의 확인도 이 도구를 쓴다. `tools/brain_convert.py`는 원본 parquet에서 `brain.bin`을 다시 만드는 재현용으로 남겼다(`make brain-data-raw`). 아래 "진짜 뇌".
+- **검사와 숫자.** 단위 검사 프로그램은 26개다(새로 `tests/test_card.c`, `test_fx_end.c`, `test_fx_hud.c`, `test_fx_pane.c`, `test_boss_fx.c`, `test_late.c`, `test_awards.c`, `test_brain_groups.c`). `make test`는 단위 검사(`tests/run.sh`) 뒤에 서버와 봇을 띄우는 검사 여덟(`e2e`, `brain`, `fallback`, `boss`, `phase2`, `rejoin`, `verdict`, 새로 `rules`)을 돌린다. `tests/phase2.sh`는 2페이즈 앞의 멈춤도, `tests/test_boss.c`는 돌진의 실제 길이(`test_charge_reach`)도 본다. `make syscalls`는 그대로 64종이다.
 
 ### 점수 규칙
 
@@ -348,7 +349,7 @@ make demo-local                      (한 컴퓨터에서 서버, 봇 2명, 나 
 
 ### 뇌 자료
 
-- `data/brain.bin`이 없는 컴퓨터에서 방을 만들면, 클라이언트가 `tools/brain_data.sh`를 뒤에서 돌린다. 두 번 `fork`하고 `setsid`로 떼어 내며, `flock`으로 한 번에 하나만 돈다. 로그는 `build/logs/brain_data.log`다. 몇 분 걸리고 135MB쯤 받는다.
+- `data/brain.bin`이 없는 컴퓨터에서 방을 만들면, 클라이언트가 `tools/brain_data.sh`를 뒤에서 돌린다. 두 번 `fork`하고 `setsid`로 떼어 내며, `flock`으로 한 번에 하나만 돈다. 로그는 `build/logs/brain_data.log`다. 126MB쯤 받고, 걸리는 시간은 거의 받는 시간이다(뉴런 집단과 위치를 만드는 C 도구는 `make`로 빌드해 1초쯤 돈다).
 - 그 방은 규칙으로 움직이는 뇌로 돈다(서버가 스스로 바꾼다). 다 받은 뒤에 만드는 방부터 진짜 뇌를 쓴다.
 
 ### 만든 방법
@@ -407,10 +408,10 @@ make demo-local                      (한 컴퓨터에서 서버, 봇 2명, 나 
 - 초파리가 달아나느라 솟아오른 동안(0.5초)은 파리채가 닿지 않는다. 스프레이와 끈끈이는 닿는다.
 - 먹이(4번, 참가자마다 3개)를 쓰면 보는 쪽 3칸 앞에 놓인다. 초파리는 8칸 안에 보이는 먹이로 걸어오고, 닿으면 단맛 자극이 뇌로 들어간다. 뇌의 먹기 반응이 기준(0.5)을 넘으면 그 자리에 내려앉아 먹는다(다 먹는 데 3초). 먹는 동안에도 다가옴 자극이 세면 뇌의 달아남 출력이 먼저 켜져서 뛰어오르므로, `C`로 살금살금 다가가야 때릴 수 있다. 맞으면 먹이를 버리고 5초 동안 먹이를 찾지 않는다. 다 먹게 두면 체력이 5 돌아온다. 먹이로 가는 동안에는 돌진하지 않는다.
 - 여기서 뇌가 정하는 것은 "걸을지, 어느 쪽으로 돌지", "먹을지", "달아날지"다. 초파리의 눈에 보이는 참가자와 먹이는 물체 자극으로 뇌에 들어가고(물체를 보는 시각 뉴런 LC9), 뇌가 몸으로 내려보내는 걷기 명령 뉴런(DNp09)과 방향 전환 뉴런(DNa02)의 반응대로 걷는다. 그래서 초파리는 보이는 사람과 먹이 쪽으로 걸어오고, 아무것도 보이지 않으면(기둥 뒤에 숨으면) 걷지 않는다. 단맛 자극은 단맛을 느끼는 뉴런들이고 먹기 반응은 주둥이를 내미는 운동 뉴런이다. 근거와 잰 값은 `docs/brain-notes.md` 6절.
-- 뇌 자료(`data/`)는 저장소에 올리지 않으므로 PC마다 따로 있다. 코드를 받은 뒤 게임이 쓰는 뉴런 집단이 늘었으면 집단 목록을 다시 만들어야 한다. 하는 법: 저장소 맨 위 폴더에서 `make brain-groups`(몇 초. 받아 둔 자료에서 만들므로 새로 받는 것은 없다).
+- 뇌 자료(`data/`)는 저장소에 올리지 않으므로 PC마다 따로 있다. 코드를 받은 뒤 게임이 쓰는 뉴런 집단이 늘었으면 집단 목록을 다시 만들어야 한다. 하는 법: 저장소 맨 위 폴더에서 `make brain-groups`(1초쯤. 받아 둔 원본 표에서 C 도구 `tools/brain_groups.c`로 만들므로 새로 받는 것은 없다).
   - `make server BRAIN=real`과 `make demo-local BRAIN=real`은 띄우기 전에 알아서 확인하고 다시 만든다.
   - 서버를 직접 띄웠는데 목록이 옛것이면 서버가 "뇌 자료가 옛것입니다"와 함께 이 명령을 알려 준다. 그대로 두면 그 집단을 쓰는 반응이 늘 0이라 보스전의 초파리가 걷지 않는다.
-  - 뇌 자료를 한 번도 받지 않은 PC에서는 `make brain-data`(약 135MB)를 먼저 돌린다.
+  - 뇌 자료를 한 번도 받지 않은 PC에서는 `make brain-data`(약 126MB)를 먼저 돌린다.
 - 왼쪽 위의 뇌 표시에 물체와 걷기 막대, 단맛과 먹기 막대, 그리고 초파리가 지금 하는 일(돌아다님, 경계, 달아남, 돌진 준비, 돌진, 먹이로 감, 먹는 중, 멈춤)을 적는다.
 - **공격 예고(12/18).** 초파리는 돌진하기 전에 0.6초(`boss/config.ini`의 `charge_windup`, 12틱) 멈춰서 겨눈다. 이 준비 동작이 예고로 보인다. 규칙은 그대로이고 보이게만 했다.
   - 머리 위에 노란 "!"가 찍힌다(처음 두 틱은 크게). 바닥에는 초파리가 달려갈 길이 주황 띠로 깔린다. 띠의 길이는 돌진이 실제로 가는 거리(7칸, 벽에 막히면 그 앞까지. 계산부의 `boss_charge_reach`)이고, 너비는 부딪히는 거리(초파리와 참가자의 반지름의 합)라서 **발이 띠 안에 있으면 맞는다**. 띠 안의 꺾쇠(>)가 달려갈 쪽을 가리킨다.
@@ -870,11 +871,19 @@ WSL에서는 윈도우가 쥐고 있는 블루투스 어댑터를 윈도우의 u
 가짜 뇌 대신 실제 초파리 뇌 배선(FlyWire v783, 뉴런 138,639개)으로 반응을 계산할 수 있다. 스테이지 코드는 그대로다.
 
 ```
-make brain-data                      (한 번만. 약 135MB를 받아 data/ 에 준비한다)
+make brain-data                      (한 번만. 약 126MB를 curl로 받아 data/ 에 준비한다. 파이썬은 필요 없다)
 make brainprobe                      (자극별 반응과 계산 시간을 표로 본다)
 make run STAGE=example BRAIN=real    (진짜 뇌로 실행)
 make brain-compare                   (대조 실험. 배선을 섞은 뇌를 만들어 진짜 배선과 반응을 나란히 본다)
+make brain-data-raw                  (재현용. 배선까지 원본에서 다시 만들고 Release의 파일과 같은지 본다. 파이썬 3 필요)
 ```
+
+- `make brain-data`가 하는 일(`tools/brain_data.sh`):
+  1. 뉴런 집단과 위치를 만드는 C 도구(`tools/brain_groups.c`)를 빌드한다.
+  2. 뉴런 목록(`Completeness_783.csv`, 3MB)과 세포 유형 표(`annotations.tsv`, 32MB)를 원래 주소에서 `data/raw/`에 받는다.
+  3. C 도구가 그 둘로 `data/brain_groups.txt`(뉴런 집단)와 `data/brain_map.bin`(뉴런 위치)을 만든다. 어느 집단을 어떻게 고르는지는 `brain/brain_groups.h`의 표 하나에 있고, 진짜 뇌(`brain/brain_real.c`)도 같은 표의 이름으로 집단을 찾는다.
+  4. 배선 `data/brain.bin`(91MB)을 저장소의 Release(`brain-v783`)에서 받고 sha256을 스크립트에 적힌 값과 맞춰 본다. 다르면 지우고 실패한다. 맞는 파일이 이미 있으면 다시 받지 않는다. 받는 주소는 환경 변수 `BRAIN_BIN_URL`로 바꿀 수 있다(`file://` 주소도 된다).
+- 배선의 원본은 parquet(100MB)이라 C로 읽지 않고, `tools/brain_convert.py`로 한 번 바꾼 파일을 Release에 올려 두었다. `make brain-data-raw`가 그 방법 그대로 다시 만들어 같은지 확인한다(`data/venv`에 numpy와 pyarrow를 깐다).
 
 - 지금 진짜 뇌가 계산하는 것: 다가옴(`BR_LOOM_L/R`) → 도주, 방향 전환, 후진. 맛(`BR_SUGAR`, `BR_BITTER`, `BR_SALT`, `BR_WATER`) → 먹기.
 - 냄새(`BR_ODOR_*`, `BR_REPEL_*`)와 착지는 진짜 뇌에 연결하지 않았다. 전진은 규칙으로 둔다.
@@ -998,7 +1007,7 @@ make test-stage STAGE=이름 BRAIN=real  (내 스테이지가 서버에서 진�
 - 제목, 규칙, 조작법은 서버를 거치면서 각각 31, 95, 47바이트까지만 전달된다(한글은 한 글자가 3바이트). 넘치면 글자 단위로 잘린다. `stage.h`에 적힌 글자 수를 지키면 넘치지 않는다.
 - 글꼴은 Freesentation(프리젠테이션체, SIL Open Font License 1.1)이다. 저작권 표시와 라이선스 전문은 `ui/assets/FONT_LICENSE.txt`에 있다. 픽셀 그림의 미니게임 진행 화면과 판정 화면의 큰 한마디만 Galmuri11 Bold(같은 라이선스, 같은 파일의 뒤쪽)를 쓴다(위 "미니게임 진행 화면과 판정 화면").
 
-글꼴 파일(`ui/assets/hangul12.fnt`)은 저장소에 들어 있어서 따로 준비할 것이 없다. 파일이 없으면 한글이 빈 네모로 보이고 로그에 경고가 남는다. 다시 만들 때만 아래를 돌린다(`data/venv`는 `make brain-data`가 만든다).
+글꼴 파일(`ui/assets/hangul12.fnt`)은 저장소에 들어 있어서 따로 준비할 것이 없다. 파일이 없으면 한글이 빈 네모로 보이고 로그에 경고가 남는다. 다시 만들 때만 아래를 돌린다(`data/venv`는 `sh tools/brain_data.sh --venv`가 만든다).
 
 ```
 (https://freesentation.blog/freesentation 에서 ver 2.001을 받아 data/raw/font/ 에 푼다. 글꼴 파일은 저장소에 올리지 않는다)

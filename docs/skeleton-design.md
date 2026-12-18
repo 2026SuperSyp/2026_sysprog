@@ -833,7 +833,7 @@ stages/example/   예제 스테이지 (서진석)
 stages/swat/  stages/web/     강연우
 stages/food/  stages/flap/    김고은
 screens/          김고은
-tools/            봇 실행, 화면 미리보기, 터미널 속도 측정, 배선 변환(파이썬)
+tools/            봇 실행, 화면 미리보기, 터미널 속도 측정, 뇌 자료 받기와 뉴런 집단 만들기(C), 배선 변환(파이썬, 재현용)
 tests/            자동 검사
 docs/             이 설계서, 팀원 안내
 build/            빌드 결과와 로그 (git에 넣지 않는다)

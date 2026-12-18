@@ -33,14 +33,15 @@
 | C 언어로 작성 | ✅ 서버, 클라이언트, 미니게임, 뇌 시뮬레이터 모두 C(gnu11) | `core/` `ui/` `boss/` `brain/` `stages/` |
 | 시스템 콜 5종 이상 | ✅ **64종** | `make syscalls` (빌드된 목적 파일에서 셈) |
 | 핵심 기능 3개 이상 | ✅ **6개** | [핵심 기능](#-핵심-기능) |
-| 500줄 이상 | ✅ C 코드 **약 39,400줄** (주석과 빈 줄을 빼고, 검사 코드 8,700줄쯤을 넣은 수) | `git ls-files '*.c' '*.h' \| xargs cat \| wc -l` (주석과 빈 줄까지 셈) |
+| 500줄 이상 | ✅ C 코드 **약 40,000줄** (주석과 빈 줄을 빼고, 검사 코드 8,900줄쯤을 넣은 수) | `git ls-files '*.c' '*.h' \| xargs cat \| wc -l` (주석과 빈 줄까지 셈) |
 | 공개 코드 복사 없음 | ✅ 코드는 전부 직접 작성. 공개된 것에서는 데이터 파일과 논문의 식, 수치만 가져옴 | [인용한 연구와 쓴 방법](#인용한-연구와-쓴-방법) |
 | Makefile | ✅ `make` 한 번 → 전부 빌드(경고 0). 명령 목록은 `make help` | `make` |
 | README | ✅ 이 문서 | — |
 | 자동 검사 | ✅ 기능 검사 `make test`, 고장 상황 11가지 `make test-fail` | `make test`, `make test-fail`, [자동 검사](#-자동-검사) |
 
 - 외부 라이브러리 없음 → 리눅스 시스템 콜과 pthread만 사용
-- 파이썬·셸 스크립트 → 뇌 자료·글꼴 변환과 검사 실행 도구에만 사용
+- 파이썬 → 빌드, 실행, 진짜 뇌 자료 준비에는 쓰지 않음 (`gcc`, `make`, `curl`만 있으면 됨). 배선 원본에서 `brain.bin`을 다시 만드는 재현용 도구, 글꼴 변환, 문서 그림에만 사용
+- 셸 스크립트 → 자료 받기와 검사 실행 도구에만 사용
 - 윈도우의 `play.cmd` → 설치부터 실행까지 해 주는 도구
 
 ## 🚀 빠른 시작
@@ -68,7 +69,7 @@ make test                 # 자동 검사
 > 창이 작으면 → 게임 대신 지금 몇 칸인지와 글자를 줄이라는 안내 (창을 키우면 바로 이어짐)
 
 - `make` → 메모리 검사를 켠 빌드를 `build/dev`에 생성 (검사 도구가 없으면 저절로 검사 없이 빌드)
-- **진짜 뇌**(`BRAIN=real`) → `make brain-data`를 한 번 실행해 공개 자료(130MB쯤)를 `data/`에 준비 (파이썬 3 필요, 몇 분 걸림)
+- **진짜 뇌**(`BRAIN=real`) → `make brain-data`를 한 번 실행해 자료(약 126MB)를 `curl`로 받아 `data/`에 준비 (파이썬 불필요, 받는 시간 말고는 몇 초)
 - 뇌 자료가 없으면 → 규칙으로 만든 가짜 뇌(`BRAIN=fast`)로 실행
 - **여러 명이 할 때** → 한 사람이 입장 화면에서 `1` 방 만들기 후 방 번호를 불러 줌, 나머지는 `2` 방 참가에서 그 번호 입력 ([사용 설명](#-사용-설명))
 - 명령의 전체 목록 → `make help` (`Makefile` 맨 위에도 있음)
@@ -437,6 +438,7 @@ flowchart LR
 | 뇌 프로세스 띄우기, 감시, 다시 띄우기 | `core/brain_sup.c` |
 | 공유 메모리와 세마포어, seqlock | `brain/brain_shm.c`, `brain/brain_shm.h` |
 | 뉴런 발화 계산 | `brain/lif.c` |
+| 뇌 자료 받기, 뉴런 집단과 위치 만들기 | `tools/brain_data.sh`, `tools/brain_groups.c`. 집단 표는 `brain/brain_groups.h`. 검사는 `tests/test_brain_groups.c` |
 | 랭킹 파일 (잠금, fsync, rename) | `core/ranking.c`의 `ranking_append`, `compact`, `open_locked` |
 | 터미널 raw 모드, 창 크기 (SIGWINCH) | `ui/term.c` |
 | 클라이언트의 수신, 입력 스레드 | `core/client.c`의 `recv_main`, `input_main` |
@@ -510,7 +512,7 @@ flowchart LR
 
 ### make test
 
-1. 단위 검사 프로그램 25개(`tests/test_*.c`) → `tests/run.sh`가 차례로 실행
+1. 단위 검사 프로그램 26개(`tests/test_*.c`) → `tests/run.sh`가 차례로 실행
 2. 서버와 봇을 실제로 띄우는 검사 여덟 → 아래 표
 
 | 검사 | 상황 → 확인하는 결과 |
@@ -531,7 +533,7 @@ flowchart LR
 - `tests/rejoin.sh` → 서버가 기다려 주지 않을 때(`--rejoin-ms=0`) 다시 들어온 사람이 관전자가 되는지
 
 <details>
-<summary>단위 검사 25개가 보는 것 (파일별 표)</summary>
+<summary>단위 검사 26개가 보는 것 (파일별 표)</summary>
 
 | 파일 | 보는 것 |
 |---|---|
@@ -542,6 +544,7 @@ flowchart LR
 | `test_boss.c` | 보스전 계산부: 벽, 무기 셋, 끈끈이, 돌진(예고 띠의 길이가 실제로 달리는 거리와 같은가), 날갯짓, 끝나는 조건. 같은 입력이면 같은 결과인가 |
 | `test_boss_fx.c` | 보스전 연출의 계산: 돌진 예고의 띠와 차오름, 날갯짓 예고, 2페이즈 앞 멈춤의 틱, 결정타인지, 전멸 때 누구의 눈으로 볼지, 보스전에 들어갈 때의 넘김 |
 | `test_brain_fx.c` | 진행 화면의 뇌 연출: 뇌 집단의 자리가 뇌 윤곽 안에 있는가, 화면에서 초파리를 찾는가, 발화를 가려내고 묶는가 |
+| `test_brain_groups.c` | 뇌 자료의 뉴런 집단과 위치 만들기: 세포 유형과 맛으로 고르기, 좌우, 따옴표 칸과 빈 칸과 모자란 칸, 위치를 모르는 뉴런, 빠진 집단 알아채기, 잘못된 원본 |
 | `test_btctl.c` | `bluetoothctl`의 출력 읽기: 어댑터, 찾은 에어팟, 페어링의 결과 |
 | `test_card.c` | 규칙 카드: 미리보기 자료를 만들고 읽기(깨진 파일은 읽지 않는다), 게임 이름으로 찾기, 말풍선의 한 글자씩, 넘김과 카운트다운의 때. 여러 크기와 인원으로 그려 보기 |
 | `test_combo.c` | 콤보와 보너스의 규칙(`core/combo.h`) |
@@ -689,9 +692,9 @@ flowchart LR
 
 | 연구 | 가져온 것 | 우리 코드 위치 |
 |---|---|---|
-| [인용 1](#인용-1-뇌의-배선-자료): [Shiu 외 2024](https://doi.org/10.1038/s41586-024-07763-9)의 [자료 파일](https://github.com/philshiu/Drosophila_brain_model) (FlyWire v783, [Dorkenwald 외 2024](https://doi.org/10.1038/s41586-024-07558-y)), [Schlegel 외 2024](https://doi.org/10.1038/s41586-024-07686-5)의 [세포 유형 표](https://github.com/flyconnectome/flywire_annotations) | 뉴런 목록, 뉴런 쌍마다의 시냅스 수와 부호, 세포 유형 이름과 위치 (데이터 파일만) | `tools/brain_convert.py` → `data/brain.bin` |
+| [인용 1](#인용-1-뇌의-배선-자료): [Shiu 외 2024](https://doi.org/10.1038/s41586-024-07763-9)의 [자료 파일](https://github.com/philshiu/Drosophila_brain_model) (FlyWire v783, [Dorkenwald 외 2024](https://doi.org/10.1038/s41586-024-07558-y)), [Schlegel 외 2024](https://doi.org/10.1038/s41586-024-07686-5)의 [세포 유형 표](https://github.com/flyconnectome/flywire_annotations) | 뉴런 목록, 뉴런 쌍마다의 시냅스 수와 부호, 세포 유형 이름과 위치 (데이터 파일만) | `tools/brain_convert.py` → `data/brain.bin`, `tools/brain_groups.c` → 뉴런 집단과 위치 |
 | [인용 2](#인용-2-뉴런의-발화-계산): [Shiu 외 2024, Nature 634:210](https://doi.org/10.1038/s41586-024-07763-9) | LIF 뉴런의 식과 상수 | `brain/lif.c` |
-| [인용 3](#인용-3-행동마다-쓴-뉴런): [von Reyn 외 2014](https://doi.org/10.1038/nn.3741), [Card와 Dickinson 2008a](https://doi.org/10.1016/j.cub.2008.07.094), [2008b](https://doi.org/10.1242/jeb.012682), [Bidaye 외 2020](https://doi.org/10.1016/j.neuron.2020.07.032), [Rayshubskiy 외 2025](https://doi.org/10.7554/eLife.102230), [Bidaye 외 2014](https://doi.org/10.1126/science.1249964), [Kim 외 2023](https://doi.org/10.1016/j.cub.2022.12.014), [Ache 외 2019](https://doi.org/10.1038/s41593-019-0413-4) | 행동마다 자극을 넣을 감각 뉴런과 읽을 뉴런 | `tools/brain_convert.py`의 `GROUPS`, `boss/boss.c` |
+| [인용 3](#인용-3-행동마다-쓴-뉴런): [von Reyn 외 2014](https://doi.org/10.1038/nn.3741), [Card와 Dickinson 2008a](https://doi.org/10.1016/j.cub.2008.07.094), [2008b](https://doi.org/10.1242/jeb.012682), [Bidaye 외 2020](https://doi.org/10.1016/j.neuron.2020.07.032), [Rayshubskiy 외 2025](https://doi.org/10.7554/eLife.102230), [Bidaye 외 2014](https://doi.org/10.1126/science.1249964), [Kim 외 2023](https://doi.org/10.1016/j.cub.2022.12.014), [Ache 외 2019](https://doi.org/10.1038/s41593-019-0413-4) | 행동마다 자극을 넣을 감각 뉴런과 읽을 뉴런 | `brain/brain_groups.h`의 집단 표, `boss/boss.c` |
 | [인용 4](#인용-4-몸의-수치와-걸음): [Mendes 외 2013](https://doi.org/10.7554/eLife.00231), [Geurten 외 2014](https://doi.org/10.3389/fnbeh.2014.00365), [Wang-Chen 외 2024](https://doi.org/10.1038/s41592-024-02497-y), [Muijres 외 2015](https://doi.org/10.1242/jeb.114280) | 걷고 도는 빠르기, 다리 여섯의 걸음(진동자의 식과 상수), 비행 중 급회전 | `boss/body.c`, `boss/config.ini` |
 
 ### 인용 1. 뇌의 배선 자료
@@ -705,9 +708,10 @@ flowchart LR
 | `annotations.tsv` | [Schlegel 외 2024](https://doi.org/10.1038/s41586-024-07686-5)의 [세포 유형 표](https://github.com/flyconnectome/flywire_annotations) | 뉴런마다의 세포 유형 이름, 좌우, 종류(감각, 하행, 운동), 위치 |
 
 - 첫째 자료 파일의 바탕 → FlyWire v783 배선([Dorkenwald 외 2024](https://doi.org/10.1038/s41586-024-07558-y))
-- `tools/brain_convert.py` → 첫째 자료를 읽어 우리 형식인 `data/brain.bin`(보내는 뉴런별로 묶은 연결 표)으로 바꿈 (그 저장소의 코드는 쓰지 않고 자료 파일만 받음)
-- 세포 유형 표 → 게임이 쓰는 뉴런 집단을 이름으로 고름(`tools/brain_convert.py`의 `GROUPS`), 화면의 뇌 지도에는 뉴런의 위치를 씀
-- 자료 → `make brain-data`가 받아서 준비 (저장소에는 넣지 않음)
+- `tools/brain_convert.py` → 첫째 자료를 읽어 우리 형식인 `data/brain.bin`(보내는 뉴런별로 묶은 연결 표)으로 바꿈 (그 저장소의 코드는 쓰지 않고 자료 파일만 받음). 바꾼 파일은 저장소의 Release에 올림
+- 세포 유형 표 → C 도구 `tools/brain_groups.c`가 게임이 쓰는 뉴런 집단을 이름으로 고름(집단 표는 `brain/brain_groups.h`), 화면의 뇌 지도에 쓸 뉴런의 위치도 만듦
+- 자료 → `make brain-data`가 `data/`에 준비: `brain.bin`은 Release에서 받아 sha256 확인, 뉴런 목록과 세포 유형 표는 원래 주소에서 받아 C 도구로 변환 (저장소에는 넣지 않음, 파이썬 불필요)
+- 재현 → `make brain-data-raw`가 원본 parquet에서 `brain.bin`을 다시 만들고 Release의 파일과 같은지 알려 줌 (이것만 파이썬 3 필요)
 
 </details>
 
@@ -860,7 +864,7 @@ flowchart LR
 
 `tools/`에 있는 것:
 
-- 뇌 자료 준비
+- 뇌 자료 준비(받기 `brain_data.sh`, 뉴런 집단과 위치 `brain_groups.c`, 배선 재현 `brain_convert.py`)
 - 뇌 탐침과 반응 표
 - 문서의 뇌 그림
 - 뇌 그림 자료와 뇌 집단의 자리 표 만들기(`brain_front.py`)
@@ -1238,7 +1242,7 @@ cd 2026_sysprog && git pull && make release
 
 **Super Syp Party** is the ELEC462 System Programming team project of Team 5: a multiplayer party game that runs entirely in the terminal. Up to three players join one server and play four 20-second mini-games against a fruit fly driven by a whole-brain simulation (FlyWire v783 wiring data, 138,639 neurons, a leaky integrate-and-fire simulator we wrote ourselves). The survivors then fight a giant fly together in a 3D boss stage.
 
-- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 39,400 lines without comments and blank lines. It uses 64 distinct system calls, counted from the built object files by `make syscalls`.
+- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 40,000 lines without comments and blank lines. It uses 64 distinct system calls, counted from the built object files by `make syscalls`.
 - Key features and the system programming behind them:
   - Multi-client lobby over TCP with spectators and reconnection (`socket`, `accept4`, `poll`, `eventfd`, threads, mutexes, condition variables)
   - Each mini-game runs as its own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)
@@ -1255,4 +1259,4 @@ make syscalls             # list the system calls the game really calls
 ```
 
 - The terminal must be at least 240 x 67 cells: go full screen, then press `Ctrl` + `-` to shrink the font.
-- The real brain needs `make brain-data` once (downloads about 130 MB, needs Python 3). Without it the game runs with a rule-based stand-in brain.
+- The real brain needs `make brain-data` once (downloads about 126 MB with `curl`, no Python: the converted wiring comes from the repository's Release and a small C tool builds the neuron groups). Without it the game runs with a rule-based stand-in brain.
