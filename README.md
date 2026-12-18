@@ -159,7 +159,7 @@ ioctl
 <tr><td>복잡도: 프로세스</td><td>프로세스 4종류(클라이언트 · 서버 · 미니게임 · 뇌), 통신 5가지(소켓 · 파이프 · 공유 메모리 · FIFO · 시그널)</td><td><a href="#6-따로-도는-미니게임과-뇌-프로세스-하나가-죽어도-살아-있는-서버">6. 프로세스</a> · <a href="#a-5-미니게임-라운드와-파이프">A-5</a></td></tr>
 <tr><td>창의성: 초파리 뇌</td><td>공개된 실제 초파리 뇌 배선(뉴런 138,639개)을 직접 짠 C 코드로 계산하는 상대. 배선을 섞으면 초파리가 움직이지 않음</td><td><code>make brain-compare</code> · <a href="#3-상대는-진짜-초파리-뇌-배선을-섞으면-움직이지-않는-초파리">3. 초파리 뇌</a> · <a href="#c-초파리-뇌">C</a></td></tr>
 <tr><td>창의성: 조작 장치</td><td>에어팟 프로의 움직임 센서(블루투스 L2CAP 소켓), 마우스 장치(<code>/dev/input/eventN</code>)</td><td><a href="#4-게임을-조작하는-장치를-직접-읽기-에어팟의-움직임-센서와-마우스-장치">4. 조작 장치</a> · <a href="#a-8-에어팟">A-8</a></td></tr>
-<tr><td>완성도: UI</td><td>픽셀 그림 화면과 연출, <code>play.cmd</code> 한 번으로 설치부터 실행, 방 번호로 참가, 끊겨도 10초 안에 복귀</td><td><a href="#11-화면-모음">11. 화면 모음</a> · <a href="#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로">9. 빌드 · 실행 · 사용</a></td></tr>
+<tr><td>완성도: UI</td><td>픽셀 그림 화면과 연출, <code>make demo-local</code> 한 줄로 서버와 봇까지 실행, 방 번호로 참가, 끊겨도 10초 안에 복귀</td><td><a href="#11-화면-모음">11. 화면 모음</a> · <a href="#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로">9. 빌드 · 실행 · 사용</a></td></tr>
 <tr><td>완성도: 검사</td><td>메모리 검사(ASan, UBSan)를 켠 빌드에서 기능 검사와 고장 상황 검사</td><td><code>make test</code> · <code>make test-fail</code> (<a href="#10-자동-검사">10. 자동 검사</a>)</td></tr>
 <tr><td>문서: README</td><td>빌드 · 실행 · 사용 방법 (이 문서)</td><td><a href="#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로">9. 빌드 · 실행 · 사용</a> · <a href="#f-사용-설명">F. 사용 설명</a></td></tr>
 <tr><td>문서: Makefile</td><td><code>make</code> 한 번에 전부 빌드, 경고 0</td><td><code>make</code> · 명령 목록은 <code>make help</code></td></tr>
@@ -169,14 +169,14 @@ ioctl
 > [!NOTE]
 > - **41,500줄**: 주석과 빈 줄을 빼고, 검사 코드 9,300줄쯤을 넣은 수 (위 `wc -l`은 주석과 빈 줄까지 셈)
 > - **공개된 것에서 가져온 것**: 데이터 파일과 논문의 식, 수치만. 외부 라이브러리는 없음 → 리눅스 시스템 콜과 pthread만 사용
-> - **파이썬**: 빌드, 실행, 진짜 뇌 자료 준비에는 쓰지 않음 (`gcc`, `make`, `curl`만 있으면 됨). 배선 파일을 원본에서 다시 만드는 재현용 도구, 글꼴 변환, 문서 그림에만 사용
-> - **셸 스크립트**: 자료 받기와 검사 실행 도구에만 사용. 윈도우의 `play.cmd`는 설치부터 실행까지 해 주는 도구
+> - **언어**: C와 Makefile만 사용. 파이썬과 셸 스크립트는 없음 (`gcc`, `make`, `curl`만 있으면 됨)
+> - **바깥 프로그램**: 자료 받기(`curl`), 시스템 콜 세기(`nm`)처럼 바깥 프로그램이 필요한 곳은 C 도구가 셸을 거치지 않고 `fork`와 `execvp`로 띄움
 
 ## 9. 빌드 · 실행 · 사용: 명령 두 줄로 한 컴퓨터에서 바로
 
 <img src="docs/img/screen_lobby.png" align="right" width="40%" alt="로비 화면: 눈 오는 밤의 방">
 
-**한 컴퓨터에서 서버, 봇 2명, 나까지 띄워 바로 해 볼 수 있습니다. 윈도우에서는 `play.cmd` 하나로 설치부터 실행까지 됩니다.**
+**한 컴퓨터에서 서버, 봇 2명, 나까지 띄워 바로 해 볼 수 있습니다. 윈도우에서는 WSL의 우분투에서 같은 명령으로 실행합니다.**
 
 **빌드**: Ubuntu 24.04(리눅스 · WSL2) + `gcc` + `make` (명령 목록은 `make help`)
 
@@ -191,8 +191,8 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 ```
 
 - **진짜 초파리 뇌** 처음 실행할 때 뇌 자료(약 126MB)를 한 번 받고 시작 (`BRAIN=fast`를 붙이면 받지 않고 가짜 뇌로 실행)
-- **윈도우** `play.cmd` 두 번 누르기 → 설치부터 실행까지 자동
-- **여러 명** 한 명이 <kbd>1</kbd> 방 만들기 → 나머지가 <kbd>2</kbd> 방 참가에 방 번호 입력
+- **윈도우** WSL 설치 → 우분투에서 `gcc`, `make`, `git` 설치와 코드 받기 → 같은 명령 ([F-1](#f-1-설치와-실행))
+- **여러 명** 각자 `build/dev/client` → 한 명이 <kbd>1</kbd> 방 만들기 → 나머지가 <kbd>2</kbd> 방 참가에 방 번호 입력
 
 **사용**
 
@@ -499,7 +499,7 @@ $ make syscalls
 6. 그 판정 → 보스전의 승패 결정
 
 - 스테이지를 띄우지 못하거나 도중에 죽음 → 보스전(1페이즈)으로 돌아가 끝까지 진행
-- 멈춤과 이 길 → `tests/phase2.sh`가 검사
+- 멈춤과 이 길 → `tests/scn_phase2.c`가 검사
 - 2페이즈의 게임 규칙: [E-9](#e-9-보스전-2페이즈-규칙)
 
 ### A-8. 에어팟
@@ -568,7 +568,7 @@ $ make syscalls
 <tr><td rowspan="4" width="96"><b>뇌</b></td><td>뇌 프로세스 띄우기, 감시, 다시 띄우기</td><td><code>core/brain_sup.c</code></td><td></td></tr>
 <tr><td>공유 메모리와 세마포어, seqlock</td><td><code>brain/brain_shm.c</code>, <code>brain/brain_shm.h</code></td><td></td></tr>
 <tr><td>뉴런 발화 계산</td><td><code>brain/lif.c</code></td><td></td></tr>
-<tr><td>뇌 자료 받기, 뉴런 집단과 위치 만들기</td><td><code>tools/brain_data.sh</code>, <code>tools/brain_groups.c</code>, 집단 표 <code>brain/brain_groups.h</code></td><td><code>tests/test_brain_groups.c</code></td></tr>
+<tr><td>뇌 자료 받기, 뉴런 집단과 위치 만들기</td><td><code>tools/brain_data.c</code>, <code>tools/brain_groups.c</code>, 집단 표 <code>brain/brain_groups.h</code></td><td><code>tests/test_brain_groups.c</code>, <code>tests/test_brain_data.c</code></td></tr>
 <tr><td width="96"><b>랭킹</b></td><td>랭킹 파일 (잠금, fsync, rename)</td><td><code>core/ranking.c</code>의 <code>ranking_append</code>, <code>compact</code>, <code>open_locked</code></td><td></td></tr>
 <tr><td rowspan="8" width="96"><b>클라이언트</b></td><td>터미널 raw 모드, 창 크기 (SIGWINCH)</td><td><code>ui/term.c</code></td><td></td></tr>
 <tr><td>클라이언트의 수신, 입력 스레드</td><td><code>core/client.c</code>의 <code>recv_main</code>, <code>input_main</code></td><td></td></tr>
@@ -578,12 +578,10 @@ $ make syscalls
 <tr><td>서버 찾기 (클라이언트)</td><td><code>core/client.c</code>의 <code>find_server</code></td><td></td></tr>
 <tr><td>마우스 장치</td><td><code>core/client.c</code>의 <code>mouse_open</code>, <code>mouse_read</code></td><td></td></tr>
 <tr><td>한글 입력 (Windows Terminal의 키 모드)</td><td><code>ui/input.c</code></td><td><code>tests/test_input.c</code></td></tr>
-<tr><td rowspan="5" width="96"><b>방</b></td><td>방 만들기와 방 참가</td><td><code>ui/room.c</code>의 <code>room_tick</code></td><td><code>tests/test_room.c</code></td></tr>
+<tr><td rowspan="3" width="96"><b>방</b></td><td>방 만들기와 방 참가</td><td><code>ui/room.c</code>의 <code>room_tick</code></td><td><code>tests/test_room.c</code></td></tr>
 <tr><td>방 번호, 끝낼 때의 정리</td><td><code>ui/room.c</code>의 <code>room_code</code>, <code>room_resolve</code>, <code>room_shutdown</code></td><td></td></tr>
 <tr><td>방 만들기의 뇌 자료 받기</td><td><code>core/client.c</code>의 <code>brain_fetch_start</code></td><td></td></tr>
-<tr><td>한 번에 실행</td><td><code>play.cmd</code>(저장소 맨 위)</td><td></td></tr>
-<tr><td>비정상 종료 때 창을 남기기</td><td><code>tools/play.sh</code></td><td></td></tr>
-<tr><td rowspan="20" width="96"><b>연출</b></td><td>규칙 카드와 카운트다운 (픽셀 그림)</td><td><code>ui/card_hd.c</code></td><td><code>tests/test_card.c</code></td></tr>
+<tr><td rowspan="19" width="96"><b>연출</b></td><td>규칙 카드와 카운트다운 (픽셀 그림)</td><td><code>ui/card_hd.c</code></td><td><code>tests/test_card.c</code></td></tr>
 <tr><td>규칙 카드를 부르는 곳</td><td><code>core/client.c</code>의 <code>run_screen</code></td><td></td></tr>
 <tr><td>규칙 카드의 미리보기 자료</td><td><code>ui/preview.c</code>와 <code>ui/assets/preview/</code></td><td></td></tr>
 <tr><td>미리보기 자료를 만드는 도구</td><td><code>tools/preview_cap.c</code></td><td></td></tr>
@@ -601,12 +599,11 @@ $ make syscalls
 <tr><td>뇌 집단의 자리 표</td><td><code>ui/brain_spots.h</code></td><td></td></tr>
 <tr><td>등장 컷의 뇌 그림, 글자 찍기</td><td><code>ui/brain_art.c</code>, <code>ui/art.c</code>, <code>ui/art_grid.h</code></td><td></td></tr>
 <tr><td>그림의 도형</td><td><code>ui/hd.c</code>의 <code>hd_capsule</code>, <code>hd_polyline</code>, <code>hd_rrect_stroke</code></td><td></td></tr>
-<tr><td>뇌 그림 자료</td><td><code>ui/assets/brain_front.bin</code></td><td></td></tr>
-<tr><td>뇌 그림 자료를 만드는 것</td><td><code>tools/brain_front.py</code></td><td></td></tr>
-<tr><td rowspan="6" width="96"><b>규칙</b></td><td>마지막 10초 1.2배, 연장전</td><td><code>core/late.h</code></td><td><code>tests/test_late.c</code>, <code>tests/rules.sh</code></td></tr>
+<tr><td>뇌 그림 자료</td><td><code>ui/assets/brain_front.bin</code> (형식은 <code>ui/brain_art.c</code>의 주석)</td><td></td></tr>
+<tr><td rowspan="6" width="96"><b>규칙</b></td><td>마지막 10초 1.2배, 연장전</td><td><code>core/late.h</code></td><td><code>tests/test_late.c</code>, <code>tests/scn_rules.c</code></td></tr>
 <tr><td>1.2배를 붙이는 곳</td><td><code>core/stage_host.c</code>의 <code>host_play</code></td><td></td></tr>
 <tr><td>연장전</td><td><code>core/server.c</code>의 <code>round_over</code>, <code>start_overtime</code>, <code>ot_frame</code></td><td></td></tr>
-<tr><td>숨은 보너스</td><td><code>core/awards.h</code></td><td><code>tests/test_awards.c</code>, <code>tests/rules.sh</code></td></tr>
+<tr><td>숨은 보너스</td><td><code>core/awards.h</code></td><td><code>tests/test_awards.c</code>, <code>tests/scn_rules.c</code></td></tr>
 <tr><td>숨은 보너스를 정하는 곳</td><td><code>core/server.c</code>의 <code>give_awards</code></td><td></td></tr>
 <tr><td>숨은 보너스 공개 화면</td><td><code>ui/award_show.c</code></td><td></td></tr>
 <tr><td rowspan="3" width="96"><b>설정</b></td><td>설정 (<code>~/.ssp_prefs</code> 읽고 쓰기)</td><td><code>ui/prefs.c</code>의 <code>prefs_key</code></td><td><code>tests/test_prefs.c</code></td></tr>
@@ -639,25 +636,25 @@ $ make syscalls
 
 **단위 검사 프로그램 27개와 서버·봇을 실제로 띄우는 시나리오 여덟 개로 이루어집니다.**
 
-1. 단위 검사 27개(`tests/test_*.c`) → `tests/run.sh`가 차례로 실행
+1. 단위 검사 27개(`tests/test_*.c`) → `tests/run_units.c`가 차례로 실행
 2. 시나리오 여덟 → 아래 표
 
 <table>
 <tr><th>검사</th><th>상황</th><th>확인하는 결과</th></tr>
-<tr><td><b><code>tests/e2e.sh</code></b></td><td>서버와 봇 접속자 2명</td><td>화면 없이 로비부터 랭킹까지 (2라운드 뒤 5초짜리 보스전 포함)</td></tr>
-<tr><td rowspan="2"><b><code>tests/brain.sh</code></b></td><td>뇌 프로세스를 <code>kill -9</code>로 죽이거나 <code>SIGSTOP</code>으로 멈춤</td><td>서버가 다시 띄우고 랭킹까지 진행</td></tr>
+<tr><td><b><code>tests/scn_e2e.c</code></b></td><td>서버와 봇 접속자 2명</td><td>화면 없이 로비부터 랭킹까지 (2라운드 뒤 5초짜리 보스전 포함)</td></tr>
+<tr><td rowspan="2"><b><code>tests/scn_brain.c</code></b></td><td>뇌 프로세스를 <code>kill -9</code>로 죽이거나 <code>SIGSTOP</code>으로 멈춤</td><td>서버가 다시 띄우고 랭킹까지 진행</td></tr>
 <tr><td>서버가 끝난 뒤</td><td>뇌와 스테이지 프로세스, <code>/dev/shm</code>의 공유 메모리가 남지 않음</td></tr>
-<tr><td rowspan="4"><b><code>tests/fallback.sh</code></b></td><td>뇌 자료가 없음</td><td>가짜 뇌로 바꿔 판이 끝남</td></tr>
+<tr><td rowspan="4"><b><code>tests/scn_fallback.c</code></b></td><td>뇌 자료가 없음</td><td>가짜 뇌로 바꿔 판이 끝남</td></tr>
 <tr><td><code>--brain-strict</code></td><td>서버가 서지 않음</td></tr>
 <tr><td>진짜 뇌로 돌다가 뇌가 3번 실패</td><td>가짜 뇌로 바뀜</td></tr>
 <tr><td>뇌가 한 번 죽음</td><td>같은 모델로 다시 뜸</td></tr>
-<tr><td><b><code>tests/boss.sh</code></b></td><td>보스전 도중 참가자가 나가거나 뇌가 죽거나 멈춤</td><td>판이 끝까지 진행</td></tr>
-<tr><td rowspan="2"><b><code>tests/phase2.sh</code></b></td><td>2페이즈 앞</td><td>서버가 멈췄다가 넘어가고 판정 뒤 보스전이 끝남</td></tr>
+<tr><td><b><code>tests/scn_boss.c</code></b></td><td>보스전 도중 참가자가 나가거나 뇌가 죽거나 멈춤</td><td>판이 끝까지 진행</td></tr>
+<tr><td rowspan="2"><b><code>tests/scn_phase2.c</code></b></td><td>2페이즈 앞</td><td>서버가 멈췄다가 넘어가고 판정 뒤 보스전이 끝남</td></tr>
 <tr><td>2페이즈 스테이지를 죽임</td><td>1페이즈로 돌아감</td></tr>
-<tr><td rowspan="2"><b><code>tests/rejoin.sh</code></b></td><td>미니게임이나 보스전 도중에 끊긴 사람이 다시 붙음</td><td>같은 자리로 끝까지</td></tr>
+<tr><td rowspan="2"><b><code>tests/scn_rejoin.c</code></b></td><td>미니게임이나 보스전 도중에 끊긴 사람이 다시 붙음</td><td>같은 자리로 끝까지</td></tr>
 <tr><td>서버가 기다려 주지 않음 (<code>--rejoin-ms=0</code>)</td><td>다시 들어온 사람이 관전자가 됨</td></tr>
-<tr><td><b><code>tests/verdict.sh</code></b></td><td>보통 진행 (주기 타이머)</td><td>판정 화면이 정해진 3초 동안 떠 있음</td></tr>
-<tr><td rowspan="3"><b><code>tests/rules.sh</code></b></td><td>초파리와 비긴 판</td><td>연장전 (먼저 1점을 낸 쪽이 승)</td></tr>
+<tr><td><b><code>tests/scn_verdict.c</code></b></td><td>보통 진행 (주기 타이머)</td><td>판정 화면이 정해진 3초 동안 떠 있음</td></tr>
+<tr><td rowspan="3"><b><code>tests/scn_rules.c</code></b></td><td>초파리와 비긴 판</td><td>연장전 (먼저 1점을 낸 쪽이 승)</td></tr>
 <tr><td>같은 판의 끝</td><td>숨은 보너스(아까워상), 상을 더한 랭킹 파일</td></tr>
 <tr><td>비기게 만드는 법</td><td>검사용 스테이지(<code>t_tie</code>, <code>tests/fail_peer.c</code>)와 봇 2명</td></tr>
 </table>
@@ -685,7 +682,7 @@ $ make syscalls
 - **`test_headkeys.c`** 고개 움직임을 키로 바꾸기, 끄덕임 재기(`airpods_nod`)
 - **`test_input.c`** Windows Terminal이 키를 누름과 뗌으로 따로 알릴 때 한글 글자가 빠지지 않는가
 - **`test_late.c`** 마지막 10초 1.2배: 구간, 반올림, 사람과 초파리, 잃은 점수, 보이는 점수가 늘 느는가. 연장전의 승패
-- **`test_pods_setup.c`** 에어팟 설정의 순서. `tests/fake_bluetoothctl.sh`와 socketpair로 만든 에어팟으로 봄
+- **`test_pods_setup.c`** 에어팟 설정의 순서. `tests/fake_bluetoothctl.c`와 socketpair로 만든 에어팟으로 봄
 - **`test_prefs.c`** 설정 화면: 마우스 감도의 배율, 설정 파일
 - **`test_ranking.c`** 역대 기록 파일: 붙이고 읽기, 정렬, 틀린 줄, 잠금, 쓰다 막혔을 때 되돌리기, 여러 프로세스가 같이 쓰기
 - **`test_room.c`** 방 만들기와 방 참가: 방 번호 풀기. 서버는 실제 `build/dev/server`를 띄움
@@ -697,7 +694,7 @@ $ make syscalls
 
 ### B-2. make test-fail
 
-**고장 상황 11가지를 일부러 만들어 서버와 클라이언트가 견디는지 확인합니다 (`tests/fail.sh`).**
+**고장 상황 11가지를 일부러 만들어 서버와 클라이언트가 견디는지 확인합니다 (`tests/failrun.c`).**
 
 1. 스테이지를 죽임(`kill -9`)
 2. 스테이지가 멈춤
@@ -820,7 +817,7 @@ $ make syscalls
 - **자료 때문에 쓰지 못한 뉴런** 비행 중 회피의 중심이라는 DNp03
 - **DNp03을 쓰지 못한 까닭** 이 자료에서 오른쪽 뉴런의 입력이 왼쪽의 5%뿐 → 발화하지 않음
 
-- 그림 → 가져온 것이 아니라, 뉴런의 위치 자료와 모형의 발화 기록으로 직접 찍음(`make brain-figs`)
+- 그림 → 가져온 것이 아니라, 뉴런의 위치 자료와 모형의 발화 기록으로 직접 찍음
 - 한쪽이 밝은 까닭 → 자극을 한쪽(그림의 왼쪽)에만 넣은 것이 많음 (뒤로 걷기와 내려앉기는 양쪽)
 
 ### C-5. 인용한 연구와 쓴 방법
@@ -835,7 +832,7 @@ $ make syscalls
 
 | 연구와 출처 | 가져온 것 | 우리 코드 위치 |
 |---|---|---|
-| **[인용 1](#c-6-인용-1-뇌의-배선-자료)**<br>① [Shiu 외 2024](https://doi.org/10.1038/s41586-024-07763-9)의 [자료 파일](https://github.com/philshiu/Drosophila_brain_model)<br>(그 바탕: FlyWire v783, [Dorkenwald 외 2024](https://doi.org/10.1038/s41586-024-07558-y))<br>② [Schlegel 외 2024](https://doi.org/10.1038/s41586-024-07686-5)의 [세포 유형 표](https://github.com/flyconnectome/flywire_annotations) | ① 뉴런 목록, 뉴런 쌍마다의 시냅스 수와 부호 (데이터 파일만)<br>② 세포 유형 이름과 위치 (데이터 파일만) | ① `tools/brain_convert.py` → `data/brain.bin` (Release로 배포)<br>② `tools/brain_groups.c`, `brain/brain_groups.h` |
+| **[인용 1](#c-6-인용-1-뇌의-배선-자료)**<br>① [Shiu 외 2024](https://doi.org/10.1038/s41586-024-07763-9)의 [자료 파일](https://github.com/philshiu/Drosophila_brain_model)<br>(그 바탕: FlyWire v783, [Dorkenwald 외 2024](https://doi.org/10.1038/s41586-024-07558-y))<br>② [Schlegel 외 2024](https://doi.org/10.1038/s41586-024-07686-5)의 [세포 유형 표](https://github.com/flyconnectome/flywire_annotations) | ① 뉴런 목록, 뉴런 쌍마다의 시냅스 수와 부호 (데이터 파일만)<br>② 세포 유형 이름과 위치 (데이터 파일만) | ① `data/brain.bin` (Release로 배포, `tools/brain_data.c`가 받음)<br>② `tools/brain_groups.c`, `brain/brain_groups.h` |
 | **[인용 2](#c-7-인용-2-뉴런의-발화-계산)**<br>[Shiu 외 2024, Nature 634:210](https://doi.org/10.1038/s41586-024-07763-9) | LIF 뉴런의 식과 상수 | `brain/lif.c` |
 | **[인용 3](#c-8-인용-3-행동마다-쓴-뉴런)**<br>[von Reyn 외 2014](https://doi.org/10.1038/nn.3741), [Card와 Dickinson 2008a](https://doi.org/10.1016/j.cub.2008.07.094), [2008b](https://doi.org/10.1242/jeb.012682)<br>[Bidaye 외 2020](https://doi.org/10.1016/j.neuron.2020.07.032), [Rayshubskiy 외 2025](https://doi.org/10.7554/eLife.102230), [Bidaye 외 2014](https://doi.org/10.1126/science.1249964)<br>[Kim 외 2023](https://doi.org/10.1016/j.cub.2022.12.014), [Ache 외 2019](https://doi.org/10.1038/s41593-019-0413-4) | 행동마다 자극을 넣을 감각 뉴런과 읽을 뉴런 | `brain/brain_groups.h`, `boss/boss.c` |
 | **[인용 4](#c-9-인용-4-몸의-수치와-걸음)**<br>① [Mendes 외 2013](https://doi.org/10.7554/eLife.00231), [Geurten 외 2014](https://doi.org/10.3389/fnbeh.2014.00365)<br>② [Wang-Chen 외 2024](https://doi.org/10.1038/s41592-024-02497-y)<br>③ [Muijres 외 2015](https://doi.org/10.1242/jeb.114280) | ① 걷고 도는 빠르기<br>② 다리 여섯의 걸음 (진동자의 식과 상수)<br>③ 비행 중 급회전 | `boss/body.c`, `boss/config.ini` |
@@ -850,10 +847,9 @@ $ make syscalls
 | `annotations.tsv` | [Schlegel 외 2024](https://doi.org/10.1038/s41586-024-07686-5)의 [세포 유형 표](https://github.com/flyconnectome/flywire_annotations) | 뉴런마다의 세포 유형 이름, 좌우, 종류(감각, 하행, 운동), 위치 |
 
 - **첫째 자료 파일의 바탕** FlyWire v783 배선 ([Dorkenwald 외 2024](https://doi.org/10.1038/s41586-024-07558-y))
-- **`tools/brain_convert.py`** 첫째 자료를 읽어 `data/brain.bin`(보내는 뉴런별로 묶은 연결 표)으로 바꿈<br>바꾼 파일은 저장소의 Release에 올림
+- **배선 파일** 첫째 자료를 한 번 읽어 `data/brain.bin`(보내는 뉴런별로 묶은 연결 표)으로 바꿈<br>바꾼 파일은 저장소의 Release(`brain-v783`)에 올림, 형식은 `brain/lif.c`의 `lif_open`
 - **세포 유형 표** C 도구 `tools/brain_groups.c`가 게임이 쓰는 뉴런 집단을 이름으로 고름 (집단 표는 `brain/brain_groups.h`)<br>화면의 뇌 지도에는 뉴런의 위치를 씀
 - **자료** `make brain-data`가 `data/`에 준비 (저장소에는 넣지 않음, 파이썬 불필요)<br>`brain.bin`은 Release에서 받아 sha256 확인<br>뉴런 목록과 세포 유형 표는 원래 주소에서 받아 C 도구로 변환
-- **재현** `make brain-data-raw`가 원본에서 `brain.bin`을 다시 만들어 Release의 파일과 비교 (이것만 파이썬 3 필요)
 
 ### C-7. 인용 2: 뉴런의 발화 계산
 
@@ -1246,12 +1242,10 @@ $ make syscalls
 | 보스전 연출 (픽셀 그림) | 돌진 전 → 초파리 머리 위 "!"와 바닥에 달려갈 길의 띠<br>발이 띠 안에 있음 → 맞음<br>날갯짓 앞 → 바닥의 고리<br>판을 끝내는 일격과 전멸 → 짧은 정지<br>보스전에 들어갈 때 → 가운데로 줄어드는 넘김 | [보스전 조작](docs/guide.md#보스전-조작) |
 | 숨은 보너스 공개 | 랭킹 앞 → 상마다 이름과 기준, 뜸을 들인 뒤 받은 사람과 "+20"<br>글자 칸 화면에서도 같은 그림<br>픽셀 그림의 "+20" → 상 하나(1.6초) 안에서 조명이 이름 위를 한 방향으로 훑다가 받는 사람에서 멈추고 터짐 | [점수 규칙](docs/guide.md#점수-규칙) |
 | 가장 큰 순간 (픽셀 그림) | 이긴 판정 → 금빛 바탕과 "이겼어요!" ([E-4](#e-4-콤보-피버-보너스))<br>1등 발표 → 숨은 보너스 공개 뒤 2.6초(뜸 0.5초), 조명 둘이 1등 자리로 모이고 1등이 단상에 내려앉음, 왕관, 큰 이름, 트로피<br>1등 발표 뒤 → 랭킹 표가 3초 넘게 남음 (서버의 랭킹 단계 길이는 그대로)<br>보스 격파 → 결정타 정지 0.4초 뒤 흰 화면 한 장, 큰 "격파!"와 금빛 쏟아짐, 0.9초 뒤 결과 띠<br>코드 `ui/fx_big.c`, 검사 `tests/test_fx_big.c` | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면)의 "가장 큰 순간" |
-| 뇌 그림 자료 | 저장소에 넣은 작은 자료(`ui/assets/brain_front.bin`) → 모든 클라이언트가 실제 뇌 모양을 그림<br>통신 규격은 바꾸지 않음<br>없거나 틀림 → 식으로 그린 뇌로 대신<br>다시 만들기 → `tools/brain_front.py` | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
-| 한 번에 실행 (`play.cmd`) | 윈도우에서 두 번 누름 → WSL 확인과 설치, 패키지 설치, 코드 받기, `make release`<br>이어서 Windows Terminal 프로필 설치 → 게임을 전체 화면으로 실행<br>C가 아닌 윈도우 배치 파일 (`wsl`과 `wt.exe` 사용) | [한 번에 실행하기](docs/guide.md#한-번에-실행하기-playcmd) |
+| 뇌 그림 자료 | 저장소에 넣은 작은 자료(`ui/assets/brain_front.bin`) → 모든 클라이언트가 실제 뇌 모양을 그림<br>통신 규격은 바꾸지 않음<br>없거나 틀림 → 식으로 그린 뇌로 대신<br>파일 형식 → `ui/brain_art.c`의 주석 | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
 
 - 판의 끝, 진행 화면, 보스전 연출의 사건 → 클라이언트가 이미 받는 값(점수, 콤보, 남은 시간, 칸 그림, 보스전 상태)만으로 가림
 - 번쩍이는 연출 → 같은 자리를 1초에 세 번보다 자주 번쩍이지 않음
-- `play.cmd`의 게임 → `tools/play.sh`로 실행, 비정상으로 끝나면(접속 끊김, 서버에 닿지 않음) 까닭을 보여 준 채 <kbd>ENTER</kbd>까지 창을 남김
 
 <p align="right"><a href="#top">↑ 맨 위로</a></p>
 
@@ -1263,16 +1257,14 @@ $ make syscalls
 
 ### F-1. 설치와 실행
 
-**윈도우에서는 `play.cmd`를 두 번 누르고, 리눅스와 WSL2에서는 Ubuntu 24.04에 `gcc`와 `make`만 있으면 됩니다.** 명령 세 줄: 앞면 [9. 실행](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로)
+**리눅스와 WSL2에서는 Ubuntu 24.04에 `gcc`와 `make`만 있으면 됩니다. 윈도우에서는 WSL 안의 우분투에서 빌드하고 실행합니다.** 명령 세 줄: 앞면 [9. 실행](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로)
 
-`play.cmd` 하나만 내려받아 어느 폴더에 두어도 됩니다. 두 번 누르면 차례로 다음을 합니다.
+윈도우에서는 처음 한 번 차례로 다음을 합니다. 1~2의 명령은 [F-3](#f-3-손으로-실행하기)의 "1. 설치와 빌드"에 있습니다.
 
-1. WSL이 없으면 설치
-2. 필요한 패키지와 코드를 받아 빌드
-3. 터미널 프로필 설치
-4. 게임을 전체 화면으로 실행
-
-- **처음 설치하는 컴퓨터에서 손으로 할 것** [`docs/guide.md`의 "한 번에 실행하기"](docs/guide.md#한-번에-실행하기-playcmd)
+1. WSL과 우분투 설치 (`wsl --install -d Ubuntu-24.04`)
+2. 우분투에서 `gcc`, `make`, `git`을 깔고 코드를 받아 빌드 (`make release`)
+3. 터미널 프로필 넣기 (`tools/wt_profile.json`, 넣는 법은 [`docs/guide.md`의 "화면을 좋게 보기"](docs/guide.md#화면을-좋게-보기))
+4. 우분투 창을 전체 화면으로 하고 실행: `make demo-local`(한 컴퓨터에서 서버 + 봇 2명 + 나) 또는 `build/release/client`(입장 화면에서 방 만들기, 방 참가)
 - **창이 240칸 x 67줄보다 작음** 게임 대신 지금 몇 칸인지와 글자를 줄이라는 안내 (창을 키우면 바로 이어짐)
 - **`make`** 메모리 검사를 켠 빌드를 `build/dev`에 생성 (검사 도구가 없으면 저절로 검사 없이 빌드)
 - **진짜 뇌**(기본) `make demo-local`과 `make server`가 처음 실행 때 자료(약 126MB)를 `curl`로 받아 `data/`에 준비 (미리 받으려면 `make brain-data`)<br>파이썬 불필요, 받는 시간 말고는 몇 초
@@ -1285,7 +1277,7 @@ $ make syscalls
 **한 사람이 방을 만들고(서버) 나머지는 그 방에 들어갑니다. 참가자 자리는 3개이고, 그 뒤로 들어온 사람은 관전합니다.**
 
 0. **모두** 같은 Wi-Fi(또는 같은 휴대폰 핫스팟)에 붙음
-1. **모두** `play.cmd`를 두 번 누름 (처음이면 설치와 빌드까지 함)
+1. **모두** 우분투에서 `build/release/client` 실행 (처음이면 [F-1](#f-1-설치와-실행)의 설치와 빌드부터)
 2. **방을 만드는 사람** 입장 화면에서 <kbd>1</kbd> 방 만들기<br>크게 뜨는 방 번호(예: `0.12`)를 불러 주고 <kbd>ENTER</kbd>로 로비에 들어감
 3. **들어가는 사람** 입장 화면에서 <kbd>2</kbd> 방 참가<br>목록에 뜬 방을 고르거나 방 번호를 치고 <kbd>ENTER</kbd>
 4. **모두** 로비에 모두 보이면 각자 <kbd>스페이스</kbd>(준비), 방장이 <kbd>R</kbd>(시작)
@@ -1300,7 +1292,7 @@ $ make syscalls
 
 ### F-3. 손으로 실행하기
 
-**`play.cmd`와 방 만들기를 쓰지 않을 때(또는 그것으로 안 될 때)의 방법입니다. 게임은 리눅스에서만 돌므로 윈도우는 WSL 안의 우분투, 맥은 가상 머신 안의 우분투에서 실행합니다.** 자세히: [`docs/network.md`](docs/network.md)
+**방 만들기를 쓰지 않을 때(또는 그것으로 안 될 때)의 방법입니다. 게임은 리눅스에서만 돌므로 윈도우는 WSL 안의 우분투, 맥은 가상 머신 안의 우분투에서 실행합니다.** 자세히: [`docs/network.md`](docs/network.md)
 
 0. **모두** 같은 Wi-Fi(또는 같은 휴대폰 핫스팟)에 붙음
 1. **모두** 설치와 빌드(처음 한 번)
@@ -1496,22 +1488,21 @@ cd 2026_sysprog && git pull && make release
 
 **자료 준비, 검사, 측정 도구입니다.**
 
-- **뇌 자료 준비** `brain_data.sh`(받기), `brain_groups.c`(뉴런 집단과 위치), `brain_convert.py`(배선 재현)
+- **뇌 자료 준비** `brain_data.c`(받기와 sha256 확인), `brain_groups.c`(뉴런 집단과 위치)
 - **뇌 탐침과 반응 표** `brainprobe.c`, `braintable.c`
-- **문서의 뇌 그림** `brain_fig.py`
-- **뇌 그림 자료와 뇌 집단의 자리 표 만들기** `brain_front.py`
+- **대조 실험** `brain_compare.c`(섞은 배선 만들기와 반응 나란히 보기), `make brain-compare`
 - **보스전 봇과 훈련** `bossbot.c`
 - **터미널 속도 측정** `termbench.c`
-- **스테이지 검사** `stage_check.sh`
-- **글꼴 변환** `font_convert.py`, `font_hd.py`, `font_pixel.py`
+- **스테이지 검사** `stagecheck.c`(쓰면 안 되는 함수), `botcheck.c`(`make bot`)
+- **시스템 콜 세기** `syscalls.c`, `make syscalls`
 - **규칙 카드의 미리보기 자료 만들기** `preview_cap.c`, `make previews`
-- **`play.cmd`의 창에서 게임 돌리기** `play.sh`
+- **다른 프로그램 띄우기** `spawn.h` (셸을 거치지 않고 `fork`, `execvp`, `waitpid`)
 
 ### G-3. 더 자세한 문서
 
 **README 밖의 문서 네 가지입니다.**
 
-- **[`docs/guide.md`](docs/guide.md)** 팀원 안내: 스테이지와 화면을 만드는 법, 명령, 바뀐 것, `play.cmd`, 방 만들기와 방 참가, 에어팟 연결
+- **[`docs/guide.md`](docs/guide.md)** 팀원 안내: 스테이지와 화면을 만드는 법, 명령, 바뀐 것, 방 만들기와 방 참가, 에어팟 연결
 - **[`docs/network.md`](docs/network.md)** 여러 대로 접속하는 법: 손으로 할 때, 그리고 방 만들기가 그 밑에서 하는 일
 - **[`docs/brain-notes.md`](docs/brain-notes.md)** 초파리 뇌 실험 기록, 보스전 초파리의 몸과 비행의 근거
 - **[`docs/skeleton-design.md`](docs/skeleton-design.md)** 설계서
@@ -1528,8 +1519,8 @@ cd 2026_sysprog && git pull && make release
   - Each mini-game runs as its own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)
   - The fly brain runs as a separate process and talks through shared memory (`shm_open`, `mmap`, semaphores, seqlock); a watchdog thread restarts it when it hangs or dies
   - Crash-safe ranking file (`flock`, `fsync`, `rename`), UDP server discovery, a FIFO control channel, daemon mode
-- On Windows, download `play.cmd` and double-click it: it checks WSL (and installs it if missing), installs what is missing, gets and builds the code, and opens the game full screen. In the game one player picks "방 만들기" (make a room) and reads out the room number; the others pick "방 참가" (join) and type it.
-- To build by hand, use Ubuntu 24.04 (WSL2 works) with `gcc` and `make`:
+- On Windows, install WSL with Ubuntu 24.04 (`wsl --install -d Ubuntu-24.04`), then install `gcc`, `make` and `git` in Ubuntu, clone the repository, build with `make release` and run `build/release/client`. In the game one player picks "방 만들기" (make a room) and reads out the room number; the others pick "방 참가" (join) and type it.
+- To build, use Ubuntu 24.04 (WSL2 works) with `gcc` and `make`:
 
 ```sh
 make                      # build everything
