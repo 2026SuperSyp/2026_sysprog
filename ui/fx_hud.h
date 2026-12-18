@@ -4,7 +4,7 @@
  * 그대로다. 사건은 직전에 본 틱과 지금 틱의 차이로만 가린다(fxh_step). 연출은 층을 나눠 아낀다:
  *   층 1  득점        점수가 오른 사람(또는 초파리)의 점수 옆(오른쪽 열의 작은 명찰은 위)에서 작은 "+N"이 떠올랐다가
  *                     사라진다(매 득점, 작게)
- *   층 2  콤보 마디    내 콤보가 3, 5, 10, 20에 닿을 때만 위 띠의 알림 자리에 큰 픽셀 글자 "5콤보!"와 둘레 고리
+ *   층 2  콤보 마디    내 콤보가 3, 5, 10, 20, 30에 닿을 때만 위 띠의 알림 자리에 큰 픽셀 글자 "5콤보!"와 둘레 고리
  *   층 3  판세 변화    내가 초파리를 앞지른 순간 "역전!"(같은 표시는 FXH_FLIP_GAP틱 안에 다시 띄우지 않는다),
  *                     남은 시간이 10초에 들어선 순간 "마지막 10초!"와 시간 판이 한 번 밝게 뒤집힘.
  *                     그 뒤로는 시간 판이 커지고 따뜻한 색이 된다. 도화선에는 10초 자리에 눈금이 있다
@@ -72,7 +72,7 @@ void fxh_reset(fxh_state_t *s);
  * 라운드, 판 길이, 보스전 2페이즈, 칸 수가 바뀌거나 틱이 되돌아가면 새 라운드로 보고 기준만 잡는다(FXH_EV_RESET) */
 int  fxh_step(fxh_state_t *s, const fxh_in_t *in);
 
-/* 콤보가 prev에서 cur로 오를 때 닿은 마디(3, 5, 10, 20 가운데 가장 큰 것). 없으면 0 */
+/* 콤보가 prev에서 cur로 오를 때 닿은 마디(3, 5, 10, 20, 30 가운데 가장 큰 것). 없으면 0 */
 int  fxh_mark(int prev, int cur);
 
 /* "+N"의 때: 뜬 뒤 age틱에 떠오른 높이(격자 칸), 보이는지, 색의 단계(0 막 뜬 흰색, 1 보통, 2 사라지며 어두움) */
@@ -98,12 +98,14 @@ typedef struct {
 /* ten_age는 10초에 들어선 뒤 지난 틱(못 봤으면 음수) */
 fxh_timer_t fxh_timer(int n_ticks, int ticks_left, int ten_age);
 
-/* 피버(ui/fx_big.h의 4). 피버에 들어가면 하늘이 아래에서 위로 세 걸음에 달아오르고(FXH_SKY_FEVER), 20콤보에 닿으면
- * 무지개 하늘(FXH_SKY_RAINBOW)이 된다. 피버가 끊기면 바로 보통 하늘이다. 큰 글자는 위 띠를 오른쪽 밖에서 왼쪽 밖으로
- * 가로지르며 가운데에서 머문다: 라운드의 첫 피버에 "FEVER!", 20콤보에 "20콤보!". 떠 있는 동안 알림 자리의 작은 글자와
+/* 피버(ui/fx_big.h의 4). 피버에 들어가면 하늘이 아래에서 위로 세 걸음에 달아오르고(FXH_SKY_FEVER), 콤보 단계가 오르면
+ * 다음 하늘이 같은 걸음으로 차오른다: 10콤보 속도선(FXH_SKY_SPEED), 20콤보 밤하늘과 별똥별(FXH_SKY_NIGHT), 30콤보 네온
+ * 전광판(FXH_SKY_NEON). 하늘은 피버 여부와 콤보로만 정해진다. 피버가 끊기면 바로 보통 하늘이다(빨리 감기에는 걸음 없이
+ * 바로 바꾼다). 큰 글자는 위 띠를 오른쪽 밖에서 왼쪽 밖으로 가로지르며 가운데에서 머문다: 라운드의 첫 피버에 "FEVER!",
+ * 20콤보에 "20콤보!", 30콤보에 "30콤보!"(10콤보는 알림 자리의 "10콤보!"). 떠 있는 동안 알림 자리의 작은 글자와
  * 두 딱지는 쉬고, 같은 때의 콤보 마디 글자는 띄우지 않는다(큰 글자가 대신한다) */
-enum { FXH_SKY_PLAIN, FXH_SKY_FEVER, FXH_SKY_RAINBOW };
-enum { FXH_BANNER_NONE, FXH_BANNER_FEVER, FXH_BANNER_20 };
+enum { FXH_SKY_PLAIN, FXH_SKY_FEVER, FXH_SKY_SPEED, FXH_SKY_NIGHT, FXH_SKY_NEON, FXH_SKY_N };
+enum { FXH_BANNER_NONE, FXH_BANNER_FEVER, FXH_BANNER_20, FXH_BANNER_30 };
 #define FXH_BANNER_LIFE 28           /* 큰 글자가 가로지르는 틱 */
 #define FXH_SKY_STEP    2            /* 하늘이 바뀌는 한 걸음(틱). 세 걸음이다 */
 int   fxh_banner_now(const fxh_state_t *s, int *age);
@@ -125,6 +127,7 @@ void fx_hud_fuse_mark(px_t *p, int x, int y, int w);
 void fx_hud_draw(px_t *p, int x, int y, int w);
 /* 지금 장의 하늘(fxh_sky_now)과 맨 위에 그리는 가로지르는 큰 글자 */
 int  fx_hud_sky(int *from, float *fill);
+int  fx_hud_sky_age(void);                   /* 지금 하늘로 바뀐 뒤 지난 틱(바뀌는 걸음을 보지 못했으면 지금 틱) */
 void fx_hud_banner(px_t *p);
 
 #endif

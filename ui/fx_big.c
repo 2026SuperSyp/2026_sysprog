@@ -632,3 +632,179 @@ void fxb_ko_draw(image_t *im, int e_ms, float fx, float fy)
     /* 큰 "격파!": 한 글자씩 박힌다 */
     fxb_word(p, PX_GW / 2, 10, "격파!", 4, km, (rgb_t){ 0xff, 0xf2, 0x9a }, ACC2);
 }
+
+/* ======== 4. 콤보 단계의 하늘 ========
+ * 피버(주황 하늘), 이긴 판정과 1등 발표(금빛, 무지개 고리), 보스 격파(흰 장, 금빛)와 겹치지 않는 하늘 셋.
+ * 바탕은 그림 크기가 바뀔 때만 그리고(ui/play_hd.c가 들고 있다), 움직이는 것은 바탕 위, 칸들 아래에 장마다 작게 그린다.
+ * 화면 전체를 장마다 바꾸지 않는다: 움직이는 것은 별똥별, 가는 줄, 작은 구름, 전구뿐이다 */
+int fxb_twinkle(int i, int k)
+{
+    if (k < 0) return 0;
+    return ((k + (i * 3) % 5) / FXB_TWINKLE + i) % 2;   /* 별마다 0~4틱 어긋난다(첫 상태도 4틱 이상) */
+}
+
+int fxb_bulb(int i, int k)
+{
+    if (k < 0) return 0;
+    return ((i - k / FXB_CHASE) % 3 + 3) % 3 == 0;
+}
+
+static const rgb_t NIGHT[8] = { { 0x0b, 0x10, 0x34 }, { 0x0e, 0x15, 0x3e }, { 0x11, 0x1a, 0x48 }, { 0x14, 0x20, 0x52 },
+                                { 0x18, 0x26, 0x5c }, { 0x1c, 0x2c, 0x66 }, { 0x21, 0x33, 0x70 }, { 0x26, 0x3a, 0x7a } };
+static const rgb_t FAST[6] = { { 0x16, 0x62, 0xd2 }, { 0x1c, 0x6e, 0xd8 }, { 0x22, 0x7c, 0xde }, { 0x28, 0x8a, 0xe4 },
+                               { 0x2e, 0x98, 0xea }, { 0x34, 0xa4, 0xee } };
+static const rgb_t NEON_BG[6] = { { 0x24, 0x0c, 0x4a }, { 0x20, 0x0e, 0x4c }, { 0x1c, 0x10, 0x4c }, { 0x18, 0x12, 0x4a },
+                                  { 0x14, 0x13, 0x46 }, { 0x10, 0x14, 0x42 } };
+static const rgb_t NEON_PINK = { 0xff, 0x4f, 0xd8 }, NEON_CYAN = { 0x3c, 0xf0, 0xff }, NEON_OFF = { 0x4a, 0x2a, 0x7a };
+/* 바탕의 큰 원(ui/play_hd.c의 보통 하늘과 같은 자리): 밤에는 옅은 구름, 전광판에는 어두운 얼룩 */
+static const int DISC[7][3] = { { 20, 20, 34 }, { 70, 150, 26 }, { 150, 40, 22 }, { 250, 30, 40 }, { 236, 130, 30 }, { 120, 100, 14 }, { 196, 150, 18 } };
+
+/* 눈에 띄는 하늘 자리(위 띠, 두 칸 사이, 오른쪽 열 가장자리, 맨 밑)의 큰 별 */
+static const int STAR[14][2] = { { 62, 2 }, { 76, 18 }, { 170, 4 }, { 188, 16 }, { 204, 3 }, { 218, 12 }, { 112, 60 },
+                                 { 112, 104 }, { 222, 70 }, { 2, 80 }, { 2, 128 }, { 286, 122 }, { 148, 158 }, { 40, 158 } };
+
+/* 틀 바깥의 밝은 테 한 줄(어두운 하늘에서 틀이 묻히지 않게) */
+static void halo(px_t *p, const int (*f)[4], int n, rgb_t c)
+{
+    for (int i = 0; i < n; i++) {
+        int x = f[i][0] - 1, y = f[i][1] - 1, w = f[i][2] + 2, h = f[i][3] + 2;
+        px_rect(p, x, y, w, 1, c);
+        px_rect(p, x, y + h - 1, w, 1, c);
+        px_rect(p, x, y, 1, h, c);
+        px_rect(p, x + w - 1, y, 1, h, c);
+    }
+}
+
+int fxb_combo_sky_base(px_t *p, int kind, const int (*frames)[4], int n)
+{
+    int x0, y0, w, h;
+    px_bounds(p, &x0, &y0, &w, &h);
+    if (kind == FXB_SKY_NIGHT) {
+        px_bands(p, x0, y0, w, h, NIGHT, 8);
+        for (int k = 0; k < 7; k++) px_disc(p, DISC[k][0], DISC[k][1], DISC[k][2], hd_mix(NIGHT[k % 8], (rgb_t){ 0x5a, 0x6e, 0xb4 }, 0.16f),
+                                            hd_mix(NIGHT[k % 8], (rgb_t){ 0x5a, 0x6e, 0xb4 }, 0.16f));
+        for (int i = 0; i < 260; i++) {                  /* 잔별: 한 칸 점, 흰빛, 옅은 파랑, 옅은 노랑 */
+            uint32_t q = hsh((uint32_t)i, 0x5a17u);
+            int x = x0 + (int)(q % (uint32_t)w), y = y0 + (int)((q >> 12) % (uint32_t)h);
+            rgb_t c = (q >> 24) % 3 == 0 ? (rgb_t){ 0xc8, 0xd8, 0xff } : ((q >> 24) % 3 == 1 ? (rgb_t){ 0xff, 0xf0, 0xc0 } : (rgb_t){ 0x9a, 0xa8, 0xe0 });
+            px_dot(p, x, y, c);
+        }
+        px_disc(p, 68, 10, 6, (rgb_t){ 0xff, 0xf6, 0xd2 }, (rgb_t){ 0xd8, 0xd0, 0xb0 });   /* 둥근 달(구멍 둘): 조작 키와 시간 판 사이 */
+        px_rect(p, 65, 8, 2, 2, (rgb_t){ 0xe6, 0xdc, 0xb8 });
+        px_rect(p, 69, 12, 3, 2, (rgb_t){ 0xe6, 0xdc, 0xb8 });
+        halo(p, frames, n, (rgb_t){ 0x8c, 0x9c, 0xe0 });
+        return 1;
+    }
+    if (kind == FXB_SKY_SPEED) {
+        px_bands(p, x0, y0, w, h, FAST, 6);
+        for (int i = 0; i < 40; i++) {                   /* 멈춰 있어도 달리는 느낌: 옅고 긴 가로줄 */
+            uint32_t q = hsh((uint32_t)i, 0x5eedu);
+            int y = y0 + (int)(q % (uint32_t)h), x = x0 + (int)((q >> 10) % (uint32_t)w), l = 30 + (int)((q >> 20) % 60);
+            px_rect(p, x, y, l, 1, hd_mix(FAST[clampi((y - y0) * 6 / (h > 0 ? h : 1), 0, 5)], PAPER, 0.22f));
+        }
+        return 1;
+    }
+    if (kind == FXB_SKY_NEON) {
+        px_bands(p, x0, y0, w, h, NEON_BG, 6);
+        for (int k = 0; k < 7; k++) px_disc(p, DISC[k][0], DISC[k][1], DISC[k][2], hd_mix(NEON_BG[k % 6], (rgb_t){ 0x6a, 0x2a, 0xa8 }, 0.22f),
+                                            hd_mix(NEON_BG[k % 6], (rgb_t){ 0x6a, 0x2a, 0xa8 }, 0.22f));
+        halo(p, frames, n, (rgb_t){ 0xa8, 0x8c, 0xe8 });
+        return 1;
+    }
+    return 0;
+}
+
+/* 별똥별: 머리(테 안의 2x2 흰빛)에서 오른쪽 위로 꼬리(한 마디 4칸에 1칸 오른다) */
+static void meteor(px_t *p, int hx, int hy, int len)
+{
+    static const rgb_t tail[4] = { { 0xff, 0xff, 0xff }, { 0xd4, 0xe4, 0xff }, { 0x8c, 0xa6, 0xec }, { 0x4a, 0x5c, 0xa8 } };
+    for (int s = len - 1; s >= 1; s--) {
+        int t = clampi(s * 4 / len, 0, 3);
+        px_rect(p, hx + s * 4, hy - s, 4, 1, tail[t]);
+        if (s < len / 2) px_rect(p, hx + s * 4, hy - s + 1, 4, 1, tail[clampi(t + 1, 0, 3)]);
+    }
+    px_rect(p, hx - 1, hy - 1, 4, 4, (rgb_t){ 0xc8, 0xd8, 0xff });
+    px_rect(p, hx, hy, 2, 2, PAPER);
+}
+
+/* 전구 줄 하나: (x, y)부터 n칸(horiz이면 가로), dir 방향으로 5칸 간격. 번호는 base부터, 다음 번호를 돌려준다 */
+static int bulbs(px_t *p, int x, int y, int n, int horiz, int dir, int base, int k, rgb_t on)
+{
+    int m = 0;
+    for (int s = 0; s < n; s += 5, m++) {
+        int bx = horiz ? x + dir * s : x, by = horiz ? y : y + dir * s;
+        if (fxb_bulb(base + m, k)) {
+            px_blend(p, bx - 1, by - 1, 4, 4, on, 0.35f);
+            px_rect(p, bx, by, 2, 2, on);
+            px_dot(p, bx, by, PAPER);
+        } else px_rect(p, bx, by, 2, 2, NEON_OFF);
+    }
+    return base + m;
+}
+
+/* 네모 둘레를 시계 방향으로: 위(오른쪽으로), 오른쪽(아래로), 아래(왼쪽으로), 왼쪽(위로) */
+static void marquee(px_t *p, int x, int y, int w, int h, int k, rgb_t on)
+{
+    int i = bulbs(p, x, y, w, 1, 1, 0, k, on);
+    i = bulbs(p, x + w, y, h, 0, 1, i, k, on);
+    i = bulbs(p, x + w, y + h, w, 1, -1, i, k, on);
+    bulbs(p, x, y + h, h, 0, -1, i, k, on);
+}
+
+void fxb_combo_sky_fx(px_t *p, int kind, int k, const int panes[2][4])
+{
+    if (k < 0) return;
+    if (kind == FXB_SKY_NIGHT) {
+        for (int i = 0; i < 14; i++) {                   /* 큰 별: 8틱마다 작은 점과 십자를 오간다 */
+            int x = STAR[i][0], y = STAR[i][1];
+            rgb_t c = i % 3 ? PAPER : (rgb_t){ 0xff, 0xf0, 0xb8 };
+            if (fxb_twinkle(i, k)) {
+                px_rect(p, x - 2, y, 5, 1, hd_mix(c, NIGHT[3], 0.4f));
+                px_rect(p, x, y - 2, 1, 5, hd_mix(c, NIGHT[3], 0.4f));
+                px_rect(p, x - 1, y, 3, 1, c);
+                px_rect(p, x, y - 1, 1, 3, c);
+            } else px_dot(p, x, y, hd_mix(c, NIGHT[3], 0.3f));
+        }
+        /* 별똥별 넷: 갈래마다 24틱에 한 번, 16틱 동안 한 틱에 왼쪽 아래로 (8, 2)칸. 위 띠의 빈 하늘(시간 판 왼쪽, 점수 딱지와
+         * 시프봇 사이)과 오른쪽 열을 지나게 출발점을 둔다. 칸과 판 뒤로는 숨는다 */
+        static const int SX[4] = { 240, 150, 262, 296 }, SY[4] = { -10, -12, -4, 26 };
+        for (int j = 0; j < 4; j++) {
+            int a = k + 24 - j * 6, n = a / 24;
+            a %= 24;
+            if (a >= 16) continue;
+            uint32_t q = hsh((uint32_t)j, (uint32_t)n);
+            meteor(p, SX[j] + (int)(q % 24) - a * 8, SY[j] + (int)((q >> 8) % 6) + a * 2, a < 3 ? 4 + a * 3 : 14);
+        }
+        return;
+    }
+    if (kind == FXB_SKY_SPEED) {
+        int x0, y0, w, h;
+        px_bounds(p, &x0, &y0, &w, &h);
+        int span = w + 160;
+        for (int i = 0; i < 4; i++) {                    /* 작은 구름: 한 틱에 4~5칸 */
+            static const int CY[4] = { -2, 8, 148, 34 };
+            uint32_t q = hsh((uint32_t)i, 0xc10du);
+            int v = 4 + i % 2, cw = 24 + (int)(q % 12), x = x0 + w + 20 - (int)(((uint32_t)k * (uint32_t)v + q) % (uint32_t)span);
+            px_cloud(p, x, CY[i], cw, PAPER, (rgb_t){ 0xd6, 0xee, 0xff }, (rgb_t){ 0xb4, 0xdc, 0xfa });
+        }
+        /* 속도선 쉰여섯: 세 줄에 하나꼴로 화면 높이를 고르게 채운다(칸과 판 사이로 보이는 하늘마다 지나가게). 한 틱에 12~19칸,
+         * 앞은 희고(넷에 하나는 두 줄 굵기) 뒤로 옅어진다 */
+        for (int i = 0; i < 56; i++) {
+            uint32_t q = hsh((uint32_t)i, 0x115eu);
+            int y = (i * 23 + 1) % PX_GH, v = 12 + (int)(q % 8), l = 40 + (int)((q >> 8) % 60);
+            int x = x0 + w + 40 - (int)(((uint32_t)k * (uint32_t)v + (q >> 4)) % (uint32_t)(span + 60)), th = i % 4 == 0 ? 2 : 1;
+            px_rect(p, x, y, l / 2, th, PAPER);
+            px_rect(p, x + l / 2, y, l / 4, th, (rgb_t){ 0xc8, 0xe8, 0xff });
+            px_rect(p, x + l / 2 + l / 4, y, l - l / 2 - l / 4, 1, (rgb_t){ 0x86, 0xc4, 0xf6 });
+        }
+        return;
+    }
+    if (kind == FXB_SKY_NEON) {
+        marquee(p, 0, 0, PX_GW - 2, PX_GH - 2, k, NEON_PINK);             /* 화면 가장자리 */
+        /* 두 칸을 한 둘레로 감싸고, 두 칸 사이에 한 줄 */
+        int x = panes[0][0] - 3, y = panes[0][1] - 3, r = panes[1][0] + panes[1][2] + 1, b = panes[0][1] + panes[0][3] + 1;
+        marquee(p, x, y, r - x, b - y, k, NEON_CYAN);
+        int mid = (panes[0][0] + panes[0][2] + panes[1][0]) / 2 - 1;
+        bulbs(p, mid, y + 5, b - y - 5, 0, 1, 1, k, NEON_CYAN);
+    }
+}

@@ -4,7 +4,7 @@
  *   1. 미니게임을 이긴 판정(ui/result_hd.c)      예고 -> 뜸 -> 터짐 -> 쏟아짐 -> 여운
  *   2. 최종 랭킹의 1등 발표(art_champion)          랭킹 단계의 앞 FXB_CHAMP_TICKS틱. 그 뒤에 랭킹 표
  *   3. 숨은 보너스 공개의 "+20"(art_award_fx)      글자 칸으로 그린 공개 화면 위에 조명과 터짐을 얹는다
- *   4. 피버와 20콤보(ui/fx_hud.c, ui/play_hd.c)    하늘이 달아오르고 큰 글자가 위 띠를 가로지른다
+ *   4. 피버와 콤보 단계(ui/fx_hud.c, ui/play_hd.c) 하늘이 달아오르고 10, 20, 30콤보마다 바뀌며 큰 글자가 위 띠를 가로지른다
  *   5. 보스 격파(boss/boss_view_hd.c)              결정타 정지 뒤 큰 "격파!"와 터지는 고리, 금빛 쏟아짐
  * 구조는 대당첨 연출의 뼈대를 따른다(조사 노트 vfx_effect_design의 T4, staging_presentation의 1위 앞 뜸, reward_loops의
  * "결과 직전의 뜸이 공개만큼 중요하다"): 조명을 낮춘 뜸, 한 틱의 흰 화면(연출 하나에 한 번), 배경색이 단계적으로 바뀜,
@@ -94,6 +94,20 @@ void art_award_fx(image_t *im, const award_view_t *v, double t, int cs, int ox, 
 int  fxb_ko_flash(int e_ms);
 /* (fx, fy)는 초파리의 자리(그림 픽셀). 모르면 음수 */
 void fxb_ko_draw(image_t *im, int e_ms, float fx, float fy);
+
+/* ---- 4. 콤보 단계의 하늘(언제 바뀌는지는 ui/fx_hud.h의 피버) ----
+ * 10콤보 속도선(짙은 파랑, 흰 가로줄과 작은 구름이 오른쪽에서 왼쪽으로), 20콤보 밤하늘과 별똥별(달, 잔별, 반짝이는 큰 별,
+ * 오른쪽 위에서 왼쪽 아래로 지나가는 별똥별), 30콤보 네온 전광판(짙은 보라, 화면 가장자리와 두 칸 둘레의 전구가 돈다).
+ * 어두운 두 하늘(밤, 네온)에는 두 칸과 뇌 칸의 틀 바깥에 밝은 테 한 줄을 둘러 틀이 하늘에 묻히지 않게 한다 */
+enum { FXB_SKY_SPEED = 1, FXB_SKY_NIGHT, FXB_SKY_NEON };
+#define FXB_TWINKLE 8                /* 밤하늘의 큰 별이 반짝임을 바꾸는 틱 */
+#define FXB_CHASE   4                /* 전광판의 전구가 한 칸 옮겨 가는 틱 */
+int  fxb_twinkle(int i, int k);      /* i번째 큰 별이 하늘이 바뀐 뒤 k틱에 십자로 빛나는가 */
+int  fxb_bulb(int i, int k);         /* i번째 전구가 k틱에 켜졌는가: 셋에 하나, FXB_CHASE틱마다 한 칸씩 돈다 */
+/* 바탕(그림 크기가 바뀔 때만 그린다). frames는 밝은 테를 두를 틀의 바깥(x, y, w, h) n개(어두운 하늘에만). 모르는 하늘이면 0 */
+int  fxb_combo_sky_base(px_t *p, int kind, const int (*frames)[4], int n);
+/* 바탕 위, 칸들 아래에 장마다. k는 하늘이 다 바뀐 뒤 지난 틱, panes는 두 칸 틀의 바깥(x, y, w, h) */
+void fxb_combo_sky_fx(px_t *p, int kind, int k, const int panes[2][4]);
 
 /* ---- 그리는 조각(격자 칸) ---- */
 /* 큰 글자(픽셀 글꼴)를 가운데 cx, 위 y에 scale배로. k가 0 이상이면 두 틱에 한 글자씩 박힌다(fxb_letter_age).

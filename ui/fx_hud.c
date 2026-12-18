@@ -27,8 +27,8 @@ void fxh_reset(fxh_state_t *s)
 
 int fxh_mark(int prev, int cur)
 {
-    static const int M[4] = { 20, 10, 5, 3 };
-    for (int i = 0; i < 4; i++)
+    static const int M[5] = { 30, 20, 10, 5, 3 };
+    for (int i = 0; i < 5; i++)
         if (prev < M[i] && cur >= M[i]) return M[i];
     return 0;
 }
@@ -87,7 +87,7 @@ static void stamp(fxh_state_t *s, int kind, int val, int tick)
 
 int fxh_ring(int val, int k, int age)
 {
-    int n = (val == 3 || val == 5) ? 1 : (val == 10 ? 2 : (val == 20 ? 3 : 0));
+    int n = (val == 3 || val == 5) ? 1 : (val == 10 ? 2 : (val == 20 || val == 30 ? 3 : 0));
     int a = age - 2 * k;
     if (k < 0 || k >= n || a < 0 || a >= FXH_RING_LIFE) return 0;
     return 2 + 2 * a;
@@ -107,7 +107,8 @@ fxh_timer_t fxh_timer(int n_ticks, int ticks_left, int ten_age)
 /* ---- 피버의 하늘과 가로지르는 큰 글자 ---- */
 static int sky_of(const fxh_in_t *in)
 {
-    return !in->fever ? FXH_SKY_PLAIN : (in->combo >= 20 ? FXH_SKY_RAINBOW : FXH_SKY_FEVER);
+    if (!in->fever) return FXH_SKY_PLAIN;
+    return in->combo >= 30 ? FXH_SKY_NEON : (in->combo >= 20 ? FXH_SKY_NIGHT : (in->combo >= 10 ? FXH_SKY_SPEED : FXH_SKY_FEVER));
 }
 
 static void set_sky(fxh_state_t *s, int sky, int tick)
@@ -190,17 +191,16 @@ int fxh_step(fxh_state_t *s, const fxh_in_t *in)
     /* 콤보 마디와 피버. 크게 보는 칸이 바뀌었으면 그 사람의 콤보와 피버로 기준만 옮긴다 */
     if (in->me == s->me) {
         int m = in->quiet ? 0 : fxh_mark(s->combo, in->combo), big = 0;
-        if (in->fever && !s->fever) {                    /* 피버에 들어갔다: 하늘이 달아오른다. 라운드의 첫 피버만 큰 글자 */
-            if (in->quiet) { s->sky = s->sky_from = FXH_SKY_FEVER; s->sky_tick = FXH_NEVER; }
-            else {
-                set_sky(s, FXH_SKY_FEVER, tick);
-                if (++s->fever_n == 1) big = FXH_BANNER_FEVER;
-            }
-        } else if (!in->fever && s->fever) {             /* 끊겼다: 바로 보통 하늘 */
+        if (!in->fever && s->fever) {                    /* 끊겼다: 바로 보통 하늘 */
             s->sky = s->sky_from = FXH_SKY_PLAIN;
             s->sky_tick = FXH_NEVER;
+        } else if (in->fever && sky_of(in) != s->sky) {  /* 피버에 들어갔거나 단계가 바뀌었다: 다음 하늘이 아래에서 차오른다 */
+            if (in->quiet) { s->sky = s->sky_from = sky_of(in); s->sky_tick = FXH_NEVER; }
+            else set_sky(s, sky_of(in), tick);
         }
-        if (m == 20 && in->fever) { set_sky(s, FXH_SKY_RAINBOW, tick); big = FXH_BANNER_20; }
+        if (in->fever && !s->fever && !in->quiet && ++s->fever_n == 1) big = FXH_BANNER_FEVER;   /* 라운드의 첫 피버만 */
+        if (m == 20 && in->fever) big = FXH_BANNER_20;
+        if (m == 30 && in->fever) big = FXH_BANNER_30;
         if (big) {                                       /* 큰 글자가 알림 자리의 작은 글자를 대신한다 */
             ev |= FXH_EV_BANNER;
             s->banner = big;
@@ -292,12 +292,18 @@ int fx_hud_sky(int *from, float *fill)
     return fxh_sky_now(&S, from, fill);
 }
 
+int fx_hud_sky_age(void)
+{
+    if (!S.have) return 0;
+    return S.sky_tick > FXH_NEVER ? S.tick - S.sky_tick : S.tick;
+}
+
 /* 가로지르는 큰 글자: 두 배 픽셀 글자의 글자마다 무지개 색(4틱에 한 칸씩 돈다), 뒤에 가로 띠 셋(빠를수록 길다) */
 void fx_hud_banner(px_t *p)
 {
     int age, kind = S.have ? fxh_banner_now(&S, &age) : FXH_BANNER_NONE;
     if (kind == FXH_BANNER_NONE) return;
-    const char *s = kind == FXH_BANNER_20 ? "20콤보!" : "FEVER!";
+    const char *s = kind == FXH_BANNER_30 ? "30콤보!" : (kind == FXH_BANNER_20 ? "20콤보!" : "FEVER!");
     int w = fxb_word_rainbow(NULL, 0, 0, s, 2, -1, 0);
     float cx = fxh_banner_cx(age, w), speed = fxh_banner_cx(age > 0 ? age - 1 : 0, w) - cx;
     int len = (int)(speed * 2.5f);

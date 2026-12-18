@@ -7,15 +7,18 @@
  *     흰 장은 꼭 한 번이다
  *   - 숨은 보너스: 조명은 받는 사람에게 한 방향으로만 가서 공개 틱에 멈추고(오가며 고르지 않는다), 터짐은 공개 틱부터다
  *   - 보스 격파: 흰 장은 정지가 끝난 첫 틱 하나뿐이다
- *   - 피버: 한 판에 처음 피버에 들어갈 때만 "FEVER!"가 가로지르고 하늘은 들어갈 때마다 바뀐다. 20콤보는 "20콤보!"와
- *     무지개 하늘. 피버가 끊기면 하늘이 바로 돌아오고, 새 라운드와 빨리 감기에는 띄우지 않는다. 큰 글자는 오른쪽
- *     밖에서 들어와 왼쪽 밖으로 나가며 거꾸로 가지 않는다. 그동안 알림 자리의 작은 글자는 쉰다 */
+ *   - 피버: 한 판에 처음 피버에 들어갈 때만 "FEVER!"가 가로지르고 하늘은 들어갈 때마다 바뀐다. 콤보 단계마다 하늘이
+ *     바뀐다(10 속도선, 20 밤하늘과 "20콤보!", 30 네온 전광판과 "30콤보!"). 하늘은 콤보로만 정해진다(환경변수와 상관없다).
+ *     피버가 끊기면 하늘이 바로 돌아오고, 새 라운드와 빨리 감기에는 띄우지 않는다(빨리 감기는 하늘만 바로 바꾼다).
+ *     큰 글자는 오른쪽 밖에서 들어와 왼쪽 밖으로 나가며 거꾸로 가지 않는다. 그동안 알림 자리의 작은 글자는 쉰다
+ *   - 밤하늘의 큰 별과 전광판의 전구는 한 상태를 4틱 이상 두고, 전구는 이웃한 셋에 꼭 하나만 켜진다 */
 #include "ui/fx_big.h"
 #include "ui/fx_end.h"
 #include "ui/fx_hud.h"
 #include "core/combo.h"
 #include "t.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* 설계 초 te의 틱 하나를 지나는 te들 */
@@ -249,12 +252,51 @@ static void fever(void)
     for (int c = 1; c <= FEVER_AT; c++) { in = play(1, ++t, c); fxh_step(&s, &in); }
     T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_FEVER);
     T_EQ_INT(fxh_banner_now(&s, &age), FXH_BANNER_NONE);
-    /* 20콤보: "20콤보!"와 무지개 하늘 */
-    for (int c = FEVER_AT + 1; c <= 20; c++) { in = play(1, ++t, c); fxh_step(&s, &in); }
+    /* 콤보 단계마다 하늘. 옛 시안 장치(SSP_COMBO_SKY)는 없다: 하늘은 콤보로만 정해진다 */
+    setenv("SSP_COMBO_SKY", "neon", 1);
+    for (int c = FEVER_AT + 1; c <= 9; c++) { in = play(1, ++t, c); fxh_step(&s, &in); }
+    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_FEVER);
+    /* 9 -> 10: 속도선 하늘이 아래에서 차오르고, 큰 글자 없이 알림 자리의 "10콤보!" */
+    in = play(1, ++t, 10);
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_SPEED);
+    T_EQ_INT(from, FXH_SKY_FEVER);
+    T_CHECK(fill > 0.0f && fill < 1.0f);
+    T_EQ_INT(fxh_banner_now(&s, &age), FXH_BANNER_NONE);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_MARK);
+    T_EQ_INT(s.stamp_val, 10);
+    for (int c = 11; c <= 19; c++) { in = play(1, ++t, c); fxh_step(&s, &in); }
+    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_SPEED);
+    T_CHECK(fill == 1.0f);
+    /* 19 -> 20: 밤하늘과 "20콤보!" */
+    in = play(1, ++t, 20);
+    fxh_step(&s, &in);
     T_EQ_INT(fxh_banner_now(&s, &age), FXH_BANNER_20);
     T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_NONE);
-    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_RAINBOW);
-    T_EQ_INT(from, FXH_SKY_FEVER);
+    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_NIGHT);
+    T_EQ_INT(from, FXH_SKY_SPEED);
+    T_CHECK(fill < 1.0f);
+    for (int c = 21; c <= 29; c++) { in = play(1, ++t, c); fxh_step(&s, &in); }
+    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_NIGHT);
+    /* 29 -> 30: 네온 전광판과 "30콤보!"(떠 있던 "20콤보!"를 밀어낸다) */
+    in = play(1, ++t, 30);
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_banner_now(&s, &age), FXH_BANNER_30);
+    T_EQ_INT(age, 0);
+    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_NEON);
+    T_EQ_INT(from, FXH_SKY_NIGHT);
+    for (int c = 31; c <= 40; c++) { in = play(1, ++t, c); fxh_step(&s, &in); }
+    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_NEON);
+    T_CHECK(fill == 1.0f);
+    /* 끊기면(30 넘어서도) 바로 보통 하늘 */
+    in = play(1, ++t, 0);
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_PLAIN);
+    T_CHECK(fill == 1.0f);
+    unsetenv("SSP_COMBO_SKY");
+    /* 다시 쌓으면 단계를 처음부터 밟는다 */
+    for (int c = 1; c <= 20; c++) { in = play(1, ++t, c); fxh_step(&s, &in); }
+    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_NIGHT);
     /* 새 라운드: 기준만 잡는다. 피버로 시작해도 큰 글자는 없다 */
     in = play(2, 0, 7);
     fxh_step(&s, &in);
@@ -265,6 +307,24 @@ static void fever(void)
     fxh_step(&s, &in);
     for (int c = 1; c <= FEVER_AT; c++) { in = play(3, c, c); in.quiet = 1; fxh_step(&s, &in); }
     T_EQ_INT(fxh_banner_now(&s, &age), FXH_BANNER_NONE);   /* 빨리 감는 중에는 띄우지 않는다 */
+    for (int c = FEVER_AT + 1; c <= 30; c++) { in = play(3, c, c); in.quiet = 1; fxh_step(&s, &in); }
+    T_EQ_INT(fxh_banner_now(&s, &age), FXH_BANNER_NONE);
+    T_EQ_INT(fxh_sky_now(&s, &from, &fill), FXH_SKY_NEON);  /* 하늘은 걸음 없이 바로 */
+    T_CHECK(fill == 1.0f);
+}
+
+static void combo_sky(void)
+{
+    for (int i = 0; i < 64; i++) {
+        int tw = fxb_twinkle(i, 0), tw_at = 0, bu = fxb_bulb(i, 0), bu_at = 0;
+        for (int k = 1; k < 400; k++) {
+            int t = fxb_twinkle(i, k), b = fxb_bulb(i, k);
+            if (t != tw) { T_CHECK(k - tw_at >= FXB_CYCLE); tw = t; tw_at = k; }
+            if (b != bu) { T_CHECK(k - bu_at >= FXB_CYCLE); bu = b; bu_at = k; }
+        }
+    }
+    for (int k = 0; k < 40; k++)
+        for (int i = 0; i < 30; i++) T_EQ_INT(fxb_bulb(i, k) + fxb_bulb(i + 1, k) + fxb_bulb(i + 2, k), 1);
 }
 
 static void banner_path(void)
@@ -296,6 +356,7 @@ int main(void)
     award();
     knockout();
     fever();
+    combo_sky();
     banner_path();
     T_DONE();
 }
