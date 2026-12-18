@@ -100,6 +100,56 @@ int fxb_champ_tick(double t)
 
 int fxb_champ_flash(int c) { return c == FXB_CHAMP_HIT; }
 
+float fxb_champ_sweep(int side, int c)
+{
+    return side ? fxb_slide(c, 0, FXB_CHAMP_RISE, 268.0f, 20.0f) : fxb_slide(c, 0, FXB_CHAMP_RISE, 20.0f, 268.0f);
+}
+
+/* 단상: 북을 치는 동안 모두 STEP_BASE 줄에 있다가 FXB_CHAMP_RISE틱부터 한 틱에 STEP_V칸씩 함께 오르고, 제 높이에 닿은
+ * 틱(멈춘 틱)에 2칸 더 튕겼다가 다음 틱 1칸, 그다음 틱부터 제자리 */
+#define STEP_BASE 142
+#define STEP_V    2
+static int step_top(int place) { return place == 1 ? 120 : (place == 2 ? 128 : 134); }
+
+int fxb_champ_stop(int place)
+{
+    place = clampi(place, 1, 3);
+    return FXB_CHAMP_RISE + (STEP_BASE - step_top(place) + STEP_V - 1) / STEP_V;
+}
+
+int fxb_champ_step_top(int place, int c)
+{
+    place = clampi(place, 1, 3);
+    int s = fxb_champ_stop(place), fin = step_top(place);
+    if (c <= FXB_CHAMP_RISE) return STEP_BASE;
+    if (c < s) return STEP_BASE - STEP_V * (c - FXB_CHAMP_RISE);
+    return c == s ? fin - 2 : (c == s + 1 ? fin - 1 : fin);
+}
+
+/* 북: 처음에는 3틱마다, 단상이 오르기 시작하면 2틱마다, 오른 지 6틱부터 한 틱마다 치고, 1등이 멈추는 틱에 둘이 함께 친다 */
+static int drum_on(int c)
+{
+    int s1 = fxb_champ_stop(1);
+    if (c < 0 || c > s1) return 0;
+    if (c < FXB_CHAMP_RISE) return c % 3 == 0;
+    if (c < FXB_CHAMP_RISE + 6) return (c - FXB_CHAMP_RISE) % 2 == 0;
+    return 1;
+}
+
+int fxb_drum_count(int c)
+{
+    int n = 0;
+    for (int i = 0; i <= c; i++) n += drum_on(i);
+    return n;
+}
+
+int fxb_drum_hit(int c)
+{
+    if (!drum_on(c)) return 0;
+    if (c == fxb_champ_stop(1)) return 3;
+    return fxb_drum_count(c) % 2 ? 1 : 2;               /* 첫 타는 왼쪽, 그 뒤 번갈아 */
+}
+
 float fxb_slide(int c, int c0, int c1, float from, float to)
 {
     if (c <= c0) return from;
@@ -360,10 +410,8 @@ static void twinkle(px_t *p, int x, int y, rgb_t c)
 }
 
 /* ======== 2. 1등 발표 ======== */
-#define FLOOR_Y 150
+#define FLOOR_Y FXB_CHAMP_FLOOR
 static const rgb_t STEP_COL[3] = { { 0xff, 0xc4, 0x30 }, { 0xc8, 0xd4, 0xe8 }, { 0xd8, 0x8c, 0x4c } };
-
-static int step_top(int place) { return place == 1 ? 120 : (place == 2 ? 128 : 134); }
 
 /* 그림(.spr)을 두 배로: 격자 한 칸을 두 칸 크기로 본 격자에 그린다. (gx, gy)는 왼쪽 위(격자 칸) */
 static void sprite_x2(px_t *p, const char *name, int gx, int gy)
@@ -399,20 +447,153 @@ static void stage_dark(px_t *p)
     px_rect(p, x0, FLOOR_Y, w, 1, (rgb_t){ 0x44, 0x38, 0x78 });
 }
 
+/* 발표 뒤의 밤 무대. 뜸의 어두운 무대(stage_dark)에 불이 들어온 모습이다: 남색에서 보라로 은은하게 바뀌는 바탕,
+ * 양옆의 막, 위에서 1등 단상으로 모이는 조명 줄기 셋, 단상 둘레를 밝히는 바닥의 빛 웅덩이 */
+static const rgb_t SKY_TOP = { 0x0c, 0x10, 0x36 }, SKY_BOT = { 0x3c, 0x1e, 0x70 }, NFLOOR = { 0x30, 0x22, 0x5c },
+                   SPOT_W = { 0xf2, 0xf6, 0xff }, SPOT_B = { 0x9c, 0xd8, 0xff },
+                   CURT = { 0xd0, 0x24, 0x4c }, CURT_LO = { 0x8c, 0x12, 0x34 }, CURT_HI = { 0xf2, 0x5c, 0x7c };
+/* 조명 줄기: 0 가운데(세로), 1 왼쪽, 2 오른쪽. 등의 가로 자리와 바닥의 가로 자리 */
+static const int SPOT[FXB_CHAMP_SPOTS][2] = { { 144, 144 }, { 72, 134 }, { 216, 154 } };
+
+rgb_t fxb_champ_sky(float u)
+{
+    if (u < 0.0f) u = 0.0f;
+    if (u > 1.0f) u = 1.0f;
+    return hd_mix(SKY_TOP, SKY_BOT, u);
+}
+
+int fxb_champ_spot(int i, int *top_x, int *bot_x)
+{
+    if (i < 0 || i >= FXB_CHAMP_SPOTS) return 0;
+    *top_x = SPOT[i][0];
+    *bot_x = SPOT[i][1];
+    return 1;
+}
+
+/* 위가 좁고 아래가 넓은 조명 줄기 하나. y 0에서 y1까지, 가장자리 세 칸은 흐리다 */
+static void spot_cone(px_t *p, int tx, int bx, int w0, int w1, int y1, rgb_t c, float a)
+{
+    for (int y = 0; y < y1; y++) {
+        float u = (float)y / (float)FLOOR_Y, cx = (float)tx + (float)(bx - tx) * u, hw = (float)w0 + (float)(w1 - w0) * u;
+        int xa = (int)lroundf(cx - hw), xb = (int)lroundf(cx + hw);
+        px_blend(p, xa, y, xb - xa, 1, c, a);
+        px_blend(p, xa + (xb - xa) / 4, y, (xb - xa) / 2, 1, c, a * 0.5f);   /* 가운데가 더 밝다 */
+        for (int e = 1; e <= 3; e++) {
+            px_blend(p, xa - e, y, 1, 1, c, a * (1.0f - (float)e / 4.0f));
+            px_blend(p, xb + e - 1, y, 1, 1, c, a * (1.0f - (float)e / 4.0f));
+        }
+    }
+}
+
+/* 막: x에서 w칸, 5칸마다 주름(어두운 골과 밝은 등) */
+static void curtain(px_t *p, int x, int w, int y0, int y1)
+{
+    px_rect(p, x, y0, w, y1 - y0, CURT);
+    for (int i = 0; i < w; i += 5) {
+        px_rect(p, x + i, y0, 1, y1 - y0, CURT_LO);
+        px_rect(p, x + i + 2, y0, 1, y1 - y0, CURT_HI);
+    }
+}
+
 static void stage_lit(px_t *p, int c)
 {
     int x0, y0, w, h, k = c - FXB_CHAMP_HIT;
     px_bounds(p, &x0, &y0, &w, &h);
-    fxb_gold(p, 1.0f);
-    fxb_arch(p, 144, 168, 132, 6, fxb_cycle(k, FXB_CHAMP_TICKS), 0.42f);
-    px_rect(p, x0, FLOOR_Y, w, y0 + h - FLOOR_Y, (rgb_t){ 0xe0, 0x70, 0x2c });
-    px_rect(p, x0, FLOOR_Y, w, 1, INK);
-    for (int x = x0; x < x0 + w; x += 12) px_rect(p, x, FLOOR_Y + 1, 1, y0 + h - FLOOR_Y, darken((rgb_t){ 0xe0, 0x70, 0x2c }, 0.2f));
-    /* 빛 기둥: 1등 자리에 넓게, 2등과 3등 자리에, 양 끝에. 차례로 내려온다 */
-    static const int bx[5] = { 144, 84, 204, 24, 264 }, bw[5] = { 44, 22, 22, 14, 14 };
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 24; i++) {                       /* 바탕: 위의 남색에서 무대 바닥의 보라로 */
+        int ya = y0 + (FLOOR_Y - y0) * i / 24, yb = y0 + (FLOOR_Y - y0) * (i + 1) / 24;
+        px_rect(p, x0, ya, w, yb - ya, fxb_champ_sky((float)i / 23.0f));
+    }
+    px_rect(p, x0, FLOOR_Y, w, y0 + h - FLOOR_Y, NFLOOR);
+    for (int x = x0; x < x0 + w; x += 12) px_rect(p, x, FLOOR_Y + 1, 1, y0 + h - FLOOR_Y, darken(NFLOOR, 0.25f));
+    px_rect(p, x0, FLOOR_Y, w, 1, (rgb_t){ 0x9a, 0x84, 0xf0 });                 /* 무대 앞 끝의 밝은 줄 */
+    curtain(p, x0, 16 - x0, y0, FLOOR_Y);
+    curtain(p, PX_GW - 16, x0 + w - (PX_GW - 16), y0, FLOOR_Y);
+    px_rect(p, 15, y0, 1, FLOOR_Y - y0, INK);
+    px_rect(p, PX_GW - 16, y0, 1, FLOOR_Y - y0, INK);
+    /* 조명 줄기: 가운데가 먼저, 양옆이 한 틱씩 늦게 내려와 1등 단상에 모인다 */
+    for (int i = 0; i < FXB_CHAMP_SPOTS; i++) {
         float d = fxb_pillar(i, k);
-        if (d > 0.0f) fxb_beam(p, bx[i], bw[i], y0, (int)((float)FLOOR_Y * d), WARM, i == 0 ? 0.55f : 0.42f);
+        if (d <= 0.0f) continue;
+        int y1 = (int)((float)FLOOR_Y * d);
+        if (i == 0) spot_cone(p, SPOT[i][0], SPOT[i][1], 10, 24, y1, SPOT_W, 0.2f);
+        else spot_cone(p, SPOT[i][0], SPOT[i][1], 4, 16, y1, SPOT_B, 0.24f);
+    }
+    if (fxb_pillar(FXB_CHAMP_SPOTS - 1, k) >= 1.0f)      /* 줄기가 다 닿으면 바닥에 빛 웅덩이 */
+        for (int j = 0; j < 6; j++) px_blend(p, 144 - 56 + j * 7, FLOOR_Y + 1 + j, 112 - j * 14, 1, SPOT_W, 0.7f - 0.08f * (float)j);
+    for (int i = 1; i < FXB_CHAMP_SPOTS; i++) {          /* 등: 화면 위 끝의 작은 조명기 */
+        int lx = SPOT[i][0];
+        px_rect(p, lx - 8, -2, 17, 9, INK);
+        px_rect(p, lx - 7, -1, 15, 6, (rgb_t){ 0x4a, 0x50, 0x70 });
+        px_rect(p, lx - 7, 1, 15, 1, (rgb_t){ 0x6a, 0x72, 0x96 });
+        px_rect(p, lx - 6, 5, 13, 2, SPOT_W);
+    }
+}
+
+/* 밤 무대의 1등 단상 둘레: 조명을 받아 둘레가 빛난다(단상 그리기 전에) */
+static void step_glow(px_t *p, int cx, int top, int sw)
+{
+    for (int r = 1; r <= 4; r++)
+        px_blend(p, cx - sw / 2 - r, top - r, sw + 2 * r, FLOOR_Y - top + r + 3, SPOT_W, 0.16f);
+}
+
+/* 납작한 타원 하나를 채운다(북의 가죽 면) */
+static void flat_oval(px_t *p, int cx, int cy, int rx, int ry, rgb_t c)
+{
+    for (int y = -ry; y <= ry; y++) {
+        float u = (float)y / ((float)ry + 0.5f);
+        int hw = (int)lroundf((float)rx * sqrtf(1.0f - u * u));
+        px_rect(p, cx - hw, cy + y, 2 * hw + 1, 1, c);
+    }
+}
+
+/* 북채 하나: (ax, ay)에서 (bx, by)까지 두 칸 굵기, 끝에 둥근 머리 */
+static void stick(px_t *p, int ax, int ay, int bx, int by)
+{
+    static const rgb_t WOOD = { 0xc8, 0x8a, 0x48 }, WOOD_HI = { 0xf0, 0xc8, 0x8c };
+    int n = abs(bx - ax) > abs(by - ay) ? abs(bx - ax) : abs(by - ay);
+    for (int pass = 0; pass < 2; pass++)
+        for (int s = 0; s <= n; s++) {
+            int x = ax + (bx - ax) * s / (n ? n : 1), y = ay + (by - ay) * s / (n ? n : 1);
+            if (pass == 0) px_rect(p, x - 1, y - 1, 4, 4, INK);
+            else px_rect(p, x, y, 2, 2, WOOD);
+        }
+    px_rect(p, bx - 2, by - 2, 6, 6, INK);
+    px_rect(p, bx - 1, by - 1, 4, 4, WOOD_HI);
+}
+
+/* 무대 앞 가운데의 북(옆에서 조금 위로 본 둥근 몸통과 가죽 면)과 북채 둘. 친 틱에는 친 쪽으로 한 칸 흔들리고 한 칸
+ * 눌리며 가죽 면이 밝다. 북채는 치는 틱에만 가죽에 닿고 나머지는 들려 있다 */
+static void drum_draw(px_t *p, int c)
+{
+    static const rgb_t BODY = { 0xd8, 0x2c, 0x3c }, BODY_HI = { 0xf2, 0x5c, 0x68 }, BODY_LO = { 0x96, 0x18, 0x2a },
+                       SKIN = { 0xf2, 0xe2, 0xc0 };
+    int hit = fxb_drum_hit(c), cx = 144 + (hit == 1 ? -1 : (hit == 2 ? 1 : 0)), top = 146 + (hit ? 1 : 0), bot = top + 9;
+    flat_oval(p, cx, bot, 29, 4, INK);                   /* 몸통: 둥근 아래 끝과 옆면 */
+    px_rect(p, cx - 29, top, 59, bot - top, INK);
+    flat_oval(p, cx, bot, 28, 3, BODY);
+    px_rect(p, cx - 28, top, 57, bot - top, BODY);
+    px_rect(p, cx - 28, top, 5, bot - top + 2, BODY_HI);
+    px_rect(p, cx + 21, top, 8, bot - top + 2, BODY_LO);
+    px_rect(p, cx - 28, top + 2, 57, 1, GOLD);           /* 위와 아래의 테, 그 사이의 죔쇠 */
+    px_rect(p, cx - 28, bot, 57, 1, GOLD);
+    for (int j = 0; j < 6; j++) px_rect(p, cx - 23 + j * 9, top + 4, 2, bot - top - 5, GOLD_LO);
+    flat_oval(p, cx, top, 30, 4, INK);                   /* 가죽 면 */
+    flat_oval(p, cx, top, 28, 3, hit ? PAPER : SKIN);
+    int lt = hit == 1 || hit == 3, rt = hit == 2 || hit == 3;
+    stick(p, 98, top - 10, lt ? cx - 14 : 114, lt ? top - 1 : top - 22);
+    stick(p, 190, top - 10, rt ? cx + 14 : 174, rt ? top - 1 : top - 22);
+}
+
+/* "두구두구": 한 타에 한 자씩 나오고, 다 나온 뒤에는 친 틱에 그 차례의 글자가 희게 세 칸 뛴다 */
+static void drum_word(px_t *p, int c, int y)
+{
+    static const char *const L[4] = { "두", "구", "두", "구" };
+    int m = fxb_drum_count(c), hit = fxb_drum_hit(c) != 0, ww = fxb_word(NULL, 0, 0, "두구두구", 3, -1, PAPER, PAPER);
+    int shown = m < 4 ? m : 4, cur = hit && m > 0 ? (m - 1) % 4 : -1;
+    for (int i = 0; i < shown; i++) {
+        int lx = PX_GW / 2 - ww / 2 + ww * (2 * i + 1) / 8, up = i == cur ? 3 : 0;
+        rgb_t top = i == cur ? PAPER : (rgb_t){ 0xff, 0xf2, 0xc8 }, bot = i == cur ? PAPER : ACC2;
+        fxb_word(p, lx, y - up, L[i], 3, -1, top, bot);
     }
 }
 
@@ -438,57 +619,69 @@ int art_champion(image_t *im, const art_champ_t *v, double t)
         stage_dark(p);
     }
 
-    /* 단상: 순위가 높을수록 높다. 앞면에 등수 */
+    /* 단상: 북을 치는 동안은 셋이 같은 높이에 같은 빛깔(등수를 숨긴다). 함께 오르다 3등, 2등, 1등 차례로 멈추고, 멈춘
+     * 틱부터 제 빛깔과 앞면의 등수가 보인다. 발표 뒤에는 순위가 높을수록 높다 */
+    int top_of[3], shown[3];
     for (int i = 0; i < n; i++) {
-        int cx = step_cx(i, n), top = step_top(place[i]), sw = 52;
+        int cx = step_cx(i, n), sw = 52;
+        top_of[i] = lit ? fxb_champ_step_top(place[i], FXB_CHAMP_TICKS - 1) : fxb_champ_step_top(place[i], c);
+        shown[i] = lit || c >= fxb_champ_stop(place[i]);
+        int top = top_of[i];
         rgb_t col = STEP_COL[place[i] - 1];
-        if (!lit) col = darken(col, 0.45f);
+        if (!lit) col = shown[i] ? darken(col, 0.1f) : (rgb_t){ 0x8a, 0x84, 0xb8 };
+        else if (place[i] == 1) { step_glow(p, cx, top, sw); col = lighten(col, 0.18f); }
         px_plate(p, cx - sw / 2, top, sw, FLOOR_Y - top + 4, col, INK, 3);
+        if (!shown[i]) continue;
         snprintf(buf, sizeof buf, "%d", place[i]);
         pf_ink_t nk = { PAPER, lighten(col, 0.5f), INK, SHADE, 1, 1 };
         if (place[i] == 1) px_num_x2(p, cx, top + 2, buf, &nk);
         else px_num_c(p, cx, top + (place[i] == 2 ? 4 : 2), buf, &nk);
     }
-    /* 뜸: 조명 둘이 양 끝에서 1등 자리로 미끄러져 온다. 조명 밖은 어둡다 */
+    /* 발표 앞: 북을 치는 동안 조명 둘이 양 끝에서 엇갈려 반대 끝까지 한 번 훑고, 단상이 오르면 멈춘 단상마다 조명이
+     * 켜진다. 조명 밖은 어둡다(단상이 멈추기 전에는 무대 전체가 어둡다) */
     if (!lit) {
-        float sa = fxb_slide(c, 0, FXB_CHAMP_HIT, 20.0f, 144.0f), sb = fxb_slide(c, 0, FXB_CHAMP_HIT, 268.0f, 144.0f);
+        float sx[3];
+        int ns = 0;
+        if (c < FXB_CHAMP_RISE) { sx[ns++] = fxb_champ_sweep(0, c); sx[ns++] = fxb_champ_sweep(1, c); }
+        else
+            for (int i = 0; i < n; i++) if (shown[i]) sx[ns++] = (float)step_cx(i, n);
         for (int x = x0; x < x0 + w; x++) {
-            float d = fminf(fabsf((float)x + 0.5f - sa), fabsf((float)x + 0.5f - sb)), a = d < 13.0f ? 0.0f : (d < 19.0f ? (d - 13.0f) / 6.0f : 1.0f);
+            float d = 1e9f;
+            for (int j = 0; j < ns; j++) d = fminf(d, fabsf((float)x + 0.5f - sx[j]));
+            float a = d < 13.0f ? 0.0f : (d < 19.0f ? (d - 13.0f) / 6.0f : 1.0f);
             if (a > 0.0f) px_blend(p, x, y0, 1, h, SHADE, 0.55f * a);
         }
-        fxb_beam(p, (int)sa, 22, y0, FLOOR_Y, WARM, 0.22f);
-        fxb_beam(p, (int)sb, 22, y0, FLOOR_Y, WARM, 0.22f);
-        for (int j = -2; j <= 2; j++) {
-            px_blend(p, (int)sa - 16 + abs(j) * 4, FLOOR_Y + 3 + j, 33 - abs(j) * 8, 1, WARM, 0.35f);
-            px_blend(p, (int)sb - 16 + abs(j) * 4, FLOOR_Y + 3 + j, 33 - abs(j) * 8, 1, WARM, 0.35f);
+        for (int j = 0; j < ns; j++) {
+            fxb_beam(p, (int)sx[j], 22, y0, FLOOR_Y, WARM, 0.22f);
+            for (int r = -2; r <= 2; r++) px_blend(p, (int)sx[j] - 16 + abs(r) * 4, FLOOR_Y + 3 + r, 33 - abs(r) * 8, 1, WARM, 0.35f);
         }
     }
-    /* 사람: 2등과 3등은 처음부터 서 있다. 1등은 발표 뒤 빛 기둥을 타고 내려앉아 두 배 크기로 뛰고 왕관을 쓴다 */
+    /* 사람: 단상과 함께 오른다. 북을 치는 동안은 머리 위에 "?"만, 단상이 멈추면 이름과 점수. 1등은 발표 뒤 두 배 크기로
+     * 커져 뛰고 왕관을 쓴다 */
     static const int hop[8] = { 0, -2, -3, -4, -4, -3, -2, 0 };
     int ones = 0;
     for (int i = 0; i < n; i++) ones += place[i] == 1;
     for (int i = 0; i < n; i++) {
-        int cx = step_cx(i, n), top = step_top(place[i]), y = top - ph - 1;
-        if (place[i] == 1) {
-            if (!lit) {                                  /* 빈자리: 물음표 */
-                pf_ink_t qk = { lighten(ACC, 0.3f), ACC, INK, SHADE, 1, 2 };
-                px_text_x2(p, cx, top - 34 + ((c / 4) % 2), "?", &qk);
-                continue;
-            }
+        int cx = step_cx(i, n), top = top_of[i], y = top - ph - 1;
+        if (place[i] == 1 && lit) {
             int big = ones == 1, hh = big ? 2 * ph : ph, ww = big ? 2 * pw : pw;
             y = top - hh - 1;
-            if (k < 4) y -= (4 - k) * 6;                 /* 내려앉는다 */
-            else y += hop[(k - 4) % 8];
+            if (k >= 4) y += hop[(k - 4) % 8];
             if (big) { sprite_x2(p, "person", cx - ww / 2, y); crown_x2(p, cx - 14, y - 23); }
             else { px_sprite(p, "person", 0, cx - pw / 2, y, PAPER, INK, NULL, NULL); px_crown(p, cx - 7, y - 13, ACC, INK); }
-            if (k >= 1 && k <= 8) {                      /* 내려앉은 자리에서 퍼지는 고리 둘 */
+            if (k >= 1 && k <= 8) {                      /* 커진 자리에서 퍼지는 고리 둘 */
                 ring_w(p, cx, y + hh / 2, 10 + k * 5, 2.0f, k < 6 ? PAPER : GOLD_HI);
                 if (k >= 3) ring_w(p, cx, y + hh / 2, 10 + (k - 2) * 5, 2.0f, ACC);
             }
             continue;
         }
         px_sprite(p, "person", 0, cx - pw / 2, y, PAPER, INK, NULL, NULL);
-        /* 2등과 3등: 머리 위에 이름과 점수(판 없이 테와 그림자) */
+        if (!shown[i]) {                                 /* 아직 모른다: 머리 위에 "?"(판 없이 테와 그림자) */
+            tx_ink_t qk = { ACC, INK, 1, 1, 1 };
+            tx_c(p, (float)cx, (float)(y - 14), 10.0f, "?", &qk);
+            continue;
+        }
+        /* 머리 위에 이름과 점수(판 없이 테와 그림자) */
         tx_ink_t ik = { i == v->me ? ACC : PAPER, INK, 1, 1, 1 };
         tx_fit(7.0f, v->name[i] ? v->name[i] : "", 56.0f, nm, sizeof nm);
         tx_c(p, (float)cx, (float)(y - 19), 7.0f, nm, &ik);
@@ -497,10 +690,13 @@ int art_champion(image_t *im, const art_champ_t *v, double t)
         tx_c(p, (float)cx, (float)(y - 11), 6.5f, buf, &sk);
     }
 
-    /* 위: 뜸에는 "1등은?", 발표 뒤에는 "최종 1등"과 큰 이름(한 글자씩), 그 밑에 점수, 양옆에 트로피 */
+    /* 위: 발표 앞에는 "최종 1등은?"과 박자에 맞춰 나오는 "두구두구", 무대 앞의 북. 발표 뒤에는 "최종 1등"과 큰 이름
+     * (한 글자씩), 양옆에 트로피 */
     if (!lit) {
         pf_ink_t qk = { PAPER, lighten(ACC, 0.2f), INK, SHADE, 1, 2 };
-        px_text_x2(p, PX_GW / 2, 18, "최종 1등은?", &qk);
+        px_text_x2(p, PX_GW / 2, 6, "최종 1등은?", &qk);
+        drum_word(p, c, 36);
+        drum_draw(p, c);
         return 1;
     }
     int n1 = 0, first = -1;
@@ -520,7 +716,7 @@ int art_champion(image_t *im, const art_champ_t *v, double t)
         snprintf(who, sizeof who, "%s", nm);
         scale = 2;
     }
-    int nw = fxb_word_rainbow(p, PX_GW / 2, 11, who, scale, k, fxb_cycle(k, FXB_CHAMP_TICKS));
+    int nw = fxb_word(p, PX_GW / 2, 11, who, scale, k, (rgb_t){ 0xff, 0xf6, 0xd0 }, GOLD);   /* 밤 무대에서 금빛 이름 */
     if (k >= 2) {
         int tx0 = PX_GW / 2 - nw / 2 - 24, tx1 = PX_GW / 2 + nw / 2 + 8;
         if (tx0 < 2) tx0 = 2;
@@ -634,7 +830,7 @@ void fxb_ko_draw(image_t *im, int e_ms, float fx, float fy)
 }
 
 /* ======== 4. 콤보 단계의 하늘 ========
- * 피버(주황 하늘), 이긴 판정과 1등 발표(금빛, 무지개 고리), 보스 격파(흰 장, 금빛)와 겹치지 않는 하늘 셋.
+ * 피버(주황 하늘), 이긴 판정(금빛, 무지개 고리), 1등 발표(막과 조명 줄기가 있는 밤 무대), 보스 격파(흰 장, 금빛)와 겹치지 않는 하늘 셋.
  * 바탕은 그림 크기가 바뀔 때만 그리고(ui/play_hd.c가 들고 있다), 움직이는 것은 바탕 위, 칸들 아래에 장마다 작게 그린다.
  * 화면 전체를 장마다 바꾸지 않는다: 움직이는 것은 별똥별, 가는 줄, 작은 구름, 전구뿐이다 */
 int fxb_twinkle(int i, int k)

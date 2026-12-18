@@ -3,8 +3,11 @@
  *   - 이긴 판정: 보는 사람이 이긴 판에만 쓴다(비김, 짐, 연장전 패, 관전은 아니다). 뜸은 이기든 지든 같고 한 단계를
  *     4틱 이상 둔다. 흰 장은 3초에 꼭 한 틱(공개 틱)이다. 빛 기둥은 차례로 내려와 그대로 있고, 무지개 고리의 색은
  *     4틱보다 자주 바뀌지 않으며, 움직임은 판정이 끝나기 전에 멈춘다
- *   - 1등 발표: 랭킹 단계(6초) 가운데 3초 넘게 표가 남는다. 조명은 한 방향으로만 미끄러져 발표 틱에 1등 자리에 멈추고,
- *     흰 장은 꼭 한 번이다
+ *   - 1등 발표: 서버의 랭킹 단계 가운데 3초 넘게 표가 남는다. 두구두구(북채가 번갈아 치고 점점 빨라져 1등이 멈출 때 둘이
+ *     함께 친다) 동안 단상 셋은 같은 높이이고 조명 둘은 한 방향으로만 훑는다. 단상은 함께 오르다 3등, 2등, 1등 차례로
+ *     멈추며 한 번 튕기고, 끝 높이는 1등 > 2등 > 3등이다. 흰 장은 꼭 한 번이다. 발표 뒤는 밤 무대다: 바탕은 어두운
+ *     남색에서 보라(금빛이 아니다), 조명 줄기 셋은 서로 떨어진 등에서 살짝 기울어 1등 단상으로 모인다(햇살 무늬가
+ *     아니다), 무지개 고리가 지나던 양옆 하늘은 어둡다
  *   - 숨은 보너스: 조명은 받는 사람에게 한 방향으로만 가서 공개 틱에 멈추고(오가며 고르지 않는다), 터짐은 공개 틱부터다
  *   - 보스 격파: 흰 장은 정지가 끝난 첫 틱 하나뿐이다
  *   - 피버: 한 판에 처음 피버에 들어갈 때만 "FEVER!"가 가로지르고 하늘은 들어갈 때마다 바뀐다. 콤보 단계마다 하늘이
@@ -136,8 +139,8 @@ static void win(void)
 
 static void champion(void)
 {
-    T_CHECK(FXB_CHAMP_LEN <= 3.0);
-    T_CHECK(6.0 - FXB_CHAMP_LEN >= 3.0);                 /* 서버의 랭킹 단계 6초에서 표가 3초 넘게 남는다 */
+    T_CHECK(FXB_CHAMP_LEN <= 4.0);
+    T_CHECK(FXB_RANK_MS / 1000.0 - FXB_CHAMP_LEN >= 3.0);   /* 서버의 랭킹 단계에서 발표 뒤에도 표가 3초 넘게 남는다 */
     T_EQ_INT(fxb_champ_tick(-0.1), -1);
     T_EQ_INT(fxb_champ_tick(0.0), 0);
     T_EQ_INT(fxb_champ_tick(0.51), 10);
@@ -146,17 +149,73 @@ static void champion(void)
     for (int c = -5; c < FXB_CHAMP_TICKS + 5; c++) flashes += fxb_champ_flash(c);
     T_EQ_INT(flashes, 1);
     T_EQ_INT(fxb_champ_flash(FXB_CHAMP_HIT), 1);
-    /* 조명: 처음에는 양 끝, 발표 틱에 1등 자리, 한 방향으로만 */
+    /* 시간표: 두구두구(북) 1초쯤 -> 단상이 솟음 -> 쾅(흰 장) -> 밤 무대. 쾅 뒤의 밤 무대 길이는 전과 같다(41틱) */
+    T_CHECK(FXB_CHAMP_RISE >= 16 && FXB_CHAMP_RISE <= 26);
+    T_CHECK(FXB_CHAMP_HIT > FXB_CHAMP_RISE);
+    T_EQ_INT(FXB_CHAMP_TICKS - FXB_CHAMP_HIT - 1, 41);
+    /* 북을 훑는 조명 둘: 양 끝에서 엇갈려 반대 끝으로, 한 방향으로만 가서 솟기 전에 닿는다 */
     for (int side = 0; side < 2; side++) {
-        float from = side ? 270.0f : 18.0f, to = 144.0f, prev = from;
-        T_CHECK(fxb_slide(0, 0, FXB_CHAMP_HIT, from, to) == from);
-        for (int c = 1; c <= FXB_CHAMP_TICKS; c++) {
-            float x = fxb_slide(c, 0, FXB_CHAMP_HIT, from, to);
+        float prev = fxb_champ_sweep(side, 0);
+        T_CHECK(side ? prev > 200.0f : prev < 90.0f);
+        for (int c = 1; c < FXB_CHAMP_HIT; c++) {
+            float x = fxb_champ_sweep(side, c);
             T_CHECK(side ? x <= prev : x >= prev);
             prev = x;
         }
-        T_CHECK(fxb_slide(FXB_CHAMP_HIT, 0, FXB_CHAMP_HIT, from, to) == to);
+        T_CHECK(fxb_champ_sweep(side, FXB_CHAMP_RISE) == fxb_champ_sweep(side, FXB_CHAMP_HIT - 1));
+        T_CHECK(side ? prev < 90.0f : prev > 200.0f);
     }
+    /* 단상의 높이(위 끝의 격자 줄, 작을수록 높다): 북을 치는 동안 셋이 같고, 함께 오르다 3등 -> 2등 -> 1등 차례로 멈춘다.
+     * 멈춘 틱에 한 번 튕기고(조금 더 높게) 그 뒤 제자리. 쾅 전에 셋 다 멈췄고, 끝 높이는 1등 > 2등 > 3등 */
+    for (int c = 0; c <= FXB_CHAMP_RISE; c++) {
+        T_EQ_INT(fxb_champ_step_top(1, c), fxb_champ_step_top(3, c));
+        T_EQ_INT(fxb_champ_step_top(2, c), fxb_champ_step_top(3, c));
+    }
+    T_CHECK(fxb_champ_stop(3) > FXB_CHAMP_RISE);
+    T_CHECK(fxb_champ_stop(3) < fxb_champ_stop(2) && fxb_champ_stop(2) < fxb_champ_stop(1));
+    T_CHECK(fxb_champ_stop(1) + 1 < FXB_CHAMP_HIT);       /* 1등이 멈춘 모습을 한 틱 넘게 보고 쾅 */
+    for (int pl = 1; pl <= 3; pl++) {
+        int s = fxb_champ_stop(pl), prev = fxb_champ_step_top(pl, 0);
+        for (int c = 1; c < s; c++) {                     /* 오르기만 한다 */
+            int y = fxb_champ_step_top(pl, c);
+            T_CHECK(y <= prev);
+            prev = y;
+        }
+        int fin = fxb_champ_step_top(pl, FXB_CHAMP_TICKS - 1);
+        T_CHECK(fxb_champ_step_top(pl, s) < fin);         /* 멈춘 틱에 튕긴다 */
+        T_EQ_INT(fxb_champ_step_top(pl, s + 2), fin);
+        T_EQ_INT(fxb_champ_step_top(pl, FXB_CHAMP_HIT), fin);
+        T_CHECK(fxb_champ_step_top(pl, s - 1) > fin);     /* 멈추기 전에는 아직 아래 */
+    }
+    T_CHECK(fxb_champ_step_top(1, FXB_CHAMP_HIT) < fxb_champ_step_top(2, FXB_CHAMP_HIT));
+    T_CHECK(fxb_champ_step_top(2, FXB_CHAMP_HIT) < fxb_champ_step_top(3, FXB_CHAMP_HIT));
+    T_CHECK(fxb_champ_step_top(3, 0) > fxb_champ_step_top(3, FXB_CHAMP_HIT));   /* 3등도 처음보다는 오른다 */
+    /* 북채: 처음부터 친다. 왼쪽과 오른쪽이 번갈아 치고 마지막은 둘이 함께(1등이 멈춘 틱). 사이는 줄기만 한다(빨라진다).
+     * 1등이 멈춘 뒤로는 치지 않는다. 북을 치는 동안 "두구두구" 넉 자가 한 타에 한 자씩 다 나온다 */
+    T_CHECK(fxb_drum_hit(0) == 1 || fxb_drum_hit(0) == 2);
+    int last_side = 0, last_at = -1, last_gap = 1000, hits = 0;
+    for (int c = 0; c < FXB_CHAMP_TICKS; c++) {
+        int hsd = fxb_drum_hit(c);
+        if (c > fxb_champ_stop(1) || c < 0) T_EQ_INT(hsd, 0);
+        if (!hsd) continue;
+        hits++;
+        if (c == fxb_champ_stop(1)) T_EQ_INT(hsd, 3);
+        else {
+            T_CHECK(hsd == 1 || hsd == 2);
+            T_CHECK(hsd != last_side);
+        }
+        if (last_at >= 0) {
+            T_CHECK(c - last_at <= last_gap);
+            last_gap = c - last_at;
+        }
+        last_side = hsd;
+        last_at = c;
+        T_EQ_INT(fxb_drum_count(c), hits);
+    }
+    T_EQ_INT(fxb_drum_hit(fxb_champ_stop(1)), 3);
+    T_CHECK(last_gap == 1);                               /* 끝에는 한 틱마다 */
+    T_CHECK(fxb_drum_count(FXB_CHAMP_RISE - 1) >= 4);
+    T_EQ_INT(fxb_drum_count(-1), 0);
     /* 순위: 같은 점수는 같은 등수 */
     art_champ_t v = { .n = 3, .name = { "가", "나", "다" }, .total = { 300, 300, 90 }, .me = -1 };
     int pl[3];
@@ -168,6 +227,65 @@ static void champion(void)
     fxb_places(&v, pl);
     T_EQ_INT(pl[1], 2);
     T_EQ_INT(pl[2], 3);
+
+    /* 발표 뒤의 밤 무대: 바탕은 어두운 남색에서 보라로 위아래가 은은하게 다르다(금빛이 아니다) */
+    rgb_t top = fxb_champ_sky(0.0f), bot = fxb_champ_sky(1.0f);
+    for (int i = 0; i <= 10; i++) {
+        rgb_t c = fxb_champ_sky((float)i / 10.0f);
+        T_CHECK(c.b > c.r && c.b > c.g);                     /* 파랑과 보라 쪽 */
+        T_CHECK(c.r * 3 + c.g * 6 + c.b < 100 * 10);         /* 어둡다(밝기 100 미만) */
+    }
+    T_CHECK(abs(top.r - bot.r) + abs(top.g - bot.g) + abs(top.b - bot.b) >= 24);   /* 단색 덩어리가 아니다 */
+    T_CHECK(bot.r > top.r);                                  /* 아래로 갈수록 보라 */
+
+    /* 조명 줄기: 셋뿐이고 모두 1등 단상(가운데 144, 너비 52) 안으로 모인다. 등은 서로 떨어져 있고(한 점에서 퍼지는
+     * 햇살 무늬가 아니다) 줄기는 세로에서 살짝만 기운다 */
+    int tops[FXB_CHAMP_SPOTS], ns = 0;
+    T_EQ_INT(FXB_CHAMP_SPOTS, 3);
+    for (int i = -1; i <= FXB_CHAMP_SPOTS; i++) {
+        int tx = -1000, bx = -1000;
+        int ok = fxb_champ_spot(i, &tx, &bx);
+        T_EQ_INT(ok, i >= 0 && i < FXB_CHAMP_SPOTS);
+        if (!ok) continue;
+        T_CHECK(bx >= 144 - 14 && bx <= 144 + 14);
+        T_CHECK(abs(bx - tx) * 10 <= FXB_CHAMP_FLOOR * 6);    /* 기울기 0.6 이하 */
+        tops[ns++] = tx;
+    }
+    T_EQ_INT(ns, 3);
+    for (int i = 0; i < ns; i++)
+        for (int j = i + 1; j < ns; j++) T_CHECK(abs(tops[i] - tops[j]) >= 40);
+
+    /* 그린 장: 발표 뒤 바탕에 금빛이 깔리지 않는다. 무지개 고리가 지나던 양옆 하늘(트로피와 조명 밖)은 어둡다 */
+    image_t *im = image_new(1440, 804);
+    T_CHECK(im != NULL);
+    if (!im) return;
+    art_champ_t cv = { .n = 3, .name = { "민수", "지우", "하나" }, .total = { 302, 92, 89 }, .color = { 0, 1, 2 }, .me = 0 };
+    for (int f = 0; f < 3; f++) {
+        const double ts[3] = { (FXB_CHAMP_HIT + 2) * 0.05 + 0.01, (FXB_CHAMP_HIT + 22) * 0.05 + 0.01, FXB_CHAMP_LEN - 0.04 };
+        T_EQ_INT(art_champion(im, &cv, ts[f]), 1);
+        px_t P = px_begin(im);
+        long gold = 0, all = 0;
+        for (int y = 0; y < im->h; y += 2)
+            for (int x = 0; x < im->w; x += 2) {
+                const uint8_t *q = im->px + ((size_t)y * im->w + x) * 3;
+                gold += q[0] >= 0xe0 && q[1] >= 0x90 && q[2] <= 0x70;
+                all++;
+            }
+        T_CHECK(gold * 100 < all * 12);                      /* 금빛 바탕이면 절반을 넘는다 */
+        static const int side[2][4] = { { 24, 44, 30, 30 }, { 234, 44, 30, 30 } };
+        for (int s = 0; s < 2; s++) {
+            long sum = 0, cnt = 0;
+            for (int gy = side[s][1]; gy < side[s][1] + side[s][3]; gy++)
+                for (int gx = side[s][0]; gx < side[s][0] + side[s][2]; gx++) {
+                    int x = P.ox + gx * P.s + P.s / 2, y = P.oy + gy * P.s + P.s / 2;
+                    const uint8_t *q = im->px + ((size_t)y * im->w + x) * 3;
+                    sum += (q[0] * 3 + q[1] * 6 + q[2]) / 10;
+                    cnt++;
+                }
+            T_CHECK(sum < cnt * 100);
+        }
+    }
+    image_free(im);
 }
 
 static void award(void)

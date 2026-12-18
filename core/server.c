@@ -47,6 +47,7 @@
 #include "core/toplist.h"
 #include "protocol.h"
 #include "stage.h"
+#include "ui/fx_big.h"                 /* FXB_RANK_MS: 1등 발표 뒤에도 랭킹 표가 3초 넘게 남는 랭킹 단계 길이 */
 #include "ui/ui_internal.h"
 
 #include <errno.h>
@@ -110,7 +111,7 @@ static struct {
     int idle_ms;                     /* 말이 없는 접속을 끊는 시간. 검사에서 --idle-ms=N 으로 줄인다 */
     int rejoin_ms;                   /* 끊긴 사람의 자리를 남겨 두는 시간. 0이면 끊기는 즉시 나간 것으로 한다(--rejoin-ms=N) */
     int lives;                       /* 처음 기회 수(--lives=N). 기본 3 */
-} opt = { PROTO_PORT, 4, 0, 0, 0, "fast", {{0}}, 0, 3000, 2000, 3000, 6000, 0, 0, -1, -1.0f, IDLE_WAIT_MS, REJOIN_WAIT_MS, 3 };
+} opt = { PROTO_PORT, 4, 0, 0, 0, "fast", {{0}}, 0, 3000, 2000, 3000, FXB_RANK_MS, 0, 0, -1, -1.0f, IDLE_WAIT_MS, REJOIN_WAIT_MS, 3 };
 /* 판정은 3초다. 판정 화면이 점수를 세고, 승패를 띄우고, 보너스를 한 줄씩 보여 준 뒤 마지막 1초는 가만히 둔다 */
 
 static int64_t now_ms(void)
