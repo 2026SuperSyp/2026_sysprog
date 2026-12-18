@@ -101,15 +101,19 @@ fxh_timer_t fxh_timer(int n_ticks, int ticks_left, int ten_age);
 /* 피버(ui/fx_big.h의 4). 피버에 들어가면 하늘이 아래에서 위로 세 걸음에 달아오르고(FXH_SKY_FEVER), 콤보 단계가 오르면
  * 다음 하늘이 같은 걸음으로 차오른다: 10콤보 속도선(FXH_SKY_SPEED), 20콤보 밤하늘과 별똥별(FXH_SKY_NIGHT), 30콤보 네온
  * 전광판(FXH_SKY_NEON). 하늘은 피버 여부와 콤보로만 정해진다. 피버가 끊기면 바로 보통 하늘이다(빨리 감기에는 걸음 없이
- * 바로 바꾼다). 큰 글자는 위 띠를 오른쪽 밖에서 왼쪽 밖으로 가로지르며 가운데에서 머문다: 라운드의 첫 피버에 "FEVER!",
- * 20콤보에 "20콤보!", 30콤보에 "30콤보!"(10콤보는 알림 자리의 "10콤보!"). 떠 있는 동안 알림 자리의 작은 글자와
- * 두 딱지는 쉬고, 같은 때의 콤보 마디 글자는 띄우지 않는다(큰 글자가 대신한다) */
+ * 바로 바꾼다). 큰 글자는 위 띠를 오른쪽 밖에서 왼쪽 밖으로 가로지르며 남은 시간 숫자의 오른쪽(판 수와 알림 자리)에서
+ * 머문다: 라운드의 첫 피버에 "FEVER!", 20콤보에 "20콤보!", 30콤보에 "30콤보!"(10콤보는 알림 자리의 "10콤보!").
+ * 지나갈 때는 시간 판의 초시계와 숫자, 시프봇 열(말풍선) 뒤로 지나간다(남은 시간과 말풍선은 언제나 보인다). 떠 있는 동안
+ * 알림 자리의 작은 글자와 두 딱지, 시간 판의 판 수는 쉬고, 같은 때의 콤보 마디 글자는 띄우지 않는다(큰 글자가 대신한다) */
 enum { FXH_SKY_PLAIN, FXH_SKY_FEVER, FXH_SKY_SPEED, FXH_SKY_NIGHT, FXH_SKY_NEON, FXH_SKY_N };
 enum { FXH_BANNER_NONE, FXH_BANNER_FEVER, FXH_BANNER_20, FXH_BANNER_30 };
 #define FXH_BANNER_LIFE 28           /* 큰 글자가 가로지르는 틱 */
 #define FXH_SKY_STEP    2            /* 하늘이 바뀌는 한 걸음(틱). 세 걸음이다 */
 int   fxh_banner_now(const fxh_state_t *s, int *age);
-float fxh_banner_cx(int age, int w);         /* 너비 w(격자 칸)인 큰 글자의 가운데 자리 */
+/* 너비 w(격자 칸)인 큰 글자의 가운데 자리. 머무는 곳은 [lo, hi)(진행 화면에서는 시간 판의 초시계와 숫자 오른쪽부터 시프봇
+ * 열 앞까지: 머무는 동안 남은 시간과 말풍선을 가리지 않는다). fxh_banner_cx는 화면 전체를 머무는 곳으로 본다 */
+float fxh_banner_cx_in(int age, int w, int lo, int hi);
+float fxh_banner_cx(int age, int w);
 /* 지금 하늘. 바뀌는 중이면 from에 앞의 하늘, fill에 아래부터 바뀐 몫(0~1). 다 바뀌었으면 fill이 1 */
 int   fxh_sky_now(const fxh_state_t *s, int *from, float *fill);
 
@@ -125,9 +129,13 @@ fxh_timer_t fx_hud_timer(void);              /* 지금 장의 시간 판 모양 
 void fx_hud_fuse_mark(px_t *p, int x, int y, int w);
 /* 다른 것을 다 그린 뒤 맨 위에: "+N"들과 알림 자리의 큰 글자. 알림 자리는 (x, y)부터 너비 w */
 void fx_hud_draw(px_t *p, int x, int y, int w);
-/* 지금 장의 하늘(fxh_sky_now)과 맨 위에 그리는 가로지르는 큰 글자 */
+/* 지금 장의 하늘(fxh_sky_now) */
 int  fx_hud_sky(int *from, float *fill);
 int  fx_hud_sky_age(void);                   /* 지금 하늘로 바뀐 뒤 지난 틱(바뀌는 걸음을 보지 못했으면 지금 틱) */
-void fx_hud_banner(px_t *p);
+/* 가로지르는 큰 글자. [lo, hi)에서 머문다(fxh_banner_cx_in). 그린 글자의 왼쪽 끝(격자 칸)을 돌려준다(없으면 PX_GW).
+ * 부르는 쪽이 그 위에 시간 판의 초시계와 숫자, 시프봇 열을 그린다 */
+int  fx_hud_banner(px_t *p, int lo, int hi);
+/* 큰 글자가 떠 있으면 1과 이 장에 그릴 글자의 왼쪽 끝 x0, 오른쪽 끝 다음 칸 x1(격자 칸). 시간 판의 판 수는 그 아래에서 쉰다 */
+int  fx_hud_banner_span(int lo, int hi, int *x0, int *x1);
 
 #endif

@@ -11,12 +11,16 @@
  *   - 알림 자리의 순서: 역전 > 10초 > 콤보 마디. 낮은 것은 높은 것을 밀어내지 못한다
  *   - 시간 판: 마지막 10초에만 커지고, 진입 때 FXH_FLASH틱만 밝게 뒤집히고, 테두리 색은 FXH_PULSE틱 넘게 머물러 1초에 세 번
  *     넘게 뒤집히지 않는다
- *   - 그림: 연출이 떠 있어도 내 칸과 초파리 칸의 안쪽 픽셀은 연출이 없을 때와 같다. 큰 글자는 알림 자리에 그려진다 */
+ *   - 그림: 연출이 떠 있어도 내 칸과 초파리 칸의 안쪽 픽셀은 연출이 없을 때와 같다. 큰 글자는 알림 자리에 그려진다
+ *   - 가로지르는 큰 글자("FEVER!", "20콤보!", "30콤보!"): 머무는 동안 준 빈 곳(시간 판의 숫자 오른쪽부터 시프봇 열 앞까지)에
+ *     다 들어간다. 지나가는 내내 남은 시간(초시계와 숫자)과 시프봇의 말풍선은 큰 글자가 없을 때와 같은 픽셀이다 */
 #include "ui/fx_hud.h"
+#include "ui/fx_big.h"
 #include "ui/fx_pane.h"
 #include "core/late.h"
 #include "t.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -475,6 +479,33 @@ static void timer_look(void)
     T_CHECK(worst_changes(beat, n) <= 2);
 }
 
+/* ---- 가로지르는 큰 글자의 길 ----
+ * 머무는 자리는 부르는 쪽이 준 빈 곳 [lo, hi)(진행 화면에서는 시간 판의 초시계와 숫자 오른쪽부터 시프봇 열 앞까지)다.
+ * 세 글자 모두 머무는 동안(8~19틱) 그 안에 다 들어간다. 오른쪽 밖에서 들어와 왼쪽 밖으로 나가고 되돌아가지 않는다 */
+static void banner_room(void)
+{
+    const char *words[3] = { "FEVER!", "20콤보!", "30콤보!" };
+    const int lo = 129, hi = 225;
+    for (int i = 0; i < 3; i++) {
+        int w = fxb_word_rainbow(NULL, 0, 0, words[i], 2, -1, 0);
+        T_CHECK(w <= hi - lo);
+        float prev = 1e9f;
+        for (int a = 0; a < FXH_BANNER_LIFE; a++) {
+            float cx = fxh_banner_cx_in(a, w, lo, hi);
+            T_CHECK(cx <= prev);
+            prev = cx;
+            if (a >= 8 && a < 20) {
+                T_CHECK(cx - (float)w * 0.5f >= (float)lo - 0.5f);
+                T_CHECK(cx + (float)w * 0.5f <= (float)hi + 0.5f);
+            }
+        }
+        T_CHECK(fxh_banner_cx_in(0, w, lo, hi) - (float)w * 0.5f >= (float)PX_GW);
+        T_CHECK(fxh_banner_cx_in(FXH_BANNER_LIFE - 1, w, lo, hi) + (float)w * 0.5f <= 0.0f);
+    }
+    /* 화면 전체를 자리로 주면 지금까지의 길(화면 가운데에서 머문다) */
+    for (int a = 0; a < FXH_BANNER_LIFE; a++) T_CHECK(fabsf(fxh_banner_cx_in(a, 90, 0, PX_GW) - fxh_banner_cx(a, 90)) < 0.01f);
+}
+
 /* ---- 그림: 연출이 칸 안쪽을 덮지 않고, 큰 글자는 알림 자리에 그려진다 ---- */
 static canvas_t *panes[3], *fly;
 
@@ -622,6 +653,74 @@ static void drawing(void)
     canvas_free(fly);
 }
 
+/* 그림 a의 격자 칸 (gx, gy, gw, gh)의 픽셀을 out에 옮긴다(작은 그림: 격자 한 칸이 3픽셀) */
+#define GRAB_MAX (100 * 3 * 21 * 3 * 3)
+static void grab(const image_t *a, int gx, int gy, int gw, int gh, uint8_t *out)
+{
+    int s = px_scale(a->w), ox = (a->w - PX_GW * s) / 2, oy = (a->h - PX_GH * s) / 2;
+    for (int y = oy + gy * s; y < oy + (gy + gh) * s; y++, out += (size_t)gw * s * 3)
+        memcpy(out, a->px + ((size_t)y * (size_t)a->w + (size_t)(ox + gx * s)) * 3, (size_t)gw * s * 3);
+}
+
+/* 가로지르는 큰 글자("FEVER!", "20콤보!", "30콤보!")가 지나가는 내내 남은 시간(초시계와 숫자)과 시프봇의 말풍선은 큰 글자가
+ * 없을 때와 같은 픽셀이다(언제나 읽힌다). 큰 글자는 위 띠에 그려진다. 틱마다 큰 글자가 없는 그림(처음 본 장)을 먼저 그려
+ * 두 곳을 적어 두고, 한 번에 이어 그린 장과 견준다 */
+static void banner_clear(void)
+{
+    fly = canvas_new(PANE_W, PANE_H);
+    for (int p = 0; p < 3; p++) panes[p] = canvas_new(PANE_W, PANE_H);
+    image_t *a = image_new(960, 536);
+    static uint8_t want[3][FXH_BANNER_LIFE][GRAB_MAX], got[GRAB_MAX];
+    T_CHECK(fly && panes[0] && panes[1] && panes[2] && a);
+    if (!fly || !panes[0] || !panes[1] || !panes[2] || !a) return;
+    ui_clear(fly, C_BG);
+    for (int p = 0; p < 3; p++) ui_clear(panes[p], C_BG);
+    static const int rect[3][4] = { { 78, 1, 48, 15 },      /* 시간 판의 초시계와 남은 초 */
+                                    { 227, 10, 56, 11 },    /* 시프봇의 말풍선 */
+                                    { 129, 0, 96, 21 } };   /* 큰 글자가 머무는 곳(시간 판의 판 수와 알림 자리) */
+    static const int from[3] = { 4, 19, 29 }, to[3] = { 5, 20, 30 };
+    art_play_t v;
+    hud_t h;
+    for (int k = 0; k < 3; k++) {
+        for (int age = 0; age < FXH_BANNER_LIFE; age++) {
+            fx_hud_reset();
+            fx_pane_reset();
+            view(&v, &h, 101 + age, 10, 12, to[k], 0);
+            h.juice.fever = 1;
+            h.juice.fever_age = k == 0 ? age : 40;
+            art_play(a, &v);
+            T_EQ_INT(fx_hud_busy(), 0);
+            for (int r = 0; r < 3; r++) grab(a, rect[r][0], rect[r][1], rect[r][2], rect[r][3], want[r][age]);
+        }
+        fx_hud_reset();
+        fx_pane_reset();
+        view(&v, &h, 100, 10, 12, from[k], 0);
+        h.juice.fever = from[k] >= 5;
+        h.juice.fever_age = 40;
+        art_play(a, &v);
+        for (int age = 0; age < FXH_BANNER_LIFE; age++) {
+            view(&v, &h, 101 + age, 10, 12, to[k], 0);
+            h.juice.fever = 1;
+            h.juice.fever_age = k == 0 ? age : 40;
+            art_play(a, &v);
+            T_EQ_INT(fx_hud_busy(), 1);
+            for (int r = 0; r < 2; r++) {
+                grab(a, rect[r][0], rect[r][1], rect[r][2], rect[r][3], got);
+                T_CHECK(memcmp(got, want[r][age], (size_t)rect[r][2] * 3 * rect[r][3] * 3 * 3) == 0);
+            }
+            if (age >= 8 && age < 20) {                  /* 머무는 동안 그 자리의 3분의 1 넘게를 큰 글자가 덮는다 */
+                size_t n = (size_t)rect[2][2] * 3 * rect[2][3] * 3, differ = 0;
+                grab(a, rect[2][0], rect[2][1], rect[2][2], rect[2][3], got);
+                for (size_t i = 0; i < n; i++) differ += memcmp(got + i * 3, want[2][age] + i * 3, 3) != 0;
+                T_CHECK(differ * 3 > n);
+            }
+        }
+    }
+    image_free(a);
+    for (int p = 0; p < 3; p++) canvas_free(panes[p]);
+    canvas_free(fly);
+}
+
 int main(void)
 {
     marks();
@@ -634,6 +733,8 @@ int main(void)
     priority();
     rings();
     timer_look();
+    banner_room();
     drawing();
+    banner_clear();
     T_DONE();
 }

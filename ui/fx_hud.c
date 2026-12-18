@@ -138,11 +138,16 @@ int fxh_banner_now(const fxh_state_t *s, int *age)
     return s->banner;
 }
 
-/* 0~7틱: 오른쪽 밖에서 빠르게 들어와 가운데 오른쪽에서 느려진다. 8~19틱: 가운데를 천천히 지난다(읽는 때).
- * 20~27틱: 점점 빨라지며 왼쪽 밖으로 나간다 */
-float fxh_banner_cx(int age, int w)
+/* 0~7틱: 오른쪽 밖에서 빠르게 들어와 머무는 곳의 오른쪽에서 느려진다. 8~19틱: 머무는 곳을 천천히 지난다(읽는 때).
+ * 20~27틱: 점점 빨라지며 왼쪽 밖으로 나간다. 머무는 곳은 [lo, hi)의 가운데이고, 글자 둘레에 남는 칸(28칸까지)만큼
+ * 오른쪽에서 왼쪽으로 지난다(남는 칸이 없으면 가운데에 선다) */
+#define BANNER_DRIFT 28.0f
+
+float fxh_banner_cx_in(int age, int w, int lo, int hi)
 {
-    float in_x = (float)PX_GW + (float)w * 0.5f + 1.0f, a_x = (float)PX_GW * 0.5f + 14.0f, b_x = (float)PX_GW * 0.5f - 14.0f;
+    float mid = (float)(lo + hi) * 0.5f, room = (float)(hi - lo - w);
+    room = room < 0.0f ? 0.0f : (room > BANNER_DRIFT ? BANNER_DRIFT : room);
+    float in_x = (float)PX_GW + (float)w * 0.5f + 1.0f, a_x = mid + room * 0.5f, b_x = mid - room * 0.5f;
     float out_x = -(float)w * 0.5f - 1.0f;
     if (age <= 0) return in_x;
     if (age < 8) { float u = (float)age / 8.0f; return in_x + (a_x - in_x) * (1.0f - (1.0f - u) * (1.0f - u)); }
@@ -151,6 +156,8 @@ float fxh_banner_cx(int age, int w)
     if (u > 1.0f) u = 1.0f;
     return b_x + (out_x - b_x) * u * u;
 }
+
+float fxh_banner_cx(int age, int w) { return fxh_banner_cx_in(age, w, 0, PX_GW); }
 
 int fxh_step(fxh_state_t *s, const fxh_in_t *in)
 {
@@ -298,14 +305,33 @@ int fx_hud_sky_age(void)
     return S.sky_tick > FXH_NEVER ? S.tick - S.sky_tick : S.tick;
 }
 
-/* 가로지르는 큰 글자: 두 배 픽셀 글자의 글자마다 무지개 색(4틱에 한 칸씩 돈다), 뒤에 가로 띠 셋(빠를수록 길다) */
-void fx_hud_banner(px_t *p)
+/* 지금 떠 있는 큰 글자의 글, 뜬 뒤 지난 틱, 너비. 없으면 NULL */
+static const char *banner_word(int *age, int *w)
 {
-    int age, kind = S.have ? fxh_banner_now(&S, &age) : FXH_BANNER_NONE;
-    if (kind == FXH_BANNER_NONE) return;
+    int kind = S.have ? fxh_banner_now(&S, age) : FXH_BANNER_NONE;
+    if (kind == FXH_BANNER_NONE) return NULL;
     const char *s = kind == FXH_BANNER_30 ? "30콤보!" : (kind == FXH_BANNER_20 ? "20콤보!" : "FEVER!");
-    int w = fxb_word_rainbow(NULL, 0, 0, s, 2, -1, 0);
-    float cx = fxh_banner_cx(age, w), speed = fxh_banner_cx(age > 0 ? age - 1 : 0, w) - cx;
+    *w = fxb_word_rainbow(NULL, 0, 0, s, 2, -1, 0);
+    return s;
+}
+
+int fx_hud_banner_span(int lo, int hi, int *x0, int *x1)
+{
+    int age, w;
+    if (!banner_word(&age, &w)) return 0;
+    float cx = fxh_banner_cx_in(age, w, lo, hi);
+    *x0 = (int)cx - w / 2;
+    *x1 = (int)cx - w / 2 + w;
+    return 1;
+}
+
+/* 가로지르는 큰 글자: 두 배 픽셀 글자의 글자마다 무지개 색(4틱에 한 칸씩 돈다), 뒤에 가로 띠 셋(빠를수록 길다) */
+int fx_hud_banner(px_t *p, int lo, int hi)
+{
+    int age, w;
+    const char *s = banner_word(&age, &w);
+    if (!s) return PX_GW;
+    float cx = fxh_banner_cx_in(age, w, lo, hi), speed = fxh_banner_cx_in(age > 0 ? age - 1 : 0, w, lo, hi) - cx;
     int len = (int)(speed * 2.5f);
     len = len < 8 ? 8 : (len > 60 ? 60 : len);
     static const rgb_t tail[3] = { { 0xff, 0x5a, 0xa2 }, { 0xff, 0xd8, 0x2a }, { 0x2e, 0xe0, 0xf0 } };
@@ -316,6 +342,7 @@ void fx_hud_banner(px_t *p)
         px_rect(p, x1 + (i == 1 ? 0 : 4), y, l, 1, tail[(i + age / FXB_CYCLE) % 3]);
     }
     fxb_word_rainbow(p, (int)cx, 0, s, 2, -1, age / FXB_CYCLE);   /* 그림자까지 두 칸의 틀 위에서 끝난다(칸 안은 가리지 않는다) */
+    return (int)cx - w / 2;
 }
 
 fxh_timer_t fx_hud_timer(void)

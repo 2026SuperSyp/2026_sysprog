@@ -475,6 +475,8 @@ static struct {
     fxp_target_t fly_now;                /* 이번 틱의 초파리(기호의 자리) */
     int judge_tick;                      /* 마지막으로 본 판정 한 마디의 틱 */
     int band[FXP_SUBJECTS];              /* 지금 도장의 띠(칸의 위에서부터). 찍힐 때 정한다 */
+    int no_stamp[FXP_SUBJECTS];          /* 지금 연출은 도장 없이(스테이지가 맞은 몸 옆에 제 글을 쓴다) */
+    int wing;                            /* 이 판의 내 칸에서 날개 단 사람(플래핑 플라이)을 보았다 */
     uint32_t hist[FXP_SUBJECTS][PANE_H]; /* 줄마다 최근 32틱에 바빴는지(fxp_rows_note) */
 } S;
 
@@ -494,7 +496,8 @@ static void reset_subject(int s)
 
 void fx_pane_reset(void)
 {
-    for (int s = 0; s < FXP_SUBJECTS; s++) { reset_subject(s); S.has_prev[s] = 0; }
+    for (int s = 0; s < FXP_SUBJECTS; s++) { reset_subject(s); S.has_prev[s] = 0; S.no_stamp[s] = 0; }
+    S.wing = 0;
     memset(S.hist, 0, sizeof S.hist);
     fxp_sym_reset(&S.sym);
     S.sym_kind = FXP_SYM_NONE;
@@ -606,12 +609,23 @@ static void start_parts(int s, const fxp_event_t *e, const fxp_target_t *t, int 
         /* 도장과 다른 줄에: 도장의 띠와 (내 칸이면) 탈락 뒤에 뜨는 부활 안내를 피해 그 아래로(없으면 위로) */
         fxq_rows_t ban[2];
         int nb = 0;
-        if (S.dir[s].active) { fxp_band_rows(S.band[s], e->good, &ban[0].y0, &ban[0].y1); nb++; }
+        if (S.dir[s].active && !S.no_stamp[s]) { fxp_band_rows(S.band[s], e->good, &ban[0].y0, &ban[0].y1); nb++; }
         if (s == FXP_ME) { ban[nb].y0 = NOTE_Y0; ban[nb].y1 = NOTE_Y1; nb++; }
         fxq_word(s, t->x - 2, fxq_word_fit(t->y + t->h / 2 + 8, fxq_word_h(w), ban, nb), w, tick);
     }
     /* 자국: 맞은 대상의 발밑 바닥에 */
     if ((e->kind == FXP_HIT || e->kind == FXP_DOWN) && t->found) fxq_decal_add(s, clean, (int)cx, (int)foot, tick);
+}
+
+/* 맞은 순간 스테이지가 맞은 몸 옆에 제 글을 쓰는 판인가: 플래핑 플라이(내 칸의 날개 단 사람)는 부딪힌 사람과 초파리의 몸
+ * 옆에 "쿵!"을 쓴다. 그 판의 맞음에는 같은 뜻의 도장("실수!")을 찍지 않는다. 칸이 기둥(거미줄과 파리지옥)으로 가득해 줄마다
+ * 바빠서 도장의 띠가 빈 줄을 가리지 못하고 "쿵!"에 붙거나 겹치기 때문이다. 멈춤, 흰 실루엣, 알갱이는 그대로다.
+ * 내 칸에서 한 번 보면 그 판 내내 기억한다(초파리 칸의 맞음은 내 칸을 한 번 찾아본다) */
+static int own_hit_word(const canvas_t *mine, int skip)
+{
+    fxp_target_t t;
+    if (!S.wing && mine && fxp_find_person(mine, skip, &t) && t.air) S.wing = 1;
+    return S.wing;
 }
 
 /* 도장의 띠를 고르는 아래 한계: 부활 안내(15~38째 줄)와 마지막 3초의 큰 숫자(16~42째 줄)가 떠 있으면 그 밑에서만 */
@@ -693,6 +707,8 @@ void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const can
         else fxp_find_fly(live[s], skip, &t);
         if (t.found && fl[s].on) paint_target(S.hold[s], &t);
         S.tgt[s] = t;
+        if (s == FXP_ME && t.found && t.air) S.wing = 1;
+        S.no_stamp[s] = e[s].kind == FXP_HIT && own_hit_word(mine, fl[FXP_ME].on ? fl[FXP_ME].par : -1);
         start_parts(s, &e[s], &t, tick, h, S.hold[s]);
     }
     /* 멈추지 않는 사건의 다음 틱(흰 외곽선): 대상이 움직였을 수 있어 지금 그림에서 다시 찾는다 */
@@ -715,7 +731,7 @@ void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const can
 
 int fx_pane_stamp_y(int subject)
 {
-    if (subject < 0 || subject >= FXP_SUBJECTS || !S.on || !S.dir[subject].active) return -1;
+    if (subject < 0 || subject >= FXP_SUBJECTS || !S.on || !S.dir[subject].active || S.no_stamp[subject]) return -1;
     const fxp_dir_t *d = &S.dir[subject];
     fxp_look_t l = fxp_stamp_look(d->ev.tier, d->ev.good, S.tick - d->start);
     return l.visible ? S.band[subject] + l.dy : -1;
@@ -951,7 +967,7 @@ void fx_pane_overlay(px_t *p, const hud_t *h, int mx, int fx, int py)
     int x0[FXP_SUBJECTS] = { mx, fx };
     for (int s = 0; s < FXP_SUBJECTS; s++) {
         const fxp_dir_t *d = &S.dir[s];
-        if (d->active && !(s == FXP_ME && h->verb_big)) stamp(p, x0[s] + PANE_W / 2, py + S.band[s], x0[s], &d->ev, S.tick - d->start);
+        if (d->active && !S.no_stamp[s] && !(s == FXP_ME && h->verb_big)) stamp(p, x0[s] + PANE_W / 2, py + S.band[s], x0[s], &d->ev, S.tick - d->start);
         fxq_draw(p, s, x0[s], py, S.tick);
         fxq_word_draw(p, s, x0[s], py, S.tick);
     }
