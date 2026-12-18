@@ -190,6 +190,7 @@ make                      # 전부 빌드
 make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 ```
 
+- **진짜 초파리 뇌** 처음 실행할 때 뇌 자료(약 126MB)를 한 번 받고 시작 (`BRAIN=fast`를 붙이면 받지 않고 가짜 뇌로 실행)
 - **윈도우** `play.cmd` 두 번 누르기 → 설치부터 실행까지 자동
 - **여러 명** 한 명이 <kbd>1</kbd> 방 만들기 → 나머지가 <kbd>2</kbd> 방 참가에 방 번호 입력
 
@@ -1272,8 +1273,8 @@ $ make syscalls
 - **처음 설치하는 컴퓨터에서 손으로 할 것** [`docs/guide.md`의 "한 번에 실행하기"](docs/guide.md#한-번에-실행하기-playcmd)
 - **창이 240칸 x 67줄보다 작음** 게임 대신 지금 몇 칸인지와 글자를 줄이라는 안내 (창을 키우면 바로 이어짐)
 - **`make`** 메모리 검사를 켠 빌드를 `build/dev`에 생성 (검사 도구가 없으면 저절로 검사 없이 빌드)
-- **진짜 뇌**(`BRAIN=real`) `make brain-data`를 한 번 실행해 자료(약 126MB)를 `curl`로 받아 `data/`에 준비<br>파이썬 불필요, 받는 시간 말고는 몇 초
-- **뇌 자료가 없음** 규칙으로 만든 가짜 뇌(`BRAIN=fast`)로 실행 ([F-6](#f-6-뇌-자료가-없을-때))
+- **진짜 뇌**(기본) `make demo-local`과 `make server`가 처음 실행 때 자료(약 126MB)를 `curl`로 받아 `data/`에 준비 (미리 받으려면 `make brain-data`)<br>파이썬 불필요, 받는 시간 말고는 몇 초
+- **가짜 뇌** `BRAIN=fast`를 붙였거나 자료를 받지 못함 → 규칙으로 만든 가짜 뇌로 실행 ([F-6](#f-6-뇌-자료가-없을-때))
 - **여러 명이 할 때** 한 사람이 입장 화면에서 <kbd>1</kbd> 방 만들기 후 방 번호를 불러 줌<br>나머지는 <kbd>2</kbd> 방 참가에서 그 번호 입력 ([F-2](#f-2-여러-명이-같이-하기))
 - **명령의 전체 목록** `make help` (`Makefile` 맨 위에도 있음)
 
@@ -1324,7 +1325,7 @@ $ make syscalls
    git clone https://github.com/2026SuperSyp/2026_sysprog.git
    cd 2026_sysprog && make release
    ```
-4. 서버를 띄우는 사람만 뇌 자료를 받음(`make brain-data`)
+4. 뇌 자료는 서버를 띄우는 사람만 필요 (`make server`가 처음 실행 때 받음, 미리 받으려면 `make brain-data`)
 
 전에 받아 둔 사람은 1~3 대신 새 버전만 받아 다시 빌드합니다. 서버와 버전이 다르면 접속이 거절되므로 모이기 전에 모두 합니다.
 
@@ -1345,7 +1346,7 @@ cd 2026_sysprog && git pull && make release
 2. 같은 창에서 `ipconfig`를 치고 "무선 LAN 어댑터 Wi-Fi"의 IPv4 주소(예: 192.168.0.12)를 적어 둠 ("vEthernet (WSL)"의 주소는 쓰지 않음)
 3. 우분투 창 하나에 서버를 띄움 (이 창은 끄지 않고 둠)
    ```sh
-   cd 2026_sysprog && make server MODE=release BRAIN=real
+   cd 2026_sysprog && make server MODE=release
    ```
 4. 우분투 창을 하나 더 열어 <kbd>F11</kbd>로 전체 화면을 만들고 자기도 입장 (입장 화면에서 <kbd>2</kbd> 방 참가를 고르면 이 컴퓨터의 서버가 목록에 뜸)
    ```sh
@@ -1410,7 +1411,8 @@ cd 2026_sysprog && git pull && make release
 
 **뇌 자료가 없어도 게임은 됩니다. 이때는 가짜 뇌로 진행합니다.**
 
-- **`BRAIN=real`로 띄웠는데 자료가 없거나 뇌가 뜨지 못함** 서버가 알리고 가짜 뇌로 바꿔 진행
+- **`make demo-local`, `make server`** 자료가 없으면 먼저 받고 진짜 뇌로 시작 (`BRAIN=fast` → 받지 않고 가짜 뇌)
+- **자료를 받지 못했거나 뇌가 뜨지 못함** 서버가 알리고 가짜 뇌로 바꿔 진행
 - **진짜 뇌가 아니면 띄우지 않게 하려면** `server --brain-strict`
 - **받는 자료** 저장소에 들어 있지 않음 (`data/`는 올리지 않음)
 - **자료가 없는 컴퓨터에서 방 만들기** 클라이언트가 자료를 뒤에서 받기 시작 (몇 분 걸림)<br>그 방은 가짜 뇌로 돌고, 다 받은 뒤에 만드는 방부터 진짜 뇌를 씀
@@ -1535,4 +1537,4 @@ make syscalls             # list the system calls the game really calls
 ```
 
 - The terminal must be at least 240 x 67 cells: go full screen, then press `Ctrl` + `-` to shrink the font.
-- The real brain needs `make brain-data` once (downloads about 126 MB with `curl`, no Python: the converted wiring comes from the repository's Release and a small C tool builds the neuron groups). Without it the game runs with a rule-based stand-in brain.
+- `make demo-local` and `make server` use the real brain by default and download its data once on first run (about 126 MB with `curl`, no Python: the converted wiring comes from the repository's Release and a small C tool builds the neuron groups). With `BRAIN=fast`, or if the download fails, the game runs with a rule-based stand-in brain.

@@ -12,7 +12,7 @@
 #   make termbench               터미널 속도 측정
 #   make server                  서버를 띄움 (PORT=, ORDER=이름,이름, BRAIN=. ORDER를 빼면 서버의 기본 순서: 여섯 게임 가운데 네 개가 섞여 나옴)
 #   make client                  서버에 접속 (HOST=, PORT=, NAME=)
-#   make demo-local              한 컴퓨터에서 서버, 봇 2명, 사람 1명으로 한 판
+#   make demo-local              한 컴퓨터에서 서버, 봇 2명, 사람 1명으로 한 판 (진짜 뇌. 자료가 없으면 먼저 받음. BRAIN=fast면 규칙 뇌)
 #   make brain-data              진짜 뇌에 필요한 자료를 받아 data/ 에 준비 (한 번만. 약 126MB. 파이썬 없이 curl과 C 도구로)
 #   make brain-groups            뇌 자료 가운데 뉴런 집단 목록과 위치만 다시 만듦 (1초쯤. 서버가 "뇌 자료가 옛것"이라고 할 때)
 #   make brain-data-raw          재현용: 배선(brain.bin)까지 원본에서 다시 만듦 (파이썬 3 필요. Release의 파일과 같은지 알려 줌)
@@ -247,7 +247,7 @@ termbench:
 
 # 서버는 스테이지 실행 파일을 직접 띄우므로 먼저 전부 빌드한다.
 server: all brain-check
-	@$(B)/server --port=$(or $(PORT),4620) $(if $(ORDER),--order=$(ORDER)) --brain=$(or $(BRAIN),fast)
+	@$(B)/server --port=$(or $(PORT),4620) $(if $(ORDER),--order=$(ORDER)) --brain=$(or $(BRAIN),real)
 
 client: all
 	@$(B)/client --host=$(or $(HOST),127.0.0.1) --port=$(or $(PORT),4620) --name=$(or $(NAME),PLAYER); \
@@ -258,7 +258,7 @@ client: all
 demo-local: all brain-check
 	@mkdir -p build/logs
 	@pkill -f "^build/[a-z]*/client --bot --wait=3 --port=$(or $(PORT),4620) " 2>/dev/null; \
-	 $(B)/server --port=$(or $(PORT),4620) $(if $(ORDER),--order=$(ORDER)) --brain=$(or $(BRAIN),fast) \
+	 $(B)/server --port=$(or $(PORT),4620) $(if $(ORDER),--order=$(ORDER)) --brain=$(or $(BRAIN),real) \
 	    > build/logs/server.log 2>&1 & sv=$$!; sleep 0.5; \
 	 $(B)/client --bot --wait=3 --port=$(or $(PORT),4620) --name=BOT1 > build/logs/bot1.log 2>&1 & b1=$$!; \
 	 sleep 0.2; $(B)/client --bot --wait=3 --port=$(or $(PORT),4620) --name=BOT2 > build/logs/bot2.log 2>&1 & b2=$$!; \
@@ -285,9 +285,17 @@ brain-data-raw:
 brain-groups: $(B)/brain_groups
 	@$(B)/brain_groups data/raw data
 
-# 진짜 뇌로 띄우기 전에: 집단 목록이 옛것이면 알아서 다시 만든다. 자료가 아예 없으면 건드리지 않는다(서버가 알려 준다)
-brain-check: $(B)/brain_groups
-	@if [ "$(BRAIN)" = real ] && [ -f data/brain.bin ]; then $(B)/brain_groups data/raw data --if-stale; fi
+# make server와 make demo-local은 진짜 뇌가 기본이다. 자료(data/brain.bin)가 아직 없으면 먼저 받는다(한 번만, 약 126MB).
+# BRAIN=fast로 띄우면 받지 않는다. 받지 못해도 멈추지 않는다: 서버가 스스로 규칙 뇌로 바꿔 띄운다
+.PHONY: brain-have
+brain-have:
+	@if [ "$(or $(BRAIN),real)" = real ] && [ ! -f data/brain.bin ]; then \
+	    echo "진짜 초파리 뇌의 자료를 받습니다 (한 번만, 약 126MB). 받지 않고 규칙 뇌로 하려면 BRAIN=fast 를 붙입니다"; \
+	    $(MAKE) --no-print-directory brain-data || echo "자료를 받지 못했습니다. 규칙 뇌로 시작합니다"; fi
+
+# 진짜 뇌로 띄우기 전에: 자료가 없으면 받고(brain-have), 집단 목록이 옛것이면 알아서 다시 만든다
+brain-check: $(B)/brain_groups brain-have
+	@if [ "$(or $(BRAIN),real)" = real ] && [ -f data/brain.bin ]; then $(B)/brain_groups data/raw data --if-stale; fi
 
 # 그 스테이지가 서버에서도 도는지 본다. 포트 4670을 쓴다.
 test-stage: need-stage all
