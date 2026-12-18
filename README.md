@@ -730,6 +730,7 @@ $ make syscalls
 - 게임이 부르는 시스템 콜의 목록 → `make syscalls`
 
 <p align="right"><a href="#top">↑ 맨 위로</a></p>
+
 ## C. 초파리 뇌
 
 <p align="center"><img src="docs/img/banner_c.png" width="900" alt="C장 초파리 뇌, C-1부터 C-10까지: 배선 비교, 실시간 성능, 뇌에서 본 모습, 인용한 연구 4편"></p>
@@ -1015,6 +1016,7 @@ $ make syscalls
 **11. 게임 추가.** 판에 나올 게임은 `--order`로 정합니다. 시연에서 순서를 정하거나 덜 된 게임을 뺄 수 있어야 했습니다.
 
 <p align="right"><a href="#top">↑ 맨 위로</a></p>
+
 ## E. 게임
 
 <p align="center"><img src="docs/img/banner_e.png" width="900" alt="E장 게임, E-1부터 E-10까지: 한 판의 흐름, 화면 모음, 점수 규칙, 보스전 2페이즈"></p>
