@@ -117,8 +117,8 @@ typedef struct {
     uint8_t  bonus_flags[PROTO_SEATS]; /* 받은 보너스의 가지(core/combo.h의 BONUS_F_*, 판정 단계) */
     uint8_t  streak[PROTO_SEATS];      /* 이번 라운드까지 연달아 이긴 판 수(판정 단계) */
     uint8_t  max_combo[PROTO_SEATS];   /* 이번 라운드의 최고 콤보(판정 단계, 255까지) */
-    uint8_t  flags;                    /* 이번 스테이지의 INFO_*(아래 info_msg_t의 flags). INFO_SCORE_AT_END이면 진행 화면이
-                                          마지막 10초의 1.2배(core/late.h)를 알리지 않는다 */
+    uint8_t  flags;                    /* 아래 일곱 비트는 이번 스테이지의 INFO_*(아래 info_msg_t의 flags). INFO_SCORE_AT_END이면
+                                          진행 화면이 마지막 10초의 1.2배(core/late.h)를 알리지 않는다. 맨 위 비트는 PHASE_F_NO_BOSS */
     uint8_t  pad[2];
     char     name[PROTO_SEATS][PROTO_NAME_LEN];
     char     title[32];                /* 이번 스테이지 */
@@ -207,6 +207,9 @@ typedef struct {
 } boss_brain_msg_t;
 
 #define INFO_SCORE_AT_END 1            /* info_msg_t의 flags: 점수가 판 끝에만 정해진다(stage_info_t의 score_at_end) */
+#define PHASE_F_NO_BOSS   0x80         /* phase_msg_t의 flags 맨 위 비트: 이 판은 보스전을 건너뛴다(server --boss=0). 판정 화면의
+                                          시프봇이 마지막 라운드 뒤에 "보스전 가요!"라고 하지 않는다. 이 비트를 모르는 쪽은 보지 않을
+                                          뿐이라 규격 번호는 그대로다 */
 typedef struct {
     uint16_t n_ticks;
     uint16_t flags;                    /* INFO_* */

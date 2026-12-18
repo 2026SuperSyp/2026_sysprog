@@ -28,7 +28,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static const rgb_t INK = { 0x1c, 0x16, 0x30 }, PAPER = { 0xff, 0xff, 0xff };
+static const rgb_t INK = { 0x1c, 0x16, 0x30 }, PAPER = { 0xff, 0xff, 0xff }, SHADE = { 0x0e, 0x0a, 0x1a };
 
 static rgb_t mixc(rgb_t a, rgb_t b, float k) { return hd_mix(a, b, k); }
 
@@ -474,6 +474,7 @@ static struct {
     int sym_kind, sym_start;
     fxp_target_t fly_now;                /* 이번 틱의 초파리(기호의 자리) */
     int judge_tick;                      /* 마지막으로 본 판정 한 마디의 틱 */
+    int band[FXP_SUBJECTS];              /* 지금 도장의 띠(칸의 위에서부터). 찍힐 때 정한다 */
 } S;
 
 static uint32_t hash3(uint32_t a, uint32_t b, uint32_t c)
@@ -550,6 +551,19 @@ static void start_parts(int s, const fxp_event_t *e, const fxp_target_t *t, int 
     if ((e->kind == FXP_HIT || e->kind == FXP_DOWN) && t->found) fxq_decal_add(s, clean, (int)cx, (int)foot, tick);
 }
 
+/* 도장의 띠(칸의 위에서부터). 찍힐 때 한 번 정하고 그 도장이 사라질 때까지 둔다(떠 있는 동안 남은 시간이나 안내가 바뀌어도
+ * 뛰지 않는다). 내 칸은 스테이지가 칸 위쪽 띠 바로 밑에 쓰는 한 줄("이제 혼자서!", "좋아요!", "쿵!". 30째 줄까지)보다 밑에
+ * 둔다: 가장 높이 떠오른 PERFECT(6칸 위, 윤곽선 1칸)도 그 줄에 닿지 않는다. 할 일 안내(25째 줄까지)도 그 위다.
+ * 부활 안내(15~38째 줄)와 마지막 3초의 큰 숫자(16~42째 줄)가 떠 있으면 그 밑에 찍는다 */
+#define BAND_ME 38
+static int band_y(int s, const hud_t *h)
+{
+    if (s == FXP_FLY) return 24;
+    if (h->out) return 44;
+    if (h->ticks_left < 60) return 50;
+    return BAND_ME;
+}
+
 void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const canvas_t *fly)
 {
     if (!h) return;
@@ -607,6 +621,7 @@ void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const can
     }
     for (int s = 0; s < FXP_SUBJECTS && !h->fast; s++) {
         if (!live[s] || !fxp_direct(&S.dir[s], tick, &e[s], n)) continue;
+        S.band[s] = band_y(s, h);                        /* 도장의 높이는 지금 정해 사라질 때까지 둔다 */
         clean_copy(S.hold[s], live[s], &fl[s], s);       /* 사건 틱의 그림을 잡아 둔다 */
         fxp_target_t t = { 0 };
         int skip = fl[s].on ? fl[s].par : -1;
@@ -632,6 +647,14 @@ void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const can
     S.fly_now = fxp_frozen(&S.dir[FXP_FLY], tick) ? S.tgt[FXP_FLY] : ft;
     for (int s = 0; s < FXP_SUBJECTS; s++)
         if (live[s] && !fl[s].on) { memcpy(S.prev[s]->px, live[s]->px, (size_t)PANE_W * PANE_H); S.has_prev[s] = 1; }
+}
+
+int fx_pane_stamp_y(int subject)
+{
+    if (subject < 0 || subject >= FXP_SUBJECTS || !S.on || !S.dir[subject].active) return -1;
+    const fxp_dir_t *d = &S.dir[subject];
+    fxp_look_t l = fxp_stamp_look(d->ev.tier, d->ev.good, S.tick - d->start);
+    return l.visible ? S.band[subject] + l.dy : -1;
 }
 
 /* 사건 틱의 그림을 보여 주는 동안인가(사건 틱 포함) */
@@ -728,21 +751,24 @@ void fx_pane_draw(px_t *p, int subject, int x, int y, const canvas_t *live)
     }
 }
 
-/* ---- 도장 ---- */
-typedef struct { rgb_t fill, fill2, plate, accent; } stamp_ink_t;
+/* ---- 도장 ----
+ * 판 없이 글자만 찍는다. 글자 둘레에 어두운 윤곽선 한 칸, 그 밑으로 더 짙은 그림자(3단계는 두 칸)를 깔아 밝은 바탕에서도
+ * 어두운 바탕에서도 읽힌다. 세기와 좋고 나쁨은 글자색(위 절반, 아래 절반)과 장식으로 가린다: 좋은 일은 노랑(1단계는 옅게,
+ * 2단계는 진하게), PERFECT는 노랑에서 주황, 나쁜 일은 보라(1단계는 옅게, 2, 3단계는 진하게). 예전 판의 색을 글자로 옮긴 것이다 */
+typedef struct { rgb_t top, bot, accent; } stamp_ink_t;
 
 static stamp_ink_t stamp_ink(int tier, int good)
 {
     static const stamp_ink_t g[4] = {
-        { { 0 }, { 0 }, { 0 }, { 0 } },
-        { { 0xff, 0xf2, 0xa8 }, { 0xff, 0xcf, 0x2a }, { 0 }, { 0xff, 0xd8, 0x2a } },               /* 판 없이 노란 글자 */
-        { { 0x1c, 0x16, 0x30 }, { 0x1c, 0x16, 0x30 }, { 0xff, 0xcf, 0x2a }, { 0xff, 0xf2, 0xa8 } }, /* 노란 판 */
-        { { 0xff, 0xfb, 0xe6 }, { 0xff, 0xe0, 0x5a }, { 0xff, 0x8a, 0x1c }, { 0xff, 0xf2, 0xa8 } }, /* 주황 이중 테 판 */
+        { { 0 }, { 0 }, { 0 } },
+        { { 0xff, 0xf2, 0xa8 }, { 0xff, 0xcf, 0x2a }, { 0xff, 0xd8, 0x2a } },   /* 좋아!: 옅은 노랑 */
+        { { 0xff, 0xe4, 0x4a }, { 0xff, 0xb4, 0x10 }, { 0xff, 0xf2, 0xa8 } },   /* 접전!, 부활!: 진한 노랑 */
+        { { 0xff, 0xe0, 0x5a }, { 0xff, 0x8a, 0x1c }, { 0xff, 0xf2, 0xa8 } },   /* PERFECT: 노랑에서 주황 */
     }, b[4] = {
-        { { 0 }, { 0 }, { 0 }, { 0 } },
-        { { 0xd8, 0xcc, 0xf0 }, { 0xa8, 0x96, 0xd0 }, { 0 }, { 0x9a, 0x86, 0xd0 } },               /* 판 없이 옅은 보라 글자 */
-        { { 0xec, 0xe4, 0xff }, { 0xc8, 0xb8, 0xf0 }, { 0x5a, 0x3e, 0x8c }, { 0x9a, 0x86, 0xd0 } }, /* 탁한 보라 판 */
-        { { 0xec, 0xe4, 0xff }, { 0xc0, 0xae, 0xec }, { 0x34, 0x22, 0x5c }, { 0x8a, 0x74, 0xc4 } }, /* 짙은 보라 이중 테 판 */
+        { { 0 }, { 0 }, { 0 } },
+        { { 0xd8, 0xcc, 0xf0 }, { 0xa8, 0x96, 0xd0 }, { 0x9a, 0x86, 0xd0 } },   /* 앗!: 옅은 보라 */
+        { { 0xd8, 0xc8, 0xff }, { 0x9c, 0x7e, 0xe8 }, { 0x9a, 0x86, 0xd0 } },   /* 실수!: 진한 보라 */
+        { { 0xcc, 0xb8, 0xff }, { 0x88, 0x62, 0xe0 }, { 0x8a, 0x74, 0xc4 } },   /* 아웃!: 더 진한 보라 */
     };
     return good ? g[tier] : b[tier];
 }
@@ -765,63 +791,31 @@ static void drip(px_t *p, int x, int y, rgb_t c)
     px_dot(p, x + 1, y + 1, c);
 }
 
-/* 판정 한 마디를 가운데 cx, 위 y에 찍는다. x0은 칸의 왼쪽(판이 칸 밖으로 나가지 않게) */
+/* 판정 한 마디를 가운데 cx, 위 y에 찍는다. x0은 칸의 왼쪽(글자가 칸 밖으로 나가지 않게) */
 static void stamp(px_t *p, int cx, int y, int x0, const fxp_event_t *e, int age)
 {
     fxp_look_t l = fxp_stamp_look(e->tier, e->good, age);
     if (!l.visible) return;
     const char *s = fxp_word_text(e->word);
     stamp_ink_t k = stamp_ink(e->tier, e->good);
-    if (l.fade) { k.fill = dim(k.fill); k.fill2 = dim(k.fill2); k.plate = dim(k.plate); k.accent = dim(k.accent); }
+    if (l.fade) { k.top = dim(k.top); k.bot = dim(k.bot); k.accent = dim(k.accent); }
     y += l.dy;
-    pf_ink_t pk = { k.fill, k.fill2, INK, INK, 1, 1 };
-    if (e->tier == 1) {                                  /* 판 없는 글자 */
-        if (l.pop) { pk.fill = pk.fill2 = PAPER; pk.sdy = 2; }
-        int w = px_text_c(p, cx, y, s, &pk);
-        if (e->good) twinkle(p, cx + w / 2 + 2, y + 1, k.accent);
-        else drip(p, cx + w / 2 + 1, y + pf_cap() - 2, k.accent);
-        return;
+    pf_ink_t pk = { k.top, k.bot, INK, SHADE, 1, e->tier >= 3 ? 2 : 1 };
+    if (l.pop) { pk.fill = pk.fill2 = PAPER; pk.sdy = 2; }   /* 막 찍힌 틱: 흰 글자에 깊은 그림자 */
+    int tw = px_text(NULL, 0, 0, s, &pk), th = pf_cap() + 2;   /* 너비와 높이는 윤곽선까지 */
+    int tx0 = cx - tw / 2;
+    if (tx0 + tw > x0 + PANE_W - 1) tx0 = x0 + PANE_W - 1 - tw;
+    if (tx0 < x0 + 1) tx0 = x0 + 1;
+    px_text(p, tx0, y, s, &pk);
+    int x1 = tx0 + tw - 1, y1 = y + th - 1;              /* 윤곽선의 오른쪽 끝과 아래 끝 */
+    if (e->good) {                                       /* 좋은 일: 글자 모서리의 반짝임(1단계 하나, 2단계 둘, 3단계 넷) */
+        twinkle(p, x1 + 2, y, k.accent);
+        if (e->tier >= 2) twinkle(p, tx0 - 2, y, k.accent);
+        if (e->tier >= 3) { twinkle(p, tx0 - 2, y1 + 1, k.accent); twinkle(p, x1 + 2, y1 + 1, k.accent); }
+    } else {                                             /* 나쁜 일: 글자 밑으로 처진 방울(3단계는 둘) */
+        drip(p, x1 - 5, y1 + 1, k.accent);
+        if (e->tier >= 3) drip(p, tx0 + 3, y1 + 1, k.accent);
     }
-    int tw = px_text(NULL, 0, 0, s, &pk), th = pf_cap();
-    int padx = e->tier == 3 ? 7 : 3, pady = e->tier == 3 ? 5 : 3, grow = l.pop ? (e->tier == 3 ? 2 : 1) : 0;
-    int pw = tw + 2 * padx + 2 * grow, ph = th + 2 * pady + 2 * grow - (e->tier == 2 ? 1 : 0);
-    int px0 = cx - pw / 2, py0 = y - grow;
-    if (px0 + pw > x0 + PANE_W - 1) px0 = x0 + PANE_W - 1 - pw;
-    if (px0 < x0 + 1) px0 = x0 + 1;
-    rgb_t plate = k.plate;
-    /* 판 위의 글: 밝은 글자는 판보다 어두운 테, 어두운 글자는 테 없이(테가 획을 메우지 않게). 그림자는 판 안이라 쓰지 않는다 */
-    int dark = k.fill.r + k.fill.g + k.fill.b < 3 * 0x60;
-    pk.line = dark ? plate : mixc(plate, INK, 0.55f);
-    pk.sdy = 0;
-    if (l.pop) { plate = PAPER; pk.fill = pk.fill2 = INK; pk.line = PAPER; }   /* 막 찍힌 틱: 흰 판에 검은 글자 */
-    px_plate(p, px0, py0, pw, ph, plate, INK, 1);
-    if (e->tier == 3) {                                  /* 이중 테 */
-        rgb_t in = l.pop ? INK : k.accent;
-        px_rect(p, px0 + 2, py0 + 2, pw - 4, 1, in);
-        px_rect(p, px0 + 2, py0 + ph - 4, pw - 4, 1, in);
-        px_rect(p, px0 + 2, py0 + 2, 1, ph - 5, in);
-        px_rect(p, px0 + pw - 3, py0 + 2, 1, ph - 5, in);
-    }
-    int tcx = px0 + pw / 2, ty = py0 + (ph - th) / 2 - (e->tier == 3 ? 1 : 0);
-    px_text_c(p, tcx, ty, s, &pk);
-    if (e->good) {                                       /* 좋은 일: 모서리의 반짝임 */
-        twinkle(p, px0 - 1, py0 - 1, k.accent);
-        twinkle(p, px0 + pw, py0 - 1, k.accent);
-        if (e->tier == 3) { twinkle(p, px0 - 1, py0 + ph, k.accent); twinkle(p, px0 + pw, py0 + ph, k.accent); }
-    } else {                                             /* 나쁜 일: 아래로 처진 방울 */
-        drip(p, px0 + pw - 6, py0 + ph - 1, k.accent);
-        if (e->tier == 3) drip(p, px0 + 4, py0 + ph - 1, k.accent);
-    }
-}
-
-/* 도장의 띠(칸의 위에서부터). 내 칸은 마지막 3초의 큰 숫자, 할 일 안내, 부활 안내를 피한다 */
-static int band_y(int s, const hud_t *h)
-{
-    if (s == FXP_FLY) return 24;
-    if (h->out) return 44;
-    if (h->ticks_left < 60) return 50;
-    if (h->hint > 0) return 28;
-    return 24;
 }
 
 /* ---- 초파리의 기호(격자 칸 그림). '#'은 바탕색, 'o'는 밝은 점, 둘레 한 칸은 어두운 테 ---- */
@@ -893,7 +887,7 @@ void fx_pane_overlay(px_t *p, const hud_t *h, int mx, int fx, int py)
     int x0[FXP_SUBJECTS] = { mx, fx };
     for (int s = 0; s < FXP_SUBJECTS; s++) {
         const fxp_dir_t *d = &S.dir[s];
-        if (d->active && !(s == FXP_ME && h->verb_big)) stamp(p, x0[s] + PANE_W / 2, py + band_y(s, h), x0[s], &d->ev, S.tick - d->start);
+        if (d->active && !(s == FXP_ME && h->verb_big)) stamp(p, x0[s] + PANE_W / 2, py + S.band[s], x0[s], &d->ev, S.tick - d->start);
         fxq_draw(p, s, x0[s], py, S.tick);
         fxq_word_draw(p, s, x0[s], py, S.tick);
     }

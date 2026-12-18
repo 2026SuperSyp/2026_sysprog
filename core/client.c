@@ -1343,6 +1343,11 @@ static void result_fill(round_result_t *rr, double t)
     const phase_msg_t *ph = &S.ph;
     *rr = (round_result_t){ .fly_score = (float)ph->fly_score, .stage_name = ph->title, .me = -1, .t = t,
                             .dur = S.phase_len / 1000.0 };
+    /* 마지막 라운드 뒤에 보스전이 오는가: 이미 지나갔거나(보스전 2페이즈의 판정), 없는 판(서버 --boss=0)이거나, 기회가 남은
+     * 사람이 없으면(서버가 보스전 없이 랭킹으로 간다) 오지 않는다 */
+    int alive = 0;
+    for (int s = 0; s < PROTO_SEATS; s++) alive += ph->seated[s] && ph->lives[s] > 0;
+    int boss_next = !S.boss_seen && !(ph->flags & PHASE_F_NO_BOSS) && alive > 0;
     for (int pane = 0; pane < PROTO_SEATS; pane++) {
         for (int s = 0; s < PROTO_SEATS; s++) {
             if (ph->pane_of[s] != pane) continue;
@@ -1361,8 +1366,10 @@ static void result_fill(round_result_t *rr, double t)
             rr->bonus_perfect[rr->n] = (f & BONUS_F_PERFECT) ? BONUS_PERFECT : 0;
             rr->bonus_fever[rr->n] = (f & BONUS_F_FEVER) ? combo_fever_bonus(ph->max_combo[s]) : 0;
             rr->bonus_streak[rr->n] = (f & BONUS_F_STREAK) ? combo_streak_bonus(ph->streak[s]) : 0;
-            /* 기회가 0이어도 다음 라운드를 뛴다(부활전). 마지막 라운드 뒤에는 기회가 남은 사람만 보스전에 간다 */
-            rr->next[rr->n] = ph->round < ph->n_rounds ? NEXT_ROUND : (ph->lives[s] > 0 ? NEXT_BOSS : NEXT_SPECTATE);
+            /* 기회가 0이어도 다음 라운드를 뛴다(부활전). 마지막 라운드 뒤에는 기회가 남은 사람만 보스전에 간다. 보스전이 오지
+             * 않으면 랭킹으로 끝난다 */
+            rr->next[rr->n] = ph->round < ph->n_rounds ? NEXT_ROUND
+                            : !boss_next ? NEXT_END : (ph->lives[s] > 0 ? NEXT_BOSS : NEXT_SPECTATE);
             rr->n++;
         }
     }

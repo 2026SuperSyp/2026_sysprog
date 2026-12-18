@@ -22,7 +22,8 @@ typedef struct {
     double t;                  /* 이 화면이 뜬 뒤 흐른 초 */
 } lobby_state_t;
 
-enum { NEXT_ROUND = 0, NEXT_SPECTATE = 1, NEXT_BOSS = 2 };
+enum { NEXT_ROUND = 0, NEXT_SPECTATE = 1, NEXT_BOSS = 2,
+       NEXT_END = 3 };             /* 랭킹으로 끝난다: 보스전이 이미 지났거나(2페이즈의 판정) 없다 */
 
 /* 판정. 목록은 이번 라운드에 뛴 사람이다. 승패는 passed를 그대로 쓴다. */
 typedef struct {

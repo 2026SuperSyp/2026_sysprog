@@ -3,7 +3,8 @@
  *     처음 본 틱과 같은 틱은 사건이 아니고, 틱이 되돌아가면 새 판이다. 점수가 틱마다 조금씩 오르거나 내려가는 판의 득점과 작은 실점은 넘긴다
  *   - 멈춤과 흔들림: 큰 사건일수록 길고(5틱까지) 참가자가 많으면 줄어든다. 흔들림은 2칸 안에서 번갈아 잦아들고
  *     땅 위는 좌우, 공중은 위아래다. 좋은 일은 흔들지 않는다
- *   - 도장: 막 찍힌 틱에만 크고, 좋은 일은 위로 나쁜 일은 아래로 가며, 깜빡이지 않고 어두워지며 사라진다
+ *   - 도장: 막 찍힌 틱에만 크고, 좋은 일은 위로 나쁜 일은 아래로 가며, 깜빡이지 않고 어두워지며 사라진다.
+ *     높이는 찍힐 때 정하고 사라질 때까지 그대로다(떠 있는 동안 남은 시간이 3초 밑으로 내려가도 뛰지 않는다)
  *   - 깜빡임 안전: 사건이 매 틱 와도 같은 칸의 흰 실루엣은 어느 20틱(1초)에도 3번 이하, 칸이 멈춰 있는 틱은 절반 이하
  *   - 초파리의 기호: 역전, 초파리의 실수, 막판에만 뜨고 사이를 둔다. 평소 득점에는 뜨지 않는다
  *   - 칸 그림 읽기: 스테이지의 칸 번쩍임(ui/fx.c)을 찾아 되돌리고, 사람과 초파리 그림을 정확한 자리에서 찾는다
@@ -685,12 +686,71 @@ static void decals(void)
     canvas_free(e);
 }
 
+/* 진행 화면의 한 틱(내 칸만). judge가 0이 아니면 이 틱에 판정 한 마디가 나왔다 */
+static void pane_tick(hud_t *h, canvas_t *c, int n_ticks, int ticks_left, int score, int judge)
+{
+    *h = (hud_t){ .n_ticks = n_ticks, .ticks_left = ticks_left, .round = 1, .my_score = score, .watch = -1 };
+    h->juice.on = 1;
+    h->juice.tick = n_ticks - 1 - ticks_left;
+    h->juice.gain_age = h->juice.loss_age = h->juice.break_age = h->juice.fly_age = h->juice.fever_age = JUICE_NEVER;
+    h->juice.judge = judge;
+    h->juice.judge_age = judge ? 0 : JUICE_NEVER;
+    fx_pane_step(h, c, 0, 1, NULL);
+}
+
+static void stamp_band(void)
+{
+    /* 도장의 높이는 찍힐 때 정하고 사라질 때까지 그대로다: 떠 있는 동안 남은 시간이 3초 밑으로 내려가도 뛰지 않는다.
+     * 떠오르는 몫(fxp_stamp_look의 dy)만큼만 움직인다 */
+    canvas_t *c = canvas_new(PANE_W, PANE_H);
+    T_CHECK(c != NULL);
+    if (!c) return;
+    ui_clear(c, C_BG);
+    hud_t h;
+    fx_pane_reset();
+    pane_tick(&h, c, 400, 62, 0, 0);                     /* 기준 */
+    pane_tick(&h, c, 400, 61, 3, JUDGE_GOOD);            /* 3초 조금 앞에서 "좋아!" */
+    int y0 = fx_pane_stamp_y(FXP_ME);
+    T_CHECK(y0 >= 0);
+    int life = fxp_stamp_life(1, 1);
+    for (int a = 1; a < life; a++) {
+        pane_tick(&h, c, 400, 61 - a, 3, 0);
+        T_EQ_INT(fx_pane_stamp_y(FXP_ME), y0 + fxp_stamp_look(1, 1, a).dy);
+    }
+    pane_tick(&h, c, 400, 61 - life, 3, 0);
+    T_EQ_INT(fx_pane_stamp_y(FXP_ME), -1);               /* 사라졌다 */
+    /* 스테이지가 칸 위쪽 띠 바로 밑에 쓰는 한 줄(30째 줄까지. 음식 골라 먹기의 "이제 혼자서!", 보트 탈출의 "좋아요!")과
+     * 붙지 않는다: 가장 높이 떠오르는 PERFECT도 윤곽선까지 그 밑이다 */
+    pane_tick(&h, c, 400, 301, 6, 0);                    /* 틱이 되돌아갔다: 새 판의 기준 */
+    pane_tick(&h, c, 400, 300, 20, JUDGE_PERFECT);
+    int top = fx_pane_stamp_y(FXP_ME);
+    T_CHECK(top >= 0);
+    for (int a = 1; a < fxp_stamp_life(3, 1); a++) {
+        pane_tick(&h, c, 400, 300 - a, 20, 0);
+        int y = fx_pane_stamp_y(FXP_ME);
+        T_CHECK(y >= 0);
+        if (y >= 0 && y < top) top = y;
+    }
+    T_CHECK(top - 1 > 30);
+    /* 마지막 3초에 찍힌 도장은 큰 숫자 밑에 찍히고 그 자리에 머문다 */
+    pane_tick(&h, c, 400, 41, 20, 0);
+    pane_tick(&h, c, 400, 40, 26, JUDGE_GOOD);
+    int y1 = fx_pane_stamp_y(FXP_ME);
+    T_CHECK(y1 > y0);
+    pane_tick(&h, c, 400, 39, 26, 0);
+    T_EQ_INT(fx_pane_stamp_y(FXP_ME), y1);
+    fx_pane_reset();
+    T_EQ_INT(fx_pane_stamp_y(FXP_ME), -1);
+    canvas_free(c);
+}
+
 int main(void)
 {
     classify_me();
     classify_fly();
     hold_and_shake();
     stamps();
+    stamp_band();
     director();
     symbols();
     flash();

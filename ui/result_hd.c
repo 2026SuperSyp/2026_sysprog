@@ -379,7 +379,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         else snprintf(l1, sizeof l1, "%d점 모자라요", diff < 0 ? -diff : diff);
         if (r->next[me] == NEXT_BOSS) snprintf(l2, sizeof l2, "보스전 가요!");
         else if (r->next[me] == NEXT_SPECTATE) snprintf(l2, sizeof l2, "보스전 관전");
-        else if (r->lives[me] == 0) snprintf(l2, sizeof l2, "부활전이에요");
+        else if (r->next[me] == NEXT_ROUND && r->lives[me] == 0) snprintf(l2, sizeof l2, "부활전이에요");
         float w1 = tx_w(TS_T, l1), w2 = tx_w(TS_T, l2);
         int bw = (int)ceilf(w1 > w2 ? w1 : w2) + 8;
         if (bw < 46) bw = 46;

@@ -647,7 +647,7 @@ static void food_pos(const side_t *s, int i, int *x, int *y)
     }
 }
 
-/* 콤보 상자의 가운데(cx)와 글자 줄의 위(cy). 상자는 가로 cx-22~cx+21, 세로 cy-3~cy+16을 덮는다 */
+/* 콤보 글자의 가운데(cx)와 글자 줄의 위(cy). 다른 글은 가로 cx-22~cx+21, 세로 cy-3~cy+16을 비켜 간다(글자와 테는 그 안이다) */
 static void combo_pos(const side_t *s, int *cx, int *cy)
 {
     int x = (int)s->x, hy = head_y(s);
@@ -782,12 +782,14 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
         ui_sprite(c, spr_person, x - ui_sprite_w(spr_person) / 2, fy - ui_sprite_h(spr_person), frame);
     }
 
-    if (tick_no < s->combo_until) {                             /* 콤보 */
-        int cx, cy;
+    if (tick_no < s->combo_until) {                             /* 콤보: 판 없이 검은 테와 아래 그림자를 두른 노란 글자 */
+        int cx, cy, tx;
         combo_pos(s, &cx, &cy);
-        ui_rect(c, cx - 22, cy, 44, 14, C_YELLOW);
-        ui_rect(c, cx - 18, cy - 3, 36, 20, C_YELLOW);
-        ui_text(c, cx - ui_text_w("콤보!") / 2, cy + 1, "콤보!", C_RED);
+        tx = cx - ui_text_w("콤보!") / 2;
+        for (int dy = -1; dy <= 2; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+                if (dx || dy) ui_text(c, tx + dx, cy + 1 + dy, "콤보!", C_BLACK);
+        ui_text(c, tx, cy + 1, "콤보!", C_YELLOW);
     }
     /* 머리 위: 웩의 이유, 또는 초파리가 맛보고 거부함. 머리에서 튕겨 나가는 음식보다 조금 위에 쓴다 */
     color_t mcol;
