@@ -314,8 +314,8 @@ brain-check: $(B)/brain_groups
 	@if [ "$(BRAIN)" = real ] && [ -f data/brain.bin ]; then $(B)/brain_groups data/raw data --if-stale; fi
 
 # 그 스테이지가 서버에서도 도는지 본다. 포트 4670을 쓴다.
-test-stage: need-stage all
-	@SSP_BUILD=$(B) sh tests/stage.sh $(STAGE) $(or $(PORT),4670) $(or $(BRAIN),fast)
+test-stage: need-stage all $(B)/tests/scn_stage
+	@SSP_BUILD=$(B) $(B)/tests/scn_stage $(STAGE) $(or $(PORT),4670) $(or $(BRAIN),fast)
 
 # 자극의 세기별로 뇌의 반응을 표로 본다. BRAIN=real이면 진짜 뇌의 표도 찍는다
 brain-table:
