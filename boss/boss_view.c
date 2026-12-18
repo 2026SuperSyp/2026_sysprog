@@ -133,13 +133,6 @@ int boss_view_wave_warn(const boss_snap_t *b)
     return b->fly.wave_in;
 }
 
-int boss_view_phase2_age(const boss_snap_t *b)
-{
-    int left = b->hold & BOSS_HOLD_TICKS;
-    if ((b->hold & ~BOSS_HOLD_TICKS) != BOSS_HOLD_PHASE2 || left < 1 || left > BOSS_PHASE2_HOLD) return -1;
-    return BOSS_PHASE2_HOLD - left;
-}
-
 int boss_view_finisher(const boss_snap_t *b)
 {
     int alive = 0;
@@ -815,19 +808,6 @@ static void draw_outcome(canvas_t *c, const boss_snap_t *b, int end_ms)
     ui_text(c, (VW - sw) / 2, by + 26, sub, C_TEXT);
 }
 
-/* 2페이즈 앞의 멈춤: 처음 6틱은 그대로 두고, 그 뒤에 가운데의 검은 띠에 "2페이즈"를 찍는다(boss_view_hd.c의 draw_phase2) */
-static void draw_phase2(canvas_t *c, int age)
-{
-    if (age < 6) return;
-    const char *sub = "초파리가 쫓아온다! 한 명만 살아도 이긴다";
-    int cy = VY + VH * 2 / 5, sw = ui_text_w(sub);
-    ui_rect(c, 0, cy - 22, VW, 46, C_BLACK);
-    ui_rect(c, 0, cy - 22, VW, 1, C_YELLOW);
-    ui_rect(c, 0, cy + 23, VW, 1, C_YELLOW);
-    compose_shout(c, VW / 2, cy - 19, VW - 8, "2페이즈", C_YELLOW);
-    ui_text(c, (VW - sw) / 2, cy + 8, sub, C_TEXT);
-}
-
 /* 3D 화면 위에 얹는 것: 손에 든 무기, 가운데 표시, 작은 지도, 뇌 표시, 짧은 키 안내, 알림, 상태 줄, 결과.
  * 얹는 면의 좌표로 그린다(set_view를 얹는 면의 크기로 부른 뒤). eye_ang은 지금 보는 눈의 방향이다 */
 static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v, int eye, float eye_ang)
@@ -840,7 +820,6 @@ static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v
         draw_outcome(c, b, v->end_ms);
         return;
     }
-    int p2 = boss_view_phase2_age(b);
     if (eye == v->me && b->p[eye].alive) {
         /* 가운데 표시. 방금 맞혔으면 빨갛고, 살금살금이 켜져 있으면 하늘색이다 */
         const int a = 3 * BIG, cx = VW / 2, cy = VY + VH / 2;
@@ -851,7 +830,7 @@ static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v
     }
     draw_minimap(c, b, v, eye, eye_ang);
     int left = draw_brain_box(c, b, v), right = VW - BOSS_MAP * 2 * BIG - 6;
-    if (eye == v->me && b->p[eye].alive && b->outcome == BOSS_GOING && p2 < 0) draw_legend(c, b->p[eye].sneak);
+    if (eye == v->me && b->p[eye].alive && b->outcome == BOSS_GOING) draw_legend(c, b->p[eye].sneak);
 
     /* 알림: 내가 맞았다(테두리), 돌진이 나를 겨눈다, 날갯짓, 끈끈이에 붙었다 */
     if (v->hurt_ms >= 0 && v->hurt_ms < 300) {
@@ -868,7 +847,7 @@ static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v
     else if (b->fly.feeding) { note = "먹고 있다! C 살금살금"; note_col = C_GOOD; }
     else if (b->fly.stun) note = "붙었다! 지금이다";
     else if (b->fly.air) note = "달아났다! C 살금살금";
-    if (note && b->outcome == BOSS_GOING && p2 < 0) {   /* 가운데에 놓되, 왼쪽의 뇌 표시와 오른쪽의 작은 지도를 피한다 */
+    if (note && b->outcome == BOSS_GOING) {             /* 가운데에 놓되, 왼쪽의 뇌 표시와 오른쪽의 작은 지도를 피한다 */
         int w = ui_text_w(note), x = (VW - w) / 2;
         if (x + w > right) x = right - w;
         if (x < left + 2) x = left + 2;
@@ -876,7 +855,6 @@ static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v
         ui_text(c, x, VY + 4, note, note_col);
     }
     draw_bars(c, b, v, eye);
-    if (p2 >= 0) draw_phase2(c, p2);
     draw_outcome(c, b, v->end_ms);
 }
 
@@ -891,7 +869,7 @@ static void fill_oval(canvas_t *c, float cx, float cy, float rx, float ry, color
 }
 
 /* 보스전이 시작하기 전의 등장 컷(240x134). 픽셀 그림으로 보낼 때는 boss_view_warning_hd(boss_intro_hd.c)가 따로 그린다 */
-static void draw_warning(canvas_t *c, int age_ms, int hp)
+static void draw_warning(canvas_t *c, int age_ms, int hp, int phase2)
 {
     float t = (float)age_ms / 1000.0f, s = 0.35f + 0.65f * (t < 1.6f ? t / 1.6f : 1.0f), cx = SCREEN_W * 0.5f, cy = SCREEN_H * 0.60f;
     int blink = (int)(t * 5.0f) & 1, off = (int)(t * 40.0f);
@@ -912,7 +890,7 @@ static void draw_warning(canvas_t *c, int age_ms, int hp)
             for (int x = 0; x < SCREEN_W; x++) ui_px(c, x, y, ((x + y + (band ? -off : off)) / 5) & 1 ? C_YELLOW : C_BLACK);
     }
     compose_shout(c, SCREEN_W / 2, 16, SCREEN_W - 8, "WARNING", blink ? C_WHITE : C_RED);
-    const char *sub = "거대 초파리 출현!";
+    const char *sub = phase2 ? "보스전 2페이즈: 3D 싸움" : "거대 초파리 출현!";
     ui_text(c, (SCREEN_W - ui_text_w(sub)) / 2, 42, sub, C_TEXT);
     float fill = t < 0.5f ? 0.0f : (t > 1.7f ? 1.0f : (t - 0.5f) / 1.2f);   /* 초파리 체력 막대가 차오른다 */
     char line[32];
@@ -936,13 +914,13 @@ void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v)
     if (b->outcome == BOSS_GOING && (v->help || b->tick == 0)) {
         int warn = b->tick == 0 && !v->help && v->age_ms < BOSS_VIEW_WARN_MS;     /* 처음 2초는 등장 컷 */
         if (scale == 1) {
-            if (warn) draw_warning(full, v->age_ms, b->fly.hp);
+            if (warn) draw_warning(full, v->age_ms, b->fly.hp, v->phase2);
             else draw_guide(full, b->tick == 0, v->age_ms, &v->keys);
             return;
         }
         if (!card) card = canvas_new(SCREEN_W, SCREEN_H);
         if (!card) return;
-        if (warn) draw_warning(card, v->age_ms, b->fly.hp);
+        if (warn) draw_warning(card, v->age_ms, b->fly.hp, v->phase2);
         else draw_guide(card, b->tick == 0, v->age_ms, &v->keys);
         canvas_blit_scaled(full, 0, 0, card, scale);
         return;

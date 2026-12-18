@@ -1,11 +1,12 @@
-/* 보스전의 고장 대비. 보스전 도중에 참가자가 나가거나 뇌가 죽거나 멈춰도 판이 끝까지 가는지 본다.
+/* 보스전의 고장 대비. 보스전의 3D 싸움(2페이즈) 도중에 참가자가 나가거나 뇌가 죽거나 멈춰도 판이 끝까지 가는지 본다.
+ * 그 앞의 1페이즈(초파리 추격) 도중의 일은 tests/scn_phase2.c가 본다.
  *   build/dev/tests/scn_boss [포트]      포트부터 4개를 쓴다(기본 4660~4663). 네 경우가 동시에 돈다(프로세스를 나눠서)
- *   a. 참가자 한 명이 보스전이 시작되자 나간다: 남은 사람으로 보스전이 끝나고 랭킹까지 간다
- *   b. 모두 나간다: 서버는 로비로 돌아가고, 새로 온 사람들로 한 판이 끝까지 간다(보스전 시작 2번, 끝 1번)
- *   c. 보스전 도중에 뇌를 죽인다(kill -9): 서버가 뇌를 다시 띄우고 보스전이 끝난다
- *   d. 보스전 도중에 뇌를 멈춘다(SIGSTOP): 감시 스레드가 알아채 다시 띄우고 보스전이 끝난다. 멈춘 뇌가 남지 않는다
+ *   a. 참가자 한 명이 3D 싸움이 시작되자 나간다: 남은 사람으로 보스전이 끝나고 랭킹까지 간다
+ *   b. 3D 싸움 도중에 모두 나간다: 서버는 로비로 돌아가고, 새로 온 사람들로 한 판이 끝까지 간다(보스전 시작 2번, 끝 1번)
+ *   c. 3D 싸움 도중에 뇌를 죽인다(kill -9): 서버가 뇌를 다시 띄우고 보스전이 끝난다
+ *   d. 3D 싸움 도중에 뇌를 멈춘다(SIGSTOP): 감시 스레드가 알아채 다시 띄우고 보스전이 끝난다. 멈춘 뇌가 남지 않는다
  *   모든 경우에 서버가 0으로 끝나고, 서버 로그에 메모리 검사 오류가 없고, 공유 메모리가 남지 않아야 한다
- * 미니게임 라운드는 짧게(1라운드 100틱) 하고, 보스전은 틱 사이를 10ms로 해서 몇 초 동안 이어지게 한다.
+ * 미니게임 라운드와 추격은 짧게(100틱) 하고, 3D 싸움은 틱 사이를 10ms로 해서 몇 초 동안 이어지게 한다.
  * 나가는 사람은 검사용 접속자(tests/fail_peer.c)가 한다. 경우마다 결과를 build/logs/boss_<경우>.result에 적고 모아 찍는다 */
 #include "scn.h"
 
@@ -123,7 +124,7 @@ static void case_b(int port)
     pid_t b1 = bot("b", port, "GONE1");
     scn_sleep_ms(200);
     pid_t b2 = bot("b", port, "GONE2");
-    if (!scn_wait_line(log, "보스전 시작", 30)) add(" 보스전이 시작되지 않음");
+    if (!scn_wait_line(log, "보스전 2페이즈(3D 싸움) 시작", 40)) add(" 3D 싸움이 시작되지 않음");
     kill(b1, SIGKILL);
     kill(b2, SIGKILL);
     scn_wait(b1);
@@ -153,7 +154,7 @@ static void brain_case(const char *name, int port, int sig, const char *must, co
     pid_t b1 = bot(name, port, "BOT1");
     scn_sleep_ms(200);
     pid_t b2 = bot(name, port, "BOT2");
-    if (!scn_wait_line(log, "보스전 시작", 30)) add(" 보스전이 시작되지 않음");
+    if (!scn_wait_line(log, "보스전 2페이즈(3D 싸움) 시작", 40)) add(" 3D 싸움이 시작되지 않음");
     scn_sleep_ms(300);
     pid_t bp = scn_child(sv, "brain_proc", NULL);
     if (!(bp && kill(bp, sig) == 0)) add(" 뇌 프로세스를 찾지 못함");

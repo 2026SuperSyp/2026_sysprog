@@ -23,7 +23,8 @@ typedef struct {
 } lobby_state_t;
 
 enum { NEXT_ROUND = 0, NEXT_SPECTATE = 1, NEXT_BOSS = 2,
-       NEXT_END = 3 };             /* 랭킹으로 끝난다: 보스전이 이미 지났거나(2페이즈의 판정) 없다 */
+       NEXT_END = 3,               /* 랭킹으로 끝난다: 보스전이 없다 */
+       NEXT_FIGHT = 4 };           /* 보스전 1페이즈(추격)의 판정: 다음은 3D 싸움(2페이즈). 물렸으면 체력이 하나 깎였다 */
 
 /* 판정. 목록은 이번 라운드에 뛴 사람이다. 승패는 passed를 그대로 쓴다. */
 typedef struct {

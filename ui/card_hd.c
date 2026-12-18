@@ -9,7 +9,7 @@
  *   오른쪽   게임 이름(픽셀 글자, 가장 크게), 몇째 판과 할 일, 시프봇의 흰 말풍선(규칙 세 줄을 한 글자씩 말하고, 맨 밑 줄에
  *            누를 키와 하는 일), 그 밑 왼쪽에 시프봇, 오른쪽 땅 위에 참가자들(그 사람 색 옷)과 초파리가 서 있다.
  *            준비하면 깡충 뛰고 머리 위에 체크. 내가 아직이면 내 머리 위에 SPACE 자판이 깜빡인다. 빈 자리는 비우고,
- *            이번 판에 뛰지 않는 사람(보스전 2페이즈에서 쓰러진 사람)은 흐리게 "관전"
+ *            이번 판에 뛰지 않는 사람(보스전에서 기회가 없어 관전하는 사람)은 흐리게 "관전"
  *   넘김     앞 화면(보통 판정 화면)이 아래로 떨어지고(art_card_drop), 내 칸이 왼쪽에서, 오른쪽이 오른쪽에서 들어온다
  *   카운트다운(art_count)  hd.h에 적은 차례. 시프봇은 진행 화면에서 서는 자리로 뛰어가 그대로 진행 화면의 진행자가 된다
  * 읽는 글은 매끈한 글자(tx, Freesentation), 큰 이름과 숫자와 한마디만 픽셀 글자(Galmuri11 Bold)다. 글자를 색 판에 얹는 것은
@@ -557,7 +557,7 @@ static void draw_card(image_t *im, const art_card_t *c, const card_opt_t *o)
     if (tw <= PX_GW - 6 - x0) px_text_x2(p, x0 + dxo + tw / 2, 5, title, &tk);
     else px_text(p, x0 + dxo, 10, title, &tk);
     char rbuf[48];
-    if (c->phase2) snprintf(rbuf, sizeof rbuf, "보스전 2페이즈");
+    if (c->phase2) snprintf(rbuf, sizeof rbuf, "보스전 1페이즈");
     else snprintf(rbuf, sizeof rbuf, "%d/%d판", c->round, c->n_rounds);
     tx_ink_t rk = { lighten(SKY, 0.85f), INK, 1, 1, 1 };
     float rw = tx(p, (float)(x0 + dxo), 31.0f, TS, rbuf, &rk);

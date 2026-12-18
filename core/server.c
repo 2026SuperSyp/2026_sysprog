@@ -1,10 +1,11 @@
 /* 서버. 접속을 받고, 게임의 단계를 진행하고, 라운드마다 스테이지 프로세스를 띄운다.
  *
  *   build/dev/server [--port=N] [--order=이름,이름,...] [--rounds=N] [--seed=N]
- *                    [--brain=fast|slow|real] [--fast] [--once] [--brain-inproc] [--brain-strict] [--boss=초] [--phase2=비율]
+ *                    [--brain=fast|slow|real] [--fast] [--once] [--brain-inproc] [--brain-strict] [--boss=초] [--chase=초]
  *                    [--lives=N]   처음 기회 수(기본 3). 시연 녹화처럼 끝까지 보여 줘야 할 때 늘린다
  *   검사용: [--tick-ms=N] 틱 사이를 N ms로 한다(--fast여도 지킨다), [--ticks=N] 한 판을 N틱으로 한다,
- *           [--idle-ms=N] 말이 없는 접속을 N ms 뒤에 끊는다(기본 10초)
+ *           [--idle-ms=N] 말이 없는 접속을 N ms 뒤에 끊는다(기본 10초),
+ *           [--chase-stage=이름] 보스전 1페이즈(추격)에 stages/run 대신 띄울 스테이지(가짜 스테이지 t_bite 등)
  *
  * 스레드
  *   시그널 스레드        시그널을 기다렸다가 사건으로 넘긴다
@@ -29,9 +30,10 @@
  * --brain-inproc을 주면 전처럼 스테이지 안에서 계산한다.
  * 뇌가 뜨지 못하면 규칙으로 움직이는 뇌(fast)로 바꿔 이어 간다. --brain-strict를 주면 바꾸지 않는다(core/brain_sup.h).
  *
- * 마지막 라운드 뒤에 살아남은 사람이 있으면 보스전을 한다(아래 "보스전"). --boss=초 로 길이를 바꾸고, 0이면 건너뛴다.
- * 보스전에서 초파리의 체력이 처음의 절반(boss/config.ini의 phase2_hp) 이하가 되면 2페이즈(stages/run)로 넘어간다.
- * --phase2=비율 로 그 기준을 바꾼다. 1이면 보스전이 시작되자마자 넘어가고, 0이면 2페이즈가 없다.
+ * 마지막 라운드 뒤에 살아남은 사람이 있으면 보스전을 한다(아래 "보스전"). 1페이즈는 초파리 추격(stages/run)이고
+ * 2페이즈는 3D 싸움이다. 추격에서 물린 사람은 체력이 하나 깎인 채로 3D 싸움에 들어간다.
+ * --boss=초 로 3D 싸움의 길이를 바꾸고, 0이면 보스전을 건너뛴다. --chase=초 로 추격의 길이를 바꾸고(boss/config.ini의
+ * chase_ticks), 0이면 추격 없이 바로 3D 싸움을 한다.
  *
  * 미니게임 라운드에서 초파리와 비긴 사람은 판정 전에 연장전("먼저 1점", 아래 "연장전", 규칙은 core/late.h)을 한다.
  * 판이 끝나면 랭킹 앞에서 숨은 보너스(core/awards.h)를 정해 누적 점수에 더하고 공개한다(give_awards). */
@@ -106,12 +108,13 @@ static struct {
     int n_order;
     int card_ms, ready_ms, verdict_ms, rank_ms;
     int tick_ms, ticks;              /* 검사용. 0이면 쓰지 않는다 */
-    int boss_sec;                    /* 보스전 길이(초). 음수이면 boss/config.ini의 값, 0이면 보스전을 건너뛴다 */
-    float phase2;                    /* 2페이즈로 넘어가는 초파리 체력의 비율. 음수이면 boss/config.ini의 값(phase2_hp), 0이면 2페이즈가 없다 */
+    int boss_sec;                    /* 보스전 3D 싸움의 길이(초). 음수이면 boss/config.ini의 값, 0이면 보스전을 건너뛴다 */
+    int chase_sec;                   /* 보스전 1페이즈(초파리 추격)의 길이(초). 음수이면 boss/config.ini의 값(chase_ticks),
+                                        0이면 추격 없이 바로 3D 싸움을 한다 */
     int idle_ms;                     /* 말이 없는 접속을 끊는 시간. 검사에서 --idle-ms=N 으로 줄인다 */
     int rejoin_ms;                   /* 끊긴 사람의 자리를 남겨 두는 시간. 0이면 끊기는 즉시 나간 것으로 한다(--rejoin-ms=N) */
     int lives;                       /* 처음 기회 수(--lives=N). 기본 3 */
-} opt = { PROTO_PORT, 4, 0, 0, 0, "fast", {{0}}, 0, 3000, 2000, 3000, FXB_RANK_MS, 0, 0, -1, -1.0f, IDLE_WAIT_MS, REJOIN_WAIT_MS, 3 };
+} opt = { PROTO_PORT, 4, 0, 0, 0, "fast", {{0}}, 0, 3000, 2000, 3000, FXB_RANK_MS, 0, 0, -1, -1, IDLE_WAIT_MS, REJOIN_WAIT_MS, 3 };
 /* 판정은 3초다. 판정 화면이 점수를 세고, 승패를 띄우고, 보너스를 한 줄씩 보여 준 뒤 마지막 1초는 가만히 둔다 */
 
 static int64_t now_ms(void)
@@ -721,10 +724,9 @@ static struct {
 } ot;
 static void ot_abort(void);
 static awards_msg_t aw_msg;                  /* 이번 판의 숨은 보너스(판이 끝날 때 정한다, give_awards) */
-static int phase2_on;                        /* 지금 도는 스테이지는 보스전의 2페이즈다(아래 "보스전") */
-static int phase2_done;                      /* 이번 보스전에서 2페이즈를 이미 했다(또는 하지 못했다) */
-static int phase2_hold;                      /* 2페이즈로 넘어가기 전에 싸움을 멈춰 둔 남은 틱(boss.h의 BOSS_PHASE2_HOLD) */
-static void phase2_abort(void);
+static int chase_on;                         /* 지금의 규칙 설명, 스테이지, 판정은 보스전 1페이즈(초파리 추격)다(아래 "보스전") */
+static int chase_hp[PROTO_SEATS];            /* 1페이즈에 든 자리마다 2페이즈(3D 싸움)에 들고 갈 체력. 안 든 자리는 0 */
+static void chase_abort(void);
 
 /* 그 자리에 사람이 있는 것으로 치는가. 접속해 있거나, 끊겼지만 아직 기다려 주는 중이다 */
 static int present(int s)
@@ -754,7 +756,7 @@ static void send_phase(void)
     memset(&m, 0, sizeof m);
     int64_t now = now_ms();
     m.phase = (uint8_t)phase;
-    m.round = phase == PH_LOBBY ? 0 : (uint8_t)(phase2_on ? opt.n_rounds : round_no + 1);
+    m.round = phase == PH_LOBBY ? 0 : (uint8_t)(chase_on ? opt.n_rounds : round_no + 1);
     m.n_rounds = (uint8_t)opt.n_rounds;
     m.ms_left = deadline > now ? (uint32_t)(deadline - now) : 0;
     if (phase == PH_PLAY) m.ms_left = (uint32_t)((st.info.n_ticks - st.ticks_sent) * TICK_MS);
@@ -770,13 +772,14 @@ static void send_phase(void)
         m.ready[s] = (uint8_t)(phase == PH_CARD ? (seats[s].used && seats[s].pane >= 0 && (seats[s].skip || seats[s].bot))
                                                 : seats[s].ready);
         m.lives[s] = (uint8_t)(seats[s].lives < 0 ? 0 : seats[s].lives);
+        if (chase_on && chase_hp[s] > 0) m.lives[s] = (uint8_t)chase_hp[s];   /* 1페이즈에서는 3D 싸움에 들고 갈 체력 */
         m.passed[s] = (uint8_t)seats[s].passed;
         m.revived[s] = (uint8_t)seats[s].revived;
         m.score[s] = seats[s].score;
         m.total[s] = seats[s].total;
         m.bonus[s] = seats[s].bonus;
         m.bonus_flags[s] = (uint8_t)seats[s].bonus_flags;
-        if (!phase2_on) {                            /* 보스전 2페이즈의 판정에는 연승과 콤보를 싣지 않는다(보너스가 없다) */
+        if (!chase_on) {                             /* 보스전 1페이즈의 판정에는 연승과 콤보를 싣지 않는다(보너스가 없다) */
             m.streak[s] = (uint8_t)(seats[s].streak > 255 ? 255 : seats[s].streak);
             m.max_combo[s] = (uint8_t)(seats[s].combo.max_combo > 255 ? 255 : seats[s].combo.max_combo);
         }
@@ -787,7 +790,8 @@ static void send_phase(void)
     memcpy(m.rule, st.info.rule, sizeof m.rule);
     memcpy(m.controls, st.info.controls, sizeof m.controls);
     memcpy(m.verb, st.info.verb, sizeof m.verb);
-    m.flags = (uint8_t)(st.info.flags & 0x7fu);        /* INFO_SCORE_AT_END: 진행 화면이 마지막 10초의 1.2배를 알리지 않는다 */
+    m.flags = (uint8_t)(st.info.flags & 0x3fu);        /* INFO_SCORE_AT_END: 진행 화면이 마지막 10초의 1.2배를 알리지 않는다 */
+    if (chase_on) m.flags |= PHASE_F_CHASE;            /* 보스전 1페이즈: 갈림길, 규칙 카드의 머리말, 판정의 다음 갈 곳 */
     if (opt.boss_sec == 0) m.flags |= PHASE_F_NO_BOSS; /* 보스전이 없는 판: 판정 화면이 보스전을 말하지 않는다 */
     for (int i = 0; i < MAX_CONN; i++) {
         if (!members[i].in) continue;
@@ -861,7 +865,7 @@ static void to_lobby(void)
     stage_kill();
     if (opt.once && game_over) exit(0);
     memset(&st.info, 0, sizeof st.info);
-    phase2_on = ot.on = 0;
+    chase_on = ot.on = 0;
     phase = PH_LOBBY;
     deadline = 0;
     for (int s = 0; s < PROTO_SEATS; s++) {
@@ -930,10 +934,10 @@ static void stage_failed(const char *why)
         ot_abort();
         return;
     }
-    if (phase2_on) {                             /* 2페이즈의 스테이지가 고장 났다. 1페이즈로 돌아가 끝까지 싸운다 */
-        fprintf(stderr, "서버: 2페이즈 스테이지가 %s. 보스전을 이어 갑니다\n", why);
+    if (chase_on) {                              /* 보스전 1페이즈(추격)의 스테이지가 고장 났다. 체력을 깎지 않고 3D 싸움으로 간다 */
+        fprintf(stderr, "서버: 보스전 1페이즈 스테이지가 %s. 체력을 깎지 않고 3D 싸움으로 갑니다\n", why);
         stage_kill();
-        phase2_abort();
+        chase_abort();
         return;
     }
     fprintf(stderr, "서버: 스테이지가 %s. 이 라운드는 무효입니다\n", why);
@@ -946,17 +950,20 @@ static void stage_failed(const char *why)
  * 정해진 시간이 지나면 넘어가던 것을, 이번 판에 뛰는 사람이 모두 스페이스를 눌러야 넘어가게 했다(다 읽기 전에 시작해
  * 버리지 않게). 봇은 처음부터 누른 것으로 친다. 사람이 아무도 없거나 검사용 빠른 모드(--fast)면 전처럼 opt.card_ms가
  * 지나면 넘어간다. 자리를 비운 사람 때문에 멈추지 않게 CARD_WAIT_MS가 지나면 넘어간다. 앞 판에서 누르던 스페이스가
- * 그대로 들어오지 않게 처음 CARD_MIN_MS 동안 누른 것은 세지 않는다 */
+ * 그대로 들어오지 않게 처음 CARD_MIN_MS 동안 누른 것은 세지 않는다.
+ * 보스전 1페이즈의 규칙 설명은 클라이언트가 그 앞에 갈림길("보스전 진출!", GATE_MS)을 먼저 띄운다. 그동안은 카드가 뜬 것으로
+ * 치지 않는다(start_card의 lead_ms) */
 #define CARD_WAIT_MS  60000
 #define CARD_MIN_MS   800
-static int64_t card_at;                      /* 규칙 설명이 뜬 때 */
+static int64_t card_at;                      /* 규칙 설명이 뜬 때(앞에 갈림길이 있으면 그것이 끝난 때) */
 
 static int card_done(int s)                  /* 이 자리는 넘어가도 된다고 했다(눌렀거나, 봇이거나, 이번 판에 안 뛴다) */
 {
     return !seats[s].used || !seats[s].connected || seats[s].pane < 0 || seats[s].bot || seats[s].skip;
 }
 
-static void start_card(void)
+/* lead_ms: 카드 앞에 클라이언트가 띄우는 것(갈림길)의 길이. 그만큼 늦게 뜬 것으로 친다 */
+static void start_card(int lead_ms)
 {
     int humans = 0;
     for (int s = 0; s < PROTO_SEATS; s++) {
@@ -964,17 +971,18 @@ static void start_card(void)
         humans += seats[s].used && seats[s].connected && seats[s].pane >= 0 && !seats[s].bot;
     }
     phase = PH_CARD;
-    card_at = now_ms();
+    card_at = now_ms() + lead_ms;
     deadline = card_at + (humans > 0 && !opt.fast ? CARD_WAIT_MS : opt.card_ms);
     send_phase();
 }
 
-/* 모두 눌렀으면 바로 넘어간다. 누가 누르거나 나갈 때 부른다 */
+/* 모두 눌렀으면 바로 넘어간다. 누가 누르거나 나갈 때 부른다. 카드가 아직 뜨지 않았으면(갈림길) 뜰 때까지는 둔다 */
 static void card_check(void)
 {
     if (phase != PH_CARD) return;
     for (int s = 0; s < PROTO_SEATS; s++) if (!card_done(s)) return;
-    deadline = now_ms();
+    int64_t now = now_ms();
+    deadline = now > card_at ? now : card_at;
 }
 
 /* 이번 라운드의 스테이지 이름. 연장전도 같은 스테이지를 띄운다 */
@@ -998,7 +1006,7 @@ static void start_round(void)
         return;
     }
     fly_score = 0;
-    start_card();
+    start_card(0);
 }
 
 static int skip_to_boss;                     /* 이번 판은 미니게임 없이 바로 보스전으로 간다(방장의 B) */
@@ -1047,7 +1055,7 @@ static void start_game(void)
 }
 
 /* 보너스: 판정 때 누적 점수에만 더한다(규칙과 값은 core/combo.h). 이번 라운드 점수와 승패는 그대로다.
- * 연승은 미니게임 라운드를 이긴 수를 센다. 지면 0이 된다. 보스전 2페이즈의 판정에서는 부르지 않는다(연승도 세지 않는다).
+ * 연승은 미니게임 라운드를 이긴 수를 센다. 지면 0이 된다. 보스전 1페이즈의 판정에서는 부르지 않는다(연승도 세지 않는다).
  * 나간 사람(접속이 끊긴 사람)과, 그 라운드의 화면을 하나도 받지 못한 자리(combo.have가 0)에는 주지 않는다 */
 static void award_bonus(int s)
 {
@@ -1069,14 +1077,15 @@ static void award_bonus(int s)
     fprintf(stderr, "서버: %s 님 보너스 +%d (%s), 누적 %d\n", p->name, b.amount, why, p->total);
 }
 
-/* 판정. 라운드의 결과(rd)로 승패와 기회, 누적 점수, 보너스를 정한다. 미니게임 라운드이면 숨은 보너스의 기록도 남긴다 */
+/* 판정. 라운드의 결과(rd)로 승패와 기회, 누적 점수, 보너스를 정한다. 미니게임 라운드이면 숨은 보너스의 기록도 남긴다.
+ * 보스전 1페이즈(추격)의 판정이면 기회 대신 3D 싸움에 들고 갈 체력(chase_hp)을 정한다 */
 static void enter_verdict(void)
 {
     for (int s = 0; s < PROTO_SEATS; s++) {
         int before = seats[s].total;
         seats[s].bonus = seats[s].bonus_flags = 0;
         if (!seats[s].used || seats[s].pane < 0) {
-            if (!phase2_on) {
+            if (!chase_on) {
                 seats[s].streak = 0;                         /* 이번 라운드를 뛰지 않았다. 연승이 끊긴다 */
                 award_snap(&seats[s].aw, before, before);
             }
@@ -1086,12 +1095,22 @@ static void enter_verdict(void)
         /* 높으면 이긴 것이다. 같으면 연장전에서 지지 않은 것이 이긴 것이다(연장전을 하지 않았으면 사람이 이긴다).
          * 도중에 나간 사람은 진 것으로 한다 */
         seats[s].passed = seats[s].connected && (rd.score[s] > rd.fly || (rd.score[s] == rd.fly && rd.ot[s] != OT_LOST));
-        /* 기회가 0인 사람(부활전)은 이기면 기회 1개로 돌아오고 지면 0 그대로다. 보스전 2페이즈에는 부활이 없다 */
-        seats[s].revived = !phase2_on && seats[s].lives <= 0 && seats[s].passed;
-        if (seats[s].revived) seats[s].lives = 1;
-        else if (!seats[s].passed && seats[s].lives > 0) seats[s].lives--;
+        if (chase_on) {
+            /* 보스전 1페이즈: 진 사람은 초파리에게 물렸다. 탈락하지 않고 체력이 하나 깎인 채로(최소 1) 3D 싸움에 간다.
+             * 미니게임의 기회와 부활은 건드리지 않는다 */
+            seats[s].revived = 0;
+            int bitten_hp = BOSS_START_HP - 1;
+            chase_hp[s] = seats[s].passed ? BOSS_START_HP : (bitten_hp < 1 ? 1 : bitten_hp);
+            fprintf(stderr, "서버: 보스전 1페이즈 %s 님 %s (3D 싸움 체력 %d)\n", seats[s].name,
+                    seats[s].passed ? "안 물림" : "물림", chase_hp[s]);
+        } else {
+            /* 기회가 0인 사람(부활전)은 이기면 기회 1개로 돌아오고 지면 0 그대로다 */
+            seats[s].revived = seats[s].lives <= 0 && seats[s].passed;
+            if (seats[s].revived) seats[s].lives = 1;
+            else if (!seats[s].passed && seats[s].lives > 0) seats[s].lives--;
+        }
         seats[s].total += seats[s].score;
-        if (!phase2_on) {
+        if (!chase_on) {
             award_bonus(s);
             award_snap(&seats[s].aw, before, seats[s].total);
             award_note_round(&seats[s].aw, seats[s].connected, seats[s].combo.max_combo, seats[s].passed,
@@ -1106,12 +1125,23 @@ static void enter_verdict(void)
 }
 
 /* ---- 보스전 ------------------------------------------------------------------ */
-/* 마지막 라운드 뒤에 살아남은 참가자들이 초파리와 싸운다. 계산은 boss/boss.c가 하고, 여기서는 틱마다
- * 자극을 뇌에 넣고 반응을 받아 한 틱을 진행한 뒤 상태를 모두에게 보낸다. 뇌는 스테이지와 같은 창구
- * (brain/brain_api.c)로 쓴다. 뇌 프로세스가 떠 있으면 공유 메모리로, 없으면(--brain-inproc) 서버 안에서 계산한다.
- * 참가자 번호는 자리의 pane에 둔다(미니게임의 칸 번호와 같은 자리다). */
+/* 마지막 라운드 뒤(또는 방장의 B)에 기회가 남은 참가자들(3명까지)이 두 단계로 초파리와 싸운다.
+ *   1페이즈 초파리 추격: 스테이지 stages/run을 한 판(boss/config.ini의 chase_ticks, 30초) 돌린다. 갈림길("보스전 진출!"),
+ *     규칙 설명, READY GO, 판정까지 미니게임 한 라운드와 같은 길로 간다. 물린 사람(판정에서 진 사람)은 탈락하지 않고
+ *     체력이 하나 깎인 채로(최소 1) 2페이즈에 들어간다. 모두 물려도 2페이즈는 한다.
+ *   2페이즈 3D 싸움: 계산은 boss/boss.c가 하고, 여기서는 틱마다 자극을 뇌에 넣고 반응을 받아 한 틱을 진행한 뒤 상태를
+ *     모두에게 보낸다. 초파리의 체력을 0으로 만들면 참가자가 이기고, 모두 쓰러지거나 시간이 다 되면 초파리가 이긴다.
+ * 추격의 스테이지를 띄우지 못하거나 도중에 고장 나면 체력을 깎지 않고 바로 3D 싸움으로 간다(chase_abort).
+ * 뇌는 스테이지와 같은 창구(brain/brain_api.c)로 쓴다. 뇌 프로세스가 떠 있으면 공유 메모리로, 없으면(--brain-inproc)
+ * 서버 안에서 계산한다.
+ * 참가자 번호는 자리의 pane에 둔다(미니게임의 칸 번호와 같은 자리다). 추격의 칸 번호도 같은 것을 쓴다. */
 static brain_mode_t boss_brain = BRAIN_FAKE_FAST;        /* 뇌 프로세스가 없을 때 서버 안에서 쓸 모델 */
 static int boss_over;                                    /* 승패가 났다. 결과를 보여 주는 동안은 틱을 더 돌리지 않는다 */
+static boss_cfg_t boss_cfg;                              /* 이번 보스전의 수치(boss/config.ini에 옵션을 덧씌운 것) */
+static int chase_shown;                                  /* 이번 보스전에서 1페이즈의 규칙 설명을 띄웠다. 클라이언트는 그 앞에
+                                                            갈림길을 보였으므로 3D 싸움 앞에는 다시 두지 않는다 */
+static const char *chase_stage = "run";                  /* 1페이즈의 스테이지. 검사용 --chase-stage=이름으로 바꾼다
+                                                            (tests/fail_peer.c의 가짜 스테이지 t_bite, t_biteall) */
 
 static void finish_game(void);
 
@@ -1145,7 +1175,6 @@ static void boss_send(const float *stim, const float *rate)
     boss_brain_msg_t head;
     uint8_t flags = 0;
     boss_snapshot(&boss, &snap);
-    if (phase2_hold > 0) snap.hold = (uint8_t)(BOSS_HOLD_PHASE2 | (phase2_hold & BOSS_HOLD_TICKS));
     memcpy(buf, &snap, sizeof snap);
     memset(&head, 0, sizeof head);
     for (int g = 0; stim && rate && g < BRAIN_GROUP_COUNT && g < PROTO_GROUPS; g++) {
@@ -1162,141 +1191,113 @@ static void boss_send(const float *stim, const float *rate)
         if (members[i].in) conn_post(i, members[i].gen, MSG_BOSS, flags, buf, (uint32_t)(sizeof snap + len), 1);
 }
 
-static void start_boss(void)
+/* 2페이즈(3D 싸움)를 시작한다. 보스전에 든 자리(pane이 있는 자리) 가운데 아직 자리에 있는 사람이 chase_hp의 체력으로
+ * 들어간다(1페이즈를 하지 않았거나 고장 났으면 모두 BOSS_START_HP). 1페이즈 도중에 나가 돌아오지 않은 사람은 빠진다 */
+static void start_fight(void)
 {
-    boss_cfg_t c;
     int n = 0, lives[BOSS_PLAYERS];
+    char hp_txt[48] = "";
     stage_kill();
-    ot.on = 0;                                       /* 연장전 도중에 방장이 B를 눌렀다 */
-    boss_cfg_load(&c, "boss/config.ini");
-    if (opt.boss_sec > 0) c.ticks = opt.boss_sec * 20;
-    if (opt.phase2 >= 0.0f) c.phase2_hp = opt.phase2;
+    chase_on = 0;
     for (int s = 0; s < PROTO_SEATS; s++) {
+        int in = seats[s].used && seats[s].pane >= 0 && present(s) && n < BOSS_PLAYERS;
         clear_round(&seats[s]);
         seats[s].pane = -1;
-        if (present(s) && seats[s].lives > 0 && n < BOSS_PLAYERS) {
-            seats[s].pane = n;
-            /* 남은 기회를 그대로 체력으로 주면 한두 판 진 사람들로는 이길 수 없었다(봇으로 3명이 2개씩일 때 승률 2.5%,
-             * 3개씩일 때 55%). 그래서 기회는 누가 보스전에 가는지만 정하고 체력은 모두 같게 준다 */
-            lives[n++] = BOSS_START_HP;
-        }
+        if (!in) continue;
+        seats[s].pane = n;
+        lives[n] = chase_hp[s] > 0 ? chase_hp[s] : BOSS_START_HP;
+        snprintf(hp_txt + strlen(hp_txt), sizeof hp_txt - strlen(hp_txt), "%s%d", n ? "," : "", lives[n]);
+        n++;
     }
     if (n == 0) { finish_game(); return; }
     boss_over = 0;
-    phase2_done = phase2_on = phase2_hold = 0;
-    boss_init(&boss, &c, game_seed ^ 0xB055u, n, lives);
+    boss_init(&boss, &boss_cfg, game_seed ^ 0xB055u, n, lives);
     brain_host_reset(game_seed, boss_brain);
     memset(&st.info, 0, sizeof st.info);
     snprintf(st.info.title, sizeof st.info.title, "보스전");
     fly_score = boss.fly.hp;
-    fprintf(stderr, "서버: 보스전 시작 (참가자 %d명, %d틱, 초파리 체력 %d)\n", n, c.ticks, boss.fly.hp);
+    fprintf(stderr, "서버: 보스전 2페이즈(3D 싸움) 시작 (참가자 %d명, %d틱, 초파리 체력 %d, 참가자 체력 %s)\n",
+            n, boss_cfg.ticks, boss.fly.hp, hp_txt);
     phase = PH_BOSS;
-    /* 첫 틱을 갈림길("보스전 진출!", GATE_MS)과 BOSS_INTRO_MS 뒤로 미룬다. 그 전에 처음 상태(tick 0)를 보내 두면
-     * 클라이언트가 갈림길, 등장 컷, 키 안내를 차례로 띄운다 */
-    deadline = now_ms() + (opt.fast ? 100 : GATE_MS + BOSS_INTRO_MS);
+    /* 첫 틱을 BOSS_INTRO_MS 뒤로 미룬다. 그 전에 처음 상태(tick 0)를 보내 두면 클라이언트가 등장 컷과 키 안내를 차례로
+     * 띄운다. 1페이즈의 규칙 설명을 띄우지 않았으면(추격이 없거나 띄우지 못했다) 갈림길("보스전 진출!", GATE_MS)이 그 앞에 온다 */
+    deadline = now_ms() + (opt.fast ? 100 : (chase_shown ? 0 : GATE_MS) + BOSS_INTRO_MS);
     send_phase();
     boss_send(NULL, NULL);
 }
 
-/* ---- 보스전 2페이즈 ----------------------------------------------------------
- * 초파리의 체력이 기준(boss/config.ini의 phase2_hp) 이하가 되면 싸움을 멈추고 스테이지 stages/run(초파리 추격)을
- * 한 판 돌린다. 규칙 설명, READY GO, 판정까지 미니게임 한 라운드와 같은 길로 간다. 판정이 끝나면 보스전의 승패를 정한다:
- * 한 명이라도 물리지 않았으면 참가자가 이기고, 물린 사람은 쓰러진 것으로 친다.
- * 스테이지의 칸 번호는 0부터 빈 번호 없이 줘야 하므로, 살아 있는 사람에게 새로 매기고 보스전의 번호는 적어 둔다 */
-static int phase2_p[PROTO_SEATS];                        /* 자리마다 보스전에서의 참가자 번호(없으면 -1) */
-
-static void phase2_restore(void)
-{
-    for (int s = 0; s < PROTO_SEATS; s++) seats[s].pane = phase2_p[s];
-    phase2_on = 0;
-}
-
-static void phase2_abort(void)
-{
-    phase2_restore();
-    memset(&st.info, 0, sizeof st.info);
-    snprintf(st.info.title, sizeof st.info.title, "보스전");
-    fly_score = boss.fly.hp;
-    phase = PH_BOSS;
-    deadline = now_ms();
-    send_phase();
-}
-
-static void start_phase2(void)
+/* 1페이즈(초파리 추격)를 시작한다. 보스전에 든 사람의 칸 번호(pane)를 그대로 스테이지의 칸으로 쓴다. 띄우지 못하면 바로 3D 싸움 */
+static void start_chase(void)
 {
     int n = 0;
-    for (int s = 0; s < PROTO_SEATS; s++) {
-        int p = seats[s].used ? seats[s].pane : -1;
-        phase2_p[s] = p;
-        seats[s].pane = (p >= 0 && boss.p[p].alive && present(s)) ? n++ : -1;
-    }
-    phase2_done = 1;
-    spawn_ticks = boss.cfg.phase2_ticks;
-    if (n == 0 || stage_spawn("run", game_seed ^ 0x2F1Eu, n) != 0) {
-        fprintf(stderr, "서버: 2페이즈 스테이지(stage_run)를 띄우지 못했습니다. 보스전을 이어 갑니다\n");
+    for (int s = 0; s < PROTO_SEATS; s++) n += seats[s].used && seats[s].pane >= 0;
+    spawn_ticks = boss_cfg.chase_ticks;
+    if (stage_spawn(chase_stage, game_seed ^ 0x2F1Eu, n) != 0) {
+        fprintf(stderr, "서버: 보스전 1페이즈 스테이지(stage_%s)를 띄우지 못했습니다. 체력을 깎지 않고 3D 싸움으로 갑니다\n",
+                chase_stage);
         spawn_ticks = 0;
-        for (int s = 0; s < PROTO_SEATS; s++) seats[s].pane = phase2_p[s];
+        start_fight();
         return;
     }
-    fprintf(stderr, "서버: 보스전 2페이즈 시작 (참가자 %d명, 초파리 체력 %d/%d)\n", n, boss.fly.hp, boss.fly.hp_max);
-    phase2_on = 1;
+    fprintf(stderr, "서버: 보스전 1페이즈(초파리 추격) 시작 (참가자 %d명, %d틱)\n", n,
+            opt.ticks > 0 ? opt.ticks : boss_cfg.chase_ticks);
+    chase_on = chase_shown = 1;
     fly_score = 0;
     for (int s = 0; s < PROTO_SEATS; s++)
-        combo_reset(&seats[s].combo);                    /* 2페이즈에는 보너스가 없다. 지난 라운드의 콤보만 지워 둔다 */
-    start_card();
+        combo_reset(&seats[s].combo);                    /* 추격에는 보너스가 없다. 지난 라운드의 콤보만 지워 둔다 */
+    start_card(opt.fast ? 0 : GATE_MS);                  /* 클라이언트가 카드 앞에 갈림길을 띄운다 */
 }
 
-/* 2페이즈의 판정이 끝났다. 보스전의 승패로 옮긴다 */
-static void finish_phase2(void)
+/* 1페이즈의 스테이지가 고장 났다(stage_failed). 판정 없이, 체력을 깎지 않고 3D 싸움으로 간다 */
+static void chase_abort(void)
 {
-    int any = 0;
-    for (int s = 0; s < PROTO_SEATS; s++) {
-        int p = phase2_p[s];
-        if (p < 0) continue;
-        int passed = seats[s].used && seats[s].pane >= 0 && seats[s].passed;
-        boss.p[p].alive = passed;
-        if (passed) any = 1;
-    }
-    phase2_restore();
-    boss.outcome = any ? BOSS_PLAYERS_WIN : BOSS_FLY_WINS;
-    if (any) boss.fly.hp = 0;                            /* 놓친 초파리는 지쳐 쓰러진 것으로 한다 */
-    finish_boss();
+    for (int s = 0; s < PROTO_SEATS; s++) if (chase_hp[s] > 0) chase_hp[s] = BOSS_START_HP;
+    start_fight();
 }
 
-/* 한 틱. 뇌는 이번 틱의 자극과 반응을 적어 둔다(멈춘 동안 같은 뇌 표시를 다시 보낸다) */
-static float boss_stim[BRAIN_GROUP_COUNT], boss_rate[BRAIN_GROUP_COUNT];
+/* 보스전을 시작한다. 기회가 남은 사람(3명까지)에게 참가자 번호를 매기고 1페이즈로 간다. 추격이 없으면(chase_ticks가 0)
+ * 바로 2페이즈로 간다 */
+static void start_boss(void)
+{
+    int n = 0;
+    stage_kill();
+    ot.on = 0;                                       /* 연장전 도중에 방장이 B를 눌렀다 */
+    chase_on = chase_shown = 0;
+    boss_cfg_load(&boss_cfg, "boss/config.ini");
+    if (opt.boss_sec > 0) boss_cfg.ticks = opt.boss_sec * 20;
+    if (opt.chase_sec >= 0) boss_cfg.chase_ticks = opt.chase_sec * 20;
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        clear_round(&seats[s]);
+        seats[s].pane = -1;
+        chase_hp[s] = 0;
+        if (present(s) && seats[s].lives > 0 && n < BOSS_PLAYERS) {
+            seats[s].pane = n++;
+            /* 남은 기회를 그대로 체력으로 주면 한두 판 진 사람들로는 이길 수 없었다(봇으로 3명이 2개씩일 때 승률 2.5%,
+             * 3개씩일 때 55%). 그래서 기회는 누가 보스전에 가는지만 정하고 체력은 모두 같게 준다. 추격에서 물리면 하나 준다 */
+            chase_hp[s] = BOSS_START_HP;
+        }
+    }
+    if (n == 0) { finish_game(); return; }
+    fprintf(stderr, "서버: 보스전 시작 (참가자 %d명, %s)\n", n,
+            boss_cfg.chase_ticks > 0 ? "1페이즈 초파리 추격부터" : "추격 없이 3D 싸움");
+    if (boss_cfg.chase_ticks > 0) start_chase();
+    else start_fight();
+}
 
+/* 3D 싸움의 한 틱 */
 static void boss_step(void)
 {
-    float *stim = boss_stim, *rate = boss_rate;
+    float stim[BRAIN_GROUP_COUNT], rate[BRAIN_GROUP_COUNT];
     brain_host_begin_tick();
     boss_stimulus(&boss, stim);
     for (int g = 0; g < BRAIN_GROUP_COUNT; g++) if (stim[g] > 0.0f) brain_stimulate((brain_group_t)g, stim[g]);
     for (int g = 0; g < BRAIN_GROUP_COUNT; g++) rate[g] = brain_rate((brain_group_t)g);
     brain_host_end_tick();
     boss_tick(&boss, rate);
-    /* 초파리의 체력이 기준 이하가 됐다: 그 자리에서 싸움을 멈추고(BOSS_PHASE2_HOLD틱) 2페이즈로 간다. 멈춘 동안은
-     * 틱을 돌리지 않고 키도 받지 않으며, 같은 상태에 남은 틱을 적어 보낸다. 클라이언트는 처음 몇 틱을 그대로 멈춰 두었다가
-     * "2페이즈"를 찍는다. 넘어가는 일은 on_deadline이 남은 틱을 다 센 뒤에 한다 */
-    if (boss.outcome == BOSS_GOING && !phase2_done && boss.cfg.phase2_hp > 0.0f &&
-        (float)boss.fly.hp <= (float)boss.fly.hp_max * boss.cfg.phase2_hp) {
-        phase2_hold = BOSS_PHASE2_HOLD;
-        fprintf(stderr, "서버: 초파리 체력 %d/%d, 2페이즈 기준 이하. %d틱 멈춘 뒤 2페이즈로 갑니다\n",
-                boss.fly.hp, boss.fly.hp_max, BOSS_PHASE2_HOLD);
-    }
     boss_send(stim, rate);
     /* 승패가 났으면 여기서 멈춘다. 방금 보낸 상태에 결과가 들어 있어서 클라이언트가 그것을 그린다(결정타면 그 장면을
      * BOSS_FINISH_MS 동안 멈춰 보여 준 뒤에 결과를 띄운다). 점수를 매기고 랭킹으로 넘어가는 일(finish_boss)은 그 뒤에 한다 */
     if (boss.outcome != BOSS_GOING) boss_over = 1;
-}
-
-/* 2페이즈 앞의 멈춤을 한 틱 센다. 다 셌으면 2페이즈로 간다. 다시 보내는 상태에는 사건을 싣지 않는다: 멈춘 틱의 사건
- * (맞힘 등)이 거듭 오면 클라이언트가 그때마다 새 사건으로 알고 맞은 번쩍임을 멈춤 내내 이어 그린다 */
-static void boss_hold_step(void)
-{
-    boss.n_ev = 0;
-    if (--phase2_hold > 0) { boss_send(boss_stim, boss_rate); return; }
-    start_phase2();
 }
 
 /* ---- 남은 시간 넘기기 -----------------------------------------------------------
@@ -1360,7 +1361,7 @@ static void combo_track(const frame_head_t *fh)
  *  - 점수가 판 끝에만 정해지는 스테이지(INFO_SCORE_AT_END)는 도중의 점수로 정하지 않고 끝 점수로만 정한다.
  *  - 이긴 사람은 먼저 앞선 1점을 라운드 점수에 더한다(판정에 51 대 50으로 보인다). 진 사람의 라운드 점수는 그대로다.
  *    연장전의 점수는 그 밖에는 어디에도 더하지 않고, 콤보와 보너스로도 세지 않는다.
- *  - 보스전 2페이즈, 접속이 끊긴 사람에게는 없다. 연장전 스테이지가 고장 나면 비긴 그대로(사람이 이긴다) 판정한다 */
+ *  - 보스전 1페이즈(추격), 접속이 끊긴 사람에게는 없다. 연장전 스테이지가 고장 나면 비긴 그대로(사람이 이긴다) 판정한다 */
 static void ot_label(void)
 {
     snprintf(st.info.title, sizeof st.info.title, "연장전");
@@ -1453,7 +1454,7 @@ static void round_over(void)
         int p = seats[s].pane;
         rd.ot[s] = OT_NONE;
         rd.score[s] = (seats[s].used && p >= 0 && p < PROTO_PANES) ? clamp_score(st.result.score[p]) : 0;
-        if (!phase2_on && seats[s].used && p >= 0 && seats[s].connected && rd.score[s] == rd.fly) {
+        if (!chase_on && seats[s].used && p >= 0 && seats[s].connected && rd.score[s] == rd.fly) {
             rd.ot[s] = OT_WAIT;
             tied++;
         }
@@ -1558,7 +1559,7 @@ static void on_deadline(void)
         break;
     case PH_VERDICT: {
         int alive = 0;
-        if (phase2_on) { finish_phase2(); break; }       /* 보스전 2페이즈의 판정이었다 */
+        if (chase_on) { start_fight(); break; }          /* 보스전 1페이즈의 판정이었다. 정한 체력으로 3D 싸움에 간다 */
         round_no++;
         /* 기회가 모두 0이어도 정해진 라운드는 끝까지 한다(부활전). 마지막 라운드 뒤에는 기회가 남은 사람만 보스전에 가고,
          * 아무도 없으면 랭킹으로 간다. 자리에 아무도 없으면 start_round가 판을 끝낸다 */
@@ -1571,9 +1572,7 @@ static void on_deadline(void)
     }
     case PH_BOSS:
         if (boss_over) { finish_boss(); break; }         /* 결과를 보여 준 시간이 지났다. 랭킹으로 간다 */
-        if (phase2_hold > 0) boss_hold_step();           /* 2페이즈 앞에서 멈춰 있다 */
-        else boss_step();
-        if (phase != PH_BOSS) break;                     /* 2페이즈로 넘어갔다 */
+        boss_step();
         if (boss_over) { deadline = now + (opt.fast ? 100 : BOSS_END_MS + BOSS_FINISH_MS); break; }
         if (opt.tick_ms > 0 || opt.fast) deadline = opt.tick_ms > 0 ? now + opt.tick_ms : now;
         else tick_by_timer(now);
@@ -1697,7 +1696,7 @@ static void on_input(const event_t *e)
      * 미니게임 도중에도 된다. 건너뛴 라운드의 점수는 없다 */
     if (ie.kind == IN_KEY && (ie.code == 'b' || ie.code == 'B') && s == host_seat() && opt.boss_sec != 0) {
         if (phase == PH_LOBBY) { skip_to_boss = 1; start_game(); return; }
-        if (phase2_on) return;                           /* 이미 보스전(2페이즈)이다 */
+        if (chase_on) return;                            /* 이미 보스전(1페이즈 추격)이다 */
         if (phase == PH_CARD || phase == PH_READY || phase == PH_PLAY) { jump_to_boss(); return; }
     }
 
@@ -1738,8 +1737,6 @@ static void on_input(const event_t *e)
         /* 못 보낸 입력은 버린다. 통로가 가득 찼거나 스테이지가 이미 끝낸 것이다. 여기서 라운드를 무효로
          * 하면 스테이지가 끝내면서 보낸 결과까지 버리게 된다. 결과 없이 끝난 것인지는 읽는 쪽이 가린다 */
         (void)msg_send_once(st.to, MSG_INPUT, 0, 0, &out, sizeof out);
-    } else if (phase == PH_BOSS && phase2_hold > 0) {
-        return;                                          /* 2페이즈 앞에서 멈춘 동안은 키와 시선을 받지 않는다 */
     } else if (phase == PH_BOSS && seats[s].pane >= 0 && ie.kind == IN_KEY) {
         /* 보스전의 키. A와 D는 옆걸음이고 방향키 좌우는 도는 키다(마우스가 없을 때와 봇이 쓴다).
          * C는 살금살금을 켜고 끈다. R은 막기, 스페이스는 뛰어오르기, E는 무기 쓰기다(마우스 왼쪽 버튼도 E로 온다).
@@ -1774,7 +1771,7 @@ static void on_ctl(const char *cmd)
             if (seats[s].used) fprintf(stderr, "서버:   자리 %d %s %s 기회 %d 점수 %d\n", s, seats[s].name,
                                        seats[s].connected ? "접속" : "끊김", seats[s].lives, seats[s].total);
     } else if (strcmp(cmd, "boss") == 0) {
-        if (!phase2_on && (phase == PH_CARD || phase == PH_READY || phase == PH_PLAY) && opt.boss_sec != 0) jump_to_boss();
+        if (!chase_on && (phase == PH_CARD || phase == PH_READY || phase == PH_PLAY) && opt.boss_sec != 0) jump_to_boss();
     } else if (strcmp(cmd, "lobby") == 0) {
         if (phase != PH_LOBBY) { to_lobby(); send_phase(); }
     } else if (strcmp(cmd, "quit") == 0) {
@@ -1842,7 +1839,8 @@ int main(int argc, char **argv)
         else if (strncmp(a, "--tick-ms=", 10) == 0) opt.tick_ms = atoi(a + 10);
         else if (strncmp(a, "--ticks=", 8) == 0)   opt.ticks = atoi(a + 8);
         else if (strncmp(a, "--boss=", 7) == 0)    opt.boss_sec = atoi(a + 7);
-        else if (strncmp(a, "--phase2=", 9) == 0)  opt.phase2 = (float)atof(a + 9);
+        else if (strncmp(a, "--chase=", 8) == 0)   opt.chase_sec = atoi(a + 8);
+        else if (strncmp(a, "--chase-stage=", 14) == 0) chase_stage = a + 14;
         else if (strncmp(a, "--idle-ms=", 10) == 0) opt.idle_ms = atoi(a + 10);
         else if (strncmp(a, "--rejoin-ms=", 12) == 0) opt.rejoin_ms = atoi(a + 12);
         else if (strcmp(a, "--daemon") == 0)       as_daemon = 1;

@@ -1,10 +1,13 @@
 /* 재접속: 게임 도중에 접속이 끊긴 사람이 세션 토큰을 대고 다시 들어오면 앉아 있던 자리를 돌려받는지 본다.
- *   build/dev/tests/scn_rejoin [포트]      포트부터 3개를 쓴다(기본 4760~4762)
+ *   build/dev/tests/scn_rejoin [포트]      포트부터 4개를 쓴다(기본 4760~4763)
  * 봇에 --drop-at=N 을 주면 화면을 N장 받았을 때 스스로 접속을 끊는다. 그 뒤 클라이언트의 재접속 코드가 다시 붙는다.
  *   a. 미니게임 도중에 끊겼다가 다시 붙는다: 같은 자리(me=1)로 랭킹까지 간다. 서버가 자리를 돌려주었다고 알리고
  *      랭킹 파일에 끊겼던 사람의 기록이 한 줄 있다
- *   b. 보스전 도중에 끊겼다가 다시 붙는다: 쓰러진 것으로 치지 않고 같은 자리로 끝까지 간다. 서버가 자리를 돌려주었다고 알린다
+ *   b. 보스전 1페이즈(초파리 추격) 도중에 끊겼다가 다시 붙는다(미니게임 60장 + 추격 20장째): 같은 자리로 3D 싸움을 거쳐
+ *      끝까지 간다. 서버가 자리를 돌려주었다고 알린다
  *   c. 서버가 기다려 주지 않으면(--rejoin-ms=0) 다시 들어와도 관전자다(me=-1). 남은 사람은 끝까지 간다
+ *   d. 보스전 2페이즈(3D 싸움) 도중에 끊겼다가 다시 붙는다(미니게임 60장 + 추격 60장 + 3D 싸움 40장째): 쓰러진 것으로 치지
+ *      않고 같은 자리로 끝까지 간다. 다시 붙은 것은 3D 싸움이 시작된 뒤다(서버 로그의 차례)
  * 경우마다: 남은 봇이 0으로 끝나고 보스전까지 했는가(boss=1), 끊겼던 봇이 0으로 끝나고 "다시 접속했습니다"를 남겼는가,
  * 그 봇의 자리(me=)가 기대한 것인가, 서버가 0으로 끝났는가. 서버와 봇은 60초 한도 */
 #include "scn.h"
@@ -107,10 +110,28 @@ int main(int argc, char **argv)
         printf("실패 rejoin b: 서버가 자리를 돌려주지 않음\n");
         fail = 1;
     }
+    int chase_at = scn_line_no(L "/rejoin_b_server.log", "보스전 1페이즈(초파리 추격) 시작");
+    int b_back = scn_line_no(L "/rejoin_b_server.log", "DROP 님이 다시 접속했습니다");
+    int b_fight = scn_line_no(L "/rejoin_b_server.log", "보스전 2페이즈(3D 싸움) 시작");
+    if (!(chase_at && b_back && b_fight && chase_at < b_back && b_back < b_fight)) {
+        printf("실패 rejoin b: 추격 도중에 다시 붙지 않음(추격 %d번째 줄, 다시 붙음 %d번째 줄, 3D 싸움 %d번째 줄)\n",
+               chase_at, b_back, b_fight);
+        fail = 1;
+    }
 
     const char *c_opt[] = { "--fast", "--rounds=2", "--boss=5", "--rejoin-ms=0", NULL };
     run_case("c", c_opt, 100);
     check("c", "-1");
+
+    const char *d_opt[] = { "--tick-ms=10", "--ticks=60", "--rounds=1", "--boss=5", NULL };
+    run_case("d", d_opt, 160);
+    check("d", "1");
+    int fight_at = scn_line_no(L "/rejoin_d_server.log", "보스전 2페이즈(3D 싸움) 시작");
+    int back_at = scn_line_no(L "/rejoin_d_server.log", "DROP 님이 다시 접속했습니다");
+    if (!(fight_at && back_at && fight_at < back_at)) {
+        printf("실패 rejoin d: 3D 싸움 도중에 다시 붙지 않음(3D 싸움 %d번째 줄, 다시 붙음 %d번째 줄)\n", fight_at, back_at);
+        fail = 1;
+    }
 
     if (fail == 0) printf("통과 rejoin 전부\n");
     return fail;

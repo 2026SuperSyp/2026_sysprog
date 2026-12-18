@@ -1379,7 +1379,6 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     int charging = b->fly.windup || b->fly.charging;
     int wave_warn = boss_view_wave_warn(b);          /* 날갯짓이 곧 온다: 날개를 들고 떨기 시작한다(몸의 준비) */
     int waving = (v->wave_ms >= 0 && v->wave_ms < 450) || (wave_warn >= 0 && wave_warn <= 6);
-    int angry = boss_view_phase2_age(b) >= 6;        /* 2페이즈 앞의 멈춤: 붉게 달아오른다 */
     if (!have_bc) { boss_cfg_t dc; boss_cfg_default(&dc); boss_body_cfg(&dc, &bc); have_bc = 1; }
 
     /* 모형의 좌표로 본 화면의 오른쪽, 위, 보는 방향. 초파리의 앞은 (hx, hy), 오른쪽은 (-hy, hx)다 */
@@ -1534,7 +1533,7 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     ctx.fw = 1.0f / S;
     ctx.stun = stun > 0;
     /* 돌진하려 할 때의 붉은 기운은 8틱에 한 번 오르내린다(초당 2.5번. 같은 곳이 그보다 자주 밝아졌다 어두워지면 눈에 해롭다) */
-    ctx.charge = charging ? 0.55f + 0.45f * sinf((float)tick * (TWO_PI / 8.0f)) : (angry ? 0.8f : 0.0f);
+    ctx.charge = charging ? 0.55f + 0.45f * sinf((float)tick * (TWO_PI / 8.0f)) : 0.0f;
     ctx.flash = v->hit_ms >= 0 && v->hit_ms < 160 ? 0.7f * (1.0f - (float)v->hit_ms / 160.0f) : 0.0f;
     ctx.vis = 0.35f + 0.65f * expf(-t->depth * FOG_K);
     ctx.lamp = lamp((int)cx < 0 ? 0 : ((int)cx >= VW ? VW - 1 : (int)cx));
@@ -2330,26 +2329,8 @@ static void draw_outcome(image_t *im, const boss_snap_t *b, int end_ms)
     text(im, (HW - sw) * 0.5f, by + 44.0f, sub, INK, 1.0f, 1.0f);
 }
 
-/* 2페이즈 앞의 멈춤(boss_view_phase2_age). 처음 6틱은 아무것도 얹지 않는다(그대로 멈춘 장면이 "방금 그 일격"을 보여 준다).
- * 그다음 화면 가운데를 가로지르는 어두운 띠에 "2페이즈"를 찍는다: 첫 틱은 1.3배, 다음 틱은 1.1배, 그 뒤로 제 크기.
- * 띠는 화면 높이의 1/5쯤이고 한 번 나타나면 사라지지 않는다(깜빡이지 않는다). 그 뒤에 2페이즈의 규칙 카드가 뜬다 */
-static void draw_phase2(image_t *im, int age)
-{
-    int k = age - 6;
-    if (k < 0) return;
-    float pop = k == 0 ? 1.3f : (k == 1 ? 1.1f : 1.0f), cy = HH * 0.44f, bh = 104.0f;
-    hd_rect(im, 0.0f, (cy - bh * 0.5f) * U, (float)im->w, bh * U, hd_rgb(8, 9, 16), 0.8f);
-    hd_rect(im, 0.0f, (cy - bh * 0.5f) * U, (float)im->w, 2.0f * U, hd_rgb(250, 215, 70), 0.9f);
-    hd_rect(im, 0.0f, (cy + bh * 0.5f - 2.0f) * U, (float)im->w, 2.0f * U, hd_rgb(250, 215, 70), 0.9f);
-    const char *head = "2페이즈", *sub = "초파리가 쫓아온다!  한 명만 살아남아도 이긴다";
-    float hk = 3.4f * pop, hw = (float)ui_text_w(head) * hk, sw = (float)ui_text_w(sub) * 1.1f;
-    text(im, (HW - hw) * 0.5f, cy - 6.0f * hk - 12.0f, head, hd_rgb(255, 205, 64), hk, 1.0f);
-    text(im, (HW - sw) * 0.5f, cy + 24.0f, sub, INK, 1.1f, 1.0f);
-}
-
 static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, int eye, float eye_ang)
 {
-    int p2 = boss_view_phase2_age(b);
     float mid_x = (float)im->w * 0.5f;
     if (eye >= 0 && eye == v->me && b->p[eye].alive) {
         /* 가운데 표시. 방금 맞혔으면 빨갛고, 살금살금이 켜져 있으면 하늘색이다 */
@@ -2397,15 +2378,14 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
     else if (b->fly.stun) note = "멈췄다! 지금이다";
     else if (b->fly.air) note = "달아난다!  C 살금살금";
     else if (b->fly.lured) note = "먹이를 보고 다가간다";
-    if (note && eye >= 0 && b->outcome == BOSS_GOING && p2 < 0) {
+    if (note && eye >= 0 && b->outcome == BOSS_GOING) {
         float w = (float)ui_text_w(note) * 1.1f, x = (HW - w) * 0.5f;
         plate(im, x - 10.0f, 38.0f, w + 20.0f, 19.0f, 0.7f);
         text(im, x, 41.0f, note, note_col, 1.1f, 1.0f);
     }
     draw_boss_bar(im, b);
     draw_status(im, b, v, eye);
-    if (eye >= 0 && eye == v->me && b->outcome == BOSS_GOING && p2 < 0) draw_hint(im);
-    if (p2 >= 0) draw_phase2(im, p2);
+    if (eye >= 0 && eye == v->me && b->outcome == BOSS_GOING) draw_hint(im);
     draw_outcome(im, b, v->end_ms);
 }
 

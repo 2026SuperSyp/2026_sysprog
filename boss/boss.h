@@ -140,10 +140,9 @@ typedef struct {
     int   loom_avg_ticks;
     float near_range, near_gain;                 /* 이 거리 안의 참가자는 서 있기만 해도 자극이 된다(가장 가까울 때 near_gain만큼 더한다) */
     int   hurt_ticks;                            /* 맞은 뒤 이만큼은 때린 쪽에서 강한 자극이 들어오고, 돌진하지 않는다 */
-    /* 2페이즈(초파리 추격). 계산부는 쓰지 않고 서버가 읽는다: 초파리의 체력이 처음의 phase2_hp배 이하가 되면 싸움을 멈추고
-     * 스테이지 stages/run을 phase2_ticks 동안 돌린다. 거기서 한 명이라도 살아남으면 참가자가 이긴다. 0이면 2페이즈가 없다 */
-    float phase2_hp;
-    int   phase2_ticks;
+    /* 보스전 1페이즈(초파리 추격). 계산부는 쓰지 않고 서버가 읽는다: 3D 싸움(2페이즈) 앞에 스테이지 stages/run을
+     * chase_ticks 동안 돌린다. 거기서 물린 사람은 체력이 하나 깎인 채로 3D 싸움에 들어간다. 0이면 추격 없이 바로 3D 싸움 */
+    int   chase_ticks;
 } boss_cfg_t;
 
 typedef struct {
@@ -237,20 +236,15 @@ typedef struct {
     struct { int16_t x, y; } proj[BOSS_PROJ];
     struct { int16_t x, y; uint8_t left, pad; } bait[BOSS_BAITS];      /* 놓인 먹이. left: 남은 양(255가 처음) */
     uint8_t n_bait;
-    uint8_t hold;                /* 서버가 싸움을 멈춰 둔 동안의 표시: BOSS_HOLD_*와 남은 틱의 합. 0이면 멈추지 않았다.
-                                  * 계산부는 늘 0으로 채우고 서버가 적는다(core/server.c의 boss_send) */
+    uint8_t hold;                /* 서버가 싸움을 멈춰 둔 동안의 표시. 0이면 멈추지 않았다. 계산부는 늘 0으로 채운다.
+                                  * 지금 서버는 싸움 도중에 멈추는 일이 없어(보스전 2페이즈가 3D 싸움이다) 늘 0이다.
+                                  * 클라이언트는 0이 아니면 키를 미리 그리지 않는다 */
     boss_event_t ev[BOSS_EVENTS];
 } boss_snap_t;
 
-/* 싸움을 멈춰 두는 것(연출). 계산부의 규칙이 아니라 서버의 진행이다. 멈춘 동안은 틱을 돌리지 않고 키도 받지 않는다.
- *   2페이즈 앞: 초파리의 체력이 기준(phase2_hp) 이하가 된 틱부터 BOSS_PHASE2_HOLD틱 동안 그 자리에 멈춰 "2페이즈"를
- *     띄운 뒤 2페이즈(stages/run)로 간다. 상태의 hold는 BOSS_HOLD_PHASE2 + 남은 틱(BOSS_PHASE2_HOLD..1)이다
- *   결정타: 초파리의 체력을 0으로 만든 일격, 참가자가 모두 쓰러진 순간. 승패가 난 상태가 마지막이라 서버는 더 보내지
- *     않는다. 클라이언트가 그 장면을 BOSS_FINISH_MS 동안 멈춰 보여 준 뒤 결과를 띄우고, 서버는 결과를 보여 주는 시간에
- *     그만큼을 더한다. 시간이 다 되어 끝난 것은 결정타가 아니다 */
-#define BOSS_HOLD_PHASE2  0x40
-#define BOSS_HOLD_TICKS   0x3f       /* hold에서 남은 틱을 꺼내는 마스크 */
-#define BOSS_PHASE2_HOLD  20         /* 2페이즈 앞의 멈춤(틱). 처음 6틱은 그대로 멈추고, 그 뒤에 "2페이즈"가 찍힌다 */
+/* 결정타(연출): 초파리의 체력을 0으로 만든 일격, 참가자가 모두 쓰러진 순간. 승패가 난 상태가 마지막이라 서버는 더
+ * 보내지 않는다. 클라이언트가 그 장면을 BOSS_FINISH_MS 동안 멈춰 보여 준 뒤 결과를 띄우고, 서버는 결과를 보여 주는
+ * 시간에 그만큼을 더한다. 시간이 다 되어 끝난 것은 결정타가 아니다 */
 #define BOSS_FINISH_MS    400        /* 결정타 정지(8틱) */
 
 void boss_cfg_default(boss_cfg_t *c);

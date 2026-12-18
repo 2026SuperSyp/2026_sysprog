@@ -2,7 +2,7 @@
  *   - 돌진 예고: 겨누는 동안과 달리는 동안에만 있다. 띠는 초파리의 자리에서 보는 방향으로 돌진이 실제로 가는 길이
  *     (boss_charge_reach)만큼이고, 너비는 부딪히는 거리다. 겨누기가 지난 정도는 처음 0, 절반이면 0.5, 달리면 1이다
  *   - 날갯짓 예고: 날갯짓까지 BOSS_VIEW_WAVE_WARN틱 안이고 초파리가 붙거나 떠 있지 않을 때만 남은 틱을 준다
- *   - 2페이즈 앞의 멈춤: 서버가 적은 hold에서 멈춘 뒤 지난 틱을 꺼낸다
+ *   - 등장 컷: 1페이즈(추격)를 거쳐 온 3D 싸움이면 WARNING 밑의 한 줄만 다르다("보스전 2페이즈")
  *   - 결정타: 초파리를 쓰러뜨린 것과 모두 쓰러진 것만이다(시간이 다 된 것, 아직 싸우는 것은 아니다)
  *   - 모두 쓰러졌을 때 볼 눈: 내가 참가자였으면 내 눈, 관전자면 마지막에 쓰러진 사람의 눈
  *   - 보스전에 들어갈 때의 넘김: 단계마다 화면이 가운데로 줄어들고 끝에는 다 검다. 바깥은 검고 가운데는 원래 그림이다 */
@@ -95,17 +95,21 @@ static void wave(void)
     T_EQ_INT(boss_view_wave_warn(&b), -1);
 }
 
-static void phase_hold(void)
+/* 등장 컷: 1페이즈(추격)를 거쳐 왔으면 WARNING 밑의 한 줄만 다르다("보스전 2페이즈"). 그 줄이 뜨기 전에는 같은 그림이다 */
+static void warning_phase2(void)
 {
-    boss_snap_t b;
-    fresh(&b, 2);
-    T_EQ_INT(boss_view_phase2_age(&b), -1);
-    b.hold = BOSS_HOLD_PHASE2 | BOSS_PHASE2_HOLD;                 /* 멈춘 첫 틱 */
-    T_EQ_INT(boss_view_phase2_age(&b), 0);
-    b.hold = BOSS_HOLD_PHASE2 | 1;                                /* 마지막 틱 */
-    T_EQ_INT(boss_view_phase2_age(&b), BOSS_PHASE2_HOLD - 1);
-    b.hold = 5;                                                   /* 종류가 없는 값은 멈춤이 아니다 */
-    T_EQ_INT(boss_view_phase2_age(&b), -1);
+    const int w = 240 * 4, h = 134 * 4;
+    image_t *a = image_new(w, h), *p = image_new(w, h);
+    T_CHECK(a != NULL && p != NULL);
+    if (!a || !p) { image_free(a); image_free(p); return; }
+    boss_view_warning_hd(a, 100, 60, 0);
+    boss_view_warning_hd(p, 100, 60, 1);
+    T_CHECK(memcmp(a->px, p->px, (size_t)w * h * 3) == 0);       /* 0.1초: 아직 글자가 없다 */
+    boss_view_warning_hd(a, 1500, 60, 0);
+    boss_view_warning_hd(p, 1500, 60, 1);
+    T_CHECK(memcmp(a->px, p->px, (size_t)w * h * 3) != 0);       /* 1.5초: 한 줄이 다르다 */
+    image_free(a);
+    image_free(p);
 }
 
 static void finisher(void)
@@ -199,7 +203,7 @@ int main(void)
 {
     charge();
     wave();
-    phase_hold();
+    warning_phase2();
     finisher();
     eye();
     shrink();
