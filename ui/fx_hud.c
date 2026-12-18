@@ -6,6 +6,7 @@
  * 1.5~2초 다시 띄우지 않는다. 깜빡임은 한 상태를 4틱 이상 둔다(20틱 화면에서 1초에 2.5번).
  * 무늬는 동심 고리만 쓴다(한 점에서 사방으로 뻗는 햇살 무늬는 쓰지 않는다). */
 #include "ui/fx_hud.h"
+#include "ui/fx_big.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -20,7 +21,7 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v
 void fxh_reset(fxh_state_t *s)
 {
     memset(s, 0, sizeof *s);
-    s->tick = s->stamp_tick = s->flip_tick = s->ten_tick = FXH_NEVER;
+    s->tick = s->stamp_tick = s->flip_tick = s->ten_tick = s->sky_tick = s->banner_tick = FXH_NEVER;
     for (int i = 0; i < FXH_SLOTS; i++) s->pop[i].tick = FXH_NEVER;
 }
 
@@ -103,6 +104,53 @@ fxh_timer_t fxh_timer(int n_ticks, int ticks_left, int ten_age)
     return L;
 }
 
+/* ---- 피버의 하늘과 가로지르는 큰 글자 ---- */
+static int sky_of(const fxh_in_t *in)
+{
+    return !in->fever ? FXH_SKY_PLAIN : (in->combo >= 20 ? FXH_SKY_RAINBOW : FXH_SKY_FEVER);
+}
+
+static void set_sky(fxh_state_t *s, int sky, int tick)
+{
+    if (sky == s->sky) return;
+    s->sky_from = s->sky;
+    s->sky = sky;
+    s->sky_tick = tick;
+}
+
+int fxh_sky_now(const fxh_state_t *s, int *from, float *fill)
+{
+    int a = s->sky_tick > FXH_NEVER ? s->tick - s->sky_tick : 1 << 20;
+    if (a < 0 || a >= 3 * FXH_SKY_STEP) { *from = s->sky; *fill = 1.0f; return s->sky; }
+    *from = s->sky_from;
+    *fill = (float)(a / FXH_SKY_STEP + 1) / 3.0f;      /* 걸음마다 아래에서 3분의 1씩 */
+    return s->sky;
+}
+
+int fxh_banner_now(const fxh_state_t *s, int *age)
+{
+    *age = 0;
+    if (s->banner == FXH_BANNER_NONE) return FXH_BANNER_NONE;
+    int a = s->tick - s->banner_tick;
+    if (a < 0 || a >= FXH_BANNER_LIFE) return FXH_BANNER_NONE;
+    *age = a;
+    return s->banner;
+}
+
+/* 0~7틱: 오른쪽 밖에서 빠르게 들어와 가운데 오른쪽에서 느려진다. 8~19틱: 가운데를 천천히 지난다(읽는 때).
+ * 20~27틱: 점점 빨라지며 왼쪽 밖으로 나간다 */
+float fxh_banner_cx(int age, int w)
+{
+    float in_x = (float)PX_GW + (float)w * 0.5f + 1.0f, a_x = (float)PX_GW * 0.5f + 14.0f, b_x = (float)PX_GW * 0.5f - 14.0f;
+    float out_x = -(float)w * 0.5f - 1.0f;
+    if (age <= 0) return in_x;
+    if (age < 8) { float u = (float)age / 8.0f; return in_x + (a_x - in_x) * (1.0f - (1.0f - u) * (1.0f - u)); }
+    if (age < 20) return a_x + (b_x - a_x) * (float)(age - 8) / 12.0f;
+    float u = (float)(age - 20) / (float)(FXH_BANNER_LIFE - 21);
+    if (u > 1.0f) u = 1.0f;
+    return b_x + (out_x - b_x) * u * u;
+}
+
 int fxh_step(fxh_state_t *s, const fxh_in_t *in)
 {
     int tick = in->n_ticks - 1 - in->ticks_left, n = clampi(in->n, 0, FXH_PANES);
@@ -121,6 +169,8 @@ int fxh_step(fxh_state_t *s, const fxh_in_t *in)
         s->left = s->first_left = in->ticks_left;
         s->combo = in->combo;
         s->flip = in->flip;
+        s->fever = in->fever;
+        s->sky = s->sky_from = sky_of(in);              /* 기준: 바뀌는 걸음 없이 지금 하늘 */
         return FXH_EV_RESET;
     }
     if (tick == s->tick) return 0;
@@ -137,11 +187,34 @@ int fxh_step(fxh_state_t *s, const fxh_in_t *in)
         else { pp->amount = clampi(d, 1, POP_CAP); pp->tick = tick; }
         ev |= FXH_EV_GAIN;
     }
-    /* 콤보 마디. 크게 보는 칸이 바뀌었으면 그 사람의 콤보로 기준만 옮긴다 */
-    if (in->me == s->me && !in->quiet) {
-        int m = fxh_mark(s->combo, in->combo);
-        if (m) { ev |= FXH_EV_MARK; stamp(s, FXH_STAMP_MARK, m, tick); }
+    /* 콤보 마디와 피버. 크게 보는 칸이 바뀌었으면 그 사람의 콤보와 피버로 기준만 옮긴다 */
+    if (in->me == s->me) {
+        int m = in->quiet ? 0 : fxh_mark(s->combo, in->combo), big = 0;
+        if (in->fever && !s->fever) {                    /* 피버에 들어갔다: 하늘이 달아오른다. 라운드의 첫 피버만 큰 글자 */
+            if (in->quiet) { s->sky = s->sky_from = FXH_SKY_FEVER; s->sky_tick = FXH_NEVER; }
+            else {
+                set_sky(s, FXH_SKY_FEVER, tick);
+                if (++s->fever_n == 1) big = FXH_BANNER_FEVER;
+            }
+        } else if (!in->fever && s->fever) {             /* 끊겼다: 바로 보통 하늘 */
+            s->sky = s->sky_from = FXH_SKY_PLAIN;
+            s->sky_tick = FXH_NEVER;
+        }
+        if (m == 20 && in->fever) { set_sky(s, FXH_SKY_RAINBOW, tick); big = FXH_BANNER_20; }
+        if (big) {                                       /* 큰 글자가 알림 자리의 작은 글자를 대신한다 */
+            ev |= FXH_EV_BANNER;
+            s->banner = big;
+            s->banner_tick = tick;
+            s->stamp = FXH_STAMP_NONE;
+        } else if (m) {
+            ev |= FXH_EV_MARK;
+            stamp(s, FXH_STAMP_MARK, m, tick);
+        }
+    } else {
+        s->sky = s->sky_from = sky_of(in);
+        s->sky_tick = FXH_NEVER;
     }
+    s->fever = in->fever;
     s->me = in->me;
     s->combo = in->combo;
     /* 역전: 앞지른 알림이 새로 뜬 틱. 따라잡힌 알림은 점수 차이 딱지가 보이게 콤보 마디 글자를 거둔다 */
@@ -186,7 +259,8 @@ void fx_hud_step(const art_play_t *v)
     const hud_t *h = v->hud;
     fxh_in_t in = { .round = h->round, .n_ticks = h->n_ticks, .ticks_left = h->ticks_left, .phase2 = v->phase2,
                     .n = clampi(v->n, 0, FXH_PANES), .me = v->me, .fly = h->fly_score,
-                    .combo = h->juice.on ? h->juice.combo : 0, .flip = h->flip, .quiet = h->fast };
+                    .combo = h->juice.on ? h->juice.combo : 0, .flip = h->flip, .quiet = h->fast,
+                    .fever = h->juice.on && h->juice.fever };
     for (int q = 0; q < in.n; q++) {
         in.score[q] = q == v->me ? h->my_score : v->score[q];
         slot_col[q] = q == v->me ? ACC : hd_mix(ARCADE_SEAT[v->color[q] % 3], PAPER, 0.55f);
@@ -209,7 +283,33 @@ void fx_hud_anchor(int slot, int x0, int x1, int y, int small)
 int fx_hud_busy(void)
 {
     int age;
-    return S.have && fxh_stamp_now(&S, &age) != FXH_STAMP_NONE;
+    return S.have && (fxh_stamp_now(&S, &age) != FXH_STAMP_NONE || fxh_banner_now(&S, &age) != FXH_BANNER_NONE);
+}
+
+int fx_hud_sky(int *from, float *fill)
+{
+    if (!S.have) { *from = FXH_SKY_PLAIN; *fill = 1.0f; return FXH_SKY_PLAIN; }
+    return fxh_sky_now(&S, from, fill);
+}
+
+/* 가로지르는 큰 글자: 두 배 픽셀 글자의 글자마다 무지개 색(4틱에 한 칸씩 돈다), 뒤에 가로 띠 셋(빠를수록 길다) */
+void fx_hud_banner(px_t *p)
+{
+    int age, kind = S.have ? fxh_banner_now(&S, &age) : FXH_BANNER_NONE;
+    if (kind == FXH_BANNER_NONE) return;
+    const char *s = kind == FXH_BANNER_20 ? "20콤보!" : "FEVER!";
+    int w = fxb_word_rainbow(NULL, 0, 0, s, 2, -1, 0);
+    float cx = fxh_banner_cx(age, w), speed = fxh_banner_cx(age > 0 ? age - 1 : 0, w) - cx;
+    int len = (int)(speed * 2.5f);
+    len = len < 8 ? 8 : (len > 60 ? 60 : len);
+    static const rgb_t tail[3] = { { 0xff, 0x5a, 0xa2 }, { 0xff, 0xd8, 0x2a }, { 0x2e, 0xe0, 0xf0 } };
+    int x1 = (int)(cx + (float)w * 0.5f) + 3;
+    for (int i = 0; i < 3; i++) {
+        int y = 6 + i * 6, l = len - (i == 1 ? 0 : len / 3);
+        px_rect(p, x1 + (i == 1 ? 0 : 4), y - 1, l, 3, INK);
+        px_rect(p, x1 + (i == 1 ? 0 : 4), y, l, 1, tail[(i + age / FXB_CYCLE) % 3]);
+    }
+    fxb_word_rainbow(p, (int)cx, 0, s, 2, -1, age / FXB_CYCLE);   /* 그림자까지 두 칸의 틀 위에서 끝난다(칸 안은 가리지 않는다) */
 }
 
 fxh_timer_t fx_hud_timer(void)
@@ -264,6 +364,8 @@ static void stamp_draw(px_t *p, int x, int y, int w)
 {
     int age, kind = fxh_stamp_now(&S, &age), val = S.stamp_val;
     if (kind == FXH_STAMP_NONE) return;
+    if (fxh_banner_now(&S, &val) != FXH_BANNER_NONE) return;     /* 큰 글자가 위 띠를 가로지르는 동안은 쉰다 */
+    val = S.stamp_val;
     char buf[32];
     rgb_t top = PAPER, bot = ACC, rc = ACC;
     if (kind == FXH_STAMP_MARK) {

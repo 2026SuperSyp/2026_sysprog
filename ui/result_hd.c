@@ -20,8 +20,11 @@
  * 바탕 넷(팀장 결정 12/17): 하늘 무대와 색종이, 비스듬한 평행 줄무늬와 깃발 줄, 무대 커튼과 위에서 내려오는 조명,
  * 하늘과 전구 테두리. 한 판(미니게임 네 라운드)에 한 번씩, 판마다 다른 순서로 나온다(art_result_bg). 공개 전에는 모두
  * 불이 꺼진(가라앉은) 색이고, 공개 때 통과했으면 불이 켜진다. 진 판은 가라앉은 채로 두고 색종이, 깃발, 켜진 전구를 뺀다.
- * 한 점에서 사방으로 퍼지는 무늬(햇살)는 쓰지 않는다. */
+ * 한 점에서 사방으로 퍼지는 무늬(햇살)는 쓰지 않는다.
+ * 내가 이긴 판은 공개 때 대당첨(ui/fx_big.h의 1)이 바탕 넷을 대신한다: 공개 앞의 뜸에 바탕의 조명이 낮아지고(이기든 지든
+ * 같다), 공개 틱은 한 장 하얗고, 그 뒤 금빛 바탕, 무지개 고리, 빛 기둥, 쏟아짐, 두 배 크기로 한 글자씩 박히는 결과 한 마디. */
 #include "ui/arcade.h"
+#include "ui/fx_big.h"
 #include "ui/fx_end.h"
 
 #include <math.h>
@@ -192,6 +195,38 @@ static void bg_bulbs(px_t *p, int lit, int party, int blink, double at)
     }
 }
 
+/* 대당첨의 바탕(ui/fx_big.h의 1). m은 공개 뒤 움직인 틱(멈추면 그대로): 금빛 바탕, 단상 뒤의 무지개 고리(4틱마다 색이 한 칸
+ * 돈다), 위에서 차례로 내려오는 빛 기둥 여섯, 쏟아지는 별과 메달과 꽃가루, 점 불꽃 셋. 모두 단상과 글자 뒤에 그린다 */
+static void jackpot_bg(px_t *p, int m)
+{
+    fxb_gold(p, 1.0f);
+    fxb_arch(p, PX_GW / 2, 186, 158, 6, fxb_cycle(m, 20), 0.45f);
+    static const int bx[6] = { 116, 172, 70, 218, 24, 264 };
+    int x0, y0, w, h;
+    px_bounds(p, &x0, &y0, &w, &h);
+    for (int i = 0; i < 6; i++) {
+        float d = fxb_pillar(i, m);
+        if (d > 0.0f) fxb_beam(p, bx[i], 14, y0, y0 + (int)((float)h * d), PAPER, 0.42f);
+    }
+    fxb_burst(p, 46, 62, m - 3, ARCADE_SEAT[2]);
+    fxb_burst(p, 246, 56, m - 8, ARCADE_SEAT[0]);
+    fxb_burst(p, 206, 34, m - 13, ACC2);
+    fxb_shower(p, x0, x0 + w, 130, 0x5eedu, m - 1);
+}
+
+/* 공개 앞의 뜸: 바탕만 두 단계 어둡게(가장자리를 더). 단상과 글자는 이 뒤에 그려서 그대로 밝다 */
+static void dim_house(px_t *p, int level)
+{
+    if (level <= 0) return;
+    int x0, y0, w, h;
+    px_bounds(p, &x0, &y0, &w, &h);
+    rgb_t night = { 0x08, 0x08, 0x18 };
+    px_blend(p, x0, y0, w, h, night, 0.16f * (float)level);
+    px_blend(p, x0, y0, w, 16 - y0, night, 0.14f * (float)level);
+    px_blend(p, x0, y0, 34 - x0, h, night, 0.14f * (float)level);
+    px_blend(p, PX_GW - 34, y0, x0 + w - (PX_GW - 34), h, night, 0.14f * (float)level);
+}
+
 /* ---- 화면 ---- */
 static void bubble(px_t *p, int x, int y, int w, const char *l1, rgb_t c1, const char *l2, rgb_t c2, int tail_x)
 {
@@ -239,34 +274,46 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     }
     int added = fx_end_bonus_shown(te, nb), added_before = fx_end_bonus_shown(te - 0.05, nb);
     px_t P = px_begin(im), *p = &P;
+    /* 이긴 판의 대당첨(ui/fx_big.h의 1): 공개 틱은 한 장 하얗고, 그 뒤로 금빛 바탕과 무지개 고리, 빛 기둥, 쏟아짐 */
+    int jack = fxb_win_on(r), jk = jack ? fxb_win_k(te) : -1, jm = jack ? fxb_win_motion(te) : -1;
+    if (jk == 0) {
+        int x0, y0, w, h;
+        px_bounds(p, &x0, &y0, &w, &h);
+        px_rect(p, x0, y0, w, h, PAPER);
+        return;
+    }
 
-    switch (bg & 3) {
+    if (jk > 0) jackpot_bg(p, jm);
+    else switch (bg & 3) {
     case 0: bg_sky(p, lit, party, at); break;
     case 1: bg_stripes(p, lit, party); break;
     case 2: bg_stage(p, lit); break;
     default: bg_bulbs(p, lit, party, fx_end_blink(te), at); break;
     }
+    dim_house(p, fxb_dim_level(te));                       /* 공개 앞의 뜸: 바탕의 조명만 낮춘다(이기든 지든 같다) */
 
     /* 위: 결과 한 마디(픽셀 글자, 공개 때 뜨고 처음 두 장은 희고, 이겼으면 흔들린다)와 스테이지, 라운드. 판 없이 어두운 테와
-     * 아래 그림자로 무늬 위에서도 읽히게 한다 */
+     * 아래 그림자로 무늬 위에서도 읽히게 한다. 대당첨이면 두 배 글자가 두 틱에 한 글자씩 박히고 스테이지 줄은 그 자리를 비킨다 */
     const char *head = me < 0 ? "결과" : (draw ? "비겼어요!" : (won ? "이겼어요!" : "아쉬워요..."));
     if (round > 0 && n_rounds > 0) snprintf(buf, sizeof buf, "%s · %d/%d판 끝", r->stage_name ? r->stage_name : "", round, n_rounds);
     else snprintf(buf, sizeof buf, "%s", r->stage_name ? r->stage_name : "");
-    if (shown) {
+    if (jk > 0) {
+        fxb_word_rainbow(p, PX_GW / 2, 4, head, 2, jk, fxb_cycle(jm, 20));
+    } else if (shown) {
         int k = rk, dx = k < 6 && won && !draw ? (k % 2 ? 2 : -2) * (6 - k) / 3 : 0;
         rgb_t c2 = draw ? DRAW_C : (won ? ACC : lighten(BEZEL, 0.5f));
         pf_ink_t hk = { PAPER, k < 2 ? PAPER : c2, INK, INK, 1, 2 };
         px_text_c(p, PX_GW / 2 + dx, 5, head, &hk);
     }
     tx_ink_t sk = { PAPER, INK, 1, 1, 1 };
-    tx_c(p, (float)(PX_GW / 2), 22.5f, TS, buf, &sk);
+    if (jk < 0) tx_c(p, (float)(PX_GW / 2), 22.5f, TS, buf, &sk);
 
     /* 이유 한 줄(공개 바로 뒤): 왜 이겼는지/졌는지를 숫자로. 판 없이 */
     if (fx_end_reason_on(te)) {
         char why[128];
         fx_end_reason(r, why, sizeof why);
         tx_ink_t wk = { draw ? lighten(DRAW_C, 0.55f) : (me >= 0 && !won ? PAPER : lighten(ACC, 0.45f)), INK, 1, 1, 1 };
-        tx_c(p, (float)(PX_GW / 2), 32.0f, FX_END_REASON_TS, why, &wk);
+        tx_c(p, (float)(PX_GW / 2), jk > 0 ? 33.5f : 32.0f, FX_END_REASON_TS, why, &wk);   /* 대당첨은 두 배 글자 밑으로 */
     }
 
     /* 딱지: 부활!, 아슬아슬!, N연승! (이유 한 줄과 같은 때) */
@@ -281,7 +328,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         if (r->streak[me] >= 2) { snprintf(streak, sizeof streak, "%d연승!", r->streak[me]); tag[nt] = streak; tc[nt++] = (rgb_t){ 0xff, 0x8f, 0xc8 }; }
         for (int i = 0; i < nt; i++) w += px_tag(NULL, 0, 0, 10, TS_T, tag[i], INK, INK, 1) + (i ? 3 : 0);
         int x = PX_GW / 2 - w / 2, jump = fx_end_tick(te) - fx_end_tick(FX_END_REASON) < 2;
-        for (int i = 0; i < nt; i++) x += px_tag(p, x, 43 - jump, 10, TS_T, tag[i], jump ? PAPER : tc[i], INK, 1) + 3;
+        for (int i = 0; i < nt; i++) x += px_tag(p, x, 43 + (jk > 0) - jump, 10, TS_T, tag[i], jump ? PAPER : tc[i], INK, 1) + 3;
     }
 
     /* 단상: 높이 = 점수(0부터 세며 자란다) */
@@ -329,7 +376,9 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
             px_tag(p, x + (colw - stw) / 2, base - hgt + 28, 11, TS_T, st, r->revived[i] ? ACC2 : GOOD, INK, 1);
         }
         /* 단상 위: 그 사람, 순위(픽셀 숫자와 "등"), 1등은 왕관, 진 사람은 큰 X */
-        px_sprite(p, "person", 0, x + colw / 2 - pw / 2, base - hgt - ph - 1, dim ? (rgb_t){ 0xb4, 0xb8, 0xc4 } : PAPER, INK, NULL, NULL);
+        static const int hop[8] = { 0, -1, -2, -3, -3, -2, -1, 0 };        /* 대당첨: 이긴 사람이 단상에서 뛴다 */
+        int jump = jk > 0 && r->passed[i] ? hop[jm % 8] : 0;
+        px_sprite(p, "person", 0, x + colw / 2 - pw / 2, base - hgt - ph - 1 + jump, dim ? (rgb_t){ 0xb4, 0xb8, 0xc4 } : PAPER, INK, NULL, NULL);
         if (shown) {
             snprintf(buf, sizeof buf, "%d", rank[i]);
             pf_ink_t rk2 = ink_num(rank[i] == 1 ? ACC : PAPER, rank[i] == 1 ? ACC2 : lighten(BEZEL, 0.6f), INK);
@@ -369,7 +418,16 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     int sw2, sh2;
     px_sprite_size("sipbot_face", &sw2, &sh2);
     int frame = me < 0 || !shown ? 0 : (won ? 2 : 3);      /* 결과가 뜨기 전에는 표정을 짓지 않는다 */
-    px_sprite(p, "sipbot_face", frame, 3, PX_GH - 3 - sh2, INK, INK, NULL, NULL);
+    int cheer = jk > 0 && (jm / 4) % 2;                    /* 대당첨: 시프봇이 4틱마다 뛰고 머리 둘레가 반짝인다 */
+    px_sprite(p, "sipbot_face", frame, 3, PX_GH - 3 - sh2 - 2 * cheer, INK, INK, NULL, NULL);
+    if (jk > 0) {
+        static const int tw[2][3][2] = { { { 58, 8 }, { 56, 30 }, { -1, 22 } }, { { 60, 20 }, { -1, 10 }, { 54, 40 } } };
+        for (int i = 0; i < 3; i++) {
+            int tx0 = 3 + tw[cheer][i][0], ty0 = PX_GH - 3 - sh2 + tw[cheer][i][1];
+            px_rect(p, tx0 - 3, ty0 - 1, 7, 3, INK); px_rect(p, tx0 - 1, ty0 - 3, 3, 7, INK);
+            px_rect(p, tx0 - 2, ty0, 5, 1, ACC); px_rect(p, tx0, ty0 - 2, 1, 5, ACC);
+        }
+    }
     if (me >= 0 && shown) {
         char l1[40], l2[40] = "";
         int diff = round_i((double)r->score[me]) - round_i((double)r->fly_score);

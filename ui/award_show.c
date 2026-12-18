@@ -80,6 +80,36 @@ static void stat_text(char *out, size_t cap, const award_t *a, int joint)
     snprintf(out, cap, "%s%s", joint ? "공동 수상, " : "", s);
 }
 
+void award_show_spot(const award_view_t *v, double t, award_spot_t *o)
+{
+    memset(o, 0, sizeof *o);
+    o->cur = -1;
+    if (!v) return;
+    int tick = t > 0.0 ? (int)(t / TICK_S + 1e-6) : 0;
+    int intro = AWARD_INTRO_MS / 50, each = AWARD_EACH_MS / 50;
+    int n = v->n < 0 ? 0 : (v->n > AWARD_KINDS ? AWARD_KINDS : v->n);
+    o->rows = v->rows < 0 ? 0 : (v->rows > AWARD_SEATS ? AWARD_SEATS : v->rows);
+    o->line_y = LINE_Y;
+    o->name_y = ROW_NAME_Y;
+    o->sum_y = ROW_SUM_Y;
+    o->sum_h = SCREEN_H - ROW_SUM_Y;
+    for (int i = 0; i < o->rows; i++) o->col_x[i] = (SCREEN_W / o->rows) * i + (SCREEN_W / o->rows) / 2;
+    if (n == 0 || tick < intro) return;
+    o->cur = (tick - intro) / each;
+    if (o->cur >= n) o->cur = n - 1;
+    o->k = tick - intro - o->cur * each;
+    o->winners = v->a[o->cur].winners;
+    char buf[16];
+    const char *nm = award_name(v->a[o->cur].kind);
+    snprintf(buf, sizeof buf, "+%d", v->a[o->cur].points);
+    int w = compose_big_w(nm, 2), x0 = (SCREEN_W - w) / 2;
+    o->plus_w = compose_big_w(buf, 2);
+    o->plus_h = compose_big_h(buf, 2);
+    o->plus_x = x0 + w + 6;
+    if (o->plus_x + o->plus_w > SCREEN_W) o->plus_x = SCREEN_W - o->plus_w;
+    o->plus_y = NAME_Y + (compose_big_h(nm, 2) - o->plus_h) / 2;
+}
+
 void award_show(canvas_t *full, const award_view_t *v, double t)
 {
     if (!full || !v) return;

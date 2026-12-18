@@ -20,6 +20,7 @@
  * 그려 두었다가 다시 쓴다(draw_background). 초파리와 상태 표시는 늘 제 해상도로 그린다. */
 #include "boss/boss_view.h"
 #include "brain.h"
+#include "ui/fx_big.h"
 #include "ui/hd.h"
 
 #include <math.h>
@@ -1355,6 +1356,8 @@ static float thorax_top(const fly_look_t *lk, float x, float y)
     return lk->bz + lk->tho_c[2] + lk->tho_r[2] * (w > 0.0f ? sqrtf(w) : 0.0f);
 }
 
+static float fly_sx = -1.0f, fly_sy = -1.0f;        /* 이번 장에 초파리 몸이 그려진 자리(그림 픽셀). 격파 연출이 여기서 터진다 */
+
 static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, const thing_t *t, float eye_x, float eye_y)
 {
     static int stun_full;                            /* 이번 멈춤의 처음 길이(남은 틱에서 알아낸다) */
@@ -1368,6 +1371,8 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     int stun = b->fly.stun, tick = b->tick;
     stun_full = stun > stun_full ? stun : (stun == 0 ? 0 : stun_full);
     float lift = boss_view_fly_lift(b);              /* 떠 있는 높이 */
+    fly_sx = cx;
+    fly_sy = fy - (bz + lift) * S;
     int perched = (b->fly.pose & BOSS_POSE_PERCH) != 0;
     int flying = lift > 0.08f && !perched;
     int landing = (b->fly.pose & BOSS_POSE_LANDING) != 0;
@@ -2291,12 +2296,20 @@ static void draw_death(image_t *im, float t)
 }
 
 /* 보스전이 끝났으면 결과를 알린다: 이기면 폭죽과 금빛 띠, 지면 붉은 화면과 "死". end_ms는 승패가 난 뒤 지난 시간.
- * 결정타(boss_view_finisher)면 처음 BOSS_FINISH_MS는 장면을 멈춰 두고(배경만 단색으로 바뀐다) 그 뒤에 띄운다 */
+ * 결정타(boss_view_finisher)면 처음 BOSS_FINISH_MS는 장면을 멈춰 두고(배경만 단색으로 바뀐다) 그 뒤에 띄운다.
+ * 초파리를 쓰러뜨린 결정타는 그 앞에 격파 연출(ui/fx_big.h의 5)이 FXB_KO_MS 동안 먼저 터지고, 큰 "격파!"와 쏟아지는 금빛은
+ * 결과 띠가 뜬 뒤에도 남는다 */
 static void draw_outcome(image_t *im, const boss_snap_t *b, int end_ms)
 {
     if (b->outcome == BOSS_GOING) return;
     if (boss_view_finisher(b) != BOSS_FINISH_NONE) end_ms -= BOSS_FINISH_MS;
     if (end_ms < 0) return;
+    if (b->outcome == BOSS_PLAYERS_WIN && boss_view_finisher(b) == BOSS_FINISH_BLOW) {
+        fxb_ko_draw(im, end_ms, fly_sx, fly_sy);
+        if (fxb_ko_flash(end_ms)) return;            /* 한 틱 하얀 화면 */
+        end_ms -= FXB_KO_MS;
+        if (end_ms < 0) return;
+    }
     float t = (float)end_ms / 1000.0f;
     int win = b->outcome == BOSS_PLAYERS_WIN, alive = 0;
     if (win) draw_fireworks(im, t);
@@ -2411,6 +2424,7 @@ void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)
 
     eye = boss_view_eye(b, v);
     int fin = v->end_ms >= 0 ? boss_view_finisher(b) : BOSS_FINISH_NONE;
+    fly_sx = fly_sy = -1.0f;                         /* 이번 장에 초파리가 보이면 draw_fly가 적는다 */
 
     float eye_ang = 0.0f;
     EZ = BOSS_VIEW_EYE_H;

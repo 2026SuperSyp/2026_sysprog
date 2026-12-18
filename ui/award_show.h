@@ -31,4 +31,16 @@ typedef struct {
 /* 전체 화면(240x134)에 그린다. 바탕은 지우지 않는다(부르는 쪽이 C_BG로 지운다). t는 공개가 시작된 뒤 흐른 초다 */
 void award_show(canvas_t *full, const award_view_t *v, double t);
 
+/* 지금 보이는 상과 그 자리(글자 칸 화면의 픽셀). 픽셀 그림에서 이 위에 조명과 터짐을 얹는 쪽(ui/fx_big.c)이 쓴다 */
+typedef struct {
+    int cur;                         /* 지금 상(머리이면 -1) */
+    int k;                           /* 그 상이 들어온 뒤의 틱 */
+    int rows;
+    int col_x[AWARD_SEATS];          /* 아래 띠의 줄마다 가운데 */
+    int winners;                     /* 지금 상을 받은 줄의 비트 */
+    int line_y, name_y, sum_y, sum_h;          /* 아래 띠의 위 선, 이름 줄, 누적 점수 줄과 그 높이 */
+    int plus_x, plus_y, plus_w, plus_h;        /* 상 이름 옆 "+20"(제 크기일 때) */
+} award_spot_t;
+void award_show_spot(const award_view_t *v, double t, award_spot_t *o);
+
 #endif

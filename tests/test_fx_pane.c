@@ -10,7 +10,9 @@
  *   - 칸 그림 읽기: 스테이지의 칸 번쩍임(ui/fx.c)을 찾아 되돌리고, 사람과 초파리 그림을 정확한 자리에서 찾는다
  *   - 알갱이: 세기가 클수록 많고, 수명은 8틱 이하, 가장 크고 밝은 때가 앞 4분의 1 안, 순수한 흰색은 태어난 틱만,
  *     틀마다 주된 색 하나, 같은 씨앗이면 같은 모습, 배열은 64칸을 넘지 않는다
- *   - 의성어: 한 번에 하나, 뇌 칸 이름표의 말과 겹치지 않는다
+ *   - 도장의 띠: 빈 칸에서는 지금까지의 자리이고, 스테이지가 칸에 쓴 글(음식 골라 먹기의 "콤보!", 달리기의 "쿵!", 깜빡이는
+ *     보트의 "지금!")이 있는 줄과 붙지 않으며, 오래전에 한 번 지나간 물건은 막지 않는다. 아래 한계를 지킨다
+ *   - 의성어: 한 번에 하나, 뇌 칸 이름표의 말과 겹치지 않는다. 도장의 띠와 부활 안내의 줄을 피해 아래로(없으면 위로) 간다
  *   - 자국: 가만히 있는 바닥에만 찍고, 칸마다 10개까지, 바탕 색이 그대로인 곳에만 그린다 */
 #include "ui/fx_pane.h"
 #include "ui/fx_parts.h"
@@ -744,8 +746,98 @@ static void stamp_band(void)
     canvas_free(c);
 }
 
+/* 도장이 쓰는 줄 [a0, a1]과 [b0, b1]이 겹치거나 한 줄 안으로 붙었나 */
+static int touch(int a0, int a1, int b0, int b1) { return a0 <= b1 + 1 && b0 <= a1 + 1; }
+
+/* 스테이지가 칸에 쓴 글(음식 골라 먹기의 "콤보!", 달리기의 "쿵!", 보트의 "지금!")이 있는 줄에는 도장을 찍지 않는다 */
+static void free_band(void)
+{
+    canvas_t *c = canvas_new(PANE_W, PANE_H);
+    T_CHECK(c != NULL);
+    if (!c) return;
+    uint32_t hist[PANE_H];
+    int y0, y1;
+    /* 빈 칸: 지금까지의 자리(38째 줄, 초파리 칸은 24째 줄) */
+    ui_clear(c, C_BG);
+    memset(hist, 0, sizeof hist);
+    fxp_rows_note(hist, c);
+    T_EQ_INT(fxp_band_pick(hist, FXP_ME, 1, 0), 38);
+    T_EQ_INT(fxp_band_pick(hist, FXP_ME, 0, 0), 38);
+    T_EQ_INT(fxp_band_pick(hist, FXP_FLY, 1, 0), 24);
+    /* 글 한 줄은 바쁜 줄이고 빈 줄은 아니다 */
+    ui_text(c, 30, 24, "쿵! 붙었다", C_BAD);
+    T_CHECK(fxp_row_busy(c, 30) >= FXP_BUSY_EDGES);
+    T_CHECK(fxp_row_busy(c, 60) < FXP_BUSY_EDGES);
+    /* 달리기: 칸 위 띠 밑의 "쿵!"(24~36째 줄)과 붙지 않는다(나쁜 일은 아래로 처진다) */
+    memset(hist, 0, sizeof hist);
+    fxp_rows_note(hist, c);
+    for (int good = 0; good < 2; good++) {
+        int b = fxp_band_pick(hist, FXP_ME, good, 0);
+        fxp_band_rows(b, good, &y0, &y1);
+        T_CHECK(!touch(y0, y1, 24, 24 + UI_KFONT_H));
+        T_CHECK(y0 >= 0 && y1 < PANE_H);
+    }
+    /* 음식 골라 먹기: 탑 꼭대기의 "콤보!"가 지금 자리(38째 줄 근처)에 있으면 다른 띠로 */
+    ui_clear(c, C_BG);
+    ui_text(c, 34, 40, "콤보!", C_YELLOW);
+    memset(hist, 0, sizeof hist);
+    fxp_rows_note(hist, c);
+    int b = fxp_band_pick(hist, FXP_ME, 1, 0);
+    fxp_band_rows(b, 1, &y0, &y1);
+    T_CHECK(!touch(y0, y1, 40, 40 + UI_KFONT_H));
+    /* 보트: 깜빡이는 "지금!"은 지금 틱에 꺼져 있어도 최근에 자주 보였으면 피한다 */
+    canvas_t *off = canvas_new(PANE_W, PANE_H);
+    T_CHECK(off != NULL);
+    if (off) {
+        ui_clear(off, C_BG);
+        ui_clear(c, C_BG);
+        ui_text(c, 36, 44, "지금!", C_YELLOW);
+        memset(hist, 0, sizeof hist);
+        for (int k = 0; k < 24; k++) fxp_rows_note(hist, (k / 3) % 2 ? c : off);
+        fxp_rows_note(hist, off);
+        b = fxp_band_pick(hist, FXP_ME, 1, 0);
+        fxp_band_rows(b, 1, &y0, &y1);
+        T_CHECK(!touch(y0, y1, 44, 44 + UI_KFONT_H));
+        /* 오래전에 한 번 지나간 것(움직이는 물건)은 막지 않는다 */
+        memset(hist, 0, sizeof hist);
+        fxp_rows_note(hist, c);
+        for (int k = 0; k < 30; k++) fxp_rows_note(hist, off);
+        T_EQ_INT(fxp_band_pick(hist, FXP_ME, 1, 0), 38);
+        canvas_free(off);
+    }
+    /* 아래 한계(부활 안내, 마지막 3초의 큰 숫자 밑)를 지킨다 */
+    ui_clear(c, C_BG);
+    memset(hist, 0, sizeof hist);
+    fxp_rows_note(hist, c);
+    T_CHECK(fxp_band_pick(hist, FXP_ME, 0, 44) >= 44);
+    T_CHECK(fxp_band_pick(hist, FXP_ME, 1, 50) >= 50);
+    /* 칸 전체가 고르게 바쁘면(무늬로 가득 찬 바탕) 기본 자리 */
+    for (int x = 0; x < PANE_W; x += 2) ui_rect(c, x, 0, 1, PANE_H, C_WHITE);
+    memset(hist, 0, sizeof hist);
+    fxp_rows_note(hist, c);
+    T_EQ_INT(fxp_band_pick(hist, FXP_ME, 1, 0), 38);
+    canvas_free(c);
+}
+
+/* 의성어는 도장과 안내 글의 줄을 피해 그 아래(없으면 위)로 간다 */
+static void word_fit(void)
+{
+    fxq_rows_t ban[2] = { { 13, 41 }, { 42, 67 } };
+    int th = 26;
+    int y = fxq_word_fit(30, th, ban, 2);                /* 안내 글 위에 걸친 "쾅!" */
+    for (int i = 0; i < 2; i++) T_CHECK(!touch(y - th + 1, y, ban[i].y0, ban[i].y1));
+    T_CHECK(y < PANE_H);
+    T_EQ_INT(fxq_word_fit(95, th, ban, 2), 95);          /* 걸치지 않으면 그대로 */
+    fxq_rows_t low = { 60, 107 };
+    y = fxq_word_fit(80, 14, &low, 1);                   /* 아래에 자리가 없으면 위로 */
+    T_CHECK(!touch(y - 13, y, low.y0, low.y1));
+    T_CHECK(y - 13 >= 0);
+}
+
 int main(void)
 {
+    free_band();
+    word_fit();
     classify_me();
     classify_fly();
     hold_and_shake();

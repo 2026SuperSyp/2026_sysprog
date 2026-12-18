@@ -50,6 +50,7 @@
 #include "stage.h"
 #include "ui/airpods.h"
 #include "ui/award_show.h"
+#include "ui/fx_big.h"
 #include "ui/brain_fx.h"
 #include "ui/fx_end.h"
 #include "ui/hd.h"
@@ -1375,6 +1376,13 @@ static void result_fill(round_result_t *rr, double t)
     }
 }
 
+/* 랭킹 단계의 픽셀 그림 연출(ui/fx_big.h). 그리는 스레드만 쓴다.
+ * champ_hd: 이번 장의 랭킹을 픽셀 그림으로 보낸다(창이 넉넉하다). 그러면 숨은 보너스 공개 뒤 FXB_CHAMP_LEN초는 1등 발표이고
+ *           랭킹 표는 그 뒤에 들어온다(글자 칸 화면은 그대로). aw_fx: 방금 그린 숨은 보너스 공개(그 위에 조명과 터짐을 얹는다) */
+static int champ_hd, aw_fx_on;
+static award_view_t aw_fx;
+static double aw_fx_t;
+
 /* 지금 상태를 전체 화면에 그린다. S.mu를 잡은 채로 부른다. */
 static void draw(canvas_t *full)
 {
@@ -1459,10 +1467,11 @@ static void draw(canvas_t *full)
         ranking_t rk = { .me = -1, .t = S.gate == 2 ? (t - GATE_MS / 1000.0 > 0.0 ? t - GATE_MS / 1000.0 : 0.0) : t };   /* 갈림길 뒤부터 */
         /* 숨은 보너스가 있으면 순위보다 먼저 하나씩 공개한다(ui/award_show.c). 서버가 그만큼 랭킹을 늘려 두었다 */
         double reveal = S.have_aw ? awards_reveal_ms(S.aw.n) / 1000.0 : 0.0;
+        aw_fx_on = 0;
         if (rk.t < reveal) {
             award_view_t av = { .n = S.aw.n, .me = -1 };
             int row_of[PROTO_SEATS];
-            char nm[PROTO_SEATS][PROTO_NAME_LEN + 1];                /* 이름은 끝에 0이 없을 수도 있다 */
+            static char nm[PROTO_SEATS][PROTO_NAME_LEN + 1];         /* 이름은 끝에 0이 없을 수도 있다 */
             for (int s = 0; s < PROTO_SEATS; s++) {                  /* 줄은 이름이 있는 자리의 차례다 */
                 row_of[s] = -1;
                 if (!ph->name[s][0]) continue;
@@ -1479,9 +1488,15 @@ static void draw(canvas_t *full)
             }
             ui_clear(full, C_BG);
             award_show(full, &av, rk.t);
+            aw_fx = av;                                              /* 픽셀 그림이면 이 위에 조명과 터짐을 얹는다(ui/fx_big.c) */
+            aw_fx_t = rk.t;
+            aw_fx_on = 1;
             break;
         }
         rk.t -= reveal;
+        /* 1등 발표(픽셀 그림)가 먼저다. 순위는 이미 발표했으므로 표는 줄이 다 들어온 모습(세 줄이 1.35초에 자리를 잡는다)에서
+         * 시작해 남은 3초 넘게 그대로 읽힌다 */
+        if (champ_hd) rk.t = (rk.t > FXB_CHAMP_LEN ? rk.t - FXB_CHAMP_LEN : 0.0) + 1.4;
         int order[PROTO_SEATS], n = 0;
         for (int s = 0; s < PROTO_SEATS; s++) if (ph->name[s][0]) order[n++] = s;
         for (int i = 1; i < n; i++)                                  /* 점수가 큰 순서로 */
@@ -1877,6 +1892,30 @@ static void draw_result_hd(void)
     fx_end_open(hd_img, te, S.boss_seen ? 0 : ph->round, ph->n_rounds);
 }
 
+/* 1등 발표(ui/fx_big.c의 art_champion)를 큰 그림에 바로 그린다. tc는 발표가 시작된 뒤 흐른 초다(숨은 보너스 공개 뒤).
+ * 그리지 못했으면 0. S.mu를 잡은 채로 부른다 */
+static int draw_champ_hd(double tc)
+{
+    const phase_msg_t *ph = &S.ph;
+    int order[PROTO_SEATS], n = 0;
+    for (int s = 0; s < PROTO_SEATS; s++) if (ph->name[s][0]) order[n++] = s;
+    if (n == 0) return 0;
+    for (int i = 1; i < n; i++)                                      /* 점수가 큰 순서로(랭킹 표와 같다) */
+        for (int j = i; j > 0 && ph->total[order[j]] > ph->total[order[j - 1]]; j--) {
+            int tmp = order[j]; order[j] = order[j - 1]; order[j - 1] = tmp;
+        }
+    static char names[PROTO_SEATS][PROTO_NAME_LEN + 1];
+    art_champ_t v = { .n = n > 3 ? 3 : n, .me = -1 };
+    for (int i = 0; i < v.n; i++) {
+        snprintf(names[i], sizeof names[i], "%.*s", PROTO_NAME_LEN, ph->name[order[i]]);
+        v.name[i] = names[i];
+        v.total[i] = ph->total[order[i]];
+        v.color[i] = order[i] % 3;
+        if (order[i] == ph->me) v.me = i;
+    }
+    return art_champion(hd_img, &v, tc);
+}
+
 static void show_hd(void)
 {
     const term_caps_t *tc = term_caps();
@@ -2074,6 +2113,11 @@ static int run_screen(void)
         /* 보스전 갈림길의 마지막 FX_SHRINK_MS: 화면이 가운데로 줄어들며 닫히고, 검은 화면에서 등장 컷이 시작된다(ui/fx_wipe.c) */
         float shrink = gate && S.gate == 1 ? fx_shrink_scale((int)(now_ms() - S.phase_at) - (GATE_MS - FX_SHRINK_MS)) : -1.0f;
         if (rank_t < 0.0) rank_t = 0.0;
+        /* 랭킹: 픽셀 그림이면 숨은 보너스 공개 뒤에 1등 발표(ui/fx_big.c)를 먼저 하고 랭킹 표는 그 뒤에 들어온다 */
+        champ_hd = art_ok && S.ph.phase == PH_RANK;
+        double champ_t = rank_t - (S.have_aw ? awards_reveal_ms(S.aw.n) / 1000.0 : 0.0);
+        int champ_art = champ_hd && champ_t >= 0.0 && fxb_champ_tick(champ_t) >= 0, champ_drawn = 0;
+        aw_fx_on = 0;
         /* 판정의 첫 장: 지난 장이 진행 화면이었으면 그 그림을 그대로 잡아 둔다(멈춘 화면과 "FINISH!", ui/fx_end.h).
          * 판정으로 들어가는 넘김은 그쪽의 원 넘김이 맡는다 */
         if (result_art && fin_at != S.phase_at) {
@@ -2100,6 +2144,8 @@ static int run_screen(void)
             draw_play_hd();
         } else if (result_art) {
             draw_result_hd();
+        } else if (champ_art && (champ_drawn = draw_champ_hd(champ_t))) {
+            /* 그렸다 */
         } else if (hd) {
             ui_text_capture_begin(full);
             draw(full);
@@ -2116,8 +2162,16 @@ static int run_screen(void)
         pthread_mutex_unlock(&S.mu);
 
         if (hd) {
-            if (rank && !fight) hd_rank_from_canvas(full, items, n_items, rank_t);
-            else if (!fight && !lobby && !warn && !card_hd && !count_art && !play_art && !result_art) hd_from_canvas(full, items, n_items);
+            if (champ_drawn) {
+                /* 1등 발표는 큰 그림에 다 그렸다 */
+            } else if (rank && !fight) {
+                hd_rank_from_canvas(full, items, n_items, rank_t);
+                if (aw_fx_on && art_ok) {                /* 숨은 보너스 공개: 조명이 이름을 훑고 받는 사람에서 터진다 */
+                    int k, ox, oy;
+                    canvas_place(hd_img->w / SCREEN_W, &k, &ox, &oy);
+                    art_award_fx(hd_img, &aw_fx, aw_fx_t, k, ox, oy);
+                }
+            } else if (!fight && !lobby && !warn && !card_hd && !count_art && !play_art && !result_art) hd_from_canvas(full, items, n_items);
             if (wipe >= 0.0 && !fight && !lobby && !warn && !card_hd) wipe_image(hd_img, wipe);
             if (shrink >= 0.0f) fx_shrink_image(hd_img, shrink);
             show_hd();
