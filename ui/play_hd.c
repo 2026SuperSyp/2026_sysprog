@@ -11,7 +11,7 @@
  *   뇌 연출     뇌 칸(진짜 뉴런 자리로 그린 뇌와 발화 띠)에서 초파리 칸과 오른쪽 열 사이의 빈 띠를 지나 초파리 몸까지 두 가닥
  *               광섬유가 이어지고, 감각과 명령이 빛 알갱이로 오간다(ui/brain_fx.c)
  *   보상 연출   득점의 "+N", 콤보 마디(3, 5, 10, 20), 역전, 마지막 10초의 시간 판과 도화선 눈금(ui/fx_hud.c).
- *               피버에는 하늘이 달아오르고(20콤보는 무지개 하늘) 큰 글자가 위 띠를 가로지른다
+ *               피버에는 하늘이 달아오르고(10콤보 속도선, 20콤보 밤하늘, 30콤보 네온 전광판) 큰 글자가 위 띠를 가로지른다
  * 덧그림은 글자 칸 화면(ui/compose.c)과 같은 때에 같은 것을 띄운다: 게임이 시작하고 1초의 할 일 한 마디, 마지막 3초의
  * 큰 초, 득점과 실점의 테두리 깜빡임과 불꽃, 피버의 무지개 테두리, 가만히 있는 사람에게 할 일과 조작 키, 뛰는 중이 아닌
  * 사람에게 부활과 넘기기 안내, 빨리 감기, 관전 띠.
@@ -20,6 +20,7 @@
  * 바탕(하늘과 원)은 그림 크기가 바뀔 때만 그려 두고 장마다 옮긴다. 도화선의 불꽃은 2틱마다 바뀐다(보내는 양을 줄인다). */
 #include "ui/arcade.h"
 #include "ui/brain_fx.h"
+#include "ui/fx_big.h"
 #include "ui/fx_hud.h"
 #include "ui/fx_pane.h"
 #include "core/combo.h"
@@ -76,24 +77,26 @@ int art_play_pane_xy(int img_w, int img_h, int px, int py, int *x, int *y)
 }
 
 /* ---- 바탕: 하늘과 큰 원. 그림 크기가 바뀔 때만 그린다 ----
- * 하늘은 셋이다(ui/fx_hud.h의 피버): 보통의 파란 하늘, 피버의 달아오른 하늘(위는 분홍, 아래는 주황), 20콤보의 무지개 하늘
- * (한 방향으로 기운 옅은 무지개 줄무늬). 바뀔 때는 아래에서 위로 세 걸음에 바뀐다 */
+ * 하늘은 다섯이다(ui/fx_hud.h의 피버): 보통의 파란 하늘, 피버의 달아오른 하늘(위는 분홍, 아래는 주황), 콤보 단계의 하늘 셋
+ * (10 속도선, 20 밤하늘, 30 네온 전광판. 그림은 ui/fx_big.h의 4). 바뀔 때는 아래에서 위로 세 걸음에 바뀐다 */
+static brain_fx_geo_t fx_geo(void);
+
+/* 콤보 단계의 하늘(FXH_SKY_*)을 ui/fx_big.c의 하늘 번호로. 단계의 하늘이 아니면 0 */
+static int tier_sky(int sky)
+{
+    return sky == FXH_SKY_SPEED ? FXB_SKY_SPEED : (sky == FXH_SKY_NIGHT ? FXB_SKY_NIGHT : (sky == FXH_SKY_NEON ? FXB_SKY_NEON : 0));
+}
+
 static void sky_draw(px_t *p, int sky)
 {
     int x0, y0, w, h;
     px_bounds(p, &x0, &y0, &w, &h);
     static const int C[7][3] = { { 20, 20, 34 }, { 70, 150, 26 }, { 150, 40, 22 }, { 250, 30, 40 }, { 236, 130, 30 }, { 120, 100, 14 }, { 196, 150, 18 } };
-    if (sky == FXH_SKY_RAINBOW) {
-        static const rgb_t pastel[7] = { { 0xff, 0x9a, 0xa8 }, { 0xff, 0xbc, 0x86 }, { 0xff, 0xe4, 0x86 }, { 0xa8, 0xe8, 0x9a },
-                                         { 0x96, 0xe6, 0xf0 }, { 0x9c, 0xc4, 0xff }, { 0xc8, 0xa8, 0xf4 } };
-        for (int y = y0; y < y0 + h; y++) {
-            int run = x0, cur = -1;
-            for (int x = x0; x <= x0 + w; x++) {
-                int b = x < x0 + w ? (((x + y + 4000) / 10) % 7) : -1;
-                if (b != cur) { if (cur >= 0) px_rect(p, run, y, x - run, 1, pastel[cur]); run = x; cur = b; }
-            }
-        }
-        return;
+    if (tier_sky(sky)) {                                   /* 어두운 하늘에서 밝은 테를 두를 틀: 두 칸과 뇌 칸 */
+        brain_fx_geo_t g = fx_geo();
+        const int fr[3][4] = { { MX - T, PY - T, PANE_W + 2 * T, PANE_H + 2 * T }, { FX - T, PY - T, PANE_W + 2 * T, PANE_H + 2 * T },
+                               { g.bx - 2, BRAIN_Y - 2, BRAIN_PANEL_W + 4, BRAIN_PANEL_H + 4 } };
+        if (fxb_combo_sky_base(p, tier_sky(sky), fr, 3)) return;
     }
     if (sky == FXH_SKY_FEVER) {
         static const rgb_t warm[6] = { { 0xff, 0x6e, 0xb4 }, { 0xff, 0x7c, 0xa4 }, { 0xff, 0x8c, 0x90 }, { 0xff, 0x9c, 0x7a },
@@ -108,10 +111,10 @@ static void sky_draw(px_t *p, int sky)
 
 static const uint8_t *sky_cached(image_t *im, int sky)
 {
-    static uint8_t *bg[3];
-    static int bg_w[3], bg_h[3];
+    static uint8_t *bg[FXH_SKY_N];
+    static int bg_w[FXH_SKY_N], bg_h[FXH_SKY_N];
     size_t n = (size_t)im->w * (size_t)im->h * 3;
-    if (sky < 0 || sky > 2) sky = 0;
+    if (sky < 0 || sky >= FXH_SKY_N) sky = 0;
     if (bg[sky] && bg_w[sky] == im->w && bg_h[sky] == im->h) return bg[sky];
     px_t P = px_begin(im);
     sky_draw(&P, sky);
@@ -588,6 +591,15 @@ void art_play(image_t *im, const art_play_t *v)
     background(im);
     px_t P = px_begin(im), *p = &P;
     const hud_t *h = v->hud;
+    {                                                      /* 콤보 단계 하늘의 움직이는 것(다 바뀐 뒤, 칸들 아래) */
+        int from;
+        float fill;
+        int sky = fx_hud_sky(&from, &fill);
+        if (tier_sky(sky) && fill >= 1.0f && !settling(h)) {   /* 판의 마지막 두 틱은 멈춘다 */
+            static const int fr[2][4] = { { MX - T, PY - T, PANE_W + 2 * T, PANE_H + 2 * T }, { FX - T, PY - T, PANE_W + 2 * T, PANE_H + 2 * T } };
+            fxb_combo_sky_fx(p, tier_sky(sky), fx_hud_sky_age() - 3 * FXH_SKY_STEP, fr);
+        }
+    }
     rgb_t seat = ARCADE_SEAT[v->color[v->me] % 3];
     fx_pane_step(h, v->panes[v->me], v->me, v->n, v->fly);
     brain_fx_step(h, settling(h) ? v->fly : fx_pane_canvas(FXP_FLY, v->fly));   /* 초파리 칸이 멈춰 있으면 선은 멈춘 그림의 초파리에 닿는다 */
@@ -627,7 +639,7 @@ void art_play(image_t *im, const art_play_t *v)
     if (!settling(h)) {                                    /* 판의 마지막 두 틱은 칸과 점수만(멈춘 화면으로 잡힌다) */
         fx_pane_overlay(p, h, MX, FX, PY);                 /* 도장, 알갱이, 의성어, 초파리의 기호 */
         fx_hud_draw(p, mid, 0, CX - 2 - mid);              /* 득점의 "+N"과 알림 자리의 큰 글자는 그 위에 */
-        fx_hud_banner(p);                                  /* 피버와 20콤보의 큰 글자가 위 띠를 가로지른다(맨 위) */
+        fx_hud_banner(p);                                  /* 피버와 20, 30콤보의 큰 글자가 위 띠를 가로지른다(맨 위) */
     }
 
     if (v->watching) {                                     /* 관전: 둘레에 보라 테 */

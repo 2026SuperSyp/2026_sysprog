@@ -1,5 +1,5 @@
 /* 미니게임 진행 화면의 보상 연출(ui/fx_hud.c)을 본다.
- *   - 콤보 마디: 3, 5, 10, 20에 닿는 순간만 고르고(건너뛴 틱이면 가장 큰 마디), 그 사이와 20 너머는 고르지 않는다
+ *   - 콤보 마디: 3, 5, 10, 20, 30에 닿는 순간만 고르고(건너뛴 틱이면 가장 큰 마디), 그 사이와 30 너머는 고르지 않는다
  *   - 기준과 새 라운드: 처음 본 틱은 기준만 잡고, 같은 틱을 다시 주면 아무 일도 없고, 틱이 되돌아가거나 라운드, 판 길이,
  *     보스전 2페이즈, 칸 수가 바뀌면 새로 잡는다(지난 라운드의 점수와 견주지 않는다)
  *   - 득점의 "+N": 점수가 오른 자리(칸마다, 초파리)에만 뜨고, 뜬 뒤 FXH_POP_MERGE틱 안의 득점은 같은 숫자에 더한다.
@@ -38,7 +38,11 @@ static void marks(void)
     T_EQ_INT(fxh_mark(9, 10), 10);
     T_EQ_INT(fxh_mark(19, 20), 20);
     T_EQ_INT(fxh_mark(20, 21), 0);
-    T_EQ_INT(fxh_mark(29, 30), 0);           /* 20 너머는 마디가 없다 */
+    T_EQ_INT(fxh_mark(29, 30), 30);
+    T_EQ_INT(fxh_mark(30, 31), 0);
+    T_EQ_INT(fxh_mark(39, 40), 0);           /* 30 너머는 마디가 없다 */
+    T_EQ_INT(fxh_mark(25, 31), 30);
+    T_EQ_INT(fxh_mark(0, 35), 30);
     T_EQ_INT(fxh_mark(2, 6), 5);             /* 틱을 건너뛰었다: 가장 큰 마디 */
     T_EQ_INT(fxh_mark(0, 25), 20);
     T_EQ_INT(fxh_mark(5, 4), 0);             /* 줄었다 */
@@ -403,9 +407,9 @@ static void priority(void)
 
 static void rings(void)
 {
-    /* 3과 5는 고리 하나, 10은 둘, 20은 셋. k번째 고리는 2k틱 늦게 나와 FXH_RING_LIFE틱 동안 퍼진다 */
-    const int val[4] = { 3, 5, 10, 20 }, n_rings[4] = { 1, 1, 2, 3 };
-    for (int i = 0; i < 4; i++)
+    /* 3과 5는 고리 하나, 10은 둘, 20과 30은 셋. k번째 고리는 2k틱 늦게 나와 FXH_RING_LIFE틱 동안 퍼진다 */
+    const int val[5] = { 3, 5, 10, 20, 30 }, n_rings[5] = { 1, 1, 2, 3, 3 };
+    for (int i = 0; i < 5; i++)
         for (int k = 0; k < 4; k++) {
             int prev = 0;
             for (int a = -1; a < 30; a++) {
