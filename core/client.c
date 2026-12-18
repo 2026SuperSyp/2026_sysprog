@@ -174,8 +174,10 @@ static struct {
     int64_t boss_block_at, boss_dodge_at;        /* 내가 돌진을 막은 때, 뛰어넘은 때 */
     int64_t boss_end_at;                         /* 보스전의 승패가 난 것을 처음 본 때(끝 연출). 아직이면 0 */
     /* 보스전 갈림길(protocol.h의 GATE_MS). gate: 0 없음, 1 보스전 앞(진출), 2 랭킹 앞(아무도 못 감).
-     * 까닭을 말하려고 이번 판에서 자리마다 이긴 라운드 수와 본 판정 수를 센다(로비와 1라운드에서 0으로) */
-    int gate, boss_seen, wins[PROTO_SEATS], rounds_seen;
+     * 까닭을 말하려고 이번 판에서 자리마다 이긴 라운드 수와 본 판정 수를 센다(로비와 1라운드에서 0으로).
+     * chase_seen: 이번 판에서 보스전 1페이즈(초파리 추격, PHASE_F_CHASE)를 보았다. 갈림길은 그 규칙 설명 앞에 띄웠으므로
+     * 3D 싸움(boss_seen) 앞에는 띄우지 않는다 */
+    int gate, boss_seen, chase_seen, wins[PROTO_SEATS], rounds_seen;
     int64_t jump_at, jump_done_at;   /* 내가 뛰어오른 때(뛰는 중이 아니면 0), 그 뜀이 화면에서 끝난 때 */
     int jump_queued;                 /* 내려서기 직전에 또 눌렀다: 내려서자마자 다시 뛴다 */
     int watch;                       /* 오른쪽 위에 볼 칸. WATCH_FLY이면 키보드 치는 초파리. 픽셀 그림에서 -1이면 진행자 */
@@ -308,12 +310,12 @@ static uint32_t bg_key_of(const phase_msg_t *ph, int with_title)
 
 /* 단계 메시지를 받을 때마다 부른다. 네 라운드 묶음의 첫 라운드이면 그 묶음의 열쇠를 만든다. 규칙 설명(라운드의 시작)에서는
  * 늘 새로 만들고(새 판), 묶음 도중에 들어온 사람은 그 라운드의 다른 단계에서 처음 만든다. 로비에서는 지운다.
- * 보스전 뒤의 단계(2페이즈)는 만들지 않는다. S.mu를 잡은 채로 부른다 */
+ * 보스전(1페이즈 추격의 단계)에서는 만들지 않는다. S.mu를 잡은 채로 부른다 */
 static void bg_key_note(void)
 {
     const phase_msg_t *ph = &S.ph;
     if (ph->phase == PH_LOBBY) { S.bg_block = -1; return; }
-    if (S.boss_seen || ph->round < 1 || (ph->round - 1) % ART_RESULT_BGS != 0) return;
+    if (S.boss_seen || (ph->flags & PHASE_F_CHASE) || ph->round < 1 || (ph->round - 1) % ART_RESULT_BGS != 0) return;
     int block = (ph->round - 1) / ART_RESULT_BGS;
     if (ph->phase == PH_CARD || S.bg_block != block) {
         S.bg_key = bg_key_of(ph, 1);
@@ -361,20 +363,25 @@ static void *recv_main(void *arg)
                 S.keys_tried = S.keys_held = 0;
                 memset(S.key_at, 0, sizeof S.key_at);
                 if (S.ph.phase == PH_CARD) S.watch = -1;         /* 새 라운드: 볼 칸을 다시 고른다 */
-                if (S.ph.phase == PH_LOBBY || (S.ph.phase == PH_CARD && S.ph.round == 1 && !S.boss_seen)) {
+                int chase = (S.ph.flags & PHASE_F_CHASE) != 0;   /* 보스전 1페이즈(초파리 추격)의 단계 */
+                if (S.ph.phase == PH_LOBBY || (S.ph.phase == PH_CARD && S.ph.round == 1 && !S.boss_seen && !chase)) {
                     memset(S.wins, 0, sizeof S.wins);
-                    S.rounds_seen = S.boss_seen = 0;
+                    S.rounds_seen = S.boss_seen = S.chase_seen = 0;
                     S.have_aw = 0;
                 }
-                if (S.ph.phase == PH_VERDICT && !S.boss_seen) {   /* 미니게임 판정(보스전 2페이즈의 판정은 세지 않는다) */
+                if (S.ph.phase == PH_VERDICT && !S.boss_seen && !chase) {   /* 미니게임 판정(보스전 1페이즈의 판정은 세지 않는다) */
                     for (int s = 0; s < PROTO_SEATS; s++) S.wins[s] += S.ph.passed[s] != 0;
                     S.rounds_seen++;
                 }
                 S.gate = 0;
-                if (S.ph.phase == PH_BOSS && !S.boss_seen) {
+                if (chase) {
+                    if (S.ph.phase == PH_CARD && !S.chase_seen) S.gate = 1;    /* 보스전 1페이즈의 규칙 설명 앞에 갈림길 */
+                    S.chase_seen = 1;
+                } else if (S.ph.phase == PH_BOSS && !S.boss_seen) {
                     S.boss_seen = 1;
-                    S.gate = 1;
-                } else if (S.ph.phase == PH_RANK && was == PH_VERDICT && !S.boss_seen && S.ph.round >= S.ph.n_rounds) {
+                    S.gate = S.chase_seen ? 0 : 1;                  /* 추격을 거쳐 왔으면 갈림길은 이미 보였다 */
+                } else if (S.ph.phase == PH_RANK && was == PH_VERDICT && !S.boss_seen && !S.chase_seen &&
+                           S.ph.round >= S.ph.n_rounds) {
                     int alive = 0;                               /* 기회가 남은 사람이 없어 보스전 없이 끝났다 */
                     for (int s = 0; s < PROTO_SEATS; s++) alive += S.ph.seated[s] && S.ph.lives[s] > 0;
                     if (!alive) S.gate = 2;
@@ -1201,6 +1208,7 @@ static boss_view_t boss_view(const phase_msg_t *ph)
                       .dodge_ms = ms_since(S.boss_dodge_at),
                       .watch = S.boss_watch, .help = S.boss_help, .keys = keys_now(),
                       .age_ms = (int)(now_ms() - S.phase_at) - gate_shift(),    /* 갈림길이 끝난 때부터 */
+                      .phase2 = S.chase_seen,                                   /* 추격을 거쳐 온 3D 싸움 */
                       .look_on = S.have_look, .look_ang = S.have_look ? shown_look() : 0,
                       .cfg = &boss_cfg };
     if (S.have_boss_brain) {
@@ -1226,14 +1234,15 @@ static void draw_boss(canvas_t *full, const phase_msg_t *ph)
     boss_view_draw(full, &S.boss, &v);
 }
 
-/* 보스전 갈림길을 띄울 때인가. 보스전 쪽은 싸움이 시작되면(검사처럼 서버가 빨리 돌 때) 바로 그친다. S.mu를 잡은 채로 부른다 */
+/* 보스전 갈림길을 띄울 때인가. 보스전 1페이즈의 규칙 설명 앞이면 그 단계의 처음 GATE_MS 동안이다. 추격 없이 바로 3D 싸움에
+ * 가는 판이면 싸움이 시작되면(검사처럼 서버가 빨리 돌 때) 바로 그친다. S.mu를 잡은 채로 부른다 */
 static int gate_on(void)
 {
     if (!S.gate || S.rejoining || now_ms() - S.phase_at >= GATE_MS) return 0;
     return S.gate == 2 || !S.have_boss || (S.boss.tick == 0 && S.boss.outcome == BOSS_GOING);
 }
 
-/* 보스전 단계에서 갈림길이 차지한 시간(ms). 등장 컷과 키 안내는 그 뒤부터 센다 */
+/* 이 단계에서 갈림길이 차지한 시간(ms). 등장 컷과 키 안내(추격 없는 판), 1페이즈의 규칙 카드는 그 뒤부터 센다 */
 static int gate_shift(void)
 {
     return S.gate == 1 ? GATE_MS : 0;
@@ -1351,9 +1360,9 @@ static void result_fill(round_result_t *rr, double t)
     const phase_msg_t *ph = &S.ph;
     *rr = (round_result_t){ .fly_score = (float)ph->fly_score, .stage_name = ph->title, .me = -1, .t = t,
                             .dur = S.phase_len / 1000.0 };
-    /* 마지막 라운드 뒤에 보스전이 오는가: 이미 지나갔거나(보스전 2페이즈의 판정), 없는 판(서버 --boss=0)이거나, 기회가 남은
-     * 사람이 없으면(서버가 보스전 없이 랭킹으로 간다) 오지 않는다 */
-    int alive = 0;
+    /* 마지막 라운드 뒤에 보스전이 오는가: 없는 판(서버 --boss=0)이거나, 기회가 남은 사람이 없으면(서버가 보스전 없이
+     * 랭킹으로 간다) 오지 않는다. 보스전 1페이즈(추격)의 판정이면 다음은 3D 싸움이다. lives[]는 3D 싸움에 들고 갈 체력이다 */
+    int alive = 0, chase = (ph->flags & PHASE_F_CHASE) != 0;
     for (int s = 0; s < PROTO_SEATS; s++) alive += ph->seated[s] && ph->lives[s] > 0;
     int boss_next = !S.boss_seen && !(ph->flags & PHASE_F_NO_BOSS) && alive > 0;
     for (int pane = 0; pane < PROTO_SEATS; pane++) {
@@ -1376,7 +1385,8 @@ static void result_fill(round_result_t *rr, double t)
             rr->bonus_streak[rr->n] = (f & BONUS_F_STREAK) ? combo_streak_bonus(ph->streak[s]) : 0;
             /* 기회가 0이어도 다음 라운드를 뛴다(부활전). 마지막 라운드 뒤에는 기회가 남은 사람만 보스전에 간다. 보스전이 오지
              * 않으면 랭킹으로 끝난다 */
-            rr->next[rr->n] = ph->round < ph->n_rounds ? NEXT_ROUND
+            rr->next[rr->n] = chase ? NEXT_FIGHT
+                            : ph->round < ph->n_rounds ? NEXT_ROUND
                             : !boss_next ? NEXT_END : (ph->lives[s] > 0 ? NEXT_BOSS : NEXT_SPECTATE);
             rr->n++;
         }
@@ -1741,7 +1751,7 @@ static void draw_lobby_hd(void)
 
 /* 규칙 카드(ui/card_hd.c)에 쓸 것을 채운다. 규칙 카드와 카운트다운이 같이 쓴다. 뛰는 사람이 모두 스페이스를 눌러야
  * 게임이 시작하므로(서버의 start_card) 자리마다 눌렀는지 보여 준다. 이 단계에서 ready[]는 "다 읽었다"이다. 자리에 있지만
- * 뛰지 않는 사람(보스전 2페이즈에서 쓰러진 사람)은 관전으로 둔다. counting이면 카운트다운이다(뛰는 사람은 모두 준비했다).
+ * 뛰지 않는 사람(기회가 없어 보스전을 관전하는 사람)은 관전으로 둔다. counting이면 카운트다운이다(뛰는 사람은 모두 준비했다).
  * S.mu를 잡은 채로 부른다 */
 static void card_fill(art_card_t *c, int counting)
 {
@@ -1752,7 +1762,7 @@ static void card_fill(art_card_t *c, int counting)
     keycap_press_t press = keys_now();
     *c = (art_card_t){
         .title = ph->title, .rule = ph->rule, .controls = ph->controls, .verb = ph->verb,
-        .round = ph->round, .n_rounds = ph->n_rounds, .phase2 = S.boss_seen, .keys_down = press.down,
+        .round = ph->round, .n_rounds = ph->n_rounds, .phase2 = (ph->flags & PHASE_F_CHASE) != 0, .keys_down = press.down,
         .overtime = counting && S.overtime,
     };
     for (int s = 0; s < PROTO_SEATS && s < (int)(sizeof c->seat / sizeof c->seat[0]); s++) {
@@ -1796,7 +1806,8 @@ static int draw_card_hd(void)
     }
     art_card_t c;
     card_fill(&c, 0);
-    double t = (double)(now_ms() - S.phase_at) / 1000.0;
+    double t = (double)(now_ms() - S.phase_at - gate_shift()) / 1000.0;     /* 앞에 갈림길이 있었으면 그것이 끝난 때부터 */
+    if (t < 0.0) t = 0.0;
     if (!art_card(hd_img, &c, t)) return 0;
     if (drop_ok) art_card_drop(hd_img, drop_from, t);
     return 1;
@@ -1834,7 +1845,7 @@ static void draw_count_hd(double t)
                   .brain_rate = rate, .brain_map = S.fm.has_map ? &S.fm.map : NULL, .verb = ph->verb };
     hud.juice.loss_age = hud.juice.break_age = hud.juice.fly_age = hud.juice.fever_age = hud.juice.gain_age = JUICE_NEVER;
     art_play_t v = { .hud = &hud, .n = n, .me = view, .panes = panes, .fly = blank, .n_rounds = ph->n_rounds,
-                     .phase2 = S.boss_seen, .t = t };
+                     .phase2 = (ph->flags & PHASE_F_CHASE) != 0, .t = t };
     static char names[PROTO_SEATS][PROTO_NAME_LEN + 1];
     for (int p = 0; p < n; p++) { v.name[p] = ""; v.color[p] = p % PROTO_SEATS; v.lives[p] = -1; }
     for (int s = 0; s < PROTO_SEATS; s++) {
@@ -1862,7 +1873,7 @@ static void draw_play_hd(void)
     hud_t hud;
     view = play_hud(&hud, stim, rate, &keys);
     art_play_t v = { .hud = &hud, .n = n, .me = view, .panes = S.panes, .fly = S.fly, .n_rounds = ph->n_rounds,
-                     .phase2 = S.boss_seen, .t = (double)(now_ms() - S.phase_at) / 1000.0 };
+                     .phase2 = (ph->flags & PHASE_F_CHASE) != 0, .t = (double)(now_ms() - S.phase_at) / 1000.0 };
     for (int p = 0; p < n && p < (int)(sizeof v.name / sizeof v.name[0]); p++) {
         v.name[p] = "";
         v.color[p] = p % PROTO_SEATS;
@@ -1883,20 +1894,22 @@ static void draw_play_hd(void)
 }
 
 /* 판정 화면을 큰 그림에 바로 그린다(ui/result_hd.c). 바탕은 네 라운드 묶음마다 넷이 한 번씩, 판마다 다른 차례로 나온다.
- * 묶음의 첫 라운드를 보지 못했으면(도중에 들어왔다) 이름과 판 수로 만든 열쇠를 쓴다. 보스전 2페이즈의 판정은 마지막
- * 라운드의 다음 차례를 쓴다. 앞부분은 멈춘 진행 화면과 "FINISH!", 원 넘김이다(ui/fx_end.h). S.mu를 잡은 채로 부른다 */
+ * 묶음의 첫 라운드를 보지 못했으면(도중에 들어왔다) 이름과 판 수로 만든 열쇠를 쓴다. 보스전 1페이즈(추격)의 판정은 마지막
+ * 라운드의 다음 차례를 쓰고 판 수를 적지 않는다(0). 앞부분은 멈춘 진행 화면과 "FINISH!", 원 넘김이다(ui/fx_end.h).
+ * S.mu를 잡은 채로 부른다 */
 static void draw_result_hd(void)
 {
     const phase_msg_t *ph = &S.ph;
     round_result_t rr;
     result_fill(&rr, (double)(now_ms() - S.phase_at) / 1000.0);
     double te = fx_end_time(rr.t, rr.dur);
-    if (fx_end_cover(hd_img, te, S.boss_seen ? 0 : ph->round, ph->n_rounds)) return;
-    int round = S.boss_seen ? ph->n_rounds + 1 : ph->round;
+    int boss = S.boss_seen || (ph->flags & PHASE_F_CHASE), shown_round = boss ? 0 : ph->round;
+    if (fx_end_cover(hd_img, te, shown_round, ph->n_rounds)) return;
+    int round = boss ? ph->n_rounds + 1 : ph->round;
     uint32_t key = S.bg_block == (round - 1) / ART_RESULT_BGS ? S.bg_key
                                                               : bg_key_of(ph, 0) ^ (uint32_t)ph->n_rounds * 0x9e3779b9u;
-    art_result(hd_img, &rr, art_result_bg(key, round), S.boss_seen ? 0 : ph->round, ph->n_rounds);
-    fx_end_open(hd_img, te, S.boss_seen ? 0 : ph->round, ph->n_rounds);
+    art_result(hd_img, &rr, art_result_bg(key, round), shown_round, ph->n_rounds);
+    fx_end_open(hd_img, te, shown_round, ph->n_rounds);
 }
 
 /* 1등 발표(ui/fx_big.c의 art_champion)를 큰 그림에 바로 그린다. tc는 발표가 시작된 뒤 흐른 초다(숨은 보너스 공개 뒤).
@@ -2137,7 +2150,7 @@ static int run_screen(void)
         }
         if (result_art) wipe = -1.0;
         if (hd && warn) {
-            boss_view_warning_hd(hd_img, warn_age, S.boss.fly.hp);
+            boss_view_warning_hd(hd_img, warn_age, S.boss.fly.hp, S.chase_seen);
         } else if (hd && fight) {
             boss_view_t v = boss_view(&S.ph);
             boss_view_draw_hd(hd_img, &S.boss, &v);
@@ -2215,7 +2228,7 @@ static int run_bot(int wait_players, int drop_at)
     static uint8_t body[PROTO_MAX_LEN];
     msg_hdr_t h;
     static const uint16_t boss_keys[] = { 'w', IN_K_LEFT, 'e', 'w', '2', 'e', IN_K_RIGHT, 'W', '3', 'e', '1', ' ', 's', 'r' };
-    int frames = 0, sent_ready = 0, sent_start = 0, rounds = 0, last_phase = -1, top_n = -1, boss_seen = 0, boss_n = 0;
+    int frames = 0, sent_ready = 0, sent_start = 0, rounds = 0, last_phase = -1, top_n = -1, boss_seen = 0, boss_n = 0, chase_hp = 0;
     int bonus = 0;                                   /* 판정마다 받은 보너스의 합(누적 점수에 이미 들어 있다) */
     awards_msg_t aw = { .n = 0 };                    /* 판 끝의 숨은 보너스(누적 점수에 이미 들어 있다) */
     int64_t verdict_at = 0;                          /* 판정 화면이 뜬 때. 가장 짧았던 판정을 적어 둔다(검사가 본다) */
@@ -2260,7 +2273,9 @@ static int run_bot(int wait_players, int drop_at)
             if (ph.phase == PH_VERDICT) verdict_at = now_ms();
             if (ph.phase == PH_LOBBY) sent_ready = sent_start = 0;
             if (ph.phase == PH_CARD) send_key(' ');          /* 봇은 규칙 설명을 기다리지 않는다(모두 누르면 건너뛴다) */
-            if (ph.phase == PH_VERDICT) {
+            if (ph.phase == PH_VERDICT && (ph.flags & PHASE_F_CHASE)) {     /* 보스전 1페이즈의 판정: 3D 싸움에 들고 갈 체력 */
+                if (ph.me >= 0 && ph.me < PROTO_SEATS) chase_hp = ph.lives[ph.me];
+            } else if (ph.phase == PH_VERDICT) {
                 rounds++;
                 if (ph.me >= 0 && ph.me < PROTO_SEATS) bonus += ph.bonus[ph.me];
             }
@@ -2276,8 +2291,10 @@ static int run_bot(int wait_players, int drop_at)
             int award = 0;                           /* 내가 받은 숨은 보너스. award= 칸은 top= 앞에 둔다(검사가 줄 끝을 본다) */
             for (int k = 0; k < aw.n && k < AWARD_KINDS; k++)
                 if (ph.me >= 0 && ph.me < PROTO_SEATS && ((aw.award[k].winners >> ph.me) & 1)) award += aw.award[k].points;
-            printf("BOT rounds=%d frames=%d verdict=%d me=%d total=%d bonus=%d award=%d top=%d boss=%d\n", rounds, frames,
-                   verdict_min, ph.me, ph.me >= 0 ? ph.total[ph.me] : 0, bonus, award, top_n, boss_seen);
+            /* rounds는 미니게임 판정 수다(보스전 1페이즈의 판정은 세지 않는다). chase_hp는 1페이즈의 판정에서 받은 3D 싸움의
+             * 체력(1페이즈를 하지 않았으면 0) */
+            printf("BOT rounds=%d frames=%d verdict=%d me=%d total=%d bonus=%d award=%d chase_hp=%d top=%d boss=%d\n", rounds,
+                   frames, verdict_min, ph.me, ph.me >= 0 ? ph.total[ph.me] : 0, bonus, award, chase_hp, top_n, boss_seen);
             return (rounds > 0 && frames > 0) ? 0 : 1;
         }
     }

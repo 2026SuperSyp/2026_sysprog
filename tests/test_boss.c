@@ -19,6 +19,7 @@ static boss_cfg_t calm(void)
     boss_cfg_default(&c);
     c.charge_range = 0.0f;
     c.wave_period = 1000000;
+    c.fly_hp[0] = 40.0f;              /* 혼자일 때의 기본 체력(20)은 파리채 두 번에 쓰러진다. 여러 번 때려 보는 검사가 끝까지 가게 */
     return c;
 }
 

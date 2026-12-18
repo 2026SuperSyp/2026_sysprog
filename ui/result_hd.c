@@ -6,7 +6,8 @@
  *   가운데   참가자마다 그 사람 색의 단상(높이 = 점수). 단상 위에 순위와 사람 그림, 1등은 왕관, 진 사람은 큰 X.
  *            단상에 점수, 이름, 통과(또는 부활!) 도장. 사람 그림 옆에 보너스 "+N". 단상 밑에 남은 기회(하트).
  *            초파리 점수 높이에 가로 점선과 악역 깃발 "초파리 N점", "이 선을 넘으면 통과"
- *   왼쪽 아래  시프봇(이기면 왕관, 지면 시무룩)과 말풍선: 점수 차이, 다음에 가는 곳(부활전, 보스전, 관전)
+ *   왼쪽 아래  시프봇(이기면 왕관, 지면 시무룩)과 말풍선: 점수 차이, 다음에 가는 곳(부활전, 보스전, 관전).
+ *            보스전 1페이즈(추격)의 판정이면 물렸는지와 3D 싸움(물렸으면 체력 -1). 하트는 3D 싸움에 들고 갈 체력이다
  *   왼쪽 위  내 보너스 영수증(항목마다 한 줄, 밑에 랭킹에 더하는 합계)
  *   위 가운데(공개 뒤)  왜 이겼는지/졌는지 숫자 한 줄(ui/fx_end.c의 fx_end_reason)
  * 순서(ui/fx_end.h의 시간표. 판정 3초를 설계 초로 본다): 앞의 0.6초는 멈춘 진행 화면과 "FINISH!", 원 넘김이 차지한다.
@@ -435,7 +436,11 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         else if (won) snprintf(l1, sizeof l1, "%d점 더!", diff);
         else if (diff == 0) snprintf(l1, sizeof l1, "연장전에서 졌어요");   /* 같은 점수인데 졌다(fx_end_ot_lost) */
         else snprintf(l1, sizeof l1, "%d점 모자라요", diff < 0 ? -diff : diff);
-        if (r->next[me] == NEXT_BOSS) snprintf(l2, sizeof l2, "보스전 가요!");
+        if (r->next[me] == NEXT_FIGHT) {                   /* 보스전 1페이즈(추격): 점수 차이 대신 물렸는지와 다음 */
+            snprintf(l1, sizeof l1, "%s", won ? "안 물렸어요!" : "물렸어요...");
+            snprintf(l2, sizeof l2, "%s", won ? "3D 싸움 가요!" : "체력 -1로 3D 싸움");
+        }
+        else if (r->next[me] == NEXT_BOSS) snprintf(l2, sizeof l2, "보스전 가요!");
         else if (r->next[me] == NEXT_SPECTATE) snprintf(l2, sizeof l2, "보스전 관전");
         else if (r->next[me] == NEXT_ROUND && r->lives[me] == 0) snprintf(l2, sizeof l2, "부활전이에요");
         float w1 = tx_w(TS_T, l1), w2 = tx_w(TS_T, l2);

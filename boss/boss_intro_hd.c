@@ -348,7 +348,7 @@ static void hazard(image_t *im, float x, float y, float w, float h, float off)
 #define BR_W   0.34f
 #define NAME_Y 0.715f                /* 이름과 뉴런 수의 줄 */
 
-void boss_view_warning_hd(image_t *im, int age_ms, int hp)
+void boss_view_warning_hd(image_t *im, int age_ms, int hp, int phase2)
 {
     if (!im || im->w < SCREEN_W) return;
     const float W = (float)im->w, H = (float)im->h, k = W / 1440.0f, T = (float)age_ms / 1000.0f;
@@ -384,7 +384,7 @@ void boss_view_warning_hd(image_t *im, int age_ms, int hp)
         warning_word(im, W * 0.5f, cy, s, a);
         hazard(im, W * 0.5f - ww * 0.5f, sy, ww, sh, -60.0f * k * (fminf(T, 0.90f) - 0.25f));
         if (a < 1.0f) hd_rect(im, W * 0.5f - ww * 0.5f - 2.0f * k, sy, ww + 4.0f * k, sh + k, RGB(BG), 1.0f - a);
-        const char *sub = "거대 초파리 접근 중";
+        const char *sub = phase2 ? "보스전 2페이즈 · 거대 초파리와 3D 싸움" : "거대 초파리 접근 중";
         float sc = 0.034f * H;
         text(im, W * 0.5f - hd_text_w(sub, sc) * 0.5f, sy + sh + 0.014f * H, sub, YEL, sc, a);
     }

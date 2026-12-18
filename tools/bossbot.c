@@ -3,7 +3,8 @@
  *   --games는 가짜 뇌로 도는 판 수(기본 40), --real-games는 진짜 뇌로 도는 판 수(기본 12)다
  *   build/dev/bossbot --train [--gens=N] [--pop=N] [--workers=N] [--train-games=N] [--target-sec=초] [--target-win=%] [--out=파일]
  *   병렬 자가 대전 훈련(아래 "훈련"). 결과를 boss/trained.ini에 쓴다
- *   --lives는 참가자의 시작 체력(1~3, 기본 3)이다. 서버는 모두에게 3을 준다. 체력이 승률을 얼마나 바꾸는지 볼 때 쓴다
+ *   --lives는 참가자의 시작 체력(1~3, 기본 3)이다. 서버는 보스전 1페이즈(추격)에서 안 물린 사람에게 3, 물린 사람에게 2를
+ *   준다. 체력이 승률을 얼마나 바꾸는지 볼 때 쓴다
  *
  * 참가자 전략(사람처럼 3틱에 한 번만 키를 누른다)
  *   rush    초파리 쪽으로 돌아 다가가 파리채로 친다. 끈끈이가 닿는 거리면 먼저 던져 붙인다
@@ -13,8 +14,8 @@
  *   mix     sneak, kite, sneak (3명일 때)
  * 초파리는 뇌가 움직인다: 기본은 같은 프로세스 안의 가짜 뇌(fast), --brain=real이면 진짜 배선(data/).
  *
- * 여기서는 초파리의 체력이 0이 될 때까지 싸운다. 실제 게임은 체력이 phase2_hp배 이하가 되면 2페이즈(초파리 추격)로
- * 넘어가므로, 표의 "2페이즈까지"가 실제 게임에서 1페이즈가 이어지는 시간이다(거기까지 간 판만 평균한다). */
+ * 여기서 도는 것은 보스전 2페이즈(3D 싸움)다. 실제 게임과 같이 초파리의 체력이 0이 될 때까지 싸운다. 그 앞의
+ * 1페이즈(초파리 추격)는 스테이지(stages/run)라 여기서는 돌리지 않는다. */
 #include "boss/boss.h"
 #include "brain/brain_host.h"
 
@@ -72,8 +73,8 @@ static int bot_key(const boss_state_t *s, int i, int strat, bot_t *b, stage_rng_
 }
 
 typedef struct {
-    int games, wins, half_games;     /* half_games: 초파리의 체력이 2페이즈 기준까지 내려간 판 수 */
-    double ticks, half_ticks, dealt, taken, charges, hits, escape, backward, near_wall, stuck_turns, takeoffs, descends;
+    int games, wins;
+    double ticks, dealt, taken, charges, hits, escape, backward, near_wall, stuck_turns, takeoffs, descends;
 } stat_t;
 
 static int near_wall(const boss_state_t *s)
@@ -128,7 +129,6 @@ static void play(const boss_cfg_t *c, brain_mode_t mode, int strat, int n, uint3
     stage_rng_seed(&r, seed * 2654435761u + 1u);
     boss_init(&s, c, seed, n, lives);
     brain_host_reset(seed, mode);
-    int half_at = -1;                /* 체력이 2페이즈 기준 이하가 된 틱 */
     while (s.outcome == BOSS_GOING) {
         if (s.tick % 3 == 0) {
             for (int i = 0; i < n; i++) {
@@ -166,9 +166,7 @@ static void play(const boss_cfg_t *c, brain_mode_t mode, int strat, int n, uint3
             st->backward += rate[BR_BACKWARD] >= 0.5f;
         }
         st->near_wall += near_wall(&s);
-        if (half_at < 0 && c->phase2_hp > 0.0f && (float)s.fly.hp <= (float)s.fly.hp_max * c->phase2_hp) half_at = s.tick;
     }
-    if (half_at >= 0) { st->half_games++; st->half_ticks += half_at; }
     st->games++;
     st->wins += s.outcome == BOSS_PLAYERS_WIN;
     st->ticks += s.tick;
@@ -178,10 +176,10 @@ static void play(const boss_cfg_t *c, brain_mode_t mode, int strat, int n, uint3
 static void row(const char *brain, int strat, int n, const stat_t *st)
 {
     double g = st->games, t = st->ticks;
-    printf("%-5s %-6s %d명 %4d판  승률 %5.1f%%  평균 %5.1f초  2페이즈까지 %5.1f초(%d판)  준 피해/명 %6.1f  받은 피해/명 %4.2f  "
+    printf("%-5s %-6s %d명 %4d판  승률 %5.1f%%  평균 %5.1f초  준 피해/명 %6.1f  받은 피해/명 %4.2f  "
            "돌진/판 %5.1f  맞힘/판 %4.1f  도약/판 %5.1f  착지 명령/판 %5.1f  | 달아남 %4.1f%%  뒤로 %4.1f%%  벽 옆 %4.1f%%  끼어서 돎/판 %4.1f\n",
            brain, strat_name[strat], n, st->games, 100.0 * st->wins / g, t / g / 20.0,
-           st->half_games ? st->half_ticks / st->half_games / 20.0 : 0.0, st->half_games, st->dealt / g / n, st->taken / g / n,
+           st->dealt / g / n, st->taken / g / n,
            st->charges / g, st->hits / g, st->takeoffs / g, st->descends / g, 100.0 * st->escape / t, 100.0 * st->backward / t, 100.0 * st->near_wall / t,
            st->stuck_turns / g);
 }
@@ -206,9 +204,9 @@ typedef struct { const char *key; size_t off; int is_int; float lo, hi; } knob_t
 #define KF(name, lo, hi) { #name, offsetof(boss_cfg_t, name), 0, lo, hi }
 #define KI(name, lo, hi) { #name, offsetof(boss_cfg_t, name), 1, lo, hi }
 static const knob_t knobs[] = {
-    { "fly_hp_1", offsetof(boss_cfg_t, fly_hp), 0, 30.0f, 120.0f },
-    { "fly_hp_2", offsetof(boss_cfg_t, fly_hp) + sizeof(float), 0, 60.0f, 240.0f },
-    { "fly_hp_3", offsetof(boss_cfg_t, fly_hp) + 2 * sizeof(float), 0, 90.0f, 360.0f },
+    { "fly_hp_1", offsetof(boss_cfg_t, fly_hp), 0, 15.0f, 60.0f },          /* 기본값(20, 60, 90)이 범위 안에 들게 */
+    { "fly_hp_2", offsetof(boss_cfg_t, fly_hp) + sizeof(float), 0, 30.0f, 120.0f },
+    { "fly_hp_3", offsetof(boss_cfg_t, fly_hp) + 2 * sizeof(float), 0, 45.0f, 180.0f },
     KI(stun_ticks, 20, 80), KI(stun_struggle, 0, 3), KI(perch_rest_ticks, 4, 20), KI(air_rest_ticks, 6, 30),
     KF(trap_see, 0.0f, 6.0f), KI(charge_cooldown, 30, 120), KI(charge_windup, 6, 20),
 };

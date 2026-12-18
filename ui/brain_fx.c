@@ -126,7 +126,7 @@ int brain_fx_inside(int cx, int cy)
 /* ---- 초파리 찾기 ----
  * 스테이지가 그린 초파리(ui/assets/fly_*.spr)는 겹눈 두 덩어리가 같은 높이에 6칸 떨어져 나란히 있다. 맞은 모습만 눈이 어둡다
  * (CX_MAROON). 한 색의 칸을 이어진 덩어리로 묶고, 크기가 비슷하고 높이가 같고 덩어리 너비의 1.2~3.5배 떨어진 둘을 찾는다.
- * 겹눈 색이 칸에 너무 많으면(초파리의 눈으로 보는 1인칭 화면, 보스전 2페이즈의 초파리 추격) 찾지 않는다 */
+ * 겹눈 색이 칸에 너무 많으면(초파리의 눈으로 보는 1인칭 화면, 보스전 1페이즈의 초파리 추격) 찾지 않는다 */
 #define EYE_MAX 400
 
 static int find_pair(const canvas_t *c, color_t eye, float *ox, float *oy)

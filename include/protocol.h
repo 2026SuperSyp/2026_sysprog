@@ -11,7 +11,9 @@
 
 #include <stdint.h>
 
-#define PROTO_VERSION    11            /* 11: 숨은 보너스(MSG_AWARDS, awards_msg_t), 스테이지 INFO의 flags(INFO_SCORE_AT_END)와
+#define PROTO_VERSION    12            /* 12: 보스전의 순서가 추격(1페이즈) 다음 3D 싸움(2페이즈)이 되었다. phase_msg_t의 flags에
+                                        *     PHASE_F_CHASE, 추격 동안의 lives는 3D 싸움에 들고 갈 체력.
+                                        * 11: 숨은 보너스(MSG_AWARDS, awards_msg_t), 스테이지 INFO의 flags(INFO_SCORE_AT_END)와
                                         *     그것을 클라이언트에 넘기는 phase_msg_t의 flags.
                                         * 10: 판정의 보너스와 연승(phase_msg_t의 bonus, bonus_flags, streak, max_combo).
                                         * 9: 탈락한 뒤의 부활과 넘기기(frame_head_t의 state, FRAME_FAST), HELLO의 bot.
@@ -73,8 +75,9 @@ typedef struct {
 enum { PH_LOBBY = 0, PH_CARD, PH_READY, PH_PLAY, PH_VERDICT, PH_BOSS, PH_RANK };
 
 /* 보스전 갈림길: 마지막 라운드의 판정 뒤에 GATE_MS 동안 "보스전 진출!"(기회가 남은 사람이 있다) 또는 "보스전 실패"(아무도
- * 없다. 랭킹을 거쳐 처음으로 돌아간다)를 알린다. 단계를 따로 두지 않고 보스전과 랭킹의 앞부분을 쓴다: 서버는 그만큼
- * 보스전의 첫 틱과 랭킹의 끝을 늦추고, 클라이언트는 그동안 갈림길 화면을 그린다. 통신 내용은 그대로다 */
+ * 없다. 랭킹을 거쳐 처음으로 돌아간다)를 알린다. 단계를 따로 두지 않고 보스전 첫 단계와 랭킹의 앞부분을 쓴다: 서버는 그만큼
+ * 보스전 1페이즈(추격)의 규칙 설명(추격이 없으면 3D 싸움의 첫 틱)과 랭킹의 끝을 늦추고, 클라이언트는 그동안 갈림길 화면을
+ * 그린다. 통신 내용은 그대로다 */
 #define GATE_MS          3000
 
 typedef struct {
@@ -117,8 +120,9 @@ typedef struct {
     uint8_t  bonus_flags[PROTO_SEATS]; /* 받은 보너스의 가지(core/combo.h의 BONUS_F_*, 판정 단계) */
     uint8_t  streak[PROTO_SEATS];      /* 이번 라운드까지 연달아 이긴 판 수(판정 단계) */
     uint8_t  max_combo[PROTO_SEATS];   /* 이번 라운드의 최고 콤보(판정 단계, 255까지) */
-    uint8_t  flags;                    /* 아래 일곱 비트는 이번 스테이지의 INFO_*(아래 info_msg_t의 flags). INFO_SCORE_AT_END이면
-                                          진행 화면이 마지막 10초의 1.2배(core/late.h)를 알리지 않는다. 맨 위 비트는 PHASE_F_NO_BOSS */
+    uint8_t  flags;                    /* 아래 여섯 비트는 이번 스테이지의 INFO_*(아래 info_msg_t의 flags). INFO_SCORE_AT_END이면
+                                          진행 화면이 마지막 10초의 1.2배(core/late.h)를 알리지 않는다. 그 위는 PHASE_F_CHASE,
+                                          맨 위 비트는 PHASE_F_NO_BOSS */
     uint8_t  pad[2];
     char     name[PROTO_SEATS][PROTO_NAME_LEN];
     char     title[32];                /* 이번 스테이지 */
@@ -210,6 +214,9 @@ typedef struct {
 #define PHASE_F_NO_BOSS   0x80         /* phase_msg_t의 flags 맨 위 비트: 이 판은 보스전을 건너뛴다(server --boss=0). 판정 화면의
                                           시프봇이 마지막 라운드 뒤에 "보스전 가요!"라고 하지 않는다. 이 비트를 모르는 쪽은 보지 않을
                                           뿐이라 규격 번호는 그대로다 */
+#define PHASE_F_CHASE     0x40         /* phase_msg_t의 flags: 지금의 규칙 설명, 진행, 판정은 보스전 1페이즈(초파리 추격)다.
+                                          lives[]는 3D 싸움(2페이즈)에 들고 갈 체력이다(물리면 하나 준다). 클라이언트는 첫 규칙
+                                          설명 앞에 갈림길("보스전 진출!")을 띄우고, 판정에서 다음 갈 곳을 3D 싸움으로 말한다 */
 typedef struct {
     uint16_t n_ticks;
     uint16_t flags;                    /* INFO_* */

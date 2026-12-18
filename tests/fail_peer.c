@@ -45,6 +45,10 @@
  *   tie       비기는 판과 그 연장전(tests/scn_rules.c). 서버가 --ticks를 주지 않으면(본 라운드) 40틱 동안 모두가 50점인
  *             frame_head_t로 답하고 참가자와 초파리가 모두 50점인 RESULT를 보낸다. --ticks를 주면(연장전) 그 틱 수 동안
  *             칸 0이 5틱째에, 초파리가 8틱째에 1점을 얻는다(다른 칸은 0점)
+ *   bite      보스전 1페이즈(초파리 추격) 대신 띄운다(server --chase-stage=t_bite, tests/scn_phase2.c). 60틱(서버가 --ticks를
+ *             주면 그 틱 수) 동안 작은 FRAME으로 답하고, 칸 0만 물린 RESULT를 보낸다: 칸 0은 50점, 다른 칸과 초파리는 100점
+ *             (stages/run처럼 살아남으면 초파리와 같은 100점이다)
+ *   biteall   bite와 같되 모두 물린다(모든 칸 50점, 초파리 100점)
  *
  * 끝나는 값: 0 기대한 대로, 1 접속이 끊겼거나 기대와 다름, 2 사용법, 3 시간 초과 */
 #include "protocol.h"
@@ -515,11 +519,13 @@ static int run_stage(const char *kind, int rfd, int wfd)
     int count = strcmp(kind, "count") == 0, down = strcmp(kind, "down") == 0, out = down || strcmp(kind, "out") == 0;
     int ticks = strcmp(kind, "win") == 0 ? 60 : (count ? 150 : 1), big = strcmp(kind, "bigscore") == 0;
     int tie = strcmp(kind, "tie") == 0, overtime = tie && stage_ticks > 0;
+    int bite_all = strcmp(kind, "biteall") == 0, bite = bite_all || strcmp(kind, "bite") == 0;
     int n_panes = stage_players < 1 ? 1 : (stage_players > PROTO_PANES ? PROTO_PANES : stage_players);
     int32_t got[PROTO_PANES] = { 0 };
     uint8_t skip[PROTO_PANES] = { 0 };                           /* out: 스페이스를 누른 참가자 */
     if (out) ticks = stage_ticks > 0 && stage_ticks <= 60000 ? stage_ticks : 120;
     if (tie) ticks = overtime && stage_ticks <= 60000 ? stage_ticks : 40;
+    if (bite) ticks = stage_ticks > 0 && stage_ticks <= 60000 ? stage_ticks : 60;
     uint8_t head[64];
     info_msg_t info;
     result_msg_t res;
@@ -573,6 +579,10 @@ static int run_stage(const char *kind, int rfd, int wfd)
     if (!tie) {                                                  /* tie는 마지막 화면의 점수를 그대로 낸다 */
         memset(&res, 0, sizeof res);
         for (int p = 0; p < PROTO_PANES; p++) res.score[p] = big ? INT32_MAX : (count ? got[p] : 100);   /* 초파리는 0점 */
+    }
+    if (bite) {                                                  /* 물린 칸은 50점, 살아남은 칸과 초파리는 100점 */
+        for (int p = 0; p < PROTO_PANES; p++) res.score[p] = (bite_all || p == 0) ? 50 : 100;
+        res.fly_score = 100;
     }
     if (strcmp(kind, "early") == 0) {                            /* 결과를 내기 전에 읽는 쪽부터 닫는다 */
         close(rfd);

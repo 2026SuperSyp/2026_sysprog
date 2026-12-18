@@ -33,6 +33,7 @@ typedef struct {
     int help;                            /* 1이면 시프봇의 키 안내를 띄운다(H로 켜고 끈다). 시작하기 전에는 이것과 무관하게 띄운다 */
     keycap_press_t keys;                 /* 키 안내가 떠 있는 동안 누른 키. 안내의 자판 그림이 빛난다 */
     int age_ms;                          /* 보스전 단계에 들어온 뒤 지난 시간(ms). 시프봇이 움직이는 데 쓴다 */
+    int phase2;                          /* 1페이즈(초파리 추격)를 거쳐 온 3D 싸움이다. 등장 컷에 "보스전 2페이즈"라고 적는다 */
     int end_ms;                          /* 승패가 난 뒤 지난 시간(ms). 아직이면 음수. 결정타 정지(BOSS_FINISH_MS)와 끝 연출
                                           * (폭죽, 붉은 화면)에 쓴다 */
     /* 내 눈의 방향. look_on이 1이면 상태에 든 내 방향 대신 look_ang(0..65535가 한 바퀴)으로 그린다.
@@ -66,9 +67,6 @@ int boss_view_charge(const boss_snap_t *b, const boss_cfg_t *c, boss_charge_fx_t
 #define BOSS_VIEW_WAVE_WARN 10
 int boss_view_wave_warn(const boss_snap_t *b);         /* 남은 틱. 예고할 때가 아니면 -1 */
 
-/* 2페이즈 앞의 멈춤(boss.h의 BOSS_HOLD_PHASE2): 멈춘 뒤 지난 틱(0..BOSS_PHASE2_HOLD-1). 멈춘 것이 아니면 -1 */
-int boss_view_phase2_age(const boss_snap_t *b);
-
 /* 결정타(boss.h의 BOSS_FINISH_MS): 승패가 일격으로 났는가. 시간이 다 되어 끝난 것은 아니다 */
 enum { BOSS_FINISH_NONE = 0, BOSS_FINISH_BLOW, BOSS_FINISH_WIPE };   /* 초파리를 쓰러뜨렸다, 참가자가 모두 쓰러졌다 */
 int boss_view_finisher(const boss_snap_t *b);
@@ -92,7 +90,8 @@ void boss_view_draw_hd(struct image *im, const boss_snap_t *b, const boss_view_t
 /* 보스전이 시작하기 전의 등장 컷(BOSS_VIEW_WARN_MS)을 픽셀 그림에 그린다(boss_intro_hd.c): 아래위의 검은 띠, 어둠 속의
  * 두 눈, "WARNING"과 경고 띠, 빛이 쓸고 지나가며 드러나는 글자로 찍은 거대 초파리, 그 옆에서 물결처럼 켜지는 초파리의
  * 뇌(뉴런의 실제 자리), 이름과 뉴런 수, 차오르는 체력 막대. age_ms는 보스전 단계에 들어온 뒤 지난 시간, hp는 초파리의
- * 체력이다. 글자 칸으로 보낼 때는 boss_view_draw가 따로 만든 컷(draw_warning)을 240x134에 그린다 */
-void boss_view_warning_hd(struct image *im, int age_ms, int hp);
+ * 체력이다. phase2가 1이면(1페이즈 추격을 거쳐 왔다) WARNING 밑의 한 줄을 "보스전 2페이즈"로 쓴다.
+ * 글자 칸으로 보낼 때는 boss_view_draw가 따로 만든 컷(draw_warning)을 240x134에 그린다 */
+void boss_view_warning_hd(struct image *im, int age_ms, int hp, int phase2);
 
 #endif
