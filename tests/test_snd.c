@@ -1,0 +1,409 @@
+/* 효과음(ui/snd.h)을 소리 서버 없이 본다.
+ *   합성     주파수와 길이대로 표본이 나오는가, 미끄러지는가, 섞어도 넘쳐 뒤집히지 않는가, 좌우 위치대로 좌우 음량이 다른가,
+ *            종류마다 소리가 나고 3초 안에 끝나며 기본 음량에서 꼭대기가 최대의 절반 아래인가
+ *   좌우     시선에서 본 왼쪽, 오른쪽, 앞, 뒤
+ *   고리     차면 버리고 막히지 않는다. 꺼내는 차례가 넣은 차례다. 넣는 스레드와 꺼내는 스레드가 따로여도 된다
+ *   꾸러미   AUTH, SET_CLIENT_NAME, CREATE_PLAYBACK_STREAM의 바이트가 PulseAudio의 규약(src/pulsecore/tagstruct.c,
+ *            protocol-native.c의 command_auth, command_create_playback_stream이 읽는 차례)과 같은가. 답을 읽는가
+ *   내보내기 서버가 없고 플레이어도 없으면 "없음"으로 조용히 간다. 서버가 없고 paplay가 있으면 그것을 띄워 표본을 흘리고,
+ *            끝내면 자식이 남지 않는다(가짜 paplay: tests/fake_paplay.c) */
+#include "ui/snd.h"
+#include "t.h"
+
+#include <errno.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef FAKE_DIR
+#define FAKE_DIR "build/dev/tests"
+#endif
+
+static int16_t buf[SND_RATE * 2 * 4];
+
+static int crossings(const int16_t *s, int from, int to, int ch)    /* 부호가 바뀐 수(0은 앞의 부호를 잇는다) */
+{
+    int n = 0, sign = 0;
+    for (int i = from; i < to; i++) {
+        int v = s[i * 2 + ch], g = v > 0 ? 1 : (v < 0 ? -1 : 0);
+        if (g && sign && g != sign) n++;
+        if (g) sign = g;
+    }
+    return n;
+}
+
+static int peak(const int16_t *s, int from, int to, int ch)
+{
+    int m = 0;
+    for (int i = from; i < to; i++) { int v = abs(s[i * 2 + ch]); if (v > m) m = v; }
+    return m;
+}
+
+static void test_synth(void)
+{
+    snd_mix_t m;
+    /* 441Hz 사각파 100ms(4410표본): 한 주기에 부호가 두 번 바뀐다 -> 44주기, 88번 안팎. 그 뒤로는 0이다 */
+    snd_mix_init(&m);
+    m.master = 1.0f;
+    snd_note_t sq = { .dur_ms = 100, .wave = SND_W_SQ50, .env = SND_E_FLAT, .f0 = 441.0f, .f1 = 441.0f, .vol = 0.5f };
+    snd_mix_note(&m, &sq, 0.0f, 1.0f);
+    T_EQ_INT(snd_mix_busy(&m), 1);
+    snd_mix_render(&m, buf, 8820);
+    int c = crossings(buf, 0, 4410, 0);
+    T_CHECK(c >= 86 && c <= 89);
+    T_CHECK(peak(buf, 0, 4410, 0) > 8000);
+    T_EQ_INT(peak(buf, 4410, 8820, 0), 0);
+    T_EQ_INT(peak(buf, 4410, 8820, 1), 0);
+    T_EQ_INT(snd_mix_busy(&m), 0);
+
+    /* 시작 때(at_ms): 50ms 뒤에 나온다 */
+    snd_mix_init(&m);
+    m.master = 1.0f;
+    snd_note_t late = sq;
+    late.at_ms = 50;
+    snd_mix_note(&m, &late, 0.0f, 1.0f);
+    snd_mix_render(&m, buf, 8820);
+    T_EQ_INT(peak(buf, 0, 2205, 0), 0);
+    T_CHECK(peak(buf, 2205, 2205 + 4410, 0) > 8000);
+
+    /* 미끄러짐: 400Hz에서 1600Hz로 400ms. 끝의 50ms가 처음의 50ms보다 훨씬 자주 바뀐다 */
+    snd_mix_init(&m);
+    m.master = 1.0f;
+    snd_note_t gl = { .dur_ms = 400, .wave = SND_W_SQ50, .env = SND_E_FLAT, .f0 = 400.0f, .f1 = 1600.0f, .vol = 0.5f };
+    snd_mix_note(&m, &gl, 0.0f, 1.0f);
+    snd_mix_render(&m, buf, 17640);
+    int a = crossings(buf, 0, 2205, 0), b = crossings(buf, 17640 - 2205, 17640, 0);
+    T_CHECK(a >= 38 && a <= 52);                     /* 400~480Hz의 50ms */
+    T_CHECK(b >= 140 && b <= 162);                   /* 1330~1600Hz의 50ms */
+
+    /* 넘침: 같은 사각파 여덟을 같이 내면 최대에서 잘린다. 뒤집혀 음수가 되지 않는다 */
+    snd_mix_init(&m);
+    m.master = 1.0f;
+    snd_note_t loud = sq;
+    loud.vol = 1.0f;
+    for (int i = 0; i < 8; i++) snd_mix_note(&m, &loud, 0.0f, 1.0f);
+    snd_mix_render(&m, buf, 4410);
+    T_EQ_INT(peak(buf, 0, 4410, 0), 32767);
+    int flipped = 0;
+    for (int i = 0; i < 50; i++) flipped += buf[i * 2] < 0;    /* 첫 반 주기(50표본)는 모두 위 */
+    T_EQ_INT(flipped, 0);
+    T_EQ_INT(snd_clip(2.0f), 32767);
+    T_EQ_INT(snd_clip(-2.0f), -32767);
+    T_EQ_INT(snd_clip(0.0f), 0);
+    T_CHECK(abs(snd_clip(0.5f) - 16384) <= 1);
+
+    /* 좌우: 왼쪽 끝이면 오른쪽은 0, 조금 오른쪽이면 오른쪽이 크다 */
+    snd_mix_init(&m);
+    m.master = 1.0f;
+    snd_mix_note(&m, &sq, -1.0f, 1.0f);
+    snd_mix_render(&m, buf, 4410);
+    T_CHECK(peak(buf, 0, 4410, 0) > 8000);
+    T_EQ_INT(peak(buf, 0, 4410, 1), 0);
+    snd_mix_init(&m);
+    m.master = 1.0f;
+    snd_mix_note(&m, &sq, 0.5f, 1.0f);
+    snd_mix_render(&m, buf, 4410);
+    T_CHECK(peak(buf, 0, 4410, 1) > peak(buf, 0, 4410, 0) * 2);
+    float l, r;
+    snd_pan_gains(0.0f, &l, &r);
+    T_CHECK(fabsf(l - 0.7071f) < 0.01f && fabsf(r - 0.7071f) < 0.01f);
+    snd_pan_gains(-1.0f, &l, &r);
+    T_CHECK(fabsf(l - 1.0f) < 0.001f && r < 0.001f);
+    snd_pan_gains(1.0f, &l, &r);
+    T_CHECK(l < 0.001f && fabsf(r - 1.0f) < 0.001f);
+    snd_pan_gains(5.0f, &l, &r);                     /* 넘는 값은 끝으로 */
+    T_CHECK(l < 0.001f && fabsf(r - 1.0f) < 0.001f);
+
+    /* 종류마다: 소리가 나고, 3초 안에 끝나고, 기본 음량에서 소리 하나의 꼭대기가 최대의 절반 아래다(크지 않게) */
+    for (int k = 0; k < SND_N; k++) {
+        const snd_note_t *ns;
+        T_CHECK(snd_kind_notes(k, &ns) > 0);
+        T_CHECK(snd_kind_name(k) && snd_kind_name(k)[0]);
+        snd_mix_init(&m);
+        snd_mix_start(&m, k, 0.0f, 1.0f);
+        snd_mix_render(&m, buf, SND_RATE * 3);
+        int pk = peak(buf, 0, SND_RATE * 3, 0) > peak(buf, 0, SND_RATE * 3, 1) ? peak(buf, 0, SND_RATE * 3, 0) : peak(buf, 0, SND_RATE * 3, 1);
+        if (!(pk > 600 && pk < 16384)) printf("  %s: 꼭대기 %d\n", snd_kind_name(k), pk);
+        T_CHECK(pk > 600 && pk < 16384);
+        T_EQ_INT(snd_mix_busy(&m), 0);
+    }
+    T_CHECK(snd_kind_notes(SND_N, NULL) == 0);
+
+    /* 날갯소리: 오른쪽에 있으면 오른쪽이 크고, gain 0이면 잦아들어 조용해진다. 소리가 튀지 않게 천천히 따라간다 */
+    snd_mix_init(&m);
+    snd_mix_buzz(&m, 0.9f, 1.0f, 1.0f);
+    snd_mix_render(&m, buf, SND_RATE / 2);
+    int bl = peak(buf, SND_RATE / 4, SND_RATE / 2, 0), br = peak(buf, SND_RATE / 4, SND_RATE / 2, 1);
+    T_CHECK(br > 300 && br > bl * 3);
+    T_CHECK(peak(buf, 0, 20, 1) < br / 4);           /* 처음 20표본은 아직 작다(갑자기 켜지지 않는다) */
+    snd_mix_buzz(&m, 0.9f, 0.0f, 1.0f);
+    snd_mix_render(&m, buf, SND_RATE / 2);
+    T_CHECK(peak(buf, SND_RATE / 4, SND_RATE / 2, 1) < 20);
+    snd_mix_buzz(&m, -0.9f, 1.0f, 1.0f);             /* 왼쪽으로 옮김 */
+    snd_mix_render(&m, buf, SND_RATE / 2);
+    T_CHECK(peak(buf, SND_RATE / 4, SND_RATE / 2, 0) > peak(buf, SND_RATE / 4, SND_RATE / 2, 1) * 3);
+}
+
+static void test_pan_toward(void)
+{
+    const float PI = 3.14159265f;
+    /* 시선 0(+x를 본다). y가 아래로 느는 좌표에서 +y는 오른쪽이다 */
+    T_CHECK(fabsf(snd_pan_toward(5.0f, 0.0f, 0.0f)) < 0.01f);          /* 바로 앞 */
+    T_CHECK(snd_pan_toward(0.0f, 3.0f, 0.0f) > 0.99f);                 /* 오른쪽 */
+    T_CHECK(snd_pan_toward(0.0f, -3.0f, 0.0f) < -0.99f);               /* 왼쪽 */
+    T_CHECK(fabsf(snd_pan_toward(-4.0f, 0.0f, 0.0f)) < 0.01f);         /* 바로 뒤 */
+    T_CHECK(snd_pan_toward(1.0f, 1.0f, 0.0f) > 0.6f);                  /* 오른쪽 앞 */
+    /* 고개를 오른쪽으로 90도 돌리면(+y를 본다) 앞에 있던 +x의 것이 왼쪽이 된다 */
+    T_CHECK(snd_pan_toward(5.0f, 0.0f, PI / 2.0f) < -0.99f);
+    T_CHECK(snd_pan_toward(5.0f, 0.0f, -PI / 2.0f) > 0.99f);
+    T_CHECK(fabsf(snd_pan_toward(0.0f, 0.0f, 1.0f)) < 0.01f);          /* 같은 자리 */
+}
+
+/* ---- 고리 ---- */
+static snd_ring_t ring;
+static void *consumer(void *arg)
+{
+    (void)arg;
+    int want = 0, bad = 0;
+    struct timespec ts = { 0, 100000 };
+    while (want < 20000) {
+        snd_req_t r;
+        if (snd_ring_pop(&ring, &r)) {
+            int v = r.kind | (r.gain << 8);
+            if (v != (want & 0xffff)) bad++;
+            want++;
+        } else {
+            nanosleep(&ts, NULL);
+        }
+    }
+    return (void *)(long)bad;
+}
+
+static void test_ring(void)
+{
+    snd_ring_t q;
+    snd_ring_init(&q);
+    snd_req_t r = { 0 };
+    for (int i = 0; i < SND_RING; i++) { r.kind = (uint8_t)i; T_EQ_INT(snd_ring_push(&q, r), 1); }
+    r.kind = 200;
+    T_EQ_INT(snd_ring_push(&q, r), 0);               /* 가득: 버리고 곧바로 돌아온다 */
+    for (int i = 0; i < SND_RING; i++) { T_EQ_INT(snd_ring_pop(&q, &r), 1); T_EQ_INT(r.kind, i); }
+    T_EQ_INT(snd_ring_pop(&q, &r), 0);
+    r.kind = 7;
+    T_EQ_INT(snd_ring_push(&q, r), 1);
+    T_EQ_INT(snd_ring_pop(&q, &r), 1);
+    T_EQ_INT(r.kind, 7);
+
+    /* 꺼내는 스레드가 따로: 차면 넣는 쪽이 같은 것을 다시 넣어 본다. 꺼낸 차례가 넣은 차례다 */
+    snd_ring_init(&ring);
+    pthread_t th;
+    pthread_create(&th, NULL, consumer, NULL);
+    struct timespec ts = { 0, 50000 };
+    for (int i = 0; i < 20000;) {
+        snd_req_t x = { .kind = (uint8_t)(i & 0xff), .gain = (uint8_t)((i >> 8) & 0xff) };
+        if (snd_ring_push(&ring, x)) i++;
+        else nanosleep(&ts, NULL);
+    }
+    void *bad;
+    pthread_join(th, &bad);
+    T_EQ_INT((long)bad, 0);
+}
+
+/* ---- 꾸러미 ---- */
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+
+static void test_packets(void)
+{
+    pa_pkt_t p;
+    uint8_t cookie[PA_COOKIE];
+    for (int i = 0; i < PA_COOKIE; i++) cookie[i] = (uint8_t)i;
+    /* AUTH: 'L' 8, 'L' tag, 'L' 판, 'x' 256 쿠키. 몸 15 + 1 + 4 + 256 = 276바이트 */
+    size_t n = pa_build_auth(&p, 0, 32, cookie);
+    T_EQ_INT(n, PA_HDR + 276);
+    T_EQ_INT(be32(p.b), 276);
+    T_EQ_INT(be32(p.b + 4), 0xffffffffu);
+    T_EQ_INT(be32(p.b + 8), 0);
+    T_EQ_INT(be32(p.b + 12), 0);
+    T_EQ_INT(be32(p.b + 16), 0);
+    const uint8_t *b = p.b + PA_HDR;
+    T_EQ_INT(b[0], 'L'); T_EQ_INT(be32(b + 1), 8);
+    T_EQ_INT(b[5], 'L'); T_EQ_INT(be32(b + 6), 0);
+    T_EQ_INT(b[10], 'L'); T_EQ_INT(be32(b + 11), 32);  /* 판. 공유 메모리 표시(맨 위 두 비트)는 세우지 않는다 */
+    T_EQ_INT(b[15], 'x'); T_EQ_INT(be32(b + 16), 256);
+    T_EQ_INT(b[20], 0); T_EQ_INT(b[20 + 255], 255);
+
+    /* SET_CLIENT_NAME(판 13부터): 'P' 다음에 열쇠 글자열, 'L' 값의 길이(끝의 0까지), 'x' 값, 끝에 'N' */
+    n = pa_build_client_name(&p, 1, "AB");
+    b = p.b + PA_HDR;
+    static const uint8_t want_cn[] = {
+        'L', 0, 0, 0, 9, 'L', 0, 0, 0, 1, 'P',
+        't', 'a', 'p', 'p', 'l', 'i', 'c', 'a', 't', 'i', 'o', 'n', '.', 'n', 'a', 'm', 'e', 0,
+        'L', 0, 0, 0, 3, 'x', 0, 0, 0, 3, 'A', 'B', 0, 'N' };
+    T_EQ_INT(n, PA_HDR + sizeof want_cn);
+    T_EQ_INT(be32(p.b), sizeof want_cn);
+    T_CHECK(memcmp(b, want_cn, sizeof want_cn) == 0);
+
+    /* CREATE_PLAYBACK_STREAM, 판 32: 서버의 command_create_playback_stream이 읽는 차례 그대로 */
+    n = pa_build_create_playback(&p, 2, 32, 44100, 10584, 1764);
+    b = p.b + PA_HDR;
+    size_t len = n - PA_HDR, i = 0;
+    T_EQ_INT(be32(p.b), len);
+#define TAG(c) do { T_EQ_INT(b[i], (c)); i++; } while (0)
+#define U32(v) do { TAG('L'); T_EQ_INT(be32(b + i), (v)); i += 4; } while (0)
+    U32(3); U32(2);
+    TAG('a'); T_EQ_INT(b[i], 3); T_EQ_INT(b[i + 1], 2); T_EQ_INT(be32(b + i + 2), 44100); i += 6;   /* S16LE, 2통로 */
+    TAG('m'); T_EQ_INT(b[i], 2); T_EQ_INT(b[i + 1], 1); T_EQ_INT(b[i + 2], 2); i += 3;               /* 앞 왼쪽, 앞 오른쪽 */
+    U32(0xffffffffu);                                 /* 장치 번호: 기본 */
+    TAG('N');                                         /* 장치 이름: 기본 */
+    U32(0xffffffffu);                                 /* maxlength: 서버가 정함 */
+    TAG('0');                                         /* corked */
+    U32(10584); U32(0xffffffffu); U32(1764); U32(0);  /* tlength, prebuf, minreq, syncid */
+    TAG('v'); T_EQ_INT(b[i], 2); T_EQ_INT(be32(b + i + 1), 0x10000); T_EQ_INT(be32(b + i + 5), 0x10000); i += 9;
+    for (int k = 0; k < 7; k++) TAG('0');             /* 판 12: no_remap .. variable_rate */
+    TAG('0'); TAG('1');                               /* 판 13: muted, adjust_latency */
+    TAG('P');
+    while (i < len && b[i] != 'N') {                  /* 속성: 't' 열쇠, 'L' 길이, 'x' 값 */
+        TAG('t'); while (i < len && b[i]) i++; i++;
+        TAG('L'); uint32_t vl = be32(b + i); i += 4;
+        TAG('x'); T_EQ_INT(be32(b + i), vl); i += 4 + vl;
+    }
+    TAG('N');
+    TAG('0'); TAG('0');                               /* 판 14: volume_set, early_requests */
+    TAG('0'); TAG('0'); TAG('0');                     /* 판 15: muted_set, dont_inhibit_auto_suspend, fail_on_suspend */
+    TAG('0');                                         /* 판 17: relative_volume */
+    TAG('0');                                         /* 판 18: passthrough */
+    TAG('B'); T_EQ_INT(b[i], 0); i++;                 /* 판 21: 형식 수 0(표본 꼴을 쓴다) */
+    T_EQ_INT(i, len);
+#undef TAG
+#undef U32
+    T_CHECK(memmem(b, len, "media.name", 10) != NULL);
+
+    /* 판이 낮으면 그 판의 칸만: 판 13이면 판 14부터의 칸이 없다 */
+    size_t n13 = pa_build_create_playback(&p, 2, 13, 44100, 10584, 1764);
+    T_EQ_INT(n13, n - 9);                             /* 참거짓 7개('0' x7)와 'B' 0 (2바이트)이 없다 */
+
+    /* 읽기: REQUEST 꾸러미의 몸 */
+    static const uint8_t req[] = { 'L', 0, 0, 0, 61, 'L', 0xff, 0xff, 0xff, 0xff, 'L', 0, 0, 0, 5, 'L', 0, 0, 0x10, 0 };
+    pa_rd_t rd = { req, sizeof req, 0 };
+    uint32_t cmd, tag, ch, bytes;
+    T_EQ_INT(pa_get_u32(&rd, &cmd), 0);
+    T_EQ_INT(pa_get_u32(&rd, &tag), 0);
+    T_EQ_INT(pa_get_u32(&rd, &ch), 0);
+    T_EQ_INT(pa_get_u32(&rd, &bytes), 0);
+    T_EQ_INT(cmd, 61); T_EQ_INT(tag, 0xffffffffu); T_EQ_INT(ch, 5); T_EQ_INT(bytes, 4096);
+    T_EQ_INT(pa_get_u32(&rd, &cmd), -1);             /* 끝 */
+    /* 건너뛰기: 표본 꼴, 통로 배치, 글자열, 참거짓, 'U' */
+    static const uint8_t mix[] = { 'a', 3, 2, 0, 0, 0xac, 0x44, 'm', 2, 1, 2, 't', 'x', 0, '1',
+                                   'U', 0, 0, 0, 0, 0, 0, 0x27, 0x10, 'L', 0, 0, 0, 9 };
+    rd = (pa_rd_t){ mix, sizeof mix, 0 };
+    T_EQ_INT(pa_skip(&rd), 0); T_EQ_INT(pa_skip(&rd), 0); T_EQ_INT(pa_skip(&rd), 0); T_EQ_INT(pa_skip(&rd), 0);
+    uint64_t us;
+    T_EQ_INT(pa_get_usec(&rd, &us), 0);
+    T_EQ_INT(us, 10000);
+    T_EQ_INT(pa_get_u32(&rd, &cmd), 0);
+    T_EQ_INT(cmd, 9);
+    static const uint8_t cut[] = { 'L', 0, 0 };      /* 잘린 값 */
+    rd = (pa_rd_t){ cut, sizeof cut, 0 };
+    T_EQ_INT(pa_get_u32(&rd, &cmd), -1);
+
+    /* 표본 꾸러미의 머리: 길이, 통로 번호, 자리 0, 표시 0(이어 붙임) */
+    uint8_t h[PA_HDR];
+    pa_head(h, 1764, 3);
+    T_EQ_INT(be32(h), 1764); T_EQ_INT(be32(h + 4), 3); T_EQ_INT(be32(h + 8), 0); T_EQ_INT(be32(h + 12), 0); T_EQ_INT(be32(h + 16), 0);
+}
+
+/* ---- 내보내기: 서버 없이 ---- */
+static int64_t now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static void test_output(void)
+{
+    char dir[] = "/tmp/ssp_snd_XXXXXX", link[128], out[160], logp[160], path[600], got[4096] = "";
+    if (!mkdtemp(dir)) { T_CHECK(0); return; }
+    snprintf(link, sizeof link, "%s/paplay", dir);
+    snprintf(out, sizeof out, "%s/played", dir);
+    snprintf(logp, sizeof logp, "%s/sound.log", dir);
+    char fake[4096];                                 /* realpath는 PATH_MAX만큼을 받는다 */
+    if (!realpath(FAKE_DIR "/fake_paplay", fake)) { printf("  가짜 paplay가 없습니다: %s\n", FAKE_DIR "/fake_paplay"); T_CHECK(0); return; }
+    T_EQ_INT(symlink(fake, link), 0);
+    const char *old_path = getenv("PATH");
+    char *keep_path = old_path ? strdup(old_path) : NULL;
+
+    /* 서버 자리가 없는 곳이고 PATH에 플레이어가 없다: 없음. snd_play는 그대로 돌아온다 */
+    setenv("PULSE_SERVER", "unix:/nonexistent/ssp/native", 1);
+    setenv("PATH", "/nonexistent/ssp", 1);
+    setenv("SSP_SOUND_LOG", logp, 1);
+    setenv("FAKE_PAPLAY_OUT", out, 1);
+    snd_init(1);
+    T_CHECK(strstr(snd_output(3000), "없음") != NULL);
+    T_EQ_INT(snd_stats().backend, SND_OUT_NONE);
+    int64_t t0 = now_ms();
+    for (int i = 0; i < 1000; i++) snd_play(SND_GAIN, 0.0f, 1.0f);
+    T_CHECK(now_ms() - t0 < 200);
+    T_EQ_INT(snd_on(), 0);
+    snd_shutdown();
+
+    /* PATH에 paplay가 있다: 그것을 띄워 표준 입력으로 흘린다 */
+    snprintf(path, sizeof path, "%s:/usr/bin:/bin", dir);
+    setenv("PATH", path, 1);
+    snd_init(1);
+    const char *o = snd_output(3000);
+    T_CHECK(strstr(o, "paplay") != NULL);
+    T_EQ_INT(snd_stats().backend, SND_OUT_PIPE);
+    T_EQ_INT(snd_on(), 1);
+    snd_play(SND_WIN, -0.5f, 1.0f);
+    snd_buzz(0.3f, 0.5f, 1.0f);
+    struct timespec ts = { 0, 400 * 1000000L };
+    nanosleep(&ts, NULL);
+    snd_stats_t st = snd_stats();
+    T_CHECK(st.sent >= 30000);                       /* 0.4초면 7만 바이트쯤(파이프가 다 받는 만큼) */
+    T_CHECK(st.played >= 1);
+    T_EQ_INT(snd_mute_toggle(), 1);
+    T_EQ_INT(snd_mute_toggle(), 0);
+    snd_shutdown();
+    /* 자식이 남지 않았다(거두었다) */
+    errno = 0;
+    T_CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+    /* 가짜 paplay가 적은 것: 받은 인자와 바이트 수 */
+    for (int i = 0; i < 50; i++) {
+        FILE *f = fopen(out, "r");
+        if (f) { size_t k = fread(got, 1, sizeof got - 1, f); got[k] = '\0'; fclose(f); }
+        if (strstr(got, "bytes=")) break;
+        nanosleep(&(struct timespec){ 0, 20 * 1000000L }, NULL);
+    }
+    T_CHECK(strstr(got, "--raw") != NULL);
+    T_CHECK(strstr(got, "--format=s16le") != NULL);
+    T_CHECK(strstr(got, "--rate=44100") != NULL);
+    T_CHECK(strstr(got, "--channels=2") != NULL);
+    const char *bs = strstr(got, "bytes=");
+    T_CHECK(bs && atol(bs + 6) >= 30000);
+    struct stat lst;
+    T_CHECK(stat(logp, &lst) == 0 && lst.st_size > 0);  /* 무엇으로 붙었는지 로그에 적었다 */
+
+    if (keep_path) { setenv("PATH", keep_path, 1); free(keep_path); }
+    unsetenv("PULSE_SERVER");
+    unsetenv("SSP_SOUND_LOG");
+    unlink(link);
+    unlink(out);
+    unlink(logp);
+    rmdir(dir);
+}
+
+int main(void)
+{
+    test_synth();
+    test_pan_toward();
+    test_ring();
+    test_packets();
+    test_output();
+    T_DONE();
+}

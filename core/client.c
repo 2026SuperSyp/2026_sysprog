@@ -7,6 +7,7 @@
  *       --scale=N(1~6)이면 화면을 N배로 키워 그린다. 터미널이 240N칸 67N줄 이상이어야 한다(글자를 더 줄인다).
  *       --scale=auto이면 시작할 때의 터미널 크기에 들어가는 가장 큰 배율을 고른다.
  *       보스전의 3D 화면은 그 크기에 맞춰 촘촘하게 그리고, 나머지 화면은 같은 그림을 크게만 보여 준다
+ *       --no-sound이면 효과음을 내지 않는다(환경 변수 SSP_SOUND=0도 같다). 게임 중에는 M으로 켜고 끈다(ui/snd.h)
  *       --gfx=auto|sixel|cell: 화면을 픽셀 그림(Sixel)으로 보낼지 글자 칸으로 보낼지. auto(기본값)는 터미널에 물어서
  *       그림을 받으면 그림으로 보낸다. 그림은 창에 들어가는 가장 큰 배율로 그린다(10배 = 2400x1340까지).
  *       그때 --scale=N은 그 상한을 낮춘다
@@ -29,6 +30,7 @@
  *   수신 스레드   서버 메시지를 읽어 상태를 바꾼다
  *   렌더(main)    상태가 바뀌면 합성해서 내보낼 내용을 만든다
  *   내보내기      픽셀 그림으로 보낼 때, 만든 그림을 터미널에 쓴다(writer_main). 쓰는 동안 다음 장을 그릴 수 있다
+ *   소리          효과음을 섞어 내보낸다(ui/snd.c). 다른 스레드는 낼 소리를 고리에 넣기만 하고 기다리지 않는다
  * 픽셀 그림은 그리기도 줄 단위로 잘라 일꾼 스레드들과 같이 한다(ui/par.c).
  * 수신, 입력, 렌더 세 스레드가 같이 보는 상태는 뮤텍스 하나로 지킨다.
  *
@@ -57,6 +59,8 @@
 #include "ui/pods_setup.h"
 #include "ui/prefs.h"
 #include "ui/room.h"
+#include "ui/snd.h"
+#include "ui/snd_cue.h"
 #include "ui/ui_internal.h"
 
 #include <arpa/inet.h>
@@ -444,6 +448,7 @@ static void *recv_main(void *arg)
                 if (kind == BOSS_EV_DODGE && who == me) S.boss_dodge_at = now_ms();
                 if (kind == BOSS_EV_WAVE) S.boss_wave_at = now_ms();
             }
+            snd_cue_boss(&S.boss, me, S.look_ang);           /* 이 틱의 사건과 승패의 효과음(ui/snd_cue.h) */
             S.dirty = 1;
             pthread_cond_broadcast(&S.cv);
             pthread_mutex_unlock(&S.mu);
@@ -1069,6 +1074,7 @@ static void *input_main(void *arg)
                 continue;
             }
             if (ev.kind == IN_KEY && ev.code == '\t') { next_watch(); continue; }
+            if (ev.kind == IN_KEY && (ev.code == 'm' || ev.code == 'M')) { snd_mute_toggle(); continue; }   /* 소리 켜고 끄기 */
             if (ev.kind == IN_KEY && (ev.code == 'h' || ev.code == 'H') && toggle_boss_help()) continue;
             if (boss && ev.kind == IN_POINTER) {
                 /* 보스전의 마우스는 서버로 올리지 않고 여기서 쓴다. 가로로 움직인 칸 수가 시선이 도는 양이고,
@@ -1224,6 +1230,7 @@ static boss_view_t boss_view(const phase_msg_t *ph)
         if (!S.boss_end_at) S.boss_end_at = now_ms();
         v.end_ms = (int)(now_ms() - S.boss_end_at);
     }
+    if (S.have_boss) snd_cue_fly(&S.boss, &v);                   /* 초파리 날갯소리: 화면의 눈에서 본 좌우와 거리 */
     return v;
 }
 
@@ -1350,6 +1357,7 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
     }
     hud->fast = S.frame_fast;
     hud->auto_secs = S.frame_auto;
+    snd_cue_clock(S.head.tick, hud->ticks_left, S.head.n_ticks, S.frame_fast);    /* 마지막 10초의 째깍 */
     if (playing && !hud->out && !hud->fast && idle >= IDLE_MS) hud->hint = (int)((idle - IDLE_MS) / 50) + 1;
     return view;
 }
@@ -1390,6 +1398,23 @@ static void result_fill(round_result_t *rr, double t)
                             : !boss_next ? NEXT_END : (ph->lives[s] > 0 ? NEXT_BOSS : NEXT_SPECTATE);
             rr->n++;
         }
+    }
+}
+
+/* 효과음의 때(ui/snd_cue.h): 단계의 시작(시간 끝, 시작), 카운트다운, 준비 완료, 판정의 보너스 줄과 승자 공개.
+ * 글자 칸 화면과 픽셀 그림이 같은 시간 함수를 쓰므로 어느 쪽으로 그리든 같은 때에 난다. 그리는 장마다 부른다.
+ * S.mu를 잡은 채로 부른다 */
+static void sound_cues(void)
+{
+    if (!snd_on() || !S.have_phase || S.rejoining) return;
+    const phase_msg_t *ph = &S.ph;
+    double t = (double)(now_ms() - S.phase_at) / 1000.0;
+    int me = ph->me >= 0 && ph->me < PROTO_SEATS ? ph->me : -1;
+    snd_cue_phase(ph->phase, S.phase_at, t, me >= 0 ? ph->ready[me] != 0 : -1);
+    if (ph->phase == PH_VERDICT) {
+        round_result_t rr;
+        result_fill(&rr, t);
+        snd_cue_verdict(&rr);
     }
 }
 
@@ -2067,11 +2092,14 @@ static int run_title(const char **host, int *port)
             }
             /* 입장 화면에서는 Q로 나가지 않는다: 글자를 치다가 잘못 눌러 게임이 꺼지는 일이 있었다. "6 나가기"로 나간다 */
             if (past) { past = 0; continue; }
-            int go = 0;
+            int go = 0, was = sel;
             if (ev.code == IN_K_UP || ev.code == IN_K_LEFT) sel = (sel + MENU_N - 1) % MENU_N;
             else if (ev.code == IN_K_DOWN || ev.code == IN_K_RIGHT) sel = (sel + 1) % MENU_N;
             else if (ev.code >= '1' && ev.code < '1' + MENU_N) { sel = ev.code - '1'; go = 1; }
             else if (ev.code == ' ' || ev.code == '\r' || ev.code == '\n') go = 1;
+            else if (ev.code == 'm' || ev.code == 'M') snd_mute_toggle();
+            if (go) snd_play(SND_SELECT, 0.0f, 0.8f);                       /* 고름 */
+            else if (sel != was) snd_play(SND_MENU, 0.0f, 0.8f);            /* 고르는 자리를 옮김 */
             if (!go) continue;
             if (sel == MENU_QUIT) return 0;
             if (sel == MENU_HOST) { brain_fetch_start(); room_host_begin(&room, now_ms()); room_on = 1; continue; }
@@ -2109,6 +2137,7 @@ static int run_screen(void)
         if (!S.dirty && !S.quit) pthread_cond_timedwait(&S.cv, &S.mu, &until);
         if (S.quit) { pthread_mutex_unlock(&S.mu); break; }
         S.dirty = 0;
+        sound_cues();
         canvas_t *shown = full;
         const ui_text_item_t *items = NULL;
         int hd = gfx_sixel && hd_prepare(), n_items = 0, boss = S.have_phase && S.ph.phase == PH_BOSS && S.have_boss;
@@ -2344,7 +2373,7 @@ int main(int argc, char **argv)
     const char *host = "127.0.0.1", *name = "PLAYER";
     int port = PROTO_PORT, bot = 0, wait_players = 1, no_title = 0, auto_scale = 0, scale_given = 0, drop_at = 0;
     const char *gfx = "auto", *mouse_dev = NULL, *pods_addr = NULL;
-    int pods_try = 0, gain_given = 0, turn_given = 0;
+    int pods_try = 0, gain_given = 0, turn_given = 0, no_sound = 0;
     setvbuf(stdout, NULL, _IOLBF, 0);
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -2361,6 +2390,7 @@ int main(int argc, char **argv)
         else if (strncmp(a, "--airpods-gain=", 15) == 0 && atof(a + 15) != 0.0) { pods_gain = atof(a + 15); gain_given = 1; }
         else if (strcmp(a, "--airpods-test") == 0) pods_try = 1;
         else if (strcmp(a, "--no-title") == 0)    no_title = 1;
+        else if (strcmp(a, "--no-sound") == 0)    no_sound = 1;
         else if (strcmp(a, "--scale=auto") == 0)  auto_scale = 1;
         else if (strncmp(a, "--scale=", 8) == 0)  { view_scale = atoi(a + 8); scale_given = 1; }
         else if (strcmp(a, "--gfx=auto") == 0 || strcmp(a, "--gfx=cell") == 0 || strcmp(a, "--gfx=sixel") == 0) gfx = a + 6;
@@ -2401,6 +2431,9 @@ int main(int argc, char **argv)
             return 2;
         }
         stop_hook();                                 /* term_enter가 건 "터미널만 되돌리고 죽기"를 "정리하고 끝내기"로 바꾼다 */
+        /* 효과음(ui/snd.h): 소리 스레드가 따로 붙고 섞는다. 끝낼 때 그 스레드와 띄운 플레이어를 거둔다 */
+        snd_init(!no_sound);
+        atexit(snd_shutdown);
         /* 터미널이 그림을 받아 주면 화면을 픽셀 그림으로 보낸다. 그때 --scale은 그림 배율의 상한이다 */
         gfx_sixel = strcmp(gfx, "sixel") == 0 || (strcmp(gfx, "auto") == 0 && term_caps()->sixel);
         if (gfx_sixel) {

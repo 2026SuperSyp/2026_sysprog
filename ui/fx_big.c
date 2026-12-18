@@ -9,6 +9,7 @@
  * 그리는 것은 모두 픽셀 격자(ui/arcade.h)에 한다. 무작위로 고르는 것이 없다: 같은 때에는 같은 그림이다. */
 #include "ui/fx_big.h"
 #include "ui/fx_end.h"
+#include "ui/snd_cue.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -601,6 +602,7 @@ int art_champion(image_t *im, const art_champ_t *v, double t)
 {
     if (!im || !v || im->w < SCREEN_W * 4) return 0;
     int c = fxb_champ_tick(t);
+    snd_cue_champ(c);                                /* 북채가 치는 틱에 북, 쾅에 심벌(ui/snd_cue.h) */
     if (c < 0) c = FXB_CHAMP_TICKS - 1;
     px_t P = px_begin(im), *p = &P;
     int x0, y0, w, h;

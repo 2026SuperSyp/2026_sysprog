@@ -2,6 +2,7 @@
  * 콤보의 규칙은 core/combo.h에 있고 서버의 보너스도 같은 규칙을 쓴다. 여기서는 그 위에 초파리의 득점과
  * 피버가 시작된 때만 더 적어 둔다. 설명은 ui_internal.h에 있다. */
 #include "ui/ui_internal.h"
+#include "ui/snd_cue.h"
 #include "core/combo.h"
 
 #define FLY_GAP COMBO_STEP_GAP   /* 초파리 칸의 테두리는 이만큼(틱)에 한 번까지만 깜빡인다(점수가 매 틱 오르는 스테이지) */
@@ -59,6 +60,7 @@ void juice_step(int tick, int my_score, int fly_score, int state)
     int ev = combo_step(&J.c, tick, my_score, fly_score, state);
     if (!was_fever && combo_fever(&J.c)) J.fever_tick = tick;
     if ((ev & COMBO_EV_STEP) && J.c.step_gain > 0) judge_gain(tick, J.c.step_gain, my_score, fly_score);
+    snd_cue_juice(tick, ev, J.c.combo, !was_fever && combo_fever(&J.c), state);     /* 효과음(ui/snd_cue.h) */
 
     if (J.fly_have && fly_score > J.fly_last && tick - J.fly_tick >= FLY_GAP) J.fly_tick = tick;
     J.fly_have = 1;
