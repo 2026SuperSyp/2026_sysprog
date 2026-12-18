@@ -12,6 +12,7 @@
 #   make termbench               터미널 속도 측정
 #   make server                  서버를 띄움 (PORT=, ORDER=이름,이름, BRAIN=. ORDER를 빼면 서버의 기본 순서: 여섯 게임 가운데 네 개가 섞여 나옴)
 #   make client                  서버에 접속 (HOST=, PORT=, NAME=)
+#   make play                    게임 창을 열어 게임 실행 (WSL의 Windows Terminal: 글자 크기를 맞춘 전체 화면 창을 새로 엶)
 #   make demo-local              한 컴퓨터에서 서버, 봇 2명, 사람 1명으로 한 판 (진짜 뇌. 자료가 없으면 먼저 받음. BRAIN=fast면 규칙 뇌)
 #   make brain-data              진짜 뇌에 필요한 자료를 받아 data/ 에 준비 (한 번만. 약 126MB. curl과 C 도구로)
 #   make brain-groups            뇌 자료 가운데 뉴런 집단 목록과 위치만 다시 만듦 (1초쯤. 서버가 "뇌 자료가 옛것"이라고 할 때)
@@ -108,7 +109,7 @@ TOOL_BIN   += $(B)/braintable
 endif
 TOOL_BIN   += $(B)/brain_groups
 # 혼자 링크하는 작은 도구들(tools/이름.c 하나가 실행 파일 하나). 다른 프로그램을 띄우는 일은 tools/spawn.h로 한다
-SOLO_TOOLS := brain_data stagecheck syscalls botcheck brain_compare
+SOLO_TOOLS := brain_data stagecheck syscalls botcheck brain_compare play
 TOOL_BIN   += $(addprefix $(B)/,$(SOLO_TOOLS))
 
 ALL_SRC := $(KIT_SRC) $(HOST_SRC) $(NET_SRC) $(SCREEN_SRC) $(TEST_SRC) $(STAGE_SRC) $(wildcard tools/*.c)
@@ -281,6 +282,12 @@ server: all brain-check
 client: all
 	@$(B)/client --host=$(or $(HOST),127.0.0.1) --port=$(or $(PORT),4620) --name=$(or $(NAME),PLAYER); \
 	 st=$$?; $(RESTORE); exit $$st
+
+# 게임 창 열기(tools/play.c). WSL의 Windows Terminal에서는 글자 크기를 맞춘 프로필(tools/wt_profile.json)을 넣고 그
+# 프로필로 전체 화면 창을 새로 열어 그 안에서 게임을 띄운다. 그 밖의 터미널에서는 지금 창에서 띄운다. 발표용 빌드를 쓴다
+.PHONY: play
+play: release
+	@build/release/play
 
 # 봇은 서버가 꺼져도 얼마 동안 다시 붙으려 한다. 남은 봇이 다음에 띄운 서버의 자리를 차지하면 사람이 관전으로 밀리므로,
 # 시작할 때 지난번의 봇을 치우고 끝날 때 봇도 같이 끈다.
