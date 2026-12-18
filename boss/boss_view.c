@@ -458,12 +458,31 @@ static void draw_weapon(canvas_t *c, const boss_snap_t *b, int me)
     int item = b->p[me].item, used = b->p[me].cool >= 6;         /* 방금 썼다 */
     int bx = VW / 2 + 50 * k, by = VY + VH - (used ? 44 : 30) * k;
     if (item == BOSS_SWATTER) {
-        ui_rect(c, bx + 8 * k, by + 18 * k, 3 * k, 30 * k, C_BROWN);
-        ui_rect(c, bx, by, 20 * k, 20 * k, C_GRAY3);
-        for (int i = 3; i < 20; i += 4) {
-            ui_rect(c, bx + i * k, by, k, 20 * k, C_GRAY1);
-            ui_rect(c, bx, by + i * k, 20 * k, k, C_GRAY1);
-        }
+        /* 파리채(HD 화면과 같은 색): 빨간 머리는 끝 쪽이 넓고 모서리가 둥글며, 테두리 안쪽에 구멍이 촘촘해서 뒤가 비친다.
+         * 그 밑에 두 갈래의 목, 가는 연두색 자루, 가로 홈이 있는 굵은 손잡이. 화면 밖으로 나가는 곳은 그리지 않는다 */
+        for (int y = 0; y < 40 * k; y++)
+            for (int x = 0; x < 20 * k; x++) {
+                int gy = y / k, gx = x / k, dx = gx - 10, ax = dx < 0 ? -dx - 1 : dx;   /* 가운데에서 몇째 칸 */
+                color_t col = C_NONE;
+                if (gy < 18) {                                   /* 머리: 반너비가 끝 10칸, 밑 8칸. 네 귀는 깎는다 */
+                    int half = 10 - gy * 3 / 18;
+                    int cut = (gy == 0 || gy == 17) ? 2 : ((gy == 1 || gy == 16) ? 1 : 0);
+                    if (ax >= half - cut) continue;
+                    int rim = gy == 0 || gy == 17 || ax >= half - 1 - cut;
+                    if (!rim && (gy % 3 == 1) && ((gx + (gy / 3 % 2) * 2) % 3 == 0)) continue;     /* 구멍 */
+                    col = C_RED;
+                } else if (gy < 21) {                            /* 두 갈래의 목 */
+                    if (ax != 3 - (gy - 18)) continue;
+                    col = C_GOOD;
+                } else if (gy < 25) {                            /* 자루 */
+                    if (dx != 0 && dx != -1) continue;
+                    col = C_GOOD;
+                } else {                                         /* 손잡이: 가로 홈 */
+                    if (ax > 1) continue;
+                    col = gy % 2 ? C_GREEN : C_GOOD;
+                }
+                px_view(c, bx + x, by + y, col);
+            }
     } else if (item == BOSS_SPRAY) {
         ui_rect(c, bx + 4 * k, by + 8 * k, 12 * k, 30 * k, C_CYAN);
         ui_rect(c, bx + 7 * k, by + 2 * k, 6 * k, 6 * k, C_WHITE);
