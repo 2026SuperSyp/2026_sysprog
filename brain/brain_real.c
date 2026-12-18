@@ -4,8 +4,10 @@
  *   1. 스테이지가 준 자극(0~1)을 감각 뉴런의 발화 빈도로 바꿔 넣는다.
  *   2. 뇌를 50ms만큼(500스텝) 진행한다.
  *   3. 출력 뉴런이 발화한 횟수를 세어 0~1의 반응으로 바꾼다.
- * 어떤 뉴런이 어느 집단인지는 data/brain_groups.txt에 있다(tools/brain_convert.py가 만든다). */
+ * 어떤 뉴런이 어느 집단인지는 data/brain_groups.txt에 있다. 그 파일은 tools/brain_groups.c가 brain/brain_groups.h의
+ * 집단 표로 만들고, 여기서는 같은 표의 이름으로 집단을 찾는다. */
 #include "brain/brain_real.h"
+#include "brain/brain_groups.h"
 #include "brain/lif.h"
 #include "brain.h"
 
@@ -22,17 +24,17 @@
 /* 감각: 자극 1.0일 때 뉴런 하나가 초당 몇 번 발화하는가.
  * 짠맛(LB1e)은 60을 넘기지 않는다. 90 이상에서는 뇌 전체가 폭주해서 자극을 꺼도 멈추지 않는다
  * (70까지는 60초씩 8번 돌려도 조용했다). */
-static struct { int group; const char *name; float full_hz; const uint32_t *idx; int n; } inputs[] = {
-    { BR_LOOM_L, "BR_LOOM_L", 150.0f, NULL, 0 },
-    { BR_LOOM_R, "BR_LOOM_R", 150.0f, NULL, 0 },
-    { BR_SUGAR,  "BR_SUGAR",  160.0f, NULL, 0 },
-    { BR_BITTER, "BR_BITTER", 160.0f, NULL, 0 },
-    { BR_SALT,   "BR_SALT",    60.0f, NULL, 0 },
-    { BR_WATER,  "BR_WATER",  160.0f, NULL, 0 },
-    { BR_OBJECT_L, "BR_OBJECT_L", 150.0f, NULL, 0 },       /* 물체를 보는 시각 뉴런(LC9) */
-    { BR_OBJECT_R, "BR_OBJECT_R", 150.0f, NULL, 0 },
-    { BR_SURFACE_L, "BR_SURFACE_L", 150.0f, NULL, 0 },     /* 날아가는 쪽에 다가오는 면(LPLC4) */
-    { BR_SURFACE_R, "BR_SURFACE_R", 150.0f, NULL, 0 },
+static struct { int group; float full_hz; const uint32_t *idx; int n; } inputs[] = {
+    { BR_LOOM_L,    150.0f, NULL, 0 },
+    { BR_LOOM_R,    150.0f, NULL, 0 },
+    { BR_SUGAR,     160.0f, NULL, 0 },
+    { BR_BITTER,    160.0f, NULL, 0 },
+    { BR_SALT,       60.0f, NULL, 0 },
+    { BR_WATER,     160.0f, NULL, 0 },
+    { BR_OBJECT_L,  150.0f, NULL, 0 },     /* 물체를 보는 시각 뉴런(LC9) */
+    { BR_OBJECT_R,  150.0f, NULL, 0 },
+    { BR_SURFACE_L, 150.0f, NULL, 0 },     /* 날아가는 쪽에 다가오는 면(LPLC4) */
+    { BR_SURFACE_R, 150.0f, NULL, 0 },
 };
 #define N_INPUTS ((int)(sizeof inputs / sizeof inputs[0]))
 
@@ -40,27 +42,27 @@ static struct { int group; const char *name; float full_hz; const uint32_t *idx;
  * 방향 전환, 먹기는 뉴런이 몇 개뿐이라 들쭉날쭉해서 0.2초 동안 평균한다.
  * 후진은 반응이 약해서(초당 8~24번) 0.4초 동안 평균하고 기준도 낮게 잡는다. */
 static struct {
-    int group; const char *name; float full_hz; int window;
+    int group; float full_hz; int window;
     const uint32_t *idx; int n;
     uint32_t seen;                       /* 지난 틱까지 센 발화 수 */
     uint32_t each[OUT_MAX];              /* 뉴런별로 지난 틱까지 센 발화 수 */
     uint32_t recent[WINDOW_MAX];         /* 최근 틱들의 발화 수 */
 } outputs[] = {
-    { BR_ESCAPE,   "BR_ESCAPE",   150.0f, 2, NULL, 0, 0, {0}, {0} },
-    { BR_TURN_L,   "BR_TURN_L",    15.0f, 4, NULL, 0, 0, {0}, {0} },
-    { BR_TURN_R,   "BR_TURN_R",    15.0f, 4, NULL, 0, 0, {0}, {0} },
-    { BR_BACKWARD, "BR_BACKWARD",  10.0f, 8, NULL, 0, 0, {0}, {0} },
-    { BR_FEED,     "BR_FEED",      70.0f, 4, NULL, 0, 0, {0}, {0} },
+    { BR_ESCAPE,    150.0f, 2, NULL, 0, 0, {0}, {0} },
+    { BR_TURN_L,     15.0f, 4, NULL, 0, 0, {0}, {0} },
+    { BR_TURN_R,     15.0f, 4, NULL, 0, 0, {0}, {0} },
+    { BR_BACKWARD,   10.0f, 8, NULL, 0, 0, {0}, {0} },
+    { BR_FEED,       70.0f, 4, NULL, 0, 0, {0}, {0} },
     /* 몸을 움직이는 명령 뉴런. 물체 자극 150에서 걷기 명령(DNp09)이 초당 45번쯤, 방향 전환(DNa02)이 25~60번 발화한다 */
-    { BR_WALK_L,   "BR_WALK_L",    45.0f, 4, NULL, 0, 0, {0}, {0} },
-    { BR_WALK_R,   "BR_WALK_R",    45.0f, 4, NULL, 0, 0, {0}, {0} },
-    { BR_STEER_L,  "BR_STEER_L",   40.0f, 4, NULL, 0, 0, {0}, {0} },
-    { BR_STEER_R,  "BR_STEER_R",   40.0f, 4, NULL, 0, 0, {0}, {0} },
+    { BR_WALK_L,     45.0f, 4, NULL, 0, 0, {0}, {0} },
+    { BR_WALK_R,     45.0f, 4, NULL, 0, 0, {0}, {0} },
+    { BR_STEER_L,    40.0f, 4, NULL, 0, 0, {0}, {0} },
+    { BR_STEER_R,    40.0f, 4, NULL, 0, 0, {0}, {0} },
     /* 떠 있는 동안 쓰는 명령 뉴런. 한쪽 다가옴 자극 150에서 반대쪽 DNp06이 초당 100번쯤, 양쪽 면 자극 150에서
      * 착지 뉴런(DNp07)이 초당 280번쯤 발화한다. 면 자극 30(0.2)이면 150번쯤이라 반응이 0.5를 넘는다 */
-    { BR_AIRTURN_L, "BR_AIRTURN_L", 100.0f, 2, NULL, 0, 0, {0}, {0} },
-    { BR_AIRTURN_R, "BR_AIRTURN_R", 100.0f, 2, NULL, 0, 0, {0}, {0} },
-    { BR_LAND,     "BR_LAND",     280.0f, 2, NULL, 0, 0, {0}, {0} },
+    { BR_AIRTURN_L, 100.0f, 2, NULL, 0, 0, {0}, {0} },
+    { BR_AIRTURN_R, 100.0f, 2, NULL, 0, 0, {0}, {0} },
+    { BR_LAND,      280.0f, 2, NULL, 0, 0, {0}, {0} },
 };
 #define N_OUTPUTS ((int)(sizeof outputs / sizeof outputs[0]))
 
@@ -112,22 +114,28 @@ int brain_real_open(const char *dir)
     snprintf(groups, sizeof groups, "%s/brain_groups.txt", dir);
     brain = lif_open(bin, groups);
     if (!brain) return -1;
-    for (int i = 0; i < N_INPUTS; i++)  inputs[i].n  = lif_group(brain, inputs[i].name,  &inputs[i].idx);
+    /* 집단의 이름은 집단 표(brain/brain_groups.h)에서 온다. 표에 없는 집단은 찾지 않고 빠진 것으로 센다 */
+    int missing = 0;
+    const char *first = NULL;
+    for (int i = 0; i < N_INPUTS; i++) {
+        const char *name = brain_group_name(inputs[i].group);
+        inputs[i].n = name ? lif_group(brain, name, &inputs[i].idx) : 0;
+        if (inputs[i].n == 0) { missing++; if (!first) first = name ? name : "?"; }
+    }
     for (int i = 0; i < N_OUTPUTS; i++) {
-        outputs[i].n = lif_group(brain, outputs[i].name, &outputs[i].idx);
+        const char *name = brain_group_name(outputs[i].group);
+        outputs[i].n = name ? lif_group(brain, name, &outputs[i].idx) : 0;
         if (outputs[i].n > OUT_MAX) outputs[i].n = OUT_MAX;
+        if (outputs[i].n == 0) { missing++; if (!first) first = name ? name : "?"; }
     }
     load_map(dir);
     /* 집단이 없으면 그 자극은 들어가지 않고 그 반응은 늘 0이다. 자료를 만든 뒤에 게임이 쓰는 집단이 늘었으면
-     * 집단 목록을 다시 만들어야 한다. 무엇을 치면 되는지까지 알려 준다 */
-    int missing = 0;
-    const char *first = NULL;
-    for (int i = 0; i < N_INPUTS; i++)  if (inputs[i].n == 0)  { missing++; if (!first) first = inputs[i].name; }
-    for (int i = 0; i < N_OUTPUTS; i++) if (outputs[i].n == 0) { missing++; if (!first) first = outputs[i].name; }
+     * 집단 목록을 다시 만들어야 한다(C 도구라 몇 초면 된다). 무엇을 치면 되는지까지 알려 준다 */
     if (missing)
         fprintf(stderr, "\n뇌 자료가 옛것입니다: %s/brain_groups.txt 에 뉴런 집단 %d개가 없습니다(%s 등).\n"
                         "  그 집단을 쓰는 반응은 늘 0입니다. 보스전의 초파리가 걷지 않습니다.\n"
-                        "  고치는 법: 서버를 끄고, 저장소 맨 위 폴더에서  make brain-groups  를 돌린 뒤(몇 초) 다시 켭니다.\n\n",
+                        "  고치는 법: 서버를 끄고, 저장소 맨 위 폴더에서  make brain-groups  를 돌린 뒤(1초쯤) 다시 켭니다.\n"
+                        "  (BRAIN=real 로 make server 나 make demo-local 을 하면 알아서 다시 만듭니다.)\n\n",
                 dir, missing, first);
     return 0;
 }

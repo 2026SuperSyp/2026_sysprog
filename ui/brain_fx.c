@@ -39,7 +39,7 @@ static rgb_t mixc(rgb_t a, rgb_t b, float k)
 static rgb_t darkc(rgb_t c, float k) { return mixc(c, (rgb_t){ 0, 0, 0 }, k); }
 
 /* ---- 신호의 종류 ----
- * 감각은 차가운 색, 명령은 따뜻한 색. 옆의 주석은 그 집단의 뉴런이다(tools/brain_convert.py의 GROUPS) */
+ * 감각은 차가운 색, 명령은 따뜻한 색. 옆의 주석은 그 집단의 뉴런이다(brain/brain_groups.h의 집단 표) */
 static const struct { const char *name; rgb_t col; } KIND[BFX_KINDS] = {
     { "다가옴", { 0x3c, 0xec, 0xff } },          /* LC4, LPLC2 */
     { "물체", { 0xa8, 0x96, 0xff } },            /* LC9 */

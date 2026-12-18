@@ -20,6 +20,8 @@ k=0
 for dir in "$real" "$@"; do
     if [ ! -s "$dir/brain.bin" ]; then
         echo "$dir 가 없어서 만듭니다(씨앗 1)."
+        # 섞는 도구는 파이썬(numpy)이다. 그 환경(data/venv)이 없으면 먼저 만든다(게임에는 필요 없는 대조 실험용)
+        [ -x data/venv/bin/python ] || sh tools/brain_data.sh --venv || exit 1
         data/venv/bin/python tools/brain_shuffle.py "$real" "$dir" 1 || exit 1
     fi
     # 집단과 위치 파일은 진짜 뇌의 것과 같아야 비교가 된다. 섞은 폴더의 것을 매번 다시 맞춘다

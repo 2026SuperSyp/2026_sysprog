@@ -108,7 +108,7 @@ static int load_groups(lif_t *l, const char *path)
 lif_t *lif_open(const char *bin_path, const char *groups_path)
 {
     int fd = open(bin_path, O_RDONLY);
-    if (fd < 0) { fprintf(stderr, "뇌: %s 를 열 수 없습니다 (sh tools/brain_data.sh 로 만듭니다)\n", bin_path); return NULL; }
+    if (fd < 0) { fprintf(stderr, "뇌: %s 를 열 수 없습니다 (make brain-data 로 받습니다)\n", bin_path); return NULL; }
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size < HEADER_BYTES) { close(fd); return NULL; }
     /* MAP_POPULATE: 처음 쓸 때 멈칫하지 않도록 파일을 미리 다 읽어 둔다 */
