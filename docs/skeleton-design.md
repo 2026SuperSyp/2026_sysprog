@@ -833,7 +833,7 @@ stages/example/   예제 스테이지 (서진석)
 stages/swat/  stages/web/     강연우
 stages/food/  stages/flap/    김고은
 screens/          김고은
-tools/            봇 실행, 화면 미리보기, 터미널 속도 측정, 뇌 자료 받기와 뉴런 집단 만들기(C), 배선 변환(파이썬, 재현용)
+tools/            봇 실행, 화면 미리보기, 터미널 속도 측정, 뇌 자료 받기와 뉴런 집단 만들기, 스테이지 검사, 시스템 콜 세기 (전부 C)
 tests/            자동 검사
 docs/             이 설계서, 팀원 안내
 build/            빌드 결과와 로그 (git에 넣지 않는다)
@@ -862,7 +862,7 @@ data/             배선 바이너리, 랭킹 파일 (git에 넣지 않는다)
 | `.gitattributes`에 `* text=auto eol=lf`를 넣는다 | 팀장 노트북의 윈도우 git은 줄바꿈을 CRLF로 바꾸게 설정돼 있다. 그대로 두면 설정 파일과 그림 파일 줄 끝에 `\r`이 붙는다 |
 | 설정 파일과 그림 파일을 읽는 코드는 줄 끝의 CR을 버린다 | 윈도우 편집기로 저장한 파일도 읽히게 한다 |
 | 심볼릭 링크를 쓰지 않는다. 대소문자만 다른 파일 이름을 만들지 않는다 | 윈도우 쪽에서 깨진다 |
-| 스크립트는 실행 권한에 기대지 않고 `sh tools/이름.sh`로 부른다 | 윈도우 쪽에서는 실행 권한이 저장되지 않는다 |
+| 셸 스크립트를 두지 않는다. 다른 프로그램을 띄우는 도구와 검사도 C로 쓰고 `make`가 빌드한다(`tools/spawn.h`, `tests/scn.c`) | 과제 규칙(C만 쓴다). 빌드한 실행 파일이라 윈도우 쪽에서 실행 권한이 저장되지 않는 문제도 없다 |
 
 ### 8.4 작업 위치 ★
 
@@ -1071,7 +1071,7 @@ data/             배선 바이너리, 랭킹 파일 (git에 넣지 않는다)
 | 팀원 키트(헤더, 화면 라이브러리, 가짜 뇌, 예제) | `include/`, `ui/`, `brain/brain_api.c`, `stages/example/` | `make run`, `make bot`, `make screen` |
 | 서버와 클라이언트, 통신 규격 | `core/server.c`, `core/client.c`, `include/protocol.h` | `make test`(서버와 봇 2명이 한 판), `make demo-local` |
 | 스테이지 파이프 앞단 | `core/host_pipe.c` | 위와 같다 |
-| 뇌 프로세스, 공유 메모리, 감시, 재시작 | `brain/brain_proc.c`, `brain/brain_shm.*`, `core/brain_sup.*` | `tests/brain.sh`(뇌를 죽이거나 멈춰도 판이 이어진다) |
+| 뇌 프로세스, 공유 메모리, 감시, 재시작 | `brain/brain_proc.c`, `brain/brain_shm.*`, `core/brain_sup.*` | `tests/scn_brain.c`(뇌를 죽이거나 멈춰도 판이 이어진다) |
 | 진짜 뇌와 뇌 지도 | `brain/lif.c`, `brain/brain_real.c` | `make brainprobe`, `make brain-compare` |
 | 고장 대비 | `core/server.c`, `core/msg.c` | `make test-fail`(10가지) |
 | 랭킹 저장 | `core/ranking.c`, `core/toplist.c` | `tests/test_ranking.c` |
@@ -1083,7 +1083,7 @@ data/             배선 바이너리, 랭킹 파일 (git에 넣지 않는다)
 |---|---|---|
 | 뇌 실행 파일 `brain` (7.1) | `build/dev/brain_proc` | `build/dev/brain`은 `brain/*.c`의 목적 파일 폴더다 |
 | 뇌 프로세스에 계산 스레드 여러 개 (7.1) | 스레드 하나 | 쉬는 뉴런을 건너뛰는 방식으로 한 틱이 50ms 안에 들어와서 필요가 없었다 |
-| 뇌가 오래 못 뜨면 가짜 모델로 바꾼다 (7.4) | 시작할 때 준비되지 못하거나 판 도중에 3번 연달아 실패하면 `fast`로 바꾼다. `--brain-strict`이면 바꾸지 않는다 | 만들었다(11/23, `tests/fallback.sh`) |
+| 뇌가 오래 못 뜨면 가짜 모델로 바꾼다 (7.4) | 시작할 때 준비되지 못하거나 판 도중에 3번 연달아 실패하면 `fast`로 바꾼다. `--brain-strict`이면 바꾸지 않는다 | 만들었다(11/23, `tests/scn_fallback.c`) |
 | 공유 메모리는 seqlock으로 읽는다 (7.4) | seqlock에 더해, 깨우는 데 프로세스 공유 세마포어 둘을 쓴다 | 틱 번호가 기준이고 세마포어는 깨우는 신호일 뿐이다. 모든 기다림에 시간 제한이 있다 |
 | 4라운드 뒤 보스전 (7.6) | 마지막 라운드 뒤에 살아남은 사람이 있으면 보스전을 한다. `--boss=0`이면 건너뛴다 | 만들었다(11/23~24). 계산부 `boss/boss.c`, 화면 `boss/boss_view.c`, 수치와 근거는 `boss/config.ini`와 `docs/brain-notes.md` |
 | 스테이지 순서 `--order` (7.6) | 그대로다. 기본값은 `example` 하나 | 팀원 스테이지가 들어오면 이름을 더한다 |
