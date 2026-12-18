@@ -10,6 +10,7 @@
 #   make screen SCREEN=이름      화면 하나를 예시 상태로 띄움 (CASE=)
 #   make log STAGE=이름          스테이지 로그를 따라 읽음
 #   make termbench               터미널 속도 측정
+#   make sound-test              효과음을 하나씩 이름을 찍으며 내 본다(무엇으로 소리를 내는지 먼저 알린다)
 #   make server                  서버를 띄움 (PORT=, ORDER=이름,이름, BRAIN=. ORDER를 빼면 서버의 기본 순서: 여섯 게임 가운데 네 개가 섞여 나옴)
 #   make client                  서버에 접속 (HOST=, PORT=, NAME=)
 #   make demo-local              한 컴퓨터에서 서버, 봇 2명, 사람 1명으로 한 판 (진짜 뇌. 자료가 없으면 먼저 받음. BRAIN=fast면 규칙 뇌)
@@ -106,7 +107,7 @@ endif
 ifneq ($(wildcard tools/braintable.c),)
 TOOL_BIN   += $(B)/braintable
 endif
-TOOL_BIN   += $(B)/brain_groups
+TOOL_BIN   += $(B)/brain_groups $(B)/sound_test
 # 혼자 링크하는 작은 도구들(tools/이름.c 하나가 실행 파일 하나). 다른 프로그램을 띄우는 일은 tools/spawn.h로 한다
 SOLO_TOOLS := brain_data stagecheck syscalls botcheck brain_compare
 TOOL_BIN   += $(addprefix $(B)/,$(SOLO_TOOLS))
@@ -185,6 +186,11 @@ $(B)/client: $(B)/core/client.o $(B)/core/msg.o $(B)/core/frame.o $(B)/core/scen
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
+# 효과음을 들어 보는 도구(tools/sound_test.c). 효과음 부분(ui/snd*.c)만 링크한다
+$(B)/sound_test: $(B)/tools/sound_test.o $(B)/ui/snd.o $(B)/ui/snd_mix.o $(B)/ui/snd_pa.o
+	@mkdir -p $(@D)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
 $(B)/brainprobe: $(B)/tools/brainprobe.o $(B)/brain/lif.o
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -228,7 +234,7 @@ $(B)/tests/run_units: $(B)/tests/run_units.o
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 # 가짜를 띄우는 단위 검사는 가짜의 자리(빌드 방식마다 다르다)를 컴파일할 때 받고, 가짜가 먼저 빌드되어 있어야 한다
-FAKE_USERS := test_wslbt test_btctl test_pods_setup test_room
+FAKE_USERS := test_wslbt test_btctl test_pods_setup test_room test_snd
 $(patsubst %,$(B)/tests/%.o,$(FAKE_USERS)): CFLAGS += -DFAKE_DIR='"$(B)/tests"'
 $(patsubst %,$(B)/tests/%,$(FAKE_USERS)): | $(FAKE_BIN)
 
@@ -269,6 +275,11 @@ bot: need-stage
 screen: need-screen
 	@$(MAKE) --no-print-directory $(B)/screen_preview
 	@$(B)/screen_preview --screen=$(SCREEN) --case=$(or $(CASE),1); st=$$?; $(RESTORE); exit $$st
+
+.PHONY: sound-test
+sound-test:
+	@$(MAKE) --no-print-directory $(B)/sound_test
+	@$(B)/sound_test
 
 termbench:
 	@$(MAKE) --no-print-directory $(B)/termbench
