@@ -3,5 +3,3 @@
 *.fnt binary
 # 뇌의 모양(뉴런 위치를 칸마다 센 것. 형식은 ui/brain_art.c). 바이트를 그대로 둔다: 줄 끝을 바꾸면 칸의 수가 틀어진다
 ui/assets/*.bin binary
-# play.cmd 는 CRLF 그대로 저장한다. LF 이면 cmd 가 줄을 잘못 읽는다. 이 파일 하나만 받아 가는 사람도 CRLF 로 받게 한다.
-play.cmd -text
