@@ -12,7 +12,7 @@
 
 <img src="docs/img/fig_numbers.png" width="900" alt="숫자로 본 프로젝트: 초파리 뇌의 뉴런 138,639개, 시스템 콜 64종, 프로세스 4종류, 프로세스 간 통신 5가지, 미니게임 6개와 3D 보스전, C 코드 약 40,000줄">
 
-<sub>프로세스 4종류: 클라이언트 · 서버 · 미니게임 · 뇌 &nbsp;·&nbsp; 프로세스 간 통신 5가지: 소켓 · 파이프 · 공유 메모리 · FIFO · 시그널</sub>
+<sub>초파리 뇌의 뉴런 138,639개 · 시스템 콜 64종 · 프로세스 4종류(클라이언트 · 서버 · 미니게임 · 뇌)<br>프로세스 간 통신 5가지(소켓 · 파이프 · 공유 메모리 · FIFO · 시그널) · 미니게임 6개 + 3D 보스전 · C 코드 약 40,000줄</sub>
 
 **[핵심 기능](#2-핵심-기능-6가지) &nbsp;·&nbsp; [채점 요건](#6-과제-요건-8가지를-모두-채웠다) &nbsp;·&nbsp; [해 보기](#7-명령-세-줄로-빌드--실행--검사한다) &nbsp;·&nbsp; [구조](#3-프로세스-넷이-소켓--파이프--공유-메모리로-이어진다) &nbsp;·&nbsp; [초파리 뇌](#5-뇌는-장식이-아니다-배선을-섞으면-초파리가-움직이지-않는다) &nbsp;·&nbsp; [상세](#상세)**
 
@@ -245,7 +245,7 @@ $ make syscalls
 
 ## A. 시스템 프로그래밍 상세
 
-<p align="center"><img src="docs/img/ch_a.png" width="900" alt="A장 시스템 프로그래밍 상세, A-1부터 A-9까지: 시스템 콜, 스레드와 소켓, 프로세스와 파이프, 에어팟과 마우스 장치"></p>
+<p align="center"><img src="docs/img/banner_a.png" width="900" alt="A장 시스템 프로그래밍 상세, A-1부터 A-9까지: 시스템 콜, 스레드와 소켓, 프로세스와 파이프, 에어팟과 마우스 장치"></p>
 
 <p align="center"><a href="#a-1-시스템-콜과-libc-함수">A-1 시스템 콜과 libc 함수</a> · <a href="#a-2-핵심-기능이-하는-일">A-2 핵심 기능이 하는 일</a> · <a href="#a-3-기능별로-쓴-시스템-콜">A-3 기능별로 쓴 시스템 콜</a> · <b><a href="#a-4-전체-구조">A-4 전체 구조 (스레드와 소켓)</a></b> · <a href="#a-5-미니게임-라운드와-파이프">A-5 미니게임 라운드와 파이프</a> · <a href="#a-6-방-만들기와-방-참가">A-6 방 만들기와 방 참가</a> · <a href="#a-7-3d-보스전과-2페이즈">A-7 3D 보스전과 2페이즈</a> · <b><a href="#a-8-에어팟">A-8 에어팟 (조작 장치를 직접 읽기)</a></b> · <a href="#a-9-코드에서-찾는-곳">A-9 코드에서 찾는 곳</a></p>
 
@@ -268,40 +268,59 @@ $ make syscalls
 
 ### A-2. 핵심 기능이 하는 일
 
-**핵심 기능 6가지가 각각 하는 일.** 대표 시스템 콜: 앞면 [2](#2-핵심-기능-6가지) · 전체: [A-3](#a-3-기능별로-쓴-시스템-콜)
+**핵심 기능 8가지가 각각 하는 일.** 대표 시스템 콜: 앞면 [2](#2-핵심-기능-6가지) · 전체: [A-3](#a-3-기능별로-쓴-시스템-콜)
 
-1. **초파리 뇌와의 대결** 실제 배선 자료로 계산하는 초파리 뇌 → 미니게임과 보스전의 상대
-2. **다중 접속 로비와 관전** 3명까지 참가<br>그 뒤로 온 사람 → 누구의 화면이든 관전<br>끊겨도 10초 안에 다시 붙음 → 점수와 기회 이어받기
-3. **프로세스로 떼어 낸 미니게임** 미니게임 하나 = 프로세스 하나<br>미니게임이 죽거나 멈춤 → 서버는 살고 그 라운드만 무효
-4. **3D 보스전과 2페이즈** 3D 화면에서 큰 초파리와 싸움<br>초파리 체력이 절반 이하 → 복도를 달려 달아나는 2페이즈
-5. **장애 복구** 뇌가 멈추거나 죽음 → 다시 실행<br>계속 실패 → 가짜 뇌로 바꿔 판을 이어 감
-6. **랭킹 저장** 여러 서버가 써도 깨지지 않고 전원이 나가도 남는 랭킹<br>**서버 찾기** 주소를 몰라도 같은 망의 서버 찾기<br>**관리 창구** 다른 터미널에서 서버 다루기<br>**데몬** 터미널에서 떨어져 뒤에서 도는 서버
+1. **방 만들기와 방 참가** 3명까지 참가<br>주소를 몰라도 같은 망의 서버 찾기 ([A-6](#a-6-방-만들기와-방-참가))
+2. **초파리 뇌와 겨루는 미니게임** 실제 배선 자료로 계산하는 초파리 뇌 → 미니게임과 보스전의 상대
+3. **3D 보스전과 2페이즈** 3D 화면에서 큰 초파리와 싸움<br>초파리 체력이 절반 이하 → 복도를 달려 달아나는 2페이즈
+4. **관전** 참가 3명, 그 뒤로 온 사람 → 누구의 화면이든 관전
+5. **끊겨도 10초 안에 다시 접속** 끊겨도 10초 안에 다시 붙음 → 점수와 기회 이어받기
+6. **랭킹 저장과 조회** 여러 서버가 써도 깨지지 않고 전원이 나가도 남는 랭킹<br>입장 화면의 <kbd>5</kbd> 지난 랭킹에서 봄
+7. **에어팟·마우스 장치로 조작** 에어팟 프로의 머리 움직임 센서를 블루투스 소켓으로 직접 읽어 → 보스전의 시선과 미니게임의 키로 씀<br>마우스 장치는 장치 파일(`/dev/input/eventN`)에서 직접 읽음 ([A-8](#a-8-에어팟))
+8. **서버 관리 (관리 창구, 데몬)** 관리 창구: 다른 터미널에서 서버 다루기<br>데몬: 터미널에서 떨어져 뒤에서 도는 서버
+
+미니게임을 프로세스로 떼어 낸 것과 장애 복구는 구조의 강점: [A-4. 전체 구조](#a-4-전체-구조)
 
 ### A-3. 기능별로 쓴 시스템 콜
 
 **기능마다 어떤 시스템 콜로 어떻게 했는지.** 한 기능의 "어떻게"가 여러 줄이면 ①②의 번호로 "쓴 것"과 짝지었다.
 
-| 기능 | 어떻게 | 쓴 것 |
-|---|---|---|
-| 다중 접속 로비 | 접속마다 읽기 스레드와 쓰기 스레드 | `socket bind listen accept4 setsockopt`<br>pthread, mutex, 조건 변수<br>`poll eventfd` |
-| 라운드 진행 ([A-5](#a-5-미니게임-라운드와-파이프)) | ① 서버가 미니게임 프로세스를 띄움<br>② 파이프로 틱과 입력을 주고 화면을 받음<br>③ 주기 타이머<br>④ 시그널 전담 스레드 | ① `fork execv waitpid kill`, `SIGCHLD`<br>② `pipe`, `fcntl(O_NONBLOCK)`<br>③ `setitimer`와 `SIGALRM`<br>④ `sigwaitinfo` |
-| 초파리 뇌와의 대결 | 따로 도는 뇌 프로세스와 자극·반응을 공유 메모리로 주고받음 | `shm_open mmap ftruncate`<br>세마포어, seqlock(원자 연산) |
-| 장애 복구 | ① 뇌가 멈춤 → 감시 스레드가 다시 실행<br>② 스테이지가 죽음 → 그 라운드만 무효 | ① 감시 스레드, 시간 한도가 있는 세마포어 대기<br>② `kill waitpid` |
-| 보스전 2페이즈 ([A-7](#a-7-3d-보스전과-2페이즈)) | 서버가 스테이지 프로세스를 띄워 한 라운드처럼 실행 | `fork execv pipe waitpid kill`, `SIGCHLD` |
-| 3D 보스전 ([A-7](#a-7-3d-보스전과-2페이즈)) | ① 클라이언트를 스레드 넷으로 나눔<br>② 워커 스레드들이 같이 그림<br>③ 터미널 다루기 | ① pthread, `poll`<br>② mutex<br>③ `termios` raw 모드, `ioctl(TIOCGWINSZ)`, `SIGWINCH` |
-| 랭킹 저장 | ① 잠금 → 끝에 붙여 쓰기 → `fsync`<br>② 파일을 줄일 때만 임시 파일과 `rename` | ① `flock open(O_APPEND) write fsync`<br>② `rename fstat ftruncate` |
-| 관전 | 느린 접속자에게는 최신 화면만 보냄 | 접속자별 보내기 큐 |
-| 재접속 | 다시 붙을 때 세션 토큰을 대면 → 앉아 있던 자리를 돌려줌 | 세션 토큰(`getrandom`), 소켓 바꿔 끼우기 |
-| 서버 찾기 | UDP로 온 물음 → 서버 찾기 스레드가 답함 | UDP 소켓, 브로드캐스트(`SO_BROADCAST`)<br>`sendto recvfrom` |
-| 방 만들기·방 참가 ([A-6](#a-6-방-만들기와-방-참가)) | ① 클라이언트가 서버를 자식 프로세스로 띄움<br>② 방은 UDP로 찾음<br>③ 방이 있는지 먼저 확인<br>④ 표시 파일 | ① `fork execv waitpid kill close_range`<br>② UDP 브로드캐스트 소켓, `getsockname getifaddrs`<br>③ 논블로킹 `connect`<br>④ `open(O_EXCL\|O_NOFOLLOW)` |
-| 관리 창구 | `echo boss > /tmp/ssp_ctl_4620`처럼 써 넣어 서버를 다룸<br>명령: `status` `boss` `lobby` `quit` | named pipe(FIFO) `mkfifo` |
-| 데몬 | `server --daemon` → 터미널에서 떨어져 뒤에서 도는 서버 | `fork` 두 번, `setsid umask dup2`<br>pid 파일 잠금, `syslog` |
-| 자원 사용량 | ① 판이 끝남 → 쓴 CPU 시간과 메모리를 로그에 기록<br>② `--nice`로 우선순위 낮춤 | ① `getrusage`<br>② `setpriority` |
-| 병렬 자가 대전 훈련 | ① `make boss-train` → CPU 수만큼 프로세스를 띄움<br>② 봇과의 대전으로 보스전 수치를 맞춤 | ① `fork sysconf waitpid(WNOHANG)`<br>② 파이프, `mmap(MAP_SHARED)` |
-| 마우스 장치 | ① `client --mouse-dev=/dev/input/eventN` → 장치 파일에서 직접 읽음<br>② 리눅스로 부팅한 컴퓨터에서 동작 | ① `/dev/input`의 `struct input_event`<br>② `ioctl(EVIOCGNAME)` |
-| 에어팟 (머리 움직임, [A-8](#a-8-에어팟)) | 에어팟 프로의 움직임 센서를 블루투스 소켓으로 직접 읽음 | `socket(AF_BLUETOOTH, SOCK_SEQPACKET, L2CAP)`<br>`setsockopt`, `getsockopt(SO_ERROR)`<br>논블로킹 `connect`(`EINPROGRESS`), `poll`(`POLLOUT`) |
-| 에어팟 설정 화면 | `bluetoothctl`을 자식 프로세스로 띄워 찾기와 페어링 | `pipe2` 두 개, `fork dup2 execlp`<br>논블로킹 `read`, `waitpid kill`<br>`/sys/class/bluetooth`의 `opendir readdir` |
-| 에어팟: WSL에서 어댑터 넘겨받기 | 윈도우 프로그램을 자식 프로세스로 띄워 어댑터를 넘겨받음 | `fork execvp pipe2 dup2`<br>`waitpid kill access` |
+**핵심 기능 8가지**
+
+<table>
+<tr><th>기능</th><th>어떻게</th><th>쓴 것</th></tr>
+<tr><td rowspan="3" width="150"><b>1. 방 만들기와 방 참가</b></td><td><b>다중 접속 로비</b><br>접속마다 읽기 스레드와 쓰기 스레드</td><td><code>socket bind listen accept4 setsockopt</code><br>pthread, mutex, 조건 변수<br><code>poll eventfd</code></td></tr>
+<tr><td><b>서버 찾기</b><br>UDP로 온 물음 → 서버 찾기 스레드가 답함</td><td>UDP 소켓, 브로드캐스트(<code>SO_BROADCAST</code>)<br><code>sendto recvfrom</code></td></tr>
+<tr><td><b>방 만들기·방 참가 (<a href="#a-6-방-만들기와-방-참가">A-6</a>)</b><br>① 클라이언트가 서버를 자식 프로세스로 띄움<br>② 방은 UDP로 찾음<br>③ 방이 있는지 먼저 확인<br>④ 표시 파일</td><td>① <code>fork execv waitpid kill close_range</code><br>② UDP 브로드캐스트 소켓, <code>getsockname getifaddrs</code><br>③ 논블로킹 <code>connect</code><br>④ <code>open(O_EXCL|O_NOFOLLOW)</code></td></tr>
+<tr><td width="150"><b>2. 초파리 뇌와 겨루는 미니게임</b></td><td>따로 도는 뇌 프로세스와 자극·반응을 공유 메모리로 주고받음</td><td><code>shm_open mmap ftruncate</code><br>세마포어, seqlock(원자 연산)</td></tr>
+<tr><td rowspan="2" width="150"><b>3. 3D 보스전과 2페이즈</b></td><td><b>3D 보스전 (<a href="#a-7-3d-보스전과-2페이즈">A-7</a>)</b><br>① 클라이언트를 스레드 넷으로 나눔<br>② 워커 스레드들이 같이 그림<br>③ 터미널 다루기</td><td>① pthread, <code>poll</code><br>② mutex<br>③ <code>termios</code> raw 모드, <code>ioctl(TIOCGWINSZ)</code>, <code>SIGWINCH</code></td></tr>
+<tr><td><b>보스전 2페이즈 (<a href="#a-7-3d-보스전과-2페이즈">A-7</a>)</b><br>서버가 스테이지 프로세스를 띄워 한 라운드처럼 실행</td><td><code>fork execv pipe waitpid kill</code>, <code>SIGCHLD</code></td></tr>
+<tr><td width="150"><b>4. 관전</b></td><td>느린 접속자에게는 최신 화면만 보냄</td><td>접속자별 보내기 큐</td></tr>
+<tr><td width="150"><b>5. 끊겨도 10초 안에 다시 접속</b></td><td>다시 붙을 때 세션 토큰을 대면 → 앉아 있던 자리를 돌려줌</td><td>세션 토큰(<code>getrandom</code>), 소켓 바꿔 끼우기</td></tr>
+<tr><td width="150"><b>6. 랭킹 저장과 조회</b></td><td>① 잠금 → 끝에 붙여 쓰기 → <code>fsync</code><br>② 파일을 줄일 때만 임시 파일과 <code>rename</code></td><td>① <code>flock open(O_APPEND) write fsync</code><br>② <code>rename fstat ftruncate</code></td></tr>
+<tr><td rowspan="4" width="150"><b>7. 에어팟·마우스 장치로 조작</b></td><td><b>에어팟 (머리 움직임, <a href="#a-8-에어팟">A-8</a>)</b><br>에어팟 프로의 움직임 센서를 블루투스 소켓으로 직접 읽음</td><td><code>socket(AF_BLUETOOTH, SOCK_SEQPACKET, L2CAP)</code><br><code>setsockopt</code>, <code>getsockopt(SO_ERROR)</code><br>논블로킹 <code>connect</code>(<code>EINPROGRESS</code>), <code>poll</code>(<code>POLLOUT</code>)</td></tr>
+<tr><td><b>에어팟 설정 화면</b><br><code>bluetoothctl</code>을 자식 프로세스로 띄워 찾기와 페어링</td><td><code>pipe2</code> 두 개, <code>fork dup2 execlp</code><br>논블로킹 <code>read</code>, <code>waitpid kill</code><br><code>/sys/class/bluetooth</code>의 <code>opendir readdir</code></td></tr>
+<tr><td><b>에어팟: WSL에서 어댑터 넘겨받기</b><br>윈도우 프로그램을 자식 프로세스로 띄워 어댑터를 넘겨받음</td><td><code>fork execvp pipe2 dup2</code><br><code>waitpid kill access</code></td></tr>
+<tr><td><b>마우스 장치</b><br>① <code>client --mouse-dev=/dev/input/eventN</code> → 장치 파일에서 직접 읽음<br>② 리눅스로 부팅한 컴퓨터에서 동작</td><td>① <code>/dev/input</code>의 <code>struct input_event</code><br>② <code>ioctl(EVIOCGNAME)</code></td></tr>
+<tr><td rowspan="2" width="150"><b>8. 서버 관리 (관리 창구, 데몬)</b></td><td><b>관리 창구</b><br><code>echo boss &gt; /tmp/ssp_ctl_4620</code>처럼 써 넣어 서버를 다룸<br>명령: <code>status</code> <code>boss</code> <code>lobby</code> <code>quit</code></td><td>named pipe(FIFO) <code>mkfifo</code></td></tr>
+<tr><td><b>데몬</b><br><code>server --daemon</code> → 터미널에서 떨어져 뒤에서 도는 서버</td><td><code>fork</code> 두 번, <code>setsid umask dup2</code><br>pid 파일 잠금, <code>syslog</code></td></tr>
+</table>
+
+**구조의 강점** (설명: [A-4](#a-4-전체-구조))
+
+<table>
+<tr><th>기능</th><th>어떻게</th><th>쓴 것</th></tr>
+<tr><td width="150"><b>라운드 진행 (<a href="#a-5-미니게임-라운드와-파이프">A-5</a>)</b></td><td>① 서버가 미니게임 프로세스를 띄움<br>② 파이프로 틱과 입력을 주고 화면을 받음<br>③ 주기 타이머<br>④ 시그널 전담 스레드</td><td>① <code>fork execv waitpid kill</code>, <code>SIGCHLD</code><br>② <code>pipe</code>, <code>fcntl(O_NONBLOCK)</code><br>③ <code>setitimer</code>와 <code>SIGALRM</code><br>④ <code>sigwaitinfo</code></td></tr>
+<tr><td width="150"><b>장애 복구</b></td><td>① 뇌가 멈춤 → 감시 스레드가 다시 실행<br>② 스테이지가 죽음 → 그 라운드만 무효</td><td>① 감시 스레드, 시간 한도가 있는 세마포어 대기<br>② <code>kill waitpid</code></td></tr>
+</table>
+
+**그 밖에 쓴 곳**
+
+<table>
+<tr><th>기능</th><th>어떻게</th><th>쓴 것</th></tr>
+<tr><td width="150"><b>자원 사용량</b></td><td>① 판이 끝남 → 쓴 CPU 시간과 메모리를 로그에 기록<br>② <code>--nice</code>로 우선순위 낮춤</td><td>① <code>getrusage</code><br>② <code>setpriority</code></td></tr>
+<tr><td width="150"><b>병렬 자가 대전 훈련</b></td><td>① <code>make boss-train</code> → CPU 수만큼 프로세스를 띄움<br>② 봇과의 대전으로 보스전 수치를 맞춤</td><td>① <code>fork sysconf waitpid(WNOHANG)</code><br>② 파이프, <code>mmap(MAP_SHARED)</code></td></tr>
+</table>
 
 기능이 하는 일: [A-2](#a-2-핵심-기능이-하는-일)
 
@@ -330,6 +349,12 @@ $ make syscalls
 
 <p align="center"><sub>한 틱(50ms)에 일어나는 여섯 단계: 알람, 게임 마스터, 미니게임 계산, 뇌 계산, 화면 보내기, 터미널에 그리기</sub></p>
 
+**구조의 강점**
+
+- **프로세스로 떼어 낸 미니게임** 미니게임 하나 = 프로세스 하나<br>미니게임이 죽거나 멈춤 → 서버는 살고 그 라운드만 무효 ([A-5](#a-5-미니게임-라운드와-파이프))
+- **장애 복구** 뇌가 멈추거나 죽음 → 다시 실행<br>계속 실패 → 가짜 뇌로 바꿔 판을 이어 감
+- 쓴 시스템 콜: [A-3의 구조의 강점](#a-3-기능별로-쓴-시스템-콜)
+
 <p align="center"><img src="docs/img/fig_fault.png" width="900" alt="고장에 강한 구조: 미니게임이 죽으면 그 라운드만 무효, 뇌가 멈추면 다시 띄움, 접속이 끊기면 10초 안에 돌아오면 그대로, 서버가 꺼져도 랭킹 기록은 남음"></p>
 
 <p align="center"><sub>고장에 강한 구조: 미니게임이 죽으면 그 라운드만 무효, 뇌가 멈추면 다시 띄움, 끊겨도 10초 안에 돌아오면 그대로, 서버가 꺼져도 랭킹 기록은 남음</sub></p>
@@ -338,7 +363,7 @@ $ make syscalls
 
 **미니게임 한 라운드 = 서버가 띄운 자식 프로세스 하나. 게임 마스터와 그 프로세스는 파이프 두 개로 주고받음.**
 
-<p align="center"><img src="docs/img/fig_stage_pipe.png" width="900" alt="미니게임 한 라운드의 순서. 클라이언트, 서버의 게임 마스터, 스테이지 프로세스 셋 사이. 1 게임 마스터가 파이프 두 개를 만들고 pipe2, fork, execv로 스테이지를 띄운다. 2 스테이지가 MSG_INFO(제목, 규칙, 조작)로 인사한다. 50ms마다 한 틱(setitimer가 보낸 SIGALRM): 3 클라이언트가 누른 키(MSG_INPUT)를 서버에 보내고, 서버가 키와 틱(MSG_INPUT, MSG_TICK)을 파이프로 스테이지에 쓴다. 4 스테이지가 그 틱의 화면(MSG_FRAME)을 파이프로 답하고, 서버의 쓰기 스레드가 화면을 소켓으로 클라이언트에 보낸다. 5 스테이지가 점수(MSG_RESULT)를 보내고 종료하고, 서버는 SIGCHLD를 받아 waitpid(WNOHANG)로 거둔다. 고장: 2초 동안 답이 없거나 결과 없이 끝나면 kill(SIGKILL)로 강제 종료하고 그 라운드는 무효"></p>
+<p align="center"><img src="docs/img/fig_d_stage_pipe.png" width="900" alt="미니게임 한 라운드의 순서. 클라이언트, 서버의 게임 마스터, 스테이지 프로세스 셋 사이. 1 게임 마스터가 파이프 두 개를 만들고 pipe2, fork, execv로 스테이지를 띄운다. 2 스테이지가 MSG_INFO(제목, 규칙, 조작)로 인사한다. 50ms마다 한 틱(setitimer가 보낸 SIGALRM): 3 클라이언트가 누른 키(MSG_INPUT)를 서버에 보내고, 서버가 키와 틱(MSG_INPUT, MSG_TICK)을 파이프로 스테이지에 쓴다. 4 스테이지가 그 틱의 화면(MSG_FRAME)을 파이프로 답하고, 서버의 쓰기 스레드가 화면을 소켓으로 클라이언트에 보낸다. 5 스테이지가 점수(MSG_RESULT)를 보내고 종료하고, 서버는 SIGCHLD를 받아 waitpid(WNOHANG)로 거둔다. 고장: 2초 동안 답이 없거나 결과 없이 끝나면 kill(SIGKILL)로 강제 종료하고 그 라운드는 무효"></p>
 
 1. **띄우기** 게임 마스터: 파이프 두 개를 만들고 `stage_이름`을 실행 (`pipe2 fork execv`)
 2. **인사** 스테이지 → 서버: `MSG_INFO`(제목, 규칙, 조작)를 먼저 보냄 (파이프)
@@ -358,7 +383,7 @@ $ make syscalls
 
 **입장 화면에서 방을 만드는 클라이언트와 방에 들어가는 클라이언트가 하는 일. 모든 단계를 기다리지 않고 한 걸음씩 진행 → 화면이 멈추지 않음.**
 
-<p align="center"><img src="docs/img/fig_room.png" width="900" alt="방 만들기와 방 참가의 순서. 방 만든 사람, 서버, 들어오는 사람 셋 사이. 2 방 만든 사람의 클라이언트가 서버를 fork, execv로 자식 프로세스로 띄운다. 4 방 번호(주소의 뒤 두 마디)를 보여 준다. 5 들어오는 사람이 1초마다 UDP로 방을 찾고(255.255.255.255), 서버가 포트와 인원으로 답한다. 7 들어가기 전에 TCP로 방을 확인한다(connect, 2.5초까지). 8 접속해 MSG_HELLO를 보내면 서버가 로비로 들인다. 9 끝낼 때 방 만든 사람이 띄운 서버에 SIGTERM을 보내고, 3초 뒤에도 남으면 SIGKILL"></p>
+<p align="center"><img src="docs/img/fig_d_room.png" width="900" alt="방 만들기와 방 참가의 순서. 방 만든 사람, 서버, 들어오는 사람 셋 사이. 2 방 만든 사람의 클라이언트가 서버를 fork, execv로 자식 프로세스로 띄운다. 4 방 번호(주소의 뒤 두 마디)를 보여 준다. 5 들어오는 사람이 1초마다 UDP로 방을 찾고(255.255.255.255), 서버가 포트와 인원으로 답한다. 7 들어가기 전에 TCP로 방을 확인한다(connect, 2.5초까지). 8 접속해 MSG_HELLO를 보내면 서버가 로비로 들인다. 9 끝낼 때 방 만든 사람이 띄운 서버에 SIGTERM을 보내고, 3초 뒤에도 남으면 SIGKILL"></p>
 
 **방 만들기**
 
@@ -419,7 +444,7 @@ $ make syscalls
 
 **게임을 조작하는 장치를 직접 읽는다. 에어팟 프로의 머리 움직임 센서를 블루투스 소켓으로 직접 읽어 → 보스전의 시선과 미니게임의 키로 씀.** 마우스 장치(`/dev/input/eventN`)도 장치 파일에서 직접 읽는다([A-3](#a-3-기능별로-쓴-시스템-콜)의 마우스 장치).
 
-<p align="center"><img src="docs/img/fig_airpods.png" width="900" alt="게임을 조작하는 장치를 직접 읽는다. 라이브러리 없이 커널의 블루투스 소켓과 장치 파일로 읽어 게임의 시선과 키로 쓴다. 에어팟 프로의 머리 움직임(L2CAP 소켓, 표본은 1초에 50번): 에어팟 센서에서 L2CAP 소켓으로 패킷 읽기(입력 스레드가 하나씩 읽음, recv, airpods_parse), 고개 각도(좌우로 돈 각도 airpods_yaw, 숙인 각도 airpods_nod), 그 뒤 보스전에서는 시선 돌리기(look_turn, 마우스 대신), 미니게임에서는 A D W S 키(headkeys_step, MSG_INPUT으로 올림). 마우스 장치(리눅스로 부팅한 컴퓨터에서 동작): /dev/input/eventN을 --mouse-dev로 지정, 장치 파일에서 struct input_event를 직접 읽고 ioctl(EVIOCGNAME), 보스전 시선으로 씀"></p>
+<p align="center"><img src="docs/img/fig_d_devices.png" width="900" alt="게임을 조작하는 장치를 직접 읽는다. 라이브러리 없이 커널의 블루투스 소켓과 장치 파일로 읽어 게임의 시선과 키로 쓴다. 에어팟 프로의 머리 움직임(L2CAP 소켓, 표본은 1초에 50번): 에어팟 센서에서 L2CAP 소켓으로 패킷 읽기(입력 스레드가 하나씩 읽음, recv, airpods_parse), 고개 각도(좌우로 돈 각도 airpods_yaw, 숙인 각도 airpods_nod), 그 뒤 보스전에서는 시선 돌리기(look_turn, 마우스 대신), 미니게임에서는 A D W S 키(headkeys_step, MSG_INPUT으로 올림). 마우스 장치(리눅스로 부팅한 컴퓨터에서 동작): /dev/input/eventN을 --mouse-dev로 지정, 장치 파일에서 struct input_event를 직접 읽고 ioctl(EVIOCGNAME), 보스전 시선으로 씀"></p>
 
 | 기능 | 입력 | 결과 |
 |---|---|---|
@@ -538,7 +563,7 @@ $ make syscalls
 
 ## B. 자동 검사
 
-<p align="center"><img src="docs/img/ch_b.png" width="900" alt="B장 자동 검사, B-1부터 B-3까지: make test, make test-fail, 메모리 검사"></p>
+<p align="center"><img src="docs/img/banner_b.png" width="900" alt="B장 자동 검사, B-1부터 B-3까지: make test, make test-fail, 메모리 검사"></p>
 
 <p align="center"><a href="#b-1-make-test">B-1 make test</a> · <a href="#b-2-make-test-fail">B-2 make test-fail</a> · <a href="#b-3-빌드와-메모리-검사">B-3 빌드와 메모리 검사</a></p>
 
@@ -645,7 +670,7 @@ $ make syscalls
 <p align="right"><a href="#top">↑ 맨 위로</a></p>
 ## C. 초파리 뇌
 
-<p align="center"><img src="docs/img/ch_c.png" width="900" alt="C장 초파리 뇌, C-1부터 C-10까지: 배선 비교, 실시간 성능, 뇌에서 본 모습, 인용한 연구 4편"></p>
+<p align="center"><img src="docs/img/banner_c.png" width="900" alt="C장 초파리 뇌, C-1부터 C-10까지: 배선 비교, 실시간 성능, 뇌에서 본 모습, 인용한 연구 4편"></p>
 
 <p align="center"><a href="#c-1-뇌와-게임을-잇는-법">C-1 뇌와 게임을 잇는 법</a> · <a href="#c-2-뇌가-장식이-아니라는-근거">C-2 뇌가 장식이 아니라는 근거</a> · <a href="#c-3-실시간-성능">C-3 실시간 성능</a> · <a href="#c-4-뇌에서-본-모습">C-4 뇌에서 본 모습</a> · <a href="#c-5-인용한-연구와-쓴-방법">C-5 인용한 연구와 쓴 방법</a> · <a href="#c-6-인용-1-뇌의-배선-자료">C-6 인용 1</a> · <a href="#c-7-인용-2-뉴런의-발화-계산">C-7 인용 2</a> · <a href="#c-8-인용-3-행동마다-쓴-뉴런">C-8 인용 3</a> · <a href="#c-9-인용-4-몸의-수치와-걸음">C-9 인용 4</a> · <a href="#c-10-인용한-연구와-다른-점">C-10 인용한 연구와 다른 점</a></p>
 
@@ -668,7 +693,7 @@ $ make syscalls
 
 **배선을 섞으면 초파리가 반응하지 않는다.** 같은 시뮬레이터에 배선만 섞은 뇌를 넣어 비교했다(`make brain-compare`). 뉴런 수, 연결 수, 뉴런마다의 연결 수, 세기와 부호는 그대로 두고 "어느 뉴런으로 가는가"만 뒤섞었다.
 
-<p align="center"><img src="docs/img/fig_wiring.png" width="900" alt="진짜 배선과 섞은 배선의 비교. 명령 뉴런의 발화(초당): 왼쪽에서 다가올 때 도약 뉴런 195 대 0, 오른쪽 회전 뉴런 15 대 0, 양쪽에서 다가올 때 후진 뉴런 24.4 대 0, 단맛일 때 먹기 뉴런 66 대 0. 예제 게임(돌 피하기)에서 초파리의 점수(시드 10개, 120점 만점): 101 ± 12 대 27 ± 17"></p>
+<p align="center"><img src="docs/img/fig_d_wiring.png" width="900" alt="진짜 배선과 섞은 배선의 비교. 명령 뉴런의 발화(초당): 왼쪽에서 다가올 때 도약 뉴런 195 대 0, 오른쪽 회전 뉴런 15 대 0, 양쪽에서 다가올 때 후진 뉴런 24.4 대 0, 단맛일 때 먹기 뉴런 66 대 0. 예제 게임(돌 피하기)에서 초파리의 점수(시드 10개, 120점 만점): 101 ± 12 대 27 ± 17"></p>
 
 <p align="center"><sub>진짜 배선 / 섞은 배선. 왼쪽에서 다가옴: 도약 뉴런 / 오른쪽 회전 뉴런의 발화(초당) 195 / 15 대 0 / 0 · 양쪽에서 다가옴: 후진 뉴런 24.4 대 0 · 단맛: 먹기 뉴런 66 대 0 · 예제 게임(돌 피하기)에서 초파리의 점수 (시드 10개, 120점 만점) 101 ± 12 대 27 ± 17</sub></p>
 
@@ -680,7 +705,7 @@ $ make syscalls
 
 **뇌는 실시간으로 돈다: 한 틱(게임 50ms 분량) 계산이 평균 4.5~5.2ms, 늦거나 건너뛴 틱 0.**
 
-<p align="center"><img src="docs/img/fig_perf.png" width="900" alt="실시간 성능(발표 구성: 발표용 빌드, 진짜 뇌, 참가자 3명과 관전자 1명, 8코어 컴퓨터 한 대). 뇌의 한 틱 계산(게임 시간 50ms 분량): 미니게임 평균 4.5~5.2ms 최대 15ms, 보스전 평균 4.6ms 최대 20ms. 늦거나 건너뛴 틱 0. 화면이 접속자에게 도착한 수: 미니게임 400장 중 399~400장, 보스전 600장 중 600장. CPU: 뇌 7.4%, 서버 0.8%, 클라이언트 0.6%. 메모리: 뇌 92MB, 나머지는 각각 2.5~3.5MB"></p>
+<p align="center"><img src="docs/img/fig_d_perf.png" width="900" alt="실시간 성능(발표 구성: 발표용 빌드, 진짜 뇌, 참가자 3명과 관전자 1명, 8코어 컴퓨터 한 대). 뇌의 한 틱 계산(게임 시간 50ms 분량): 미니게임 평균 4.5~5.2ms 최대 15ms, 보스전 평균 4.6ms 최대 20ms. 늦거나 건너뛴 틱 0. 화면이 접속자에게 도착한 수: 미니게임 400장 중 399~400장, 보스전 600장 중 600장. CPU: 뇌 7.4%, 서버 0.8%, 클라이언트 0.6%. 메모리: 뇌 92MB, 나머지는 각각 2.5~3.5MB"></p>
 
 <p align="center"><sub>뇌의 한 틱 계산: 미니게임 평균 4.5~5.2ms, 최대 15ms · 보스전 평균 4.6ms, 최대 20ms · 늦거나 건너뛴 틱 0 · 화면 도착: 미니게임 400장 중 399~400장, 보스전 600장 중 600장 · CPU: 뇌 7.4%, 서버 0.8%, 클라이언트 0.6% · 메모리: 뇌 92MB, 나머지는 각각 2.5~3.5MB</sub></p>
 
@@ -853,7 +878,7 @@ $ make syscalls
 
 ## D. 프로포절에서 바뀐 점
 
-<p align="center"><img src="docs/img/ch_d.png" width="900" alt="D장 프로포절에서 바뀐 점, D-1부터 D-3까지: 큰 줄기, 항목 11가지, 바꾼 이유"></p>
+<p align="center"><img src="docs/img/banner_d.png" width="900" alt="D장 프로포절에서 바뀐 점, D-1부터 D-3까지: 큰 줄기, 항목 11가지, 바꾼 이유"></p>
 
 <p align="center"><a href="#d-1-큰-줄기">D-1 큰 줄기</a> · <a href="#d-2-항목별-비교">D-2 항목별 비교</a> · <a href="#d-3-바꾼-이유">D-3 바꾼 이유</a></p>
 
@@ -917,7 +942,7 @@ $ make syscalls
 <p align="right"><a href="#top">↑ 맨 위로</a></p>
 ## E. 게임
 
-<p align="center"><img src="docs/img/ch_e.png" width="900" alt="E장 게임, E-1부터 E-10까지: 한 판의 흐름, 화면 모음, 점수 규칙, 보스전 2페이즈"></p>
+<p align="center"><img src="docs/img/banner_e.png" width="900" alt="E장 게임, E-1부터 E-10까지: 한 판의 흐름, 화면 모음, 점수 규칙, 보스전 2페이즈"></p>
 
 <p align="center"><a href="#e-1-한-판의-흐름">E-1 한 판의 흐름</a> · <a href="#e-2-미니게임-화면-구성">E-2 미니게임 화면 구성</a> · <a href="#e-3-화면-모음">E-3 화면 모음</a> · <a href="#e-4-콤보-피버-보너스">E-4 콤보, 피버, 보너스</a> · <a href="#e-5-마지막-10초와-연장전">E-5 마지막 10초와 연장전</a> · <a href="#e-6-숨은-보너스">E-6 숨은 보너스</a> · <a href="#e-7-부활">E-7 부활</a> · <a href="#e-8-남은-시간-빨리-감기">E-8 남은 시간 빨리 감기</a> · <a href="#e-9-보스전-2페이즈-규칙">E-9 보스전 2페이즈 규칙</a> · <a href="#e-10-그-밖의-도구">E-10 그 밖의 도구</a></p>
 
@@ -1150,7 +1175,7 @@ $ make syscalls
 
 ## F. 사용 설명
 
-<p align="center"><img src="docs/img/ch_f.png" width="900" alt="F장 사용 설명, F-1부터 F-7까지: 설치와 실행, 여러 명이 같이 하기, 막힐 때, 조작 키"></p>
+<p align="center"><img src="docs/img/banner_f.png" width="900" alt="F장 사용 설명, F-1부터 F-7까지: 설치와 실행, 여러 명이 같이 하기, 막힐 때, 조작 키"></p>
 
 <p align="center"><a href="#f-1-설치와-실행">F-1 설치와 실행</a> · <a href="#f-2-여러-명이-같이-하기">F-2 여러 명이 같이 하기</a> · <a href="#f-3-손으로-실행하기">F-3 손으로 실행하기</a> · <a href="#f-4-막힐-때">F-4 막힐 때</a> · <a href="#f-5-터미널-화면-방식">F-5 터미널 화면 방식</a> · <a href="#f-6-뇌-자료가-없을-때">F-6 뇌 자료가 없을 때</a> · <a href="#f-7-조작-키">F-7 조작 키</a></p>
 
@@ -1364,7 +1389,7 @@ cd 2026_sysprog && git pull && make release
 
 ## G. 폴더와 문서
 
-<p align="center"><img src="docs/img/ch_g.png" width="900" alt="G장 폴더와 문서, G-1부터 G-3까지: 폴더, tools/, 더 자세한 문서"></p>
+<p align="center"><img src="docs/img/banner_g.png" width="900" alt="G장 폴더와 문서, G-1부터 G-3까지: 폴더, tools/, 더 자세한 문서"></p>
 
 <p align="center"><a href="#g-1-폴더">G-1 폴더</a> · <a href="#g-2-tools에-있는-것">G-2 tools/에 있는 것</a> · <a href="#g-3-더-자세한-문서">G-3 더 자세한 문서</a></p>
 
