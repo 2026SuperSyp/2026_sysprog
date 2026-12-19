@@ -52,6 +52,9 @@ int  brain_fx_burst_age(int kind);
 /* 행동의 원인 한 줄: 명령이 기준을 넘어 초파리가 행동한 틱부터 0.6초(12틱) 동안 그 종류를 준다(없으면 -1). age는 띄운 뒤
  * 지난 틱. 한 줄이 떠 있는 동안은 다음 것을 띄우지 않고, 같은 행동은 1초에 한 번이다 */
 int  brain_fx_cause(int *age);
+/* 초당 발화: 이번 틱에 뇌 전체에서 일어난 발화 수(받은 뇌 지도에서 되찾은 것)를 초당으로 바꾼 값. 틱마다 바뀐다. 한 틱은
+ * 뇌의 50ms이고 보통은 화면의 50ms라 20배, 빨리 감는 동안은 화면의 10ms라 100배다. 진짜 뇌의 지도를 받지 않았으면 0 */
+int  brain_fx_fire_rate(float *per_sec);
 const char *brain_fx_neuron(int kind);   /* 명령 종류의 반응을 읽는 뉴런("DNp01"). 감각이면 "" */
 const char *brain_fx_act(int kind);      /* 그 뉴런이 일으키는 행동("도약"). 감각이면 "" */
 

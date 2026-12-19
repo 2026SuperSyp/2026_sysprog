@@ -244,6 +244,9 @@ static struct {
     color_t bgc;                 /* 그 칸에서 가장 많은 색(바탕) */
     int has_fly;
     int cause_k, cause_at;       /* 떠 있는 원인 한 줄의 종류(-1이면 없음)와 띄운 틱 */
+    float heat[BRAIN_MAP_W * BRAIN_MAP_H];   /* 되찾은 칸의 값(서버의 버림하기 전 값) */
+    int map_tick;                /* 지난번 받은 지도의 틱. -1이면 이번 판에 받은 지도가 없다 */
+    float fire_rate;             /* 이번 틱의 발화를 초당으로 바꾼 것 */
     int cause_last[BFX_KINDS];   /* 종류마다 마지막으로 원인 한 줄을 띄운 틱 */
 } S = { .tick = -1, .glow = { -1, -1 }, .cause_k = -1 };
 
@@ -275,7 +278,65 @@ void brain_fx_reset(void)
     S.hold = HOLD_TICKS + 1;
     S.has_fly = 0;
     S.cause_k = -1;
+    S.map_tick = -1;
+    memset(S.heat, 0, sizeof S.heat);
     for (int k = 0; k < BFX_KINDS; k++) S.cause_last[k] = -CAUSE_GAP;
+}
+
+int brain_fx_fire_rate(float *per_sec)
+{
+    if (S.map_tick < 0 || S.n == 0) return 0;
+    *per_sec = S.fire_rate;
+    return 1;
+}
+
+#define B_AROUSAL_HALF 1000.0     /* 서버의 각성(brain/brain_real.c): 이번 틱의 발화 수 s를 s / (s + 1000)으로 */
+/* 각성 값(0~255로 버림해 온 것을 255로 나눈 것)이 뜻하는 이번 틱의 발화 수의 범위 [lo, hi) */
+static void arousal_span(float r, double *lo, double *hi)
+{
+    long b = lroundf(r * 255.0f);
+    double f0 = (double)b / 255.0, f1 = (double)(b + 1) / 255.0;
+    *lo = f0 >= 1.0 ? 1e9 : B_AROUSAL_HALF * f0 / (1.0 - f0);
+    *hi = f1 >= 1.0 ? 1e9 : B_AROUSAL_HALF * f1 / (1.0 - f1);
+}
+
+/* 받은 뇌 지도에서 이번 틱의 발화 수를 되찾는다. 서버(brain/brain_real.c)는 틱마다 칸의 값을 절반으로 줄이고 그 틱에 그
+ * 칸에서 발화한 횟수(정수)를 더한다. 화면 메시지에는 그 값을 4배 해서 버림한 것(0~255, core/frame.c)이 온다. 칸마다 지난
+ * 값을 들고 있으면, 버림의 폭(0.25)이 발화 한 번(1)보다 작아서 이번 틱에 더해진 정수가 하나로 정해진다: 지난 틱의 지도를
+ * 받았으면 정확하다. 판은 0에서 시작한다(brain_real_reset이 지도를 지운다).
+ * 정확하지 않은 때: 그리는 쪽이 늦어 틱을 건너뛰었으면 그 사이가 고르다고 보고 나눈다(다음 틱부터 다시 정확하다). 칸의 값이
+ * 63.75(255)에 닿으면 그 칸은 덜 센다(진짜 뇌에서 뉴런이 빽빽한 칸은 자주 닿는다). 그래서 뇌 전체의 이번 틱 발화 수를 담은
+ * 각성 값(arousal_span)의 범위에 맞춘다 */
+static void fire_rate_step(const hud_t *h, int tick)
+{
+    const brain_map_t *m = h->brain_map;
+    if (!m || m->w != MW || m->h != MH || !m->heat) return;
+    int k = S.map_tick < 0 ? tick + 1 : tick - S.map_tick;
+    if (k < 1) k = 1;
+    int exact = k == 1 || (S.map_tick < 0 && tick == 0);
+    double spikes = 0.0, decay = ldexp(1.0, -(k > 30 ? 30 : k)), share = 2.0 * (1.0 - decay);   /* 1 + 1/2 + ... (k개) */
+    for (int i = 0; i < MW * MH; i++) {
+        float q = m->heat[i], was = (float)(decay * S.heat[i]);
+        if (exact) {
+            long add = lroundf(q + 0.125f - was);           /* q <= was + add < q + 0.25 인 정수 */
+            if (add < 0) add = 0;
+            S.heat[i] = was + (float)add;
+            spikes += (double)add;
+        } else {
+            float now = q > 0.0f ? q + 0.125f : (was < 0.25f ? was : 0.125f);
+            if (now > was) spikes += (double)(now - was) / share;
+            S.heat[i] = now;
+        }
+    }
+    /* 지도로 센 것을 각성이 뜻하는 범위에 맞춘다. 지도가 정확하면(넘친 칸이 없고 지난 틱을 받았으면) 범위 안에 있다.
+     * 넘친 칸이 있거나 틱을 건너뛰어 범위를 벗어나면 범위의 가운데를 쓴다(1,800번 근처에서 +-15번) */
+    if (h->brain_rate) {
+        double lo, hi;
+        arousal_span(h->brain_rate[BR_AROUSAL], &lo, &hi);
+        if (hi < 1e9 && (spikes < lo - 0.5 || spikes > hi + 0.5)) spikes = 0.5 * (lo + hi);
+    }
+    S.fire_rate = (float)(spikes * (h->fast ? 100.0 : 20.0));   /* 한 틱: 뇌의 50ms, 빨리 감을 때 화면의 10ms */
+    S.map_tick = tick;
 }
 
 int brain_fx_cause(int *age)
@@ -327,6 +388,7 @@ void brain_fx_step(const hud_t *h, const canvas_t *fly)
     S.tick = tick;
     S.round = h->round;
     S.n_ticks = h->n_ticks;
+    fire_rate_step(h, tick);
     if (S.n < HIST) S.n++;
     int s = slot(0);
     static const float zero[BRAIN_GROUP_COUNT];
@@ -816,21 +878,24 @@ static void draw_strip(px_t *p, int x0, int y0, int w, int rh, const int *ks, in
     }
 }
 
-/* 뇌 칸의 둘째 부분: 뉴런 수와, 진짜 뇌일 때 받은 뇌 지도의 발화 합(칸마다 최근 발화 수, 틱마다 절반으로 준다) */
-static void draw_info(px_t *p, const brain_fx_geo_t *g, const brain_map_t *m)
+/* 뇌 칸의 둘째 부분: 뉴런 수와, 진짜 뇌일 때 초당 발화(brain_fx_fire_rate: 이번 틱의 발화 수를 초당으로. 틱마다 바뀐다).
+ * 숫자는 칸의 오른쪽 끝에 맞춰 써서 자리 수가 바뀌어도 "초당 발화"와 "회"가 움직이지 않는다 */
+static void draw_info(px_t *p, const brain_fx_geo_t *g)
 {
     tx_ink_t lk = { (rgb_t){ 0xc8, 0xcc, 0xe0 }, INK, 1, 0, 0 }, vk = { (rgb_t){ 0xff, 0xe0, 0x70 }, INK, 1, 0, 0 };
-    float x = (float)g->bx + 1.0f, y = (float)(g->by + INFO_TOP);
+    float x = (float)g->bx + 1.0f, y = (float)(g->by + INFO_TOP), xr = (float)(g->bx + g->bw) - 1.0f;
     tx(p, x, y, STRIP_LABEL, "뉴런 138,639개", &lk);
-    if (!m) return;
-    double sum = 0.0;
-    for (int i = 0; i < m->w * m->h; i++) sum += m->heat[i];
+    float r;
+    if (!brain_fx_fire_rate(&r)) return;
     char b[40];
-    long n = lround(sum);
-    if (n >= 1000) snprintf(b, sizeof b, "%ld,%03ld회", n / 1000, n % 1000);
-    else snprintf(b, sizeof b, "%ld회", n);
-    x += tx(p, x, y + 4.4f, STRIP_LABEL, "최근 발화 ", &lk);
-    tx(p, x, y + 4.4f, STRIP_LABEL, b, &vk);
+    long n = r >= 1000.0f ? lround(r / 100.0f) * 100 : lround(r);   /* 오차(평균 약 190회)보다 잘게 쓰지 않는다 */
+    if (n >= 1000000) snprintf(b, sizeof b, "%ld,%03ld,%03ld", n / 1000000, n / 1000 % 1000, n % 1000);
+    else if (n >= 1000) snprintf(b, sizeof b, "%ld,%03ld", n / 1000, n % 1000);
+    else snprintf(b, sizeof b, "%ld", n);
+    tx(p, x, y + 4.4f, STRIP_LABEL, "초당 발화", &lk);
+    float wu = tx_w(STRIP_LABEL, "회");
+    tx_r(p, xr - wu, y + 4.4f, STRIP_LABEL, b, &vk);
+    tx_r(p, xr, y + 4.4f, STRIP_LABEL, "회", &lk);
 }
 
 void brain_fx_panel(px_t *p, const brain_fx_geo_t *g, const hud_t *h)
@@ -838,9 +903,7 @@ void brain_fx_panel(px_t *p, const brain_fx_geo_t *g, const hud_t *h)
     if (!sil_done) shape_init();
     px_rect(p, g->bx, g->by, g->bw, g->bh, PANEL_BG);
     brain_fx_picture(p, g->bx, g->by, g->bw, PIC_H, h);
-    const brain_map_t *m = h->brain_map;
-    if (m && (m->w != MW || m->h != MH || S.n == 0)) m = NULL;
-    draw_info(p, g, m);
+    draw_info(p, g);
     /* 발화 줄: 이번 판에 켜진 명령 뉴런(많이 켜진 것부터 STRIP_ROWS개). 아직 없으면 거대 섬유 뉴런(DNp01) 한 줄 */
     int seen[BFX_KINDS], ks[BFX_KINDS];
     for (int k = 0; k < BFX_KINDS; k++) seen[k] = k >= BFX_SENSES && S.seen[k];

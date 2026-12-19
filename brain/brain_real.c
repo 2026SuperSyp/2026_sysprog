@@ -20,6 +20,7 @@
 #define WINDOW_MAX   8
 #define RUNAWAY_SPIKES 20000     /* 한 틱의 발화가 이보다 많으면 폭주로 본다(정상 최대는 약 6,500) */
 #define OUT_MAX      8             /* 출력 집단 하나의 뉴런 수 상한 */
+#define AROUSAL_HALF 1000.0f       /* 각성이 0.5가 되는 한 틱의 발화 수(ui/brain_fx.c의 B_AROUSAL_HALF와 같다) */
 
 /* 감각: 자극 1.0일 때 뉴런 하나가 초당 몇 번 발화하는가.
  * 짠맛(LB1e)은 60을 넘기지 않는다. 90 이상에서는 뇌 전체가 폭주해서 자극을 꺼도 멈추지 않는다
@@ -216,9 +217,12 @@ void brain_real_tick(const float *stim, float *rate)
      * (BR_WALK_L/R)을 쓴다. */
     float loom = stim[BR_LOOM_L] > stim[BR_LOOM_R] ? stim[BR_LOOM_L] : stim[BR_LOOM_R];
     rate[BR_FORWARD] = 1.0f - clamp01(loom);
-    /* 각성: 이번 틱에 뇌 전체가 발화한 횟수 */
+    /* 각성: 이번 틱에 뇌 전체가 발화한 횟수 s를 s / (s + 1000)으로 담는다. 0~1에서 넘치지 않고(폭주 직전 20,000번도
+     * 0.95) 되돌릴 수 있어서, 화면이 이번 틱의 발화 수를 되찾는 데 쓴다(ui/brain_fx.c의 brain_fx_fire_rate). 1,800번이면
+     * 0.64, 0~255로 줄여 보내도 그 근처에서 한 칸이 약 30번이다 */
     uint64_t total = lif_total_spikes(brain);
-    rate[BR_AROUSAL] = clamp01((float)(total - seen_total) / 2500.0f);
+    float spikes = (float)(total - seen_total);
+    rate[BR_AROUSAL] = spikes / (spikes + AROUSAL_HALF);
     seen_total = total;
     tick_no++;
 }
