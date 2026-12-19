@@ -145,6 +145,12 @@ typedef struct {
     float echo[BGM_ECHO];            /* 가락과 대선율의 짧은 메아리 */
     int echo_i, echo_len;
     double lfo;                      /* 펄스 폭을 천천히 바꾸는 떨림 */
+    /* 받은 곡(ui/assets/bgm/)을 트는 중이면 file이 1이고 아래로 그 자리를 센다 */
+    int file;
+    uint32_t fpos;                   /* 다음에 풀 표본 */
+    int fpred, fidx;                 /* ADPCM 풀기의 예측값과 걸음 번호 */
+    double fph;                      /* 표본 사이의 자리(파일의 표본율 -> 44100) */
+    float fprev, fcur, fvol, fvol_to;
     uint32_t rnd;
     uint64_t frames;                 /* 만든 표본 쌍(검사가 본다) */
 } bgm_t;
@@ -156,5 +162,18 @@ void bgm_render(bgm_t *b, float *out, int frames);
 /* 소리 스레드: 효과음을 섞은 16비트 표본에 음악을 더한다. 끄거나 음소거(muted)이면 표본을 만들지 않고 돌아간다 */
 void bgm_add(int16_t *pcm, int frames, int muted);
 uint64_t bgm_frames(void);                           /* bgm_add가 지금까지 만든 표본 쌍(검사) */
+
+/* ---- 받은 곡(ui/assets/bgm/의 .bgm 파일, 출처와 라이선스는 ui/assets/bgm/SOURCE.txt) ----
+ * 로비, 음식 골라 먹기, 거미줄 탈출, 추격, 3D 싸움은 받은 곡을 튼다. 파일이 없거나 깨졌으면 그 장면은 합성 곡으로 돌아간다.
+ * 파일: "SSPM", 표본율, 표본 수, 되풀이 시작(작은 끝 32비트), 첫 예측값(16비트), 첫 걸음 번호(8비트), 0, 그 뒤 모노 IMA
+ * ADPCM(표본마다 4비트, 앞 표본이 낮은 4비트). 끝까지 가면 되풀이 시작으로 돌아간다. 끝의 0.3초는 읽을 때 되풀이 시작
+ * 바로 앞의 0.3초와 겹쳐 이어 두어(같은 힘으로 넘김) 이음매에서 튀지 않는다 */
+/* 시작할 때 한 번 읽는다(bgm_setup이 부른다). 저장소 맨 위의 ui/assets/bgm/, 없으면 실행 파일에서 두 층 위. 읽은 곡 수 */
+int  bgm_files_load(void);
+void bgm_files_use(int on);                          /* 검사: 0이면 받은 곡을 쓰지 않는다(합성 곡) */
+int  bgm_has_file(int track);                        /* 그 곡을 받은 곡으로 트는가 */
+const char *bgm_file_title(int track);               /* 받은 곡의 제목과 저자. 없으면 NULL */
+/* 받은 곡의 되풀이 자리(검사): 표본율, 표본 수, 되풀이 시작. 없으면 0 */
+int  bgm_file_loop(int track, uint32_t *rate, uint32_t *n, uint32_t *loop);
 
 #endif

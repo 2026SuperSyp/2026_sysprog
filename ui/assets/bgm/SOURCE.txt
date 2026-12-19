@@ -1,0 +1,42 @@
+ui/assets/bgm/*.bgm 배경 음악의 출처, 라이선스와 바꾼 것
+
+모두 OpenGameArt.org(https://opengameart.org)에서 받았다. 라이선스는 각 곡의 페이지에 적힌 것을 2026-12-19에 확인했다.
+
+파일        장면                       곡 제목, 저자, 주소, 라이선스
+lobby.bgm   입장 화면, 로비            "Summer Sunday", celestialghost8
+                                       https://opengameart.org/content/summer-sunday
+                                       CC0 (퍼블릭 도메인). 받은 파일: Summer Sunday.wav
+food.bgm    음식 골라 먹기             "Jump and Run (8-bit)", bart
+                                       https://opengameart.org/content/jump-and-run-8-bit
+                                       CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
+                                       저자의 표기 요구: "You must link back to http://opengameart.org in your credits."
+                                       받은 파일: random silly chip song.ogg
+web.bgm     거미줄 탈출                "Backup Plan", Zane Little Music
+                                       (묶음 "10 More Chiptune Tracks (Another Bag of Chips)" 가운데 한 곡)
+                                       https://opengameart.org/content/10-more-chiptune-tracks-another-bag-of-chips
+                                       CC0 (퍼블릭 도메인). 받은 파일: backup_plan_0.wav
+chase.bgm   초파리 추격, 보스전 1페이즈 "Space Dimensions (8bit/Retro Version)", Matthew Pablo (http://www.matthewpablo.com)
+                                       https://opengameart.org/content/space-dimensions-8bitretro-version
+                                       CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
+                                       같은 저자의 "Space Dimensions (Techno Version)"
+                                       (https://opengameart.org/content/space-dimensions-techno-version, CC-BY 3.0)을
+                                       저자가 직접 8비트로 다시 만든 것이다. 받은 파일: n-Dimensions (Main Theme - Retro Ver.mp3
+fight.bgm   보스전 2페이즈 3D 싸움     "Space Boss Battle Theme" (파일 이름 "Orbital Colossus"), Matthew Pablo
+                                       (http://www.matthewpablo.com)
+                                       https://opengameart.org/content/space-boss-battle-theme
+                                       CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
+                                       받은 파일: Orbital Colossus.mp3
+
+바꾼 것(CC-BY의 변경 표기를 겸한다. 모든 곡에 같게)
+- 스테레오를 모노로 섞고 22050Hz로 바꿈
+- 실효 크기를 고르게 맞추고(최대의 0.12) 꼭대기를 부드럽게 눌러 줄임
+- 되풀이 구간을 고르고 그 끝 뒤를 잘라 냄. 게임에서는 끝에 닿으면 되풀이 시작으로 돌아가며, 이음매의 0.3초는
+  끝과 되풀이 시작 바로 앞을 겹쳐 이음
+    lobby.bgm  앞 10.74초 뒤 10.74~64.08초를 되풀이 (원곡 64.2초)
+    food.bgm   앞 13.58초 뒤 13.58~37.31초를 되풀이 (원곡 42.2초)
+    web.bgm    앞 57.89초 뒤 57.89~156.55초를 되풀이 (원곡 192.0초, 156.55초 뒤를 자름)
+    chase.bgm  앞 13.86초 뒤 13.86~80.42초를 되풀이 (원곡 105.6초, 80.42초 뒤를 자름)
+    fight.bgm  앞 21.44초 뒤 21.44~132.66초를 되풀이 (원곡 151.4초, 132.66초 뒤를 자름)
+- 이 게임의 파일 꼴(머리 "SSPM" + 4비트 IMA ADPCM, 형식은 ui/bgm.h)로 적음
+
+파일이 없거나 깨지면 그 장면은 코드로 지은 합성 곡(ui/bgm.c)으로 돌아간다.
