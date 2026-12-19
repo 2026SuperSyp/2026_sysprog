@@ -23,7 +23,8 @@
 #include "stage.h"
 #include "brain.h"
 
-#define BODY_H 9
+#define FLY_BOX_W 10.0f      /* 초파리의 판정 상자: 그림(16x12)의 몸통(날개 빼고 10칸) 너비, 높이는 사방 1칸 안쪽 */
+#define FLY_BOX_H 10.0f
 #define WORLD_HEIGHT 420
 #define LOOK_TICKS 45
 #define STEER_BAND 3.0f
@@ -126,7 +127,7 @@ static float world_h;
 static float spawn_y;
 static float goal_y;
 
-static float body_w;
+static float body_w, body_h;     /* 사람의 판정 상자: 그림(climber.spr 11x15)의 윤곽보다 사방 1칸 안쪽 */
 static float move_px;
 
 /* Shared person picture (ui/assets/person.spr). */
@@ -202,12 +203,12 @@ static float absv(float v)
 
 /* ---------- Collision ---------- */
 
-static int hits_web(float x, float y)
+static int hits_box(float x, float y, float bw, float bh)
 {
-    float l = x - body_w * 0.5f;
-    float r = x + body_w * 0.5f;
-    float t = y - BODY_H * 0.5f;
-    float b = y + BODY_H * 0.5f;
+    float l = x - bw * 0.5f;
+    float r = x + bw * 0.5f;
+    float t = y - bh * 0.5f;
+    float b = y + bh * 0.5f;
 
     if (l < 2.0f || r > PANE_W - 2.0f)
         return 1;
@@ -225,6 +226,10 @@ static int hits_web(float x, float y)
 
     return 0;
 }
+
+/* 사람과 초파리의 판정 상자(그린 그림의 윤곽보다 사방 1칸 안쪽: 보이는 대로 닿는다) */
+static int hits_web(float x, float y) { return hits_box(x, y, body_w, body_h); }
+static int hits_fly(float x, float y) { return hits_box(x, y, FLY_BOX_W, FLY_BOX_H); }
 
 /* ---------- Progress ---------- */
 
@@ -289,7 +294,7 @@ static void step_actor(
             spawn_y
         );
 
-        if (hits_web(nx, ny)) {
+        if (a == &fly ? hits_fly(nx, ny) : hits_web(nx, ny)) {
             /*
              * The web blocks movement even during
              * the post-hit grace period.
@@ -389,8 +394,13 @@ void stage_start(const stage_ctx_t *ctx)
     goal_y = 22.0f;
 
     body_w = limit(
-        cfg_get("body_w", 10.0f),
+        cfg_get("body_w", 9.0f),
         4.0f, 14.0f
+    );
+
+    body_h = limit(
+        cfg_get("body_h", 13.0f),
+        4.0f, 20.0f
     );
 
     move_px = limit(
@@ -495,7 +505,7 @@ void stage_start(const stage_ctx_t *ctx)
     escape_act_tick = -100;
     escape_miss_tick = -100;
 
-    spr_person = ui_sprite_load("person");
+    spr_person = ui_sprite_load("climber");          /* 사람(person.spr, 11x22)을 이 게임의 틈에 맞게 줄인 그림(11x15) */
 
     float cam = world_h - PANE_H;
 
@@ -604,7 +614,7 @@ static int fly_clear_ticks(float x)
             fx += off > 0.0f
                 ? steer_px : -steer_px;
 
-            if (hits_web(fx, fy))
+            if (hits_fly(fx, fy))
                 return k;
 
             continue;
@@ -616,7 +626,7 @@ static int fly_clear_ticks(float x)
             spawn_y
         );
 
-        if (hits_web(fx, fy))
+        if (hits_fly(fx, fy))
             return k;
 
         if (fy <= goal_y &&
@@ -771,7 +781,7 @@ static void fly_tick(void)
                 off > 0.0f
                 ? steer_px : -steer_px;
 
-            if (!hits_web(
+            if (!hits_fly(
                     fly.x + dx,
                     fly.y
                 )) {
