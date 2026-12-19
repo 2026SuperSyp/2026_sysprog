@@ -1003,10 +1003,25 @@ static void pods_close(void)
     pods_fd = -1;
 }
 
-/* 윈도우에서 넘겨받은 블루투스 어댑터가 있으면 돌려준다(WSL). 끝날 때 한 번 */
+/* 윈도우에서 넘겨받은 블루투스 어댑터가 있으면 돌려준다(WSL). 끝날 때 한 번. 넘겨받지 않았으면 아무것도 하지 않는다
+ * (남이 붙여 둔 것은 떼지 않는다). 끝내는 길은 모두 여기를 지난다: 보통의 끝과 Q, 나가기는 exit의 정리로, 창 닫힘(SIGHUP)과
+ * kill(SIGTERM), Ctrl+C(SIGINT)는 stop_hook이 표시만 세우고 화면 루프가 보통의 길로 나가게 한다. 돌려준 뒤 터미널에 알린다 */
 static void pods_giveback(void)
 {
+    int held = pods_setup_holding(&pods) || pods.wsl.step == WSLBT_ATTACH;
     pods_setup_giveback(&pods);
+    if (held) {
+        printf("블루투스 어댑터를 윈도우에 돌려줬습니다. 블루투스 헤드셋을 다시 연결할 수 있어요\n");
+        fflush(stdout);
+    }
+}
+
+/* 입장 화면에 보일 에어팟의 상태(ui/hd.h의 ART_PODS_*) */
+static int title_pods(void)
+{
+    if (pods_setup_holding(&pods)) return ART_PODS_HOLD;
+    if (pods.stage == PODS_LIVE) return ART_PODS_LIVE;
+    return pods_setup_waiting(&pods) ? ART_PODS_WAIT : ART_PODS_NONE;
 }
 
 /* 통로를 열고 센서를 켠다. 터미널을 바꾸기 전에 불러서 안내가 보이게 한다. 못 열면 알리고 없는 채로 간다 */
@@ -1089,11 +1104,26 @@ static int pods_test(void)
     return samples > 0 ? 0 : 1;
 }
 
+/* ESC 키(입력 스레드). 3D 싸움의 키 안내가 떠 있으면 닫는다. 미니게임과 추격의 진행, 3D 싸움에서는 일시 정지와 계속이다:
+ * 서버에는 전처럼 P로 올린다(통신 규격은 그대로. 서버가 혼자인지, 진행 중인지 따진다). 그 밖의 단계에서는 쓰지 않는다.
+ * 보내지 못하면 -1 */
+static int esc_key(int boss, int play)
+{
+    pthread_mutex_lock(&S.mu);
+    int help = boss && S.boss_help;
+    pthread_mutex_unlock(&S.mu);
+    if (help) { toggle_boss_help(); return 0; }
+    if (!boss && !play) return 0;
+    input_msg_t m = { .kind = IN_KEY, .code = 'p' };
+    return net_send(MSG_INPUT, 0, 0, &m, sizeof m);
+}
+
 static void *input_main(void *arg)
 {
     uint8_t buf[512];
     size_t len = 0;
     int64_t pinged = 0;
+    in_esc_t esc = { 0 };                            /* 혼자 남은 0x1b가 ESC 키인지 시간으로 가른다(ui/input.c) */
     (void)arg;
     for (;;) {
         struct pollfd pf = { STDIN_FILENO, POLLIN, 0 };
@@ -1124,20 +1154,25 @@ static void *input_main(void *arg)
         }
         /* 장치가 없으면 fd가 -1이라 poll이 건너뛴다 */
         struct pollfd pfs[3] = { pf, { mouse_fd, POLLIN, 0 }, { pods_fd, POLLIN, 0 } };
-        if (poll(pfs, 3, boss ? 15 : 100) <= 0) {
-            /* 표본이 오지 않아도 돌린 채로 있는 고개의 키는 되풀이돼야 하지만, 표본은 1초에 50번 오므로 따로 챙기지 않는다 */
-            continue;
+        int wait_ms = boss ? 15 : 100;
+        if (len == 1 && buf[0] == 0x1b && wait_ms > IN_ESC_MS / 2) wait_ms = IN_ESC_MS / 2;   /* ESC 키인지 곧 가른다 */
+        int ready = poll(pfs, 3, wait_ms);
+        int esc_due = input_esc_alone(&esc, buf, len, now_ms());
+        /* 표본이 오지 않아도 돌린 채로 있는 고개의 키는 되풀이돼야 하지만, 표본은 1초에 50번 오므로 따로 챙기지 않는다 */
+        if (ready <= 0 && !esc_due) continue;
+        if (ready > 0) {
+            if (mouse_fd >= 0 && pfs[1].revents) mouse_read(boss);
+            if (pods_fd >= 0 && pfs[2].revents && pods_read(boss, play && prefs.head_keys) != 0) { quit_with("서버와의 접속이 끊겼습니다"); return NULL; }
         }
-        if (mouse_fd >= 0 && pfs[1].revents) mouse_read(boss);
-        if (pods_fd >= 0 && pfs[2].revents && pods_read(boss, play && prefs.head_keys) != 0) { quit_with("서버와의 접속이 끊겼습니다"); return NULL; }
-        if (!(pfs[0].revents & POLLIN)) continue;
-        ssize_t r = read(STDIN_FILENO, buf + len, sizeof buf - len);
-        if (r <= 0) continue;
-        len += (size_t)r;
+        ssize_t r = ready > 0 && (pfs[0].revents & POLLIN) ? read(STDIN_FILENO, buf + len, sizeof buf - len) : 0;
+        if (r > 0) { len += (size_t)r; esc_due = 0; }    /* 뒤따르는 바이트가 왔다: 제어 문자열의 앞이었다 */
+        if (r <= 0 && !esc_due) continue;
 
         in_event_t ev;
         size_t used;
-        while (len > 0 && input_parse(buf, len, &ev, &used)) {
+        int lone = esc_due && len == 1 && buf[0] == 0x1b;
+        while (len > 0 && (lone || input_parse(buf, len, &ev, &used))) {
+            if (lone) { ev = (in_event_t){ .kind = IN_KEY, .code = 0x1b }; used = 1; lone = 0; }
             memmove(buf, buf + used, len - used);
             len -= used;
             if (ev.kind == IN_BLUR) { memset(&held, 0, sizeof held); sneak_want_reset(&sneak_w); continue; }   /* 창이 뒤로 갔다: 모두 뗀 것으로 친다 */
@@ -1151,6 +1186,10 @@ static void *input_main(void *arg)
                 int64_t now = now_ms();
                 if (!(boss || play) || (!(ev.flags & IN_F_REPEAT) && now - q_at <= 1500 && q_at != 0)) { quit_with(""); return NULL; }
                 if (!(ev.flags & IN_F_REPEAT)) q_at = now;
+                continue;
+            }
+            if (ev.kind == IN_KEY && ev.code == 0x1b) {     /* ESC: 키 안내 닫기, 아니면 일시 정지와 계속(esc_key) */
+                if (!(ev.flags & IN_F_REPEAT) && esc_key(boss, play) != 0) { quit_with("서버와의 접속이 끊겼습니다"); return NULL; }
                 continue;
             }
             if (ev.kind == IN_KEY && ev.code == '\t') { next_watch(); continue; }
@@ -1308,7 +1347,7 @@ static boss_view_t boss_view(const phase_msg_t *ph)
                       .watch = S.boss_watch, .help = S.boss_help, .keys = keys_now(),
                       .age_ms = (int)(now_ms() - S.phase_at) - gate_shift() - BOSS_SLOT_MS,   /* 갈림길과 맵 뽑기 뒤부터 */
                       .phase2 = S.chase_seen,                                   /* 추격을 거쳐 온 3D 싸움 */
-                      .pause_can = (ph->pause & PAUSE_CAN) != 0,                /* 키 안내의 "P 일시 정지" */
+                      .pause_can = (ph->pause & PAUSE_CAN) != 0,                /* 키 안내의 "ESC 일시 정지" */
                       .look_on = S.have_look, .look_ang = S.have_look ? shown_look() : 0,
                       .cfg = &boss_cfg };
     if (S.have_boss_brain) {
@@ -1396,12 +1435,12 @@ static void draw_gate(canvas_t *full, double t)
 /* 미니게임 진행 화면의 띠와 효과에 쓸 것(hud)을 채운다. 글자 칸 화면(compose_stage_frame)과 픽셀 그림(art_play)이 같이
  * 쓴다. 알림과 콤보를 새 틱마다 센다(그리는 쪽이 한 장에 한 번 부른다). stim, rate(BRAIN_GROUP_COUNT개)와 keys는 hud가
  * 가리키는 곳이다. 크게 보는 칸을 돌려준다. S.mu를 잡은 채로 부른다 */
-/* 미니게임 위 띠의 조작 키. 혼자라서 일시 정지를 할 수 있으면 끝에 "P 일시 정지"를 붙인다 */
+/* 미니게임 위 띠의 조작 키. 혼자라서 일시 정지를 할 수 있으면 끝에 "ESC 일시 정지"를 붙인다 */
 static const char *play_controls(const phase_msg_t *ph)
 {
     static char buf[sizeof ph->controls + 24];
     if (!(ph->pause & PAUSE_CAN)) return ph->controls;
-    snprintf(buf, sizeof buf, "%.*s%sP 일시 정지", (int)strnlen(ph->controls, sizeof ph->controls), ph->controls,
+    snprintf(buf, sizeof buf, "%.*s%sESC 일시 정지", (int)strnlen(ph->controls, sizeof ph->controls), ph->controls,
              ph->controls[0] ? " " : "");
     return buf;
 }
@@ -1968,6 +2007,11 @@ static void draw_lobby_hd(void)
     for (int s = 0; s < PROTO_SEATS; s++)
         if (ph->seated[s]) seat[n++] = (art_seat_t){ ph->name[s], ph->ready[s], s == ph->host, s == ph->me };
     art_lobby(hd_img, seat, n, top, top_lines(&S.top, top, 6), (double)(now_ms() - S.phase_at) / 1000.0);
+    if (pods_setup_holding(&pods)) {                 /* 소리가 안 나는 까닭: 고개 인식 때문에 블루투스를 넘겨받아 쓰는 중이다 */
+        const char *note = "고개 인식 켜짐 · 블루투스 소리 꺼짐";
+        float k = (float)hd_img->h * 0.024f;
+        hd_text(hd_img, (float)hd_img->w - hd_text_w(note, k) - k, k * 0.8f, note, hd_rgb(85, 200, 120), k, 1.0f);
+    }
 }
 
 /* 규칙 카드(ui/card_hd.c)에 쓸 것을 채운다. 규칙 카드와 카운트다운이 같이 쓴다. 뛰는 사람이 모두 스페이스를 눌러야
@@ -2161,13 +2205,13 @@ static int draw_champ_hd(double tc)
     return art_champion(hd_img, &v, tc);
 }
 
-/* 일시 정지 화면: 그림을 어둡게 하고 가운데에 "일시 정지"와 "P 계속"(곧 계속하면 "곧 계속해요")을 쓴다 */
+/* 일시 정지 화면: 그림을 어둡게 하고 가운데에 "일시 정지"와 "ESC 계속"(곧 계속하면 "곧 계속해요")을 쓴다 */
 static void pause_overlay_hd(image_t *im, int state)
 {
     if (!im || !state) return;
     size_t n = (size_t)im->w * (size_t)im->h * 3;
     for (size_t i = 0; i < n; i++) im->px[i] = (uint8_t)(im->px[i] * 2 / 5);
-    const char *big = "일시 정지", *sub = (state & PAUSE_RESUME) ? "곧 계속해요" : "P 계속";
+    const char *big = "일시 정지", *sub = (state & PAUSE_RESUME) ? "곧 계속해요" : "ESC 계속";
     float k1 = (float)im->h * 0.09f, k2 = (float)im->h * 0.04f;
     float y = (float)im->h * 0.5f - k1, bw = hd_text_w(big, k1) + k1 * 1.6f, bh = k1 * 2.5f;
     hd_rrect(im, ((float)im->w - bw) * 0.5f, y - k1 * 0.45f, bw, bh, k1 * 0.25f, hd_rgb(8, 10, 18), 0.85f);
@@ -2178,7 +2222,7 @@ static void pause_overlay_hd(image_t *im, int state)
 static void pause_overlay_canvas(canvas_t *c, int state)
 {
     if (!c || !state) return;
-    const char *big = "일시 정지", *sub = (state & PAUSE_RESUME) ? "곧 계속해요" : "P 계속";
+    const char *big = "일시 정지", *sub = (state & PAUSE_RESUME) ? "곧 계속해요" : "ESC 계속";
     int w = (ui_text_w(big) > ui_text_w(sub) ? ui_text_w(big) : ui_text_w(sub)) + 16, h = 34;
     int x = (c->w - w) / 2, y = (c->h - h) / 2;
     ui_rect(c, x, y, w, h, C_BLACK);
@@ -2263,7 +2307,7 @@ static int run_title(const char **host, int *port)
             else if (pods_on) art_pods(hd_img, &pv, t);
             else if (room_on) art_room(hd_img, &rv, t);
             else if (prefs_on) art_prefs(hd_img, &fv, t);
-            else art_title(hd_img, sel, pods.stage == PODS_LIVE, room.name, t);
+            else art_title(hd_img, sel, title_pods(), room.name, t);
             show_hd();
         } else if (pods_on) {
             scene_pods(full, tick, &pv);
@@ -2280,7 +2324,7 @@ static int run_title(const char **host, int *port)
             else scene_bubble(full, 60, 50, "서버에 닿지 않아요\n서버가 켜져 있는지 봐 주세요", C_TEXT, -1);
             ui_text(full, (SCREEN_W - ui_text_w(foot)) / 2, 119, foot, C_CYAN);
         } else {
-            scene_title(full, tick, sel, pods.stage == PODS_LIVE, room.name);
+            scene_title(full, tick, sel, title_pods(), room.name);
         }
         if (!hd) show(full);
 
@@ -2717,6 +2761,10 @@ int main(int argc, char **argv)
         pods_setup_init(&pods, &hooks);
         pods_nod = pods.nod;
         if (hooks.handover) atexit(pods_giveback);
+        /* --airpods=주소 는 사람이 고른 것이라 묻지 않고 넘겨받는다. 그래도 같은 안내를 한 줄 남긴다 */
+        if (hooks.handover && pods_addr && !no_title)
+            printf("에어팟 고개 인식을 켭니다: 그동안 이 PC의 블루투스 소리가 끊깁니다. 소리는 PC 스피커나 유선 이어폰으로 "
+                   "들으세요. 게임을 끄면 블루투스를 돌려줍니다\n");
         /* 설정(마우스 감도, 고개로 움직이기)을 읽는다. 이름과 고개 감도는 room과 pods가 가진 것을 그대로 쓴다 */
         if (home && home[0]) snprintf(prefs_path, sizeof prefs_path, "%s/.ssp_prefs", home);
         prefs_hooks_t ph = { .path = prefs_path[0] ? prefs_path : NULL, .room = &room, .pods = &pods };

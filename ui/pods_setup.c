@@ -144,11 +144,20 @@ static void start_scan(pods_setup_t *p, int64_t now, int64_t hold)
     say(p, p->scan_plain ? "scan on" : "scan bredr");            /* 에어팟의 센서 통로는 보통의 블루투스(BR/EDR)다 */
 }
 
-/* WSL: 어댑터가 없거나 데몬이 꺼져 있다. 윈도우에서 넘겨받고 데몬을 켜 본다. 시작했으면 1 */
+/* WSL: 어댑터가 없거나 데몬이 꺼져 있다. 윈도우에서 넘겨받고 데몬을 켜 본다. 시작했으면(또는 확인을 묻기로 했으면) 1.
+ * 어댑터가 리눅스에 없으면 넘겨받는 동안 윈도우의 블루투스가 꺼진다: 확인받지 않았으면 넘겨받지 않고, 화면이 열려 있으면
+ * 안내(ASK)를 띄운다. 어댑터가 이미 리눅스에 있으면(데몬만 꺼져 있다) 뺏을 것이 없으므로 묻지 않는다 */
 static int start_handover(pods_setup_t *p, int64_t now)
 {
     if (!p->hooks.handover || p->wsl_tried) return 0;
+    if (!p->consent && !adapter_in_kernel(p)) {
+        if (!p->shown) return 0;
+        p->stage = PODS_ASK;
+        p->at = now;
+        return 1;
+    }
     p->wsl_tried = 1;
+    p->waiting = 0;
     wslbt_begin(&p->wsl, now);
     p->stage = PODS_HANDOVER;
     p->at = now;
@@ -264,10 +273,16 @@ void pods_setup_init(pods_setup_t *p, const pods_hooks_t *hooks)
 void pods_setup_auto(pods_setup_t *p, const char *addr, int64_t now)
 {
     if (p->stage != PODS_IDLE) return;
+    if (addr) p->consent = 1;                                    /* --airpods=주소: 사람이 직접 고른 것이다 */
     if (!addr) addr = p->saved[0] ? p->saved : NULL;
     if (!addr || !addr_ok(addr)) return;
-    /* WSL에서 어댑터가 아직 안 넘어와 있으면 먼저 넘겨받는다(전에 연결한 에어팟이 있다는 것은 이 게임에서 쓰겠다는 뜻이다) */
-    if (!adapter_in_kernel(p) && start_handover(p, now)) { memcpy(p->pending, addr, sizeof p->pending); return; }
+    /* WSL에서 어댑터가 아직 안 넘어와 있으면: 직접 고른 주소이면 먼저 넘겨받는다. 적어 둔 주소만 있으면 넘겨받지 않고
+     * 기다린다(넘겨받으면 윈도우의 블루투스 헤드셋 소리가 끊긴다. 사람이 에어팟 화면에서 안내를 보고 확인해야 한다) */
+    if (p->hooks.handover && !adapter_in_kernel(p)) {
+        if (p->consent && start_handover(p, now)) memcpy(p->pending, addr, sizeof p->pending);
+        else p->waiting = 1;
+        return;
+    }
     start_connect(p, addr, 0, now);
 }
 
@@ -303,6 +318,7 @@ void pods_setup_tick(pods_setup_t *p, int64_t now)
     switch (p->stage) {
     case PODS_IDLE:
     case PODS_NO_TOOL:
+    case PODS_ASK:
         break;
     case PODS_CHECK:
     case PODS_NO_DAEMON:
@@ -418,6 +434,15 @@ int pods_setup_key(pods_setup_t *p, int code, int64_t now)
     int enter = code == '\r' || code == '\n' || code == ' ';
     if (code == 'q' || code == 'Q') return 1;
     switch (p->stage) {
+    case PODS_ASK:
+        if (enter || code == 'y' || code == 'Y') {               /* 안내를 읽고 넘겨받기로 했다 */
+            p->consent = 1;
+            p->wsl_tried = 0;
+            start_handover(p, now);
+        } else if (code == 'n' || code == 'N' || code == 0x1b) {
+            return 1;                                            /* 취소: 아무것도 건드리지 않고 닫는다 */
+        }
+        break;
     case PODS_LIVE:
         if (enter) return 1;
         if (code == IN_K_LEFT || code == IN_K_RIGHT || code == 'a' || code == 'A' || code == 'd' || code == 'D') {
@@ -485,6 +510,16 @@ void pods_setup_giveback(pods_setup_t *p)
     wslbt_return(&p->wsl);
 }
 
+int pods_setup_waiting(const pods_setup_t *p)
+{
+    return p->waiting && !p->wsl.ours && p->stage == PODS_IDLE;
+}
+
+int pods_setup_holding(const pods_setup_t *p)
+{
+    return p->wsl.ours;
+}
+
 /* ---- 화면에 보일 것 ------------------------------------------------------------------------ */
 void pods_setup_view(const pods_setup_t *p, int64_t now, pods_view_t *v)
 {
@@ -495,7 +530,7 @@ void pods_setup_view(const pods_setup_t *p, int64_t now, pods_view_t *v)
         [PODS_NO_DAEMON] = { B, T, T, T }, [PODS_NO_ADAPTER] = { B, T, T, T }, [PODS_SCAN] = { D, G, T, T },
         [PODS_HANDOVER] = { G, T, T, T },
         [PODS_PAIR] = { D, D, G, T },      [PODS_CONNECT] = { D, D, G, T },    [PODS_START] = { D, D, G, T },
-        [PODS_LIVE] = { D, D, D, G },
+        [PODS_LIVE] = { D, D, D, G },      [PODS_ASK] = { G, T, T, T },
     };
     /* 안내와 알림은 한 줄이 글자 칸 화면의 너비(240픽셀: 한글 12, 영문 6)에 들어가게 쓴다. 236픽셀이 한도다 */
     const char *l0 = "", *l1 = "", *l2 = "";
@@ -546,6 +581,12 @@ void pods_setup_view(const pods_setup_t *p, int64_t now, pods_view_t *v)
             l1 = "WSL이면 윈도우에서 어댑터를 넘겨요";
             l2 = "방법: docs/guide.md의 에어팟 항목";
         }
+        break;
+    case PODS_ASK:
+        /* 넘겨받기 전의 안내. 한 줄이 236픽셀 안에 들어간다 */
+        l0 = "켜면 PC의 블루투스 소리가 끊겨요";
+        l1 = "소리는 PC 스피커나 유선 이어폰으로";
+        l2 = "게임을 끄면 블루투스를 돌려줘요";
         break;
     case PODS_HANDOVER:
         if (p->wsl.step == WSLBT_INSTALL) {                      /* 컴퓨터마다 처음 한 번 */

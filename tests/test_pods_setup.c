@@ -541,12 +541,22 @@ static int count_in(const char *path, const char *needle)
 
 static void test_handover(void)
 {
-    /* 화면을 열었는데 어댑터가 없다: 스스로 넘겨받고, 데몬을 켜고, 이어서 찾아 연결까지 간다 */
+    /* 화면을 열었는데 어댑터가 없다: 넘겨받으면 윈도우의 블루투스 소리가 끊기므로 먼저 안내하고 확인을 기다린다.
+     * 확인하기 전에는 usbipd를 한 번도 부르지 않는다. ENTER로 확인하면 넘겨받고, 데몬을 켜고, 이어서 찾아 연결까지 간다 */
     pods_hooks_t h = wsl_scene("Shared", open_ok);
     pods_setup_t p;
     pods_view_t v;
     pods_setup_init(&p, &h);
     pods_setup_show(&p, now_ms());
+    T_EQ_INT(run_to(&p, PODS_ASK, 3000), 1);
+    run_for(&p, 300);
+    T_EQ_INT(p.stage, PODS_ASK);
+    T_CHECK(slurp(wsl_log)[0] == '\0');                     /* 확인 전: usbipd를 부르지 않았다 */
+    pods_setup_view(&p, now_ms(), &v);
+    T_CHECK(strstr(v.say[0], "블루투스 소리가 끊겨요") != NULL);
+    T_CHECK(strstr(v.say[1], "스피커") != NULL);
+    T_CHECK(strstr(v.say[2], "돌려줘요") != NULL);
+    T_EQ_INT(pods_setup_key(&p, '\r', now_ms()), 0);
     T_EQ_INT(run_to(&p, PODS_HANDOVER, 3000), 1);
     pods_setup_view(&p, now_ms(), &v);
     T_EQ_INT(v.mark[0], PODS_MARK_DOING);
@@ -566,10 +576,29 @@ static void test_handover(void)
     T_EQ_INT(p.wsl.ours, 0);
     close(fd);
 
-    /* 넘겨받지 못하면(이 컴퓨터에 블루투스가 없다) 까닭을 알리고 기다린다. 스스로 되풀이하지 않고, ENTER를 누르면 다시 해 본다 */
+    /* 안내에서 취소하면(N, ESC, Q) 화면을 닫고 아무것도 건드리지 않는다 */
+    static const int cancel[] = { 'n', 0x1b, 'q' };
+    for (int k = 0; k < 3; k++) {
+        h = wsl_scene("Shared", open_ok);
+        pods_setup_init(&p, &h);
+        pods_setup_show(&p, now_ms());
+        T_EQ_INT(run_to(&p, PODS_ASK, 3000), 1);
+        T_EQ_INT(pods_setup_key(&p, cancel[k], now_ms()), 1);
+        pods_setup_hide(&p);
+        run_for(&p, 300);
+        T_EQ_INT(p.stage, PODS_IDLE);
+        pods_setup_end(&p);
+        pods_setup_giveback(&p);
+        T_CHECK(slurp(wsl_log)[0] == '\0');                 /* list도 attach도 detach도 없다 */
+    }
+
+    /* 넘겨받지 못하면(이 컴퓨터에 블루투스가 없다) 까닭을 알리고 기다린다. 스스로 되풀이하지 않고, ENTER를 누르면 다시 해 본다
+     * (한 번 확인했으면 다시 묻지 않는다) */
     h = wsl_scene("none", open_ok);
     pods_setup_init(&p, &h);
     pods_setup_show(&p, now_ms());
+    T_EQ_INT(run_to(&p, PODS_ASK, 3000), 1);
+    pods_setup_key(&p, '\r', now_ms());
     T_EQ_INT(run_to(&p, PODS_HANDOVER, 3000), 1);
     T_EQ_INT(run_to(&p, PODS_NO_ADAPTER, 5000), 1);
     pods_setup_view(&p, now_ms(), &v);
@@ -586,19 +615,73 @@ static void test_handover(void)
     pods_setup_giveback(&p);
     T_EQ_INT(count_in(wsl_log, "usbipd detach"), 0);         /* 넘겨받은 적이 없으면 돌려줄 것도 없다 */
 
-    /* 전에 연결한 에어팟이 있으면 게임을 켤 때 바로 넘겨받고 조용히 접속한다. bluetoothctl은 띄우지 않는다 */
+    /* 전에 연결한 에어팟이 있어도 게임을 켤 때 스스로 넘겨받지 않는다(헤드셋 소리가 끊긴다). 기다리는 상태만 알리고,
+     * 사람이 에어팟 화면을 열어 안내를 보고 확인하면 넘겨받아 그 에어팟에 접속한다 */
     h = wsl_scene("Shared", open_ok);
     FILE *f = fopen(save_path, "w");
     fprintf(f, POD " 3.0 AirPods Pro\n");
     fclose(f);
+    opens = 0;
     pods_setup_init(&p, &h);
     pods_setup_auto(&p, NULL, now_ms());
-    T_EQ_INT(p.stage, PODS_HANDOVER);
-    T_EQ_INT(opens, 0);                                      /* 어댑터가 오기 전에는 접속해 보지 않는다 */
-    T_EQ_INT(run_to(&p, PODS_LIVE, 8000), 1);
+    T_EQ_INT(p.stage, PODS_IDLE);
+    T_EQ_INT(pods_setup_waiting(&p), 1);
+    run_for(&p, 500);
+    T_EQ_INT(opens, 0);
+    T_CHECK(slurp(wsl_log)[0] == '\0');                     /* usbipd를 한 번도 부르지 않았다 */
+    pods_setup_end(&p);
+    pods_setup_giveback(&p);
+    T_CHECK(slurp(wsl_log)[0] == '\0');                     /* 넘겨받지 않았으면 돌려주지도 않는다 */
+    pods_setup_show(&p, now_ms());
+    T_EQ_INT(run_to(&p, PODS_ASK, 3000), 1);
+    pods_setup_key(&p, '\r', now_ms());
+    T_EQ_INT(run_to(&p, PODS_LIVE, 10000), 1);
     T_CHECK(strcmp(opened, POD) == 0);
+    T_EQ_INT(pods_setup_waiting(&p), 0);
+    pods_setup_end(&p);
+    pods_setup_giveback(&p);
+    T_EQ_INT(count_in(wsl_log, "usbipd detach --busid 2-6"), 1);
+
+    /* 주소를 직접 준 것(--airpods=주소)은 사람이 고른 것이므로 묻지 않고 넘겨받아 조용히 접속한다. bluetoothctl은 띄우지 않는다 */
+    h = wsl_scene("Shared", open_ok);
+    unlink(log_path);
+    pods_setup_init(&p, &h);
+    pods_setup_auto(&p, POD, now_ms());
+    T_EQ_INT(p.stage, PODS_HANDOVER);
+    T_EQ_INT(run_to(&p, PODS_LIVE, 8000), 1);
     T_EQ_INT(p.bt_on, 0);
     T_CHECK(slurp(log_path)[0] == '\0');
+    pods_setup_end(&p);
+    pods_setup_giveback(&p);
+    T_EQ_INT(count_in(wsl_log, "usbipd detach --busid 2-6"), 1);
+
+    /* 어댑터가 이미 리눅스에 있으면 뺏을 것이 없으므로 적어 둔 에어팟에 묻지 않고 접속한다 */
+    h = wsl_scene("Attached", open_ok);
+    char hci0[80];
+    snprintf(hci0, sizeof hci0, "%s/hci0", sys_dir);
+    mkdir(hci0, 0700);
+    f = fopen(save_path, "w");
+    fprintf(f, POD " 3.0 AirPods Pro\n");
+    fclose(f);
+    pods_setup_init(&p, &h);
+    pods_setup_auto(&p, NULL, now_ms());
+    T_EQ_INT(p.stage, PODS_CONNECT);
+    T_EQ_INT(pods_setup_waiting(&p), 0);
+    pods_setup_end(&p);
+    pods_setup_giveback(&p);
+    T_CHECK(slurp(wsl_log)[0] == '\0');
+    rmdir(hci0);
+
+    /* 넘겨받는 도중(attach가 아직 끝나지 않았다)에 끝내도 돌려준다: attach는 윈도우 쪽에서 끝까지 갈 수 있다 */
+    h = wsl_scene("Shared", open_ok);
+    setenv("FAKE_HANG", "attach", 1);
+    pods_setup_init(&p, &h);
+    pods_setup_show(&p, now_ms());
+    T_EQ_INT(run_to(&p, PODS_ASK, 3000), 1);
+    pods_setup_key(&p, '\r', now_ms());
+    for (int64_t until = now_ms() + 5000; p.wsl.step != WSLBT_ATTACH && now_ms() < until;) { pods_setup_tick(&p, now_ms()); usleep(10000); }
+    T_EQ_INT(p.wsl.step, WSLBT_ATTACH);
+    unsetenv("FAKE_HANG");
     pods_setup_end(&p);
     pods_setup_giveback(&p);
     T_EQ_INT(count_in(wsl_log, "usbipd detach --busid 2-6"), 1);

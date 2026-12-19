@@ -431,6 +431,9 @@ void wslbt_return(wslbt_t *w)
 {
     wslbt_hooks_t hooks = w->hooks;
     int code;
+    /* attach를 띄운 채 끝내면 우리가 자식을 거둬도 윈도우 쪽에서는 넘기기가 끝까지 갈 수 있다. LIST에서 아직 넘어가지
+     * 않은 것을 보고 띄운 것이므로 우리 것으로 치고 돌려준다(넘어가지 않았으면 detach는 실패할 뿐이다) */
+    if (w->step == WSLBT_ATTACH && w->pid > 0) w->ours = 1;
     stop_child(w);
     if (w->ours) {
         const char *av[] = { usbipd(w), "detach", "--busid", w->busid, NULL };

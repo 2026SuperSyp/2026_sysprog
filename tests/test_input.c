@@ -96,9 +96,76 @@ static void test_unchanged(void)
     T_CHECK(got.x == 9 && got.y == 4);
 }
 
+/* 혼자 온 ESC(ESC 키)와 제어 문자열의 첫 바이트를 시간으로 가른다(input_esc_alone). 버퍼에 남은 것이 0x1b 한 바이트뿐이고
+ * 그 바이트를 처음 본 뒤 IN_ESC_MS가 지나도록 뒤따르는 바이트가 없으면 ESC 키다. 제어 문자열이 두 번의 read로 쪼개져
+ * 들어와도(ESC가 먼저 오고 나머지가 IN_ESC_MS 안에 온다) ESC로 읽지 않는다 */
+static void test_lone_esc(void)
+{
+    in_esc_t e = { 0 };
+    uint8_t buf[16];
+    size_t len, used;
+    in_event_t ev;
+
+    /* ESC 키: 한 바이트가 오고 그 뒤로 아무것도 오지 않는다 */
+    buf[0] = 0x1b;
+    len = 1;
+    T_EQ_INT(input_parse(buf, len, &ev, &used), 0);         /* 해석기는 뒤를 기다린다 */
+    T_EQ_INT(input_esc_alone(&e, buf, len, 1000), 0);         /* 처음 본 때 */
+    T_EQ_INT(input_esc_alone(&e, buf, len, 1000 + IN_ESC_MS - 1), 0);
+    T_EQ_INT(input_esc_alone(&e, buf, len, 1000 + IN_ESC_MS), 1);
+    T_EQ_INT(e.at, 0);                                        /* 내보낸 뒤에는 다시 센다 */
+
+    /* 방향키가 두 번의 read로 쪼개져 온다: ESC 다음 "[A"가 IN_ESC_MS 안에 온다 */
+    e = (in_esc_t){ 0 };
+    len = 1;
+    T_EQ_INT(input_esc_alone(&e, buf, len, 2000), 0);
+    memcpy(buf + 1, "[A", 2);
+    len = 3;
+    T_EQ_INT(input_esc_alone(&e, buf, len, 2000 + IN_ESC_MS + 5), 0);   /* 바이트가 더 왔으면 ESC가 아니다 */
+    T_EQ_INT(input_parse(buf, len, &ev, &used), 1);
+    T_CHECK(ev.kind == IN_KEY && ev.code == IN_K_UP && used == 3);
+    T_EQ_INT(e.at, 0);
+
+    /* 마우스 보고가 "ESC [" 와 "<35;10;5M" 으로 쪼개져 온다: 첫 조각은 두 바이트라 ESC가 아니다 */
+    e = (in_esc_t){ 0 };
+    memcpy(buf, "\x1b[", 2);
+    len = 2;
+    T_EQ_INT(input_esc_alone(&e, buf, len, 3000), 0);
+    T_EQ_INT(input_esc_alone(&e, buf, len, 3000 + 10 * IN_ESC_MS), 0);
+    T_EQ_INT(input_parse(buf, len, &ev, &used), 0);
+    memcpy(buf + 2, "<35;10;5M", 9);
+    len = 11;
+    T_EQ_INT(input_parse(buf, len, &ev, &used), 1);
+    T_CHECK(ev.kind == IN_POINTER && used == 11);
+
+    /* 붙여 넣기의 시작 표시(ESC [ 200 ~)도 쪼개져 오면 ESC가 아니다 */
+    e = (in_esc_t){ 0 };
+    buf[0] = 0x1b;
+    len = 1;
+    T_EQ_INT(input_esc_alone(&e, buf, len, 4000), 0);
+    memcpy(buf + 1, "[200~", 5);
+    len = 6;
+    T_EQ_INT(input_esc_alone(&e, buf, len, 4000 + IN_ESC_MS), 0);
+    T_EQ_INT(input_parse(buf, len, &ev, &used), 1);
+    T_CHECK(ev.kind != IN_KEY && used == 6);
+
+    /* 다른 글자가 남아 있으면 세지 않는다 */
+    e = (in_esc_t){ 0 };
+    buf[0] = 'a';
+    T_EQ_INT(input_esc_alone(&e, buf, 1, 5000), 0);
+    T_EQ_INT(input_esc_alone(&e, buf, 1, 5000 + IN_ESC_MS), 0);
+    T_EQ_INT(input_esc_alone(&e, buf, 0, 6000), 0);
+
+    /* Windows Terminal의 키 모드에서는 ESC 키가 사건으로 따로 온다(가상 키 0x1B, 글자 27) */
+    uint16_t out[4];
+    T_EQ_INT(feed("\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_", out, 4), 1);
+    T_EQ_INT(out[0], 0x1b);
+}
+
 int main(void)
 {
     test_hangul();
     test_unchanged();
+    test_lone_esc();
     T_DONE();
 }
