@@ -10,14 +10,18 @@
  *            누를 키와 하는 일), 그 밑 왼쪽에 시프봇, 오른쪽 땅 위에 참가자들(그 사람 색 옷)과 초파리가 서 있다.
  *            준비하면 깡충 뛰고 머리 위에 체크. 내가 아직이면 내 머리 위에 SPACE 자판이 깜빡인다. 빈 자리는 비우고,
  *            이번 판에 뛰지 않는 사람(보스전에서 기회가 없어 관전하는 사람)은 흐리게 "관전"
+ *   아래     내 칸 밑에 준비 안내 한 줄(ui/guide.h). 누르기 전이면 SPACE 자판(천천히 눌렸다 떼졌다)과 "를 눌러 준비해요!"(밝기가
+ *            천천히 오르내린다), 누른 뒤에는 "준비 완료! 다른 사람을 기다려요 1/3"(초록), 저절로 시작까지 20초 이하이면
+ *            그 밑에 작게 남은 초. 화면 아래 가운데는 시프봇이 서 있어 내 칸 밑을 쓴다
  *   넘김     앞 화면(보통 판정 화면)이 아래로 떨어지고(art_card_drop), 내 칸이 왼쪽에서, 오른쪽이 오른쪽에서 들어온다
  *   카운트다운(art_count)  hd.h에 적은 차례. 시프봇은 진행 화면에서 서는 자리로 뛰어가 그대로 진행 화면의 진행자가 된다
  * 읽는 글은 매끈한 글자(tx, Freesentation), 큰 이름과 숫자와 한마디만 픽셀 글자(Galmuri11 Bold)다. 글자를 색 판에 얹는 것은
  * 조작 키의 하는 일뿐이다(진행 화면 위 띠와 같다). 한 점에서 사방으로 퍼지는 무늬와 특정 문화의 전통 문양은 쓰지 않는다.
  *
  * Sixel로 보내는 양: 바탕(하늘과 원)은 그림 크기가 바뀔 때만 그리고, 장마다 바뀌는 곳은 미리보기 칸, 말풍선의 한 줄, 시프봇의
- * 얼굴, 깜빡이는 자판뿐이다(sixel.c는 바뀐 가로 구간만 보낸다). */
+ * 얼굴, 깜빡이는 자판, 내 칸 밑의 준비 안내 한 줄뿐이다(sixel.c는 바뀐 가로 구간만 보낸다). */
 #include "ui/arcade.h"
+#include "ui/guide.h"
 #include "ui/preview.h"
 
 #include <math.h>
@@ -526,6 +530,45 @@ static void lineup(px_t *p, const art_card_t *c, double t, int dx, double exit_t
     }
 }
 
+/* 내 칸 밑의 준비 안내(ui/guide.h). 키가 있으면 큰 자판(눌러야 하면 0.8초마다 눌렸다 떼졌다) 뒤에 말을 잇고, 둘을 합쳐
+ * 내 칸의 가운데 아래에 둔다. 눌러야 할 때의 말은 흰색과 노란색 사이를 천천히 오간다(guide_pulse) */
+#define GUIDE_Y   (PY + PANE_H + T + 3)                /* 내 칸 틀의 밑에서 3칸 아래 */
+#define GUIDE_TS  8.5f
+#define GUIDE_KTS 7.0f                                  /* 안내의 자판 글자 */
+static void ready_line(px_t *p, const art_card_t *c, double t, int dx)
+{
+    int playing = 0, ready = 0, n_play = 0, n_done = 0;
+    for (int s = 0; s < 3; s++) {
+        const art_card_seat_t *st = &c->seat[s];
+        int in = st->state == ART_SEAT_WAIT || st->state == ART_SEAT_READY;
+        n_play += in;
+        n_done += st->state == ART_SEAT_READY;
+        if (st->me && in) { playing = 1; ready = st->state == ART_SEAT_READY; }
+    }
+    guide_t g = guide_card(playing, ready, n_done, n_play, c->auto_secs);
+    if (g.tone == GUIDE_NONE) return;
+    float k = guide_pulse(t), ts = GUIDE_TS, max_w = (float)(PANE_W + 2 * T + 6);
+    int down = g.tone == GUIDE_PRESS && k > 0.5f;
+    int kw = g.key ? (int)ceilf(tx_w(GUIDE_KTS, g.key)) + 8 : 0, gap = g.key ? 2 : 0;
+    while (ts > 6.0f && (float)(kw + gap) + tx_w(ts, g.say) > max_w) ts -= 0.5f;
+    float w = (float)(kw + gap) + tx_w(ts, g.say), x = (float)(MX + dx + PANE_W / 2) - w * 0.5f;
+    int y = GUIDE_Y;
+    if (g.key) {                                         /* 큰 자판: 밝은 윗면과 어두운 옆면, 누르면 노랗게 내려앉는다 */
+        int kx = (int)lroundf(x), dy = down ? 1 : 0;
+        if (!down) px_rect(p, kx + 1, y + 11, kw - 2, 1, darken(PAPER, 0.5f));
+        px_plate(p, kx, y + dy, kw, 11, down ? ACC : PAPER, INK, 0);
+        tx_ink_t kk = { INK, INK, 1, 0, 0 };
+        tx_c(p, (float)kx + (float)kw * 0.5f, (float)(y + dy) + (11.0f - GUIDE_KTS) * 0.5f, GUIDE_KTS, g.key, &kk);
+    }
+    rgb_t fill = g.tone == GUIDE_PRESS ? hd_mix(PAPER, ACC, k) : g.tone == GUIDE_DONE ? lighten(GOOD, 0.25f) : lighten(SKY, 0.85f);
+    tx_ink_t sk = { fill, INK, 1, 1, 1 };
+    tx(p, x + (float)(kw + gap), (float)y + (11.0f - ts) * 0.5f, ts, g.say, &sk);
+    if (g.sub[0]) {
+        tx_ink_t uk = { lighten(SKY, 0.85f), INK, 1, 1, 1 };
+        tx_c(p, (float)(MX + dx + PANE_W / 2), (float)y + 12.5f, TS_S - 0.5f, g.sub, &uk);
+    }
+}
+
 /* ---- 카드 한 장 ---- */
 typedef struct {
     double t;                        /* 미리보기와 말풍선의 때 */
@@ -535,6 +578,7 @@ typedef struct {
     int bubble, host, people;        /* 그릴 것 */
     double exit_t;                   /* 0 이상이면 참가자들이 빠지는 중 */
     int still, dim;                  /* 내 칸: 첫 장면에 멈춤, 어둡게 */
+    int guide;                       /* 내 칸 밑의 준비 안내 */
 } card_opt_t;
 
 static void draw_card(image_t *im, const art_card_t *c, const card_opt_t *o)
@@ -595,12 +639,13 @@ static void draw_card(image_t *im, const art_card_t *c, const card_opt_t *o)
         px_sprite(p, "sipbot_face", face, CARD_HOST_X + dx, CARD_HOST_Y, INK, INK, NULL, NULL);
     }
     if (o->people) lineup(p, c, t, dx, o->exit_t);
+    if (o->guide) ready_line(p, c, t, o->pane_dx);
 }
 
 int art_card(image_t *im, const art_card_t *c, double t)
 {
     if (!im || !c || im->w < SCREEN_W * 4) return 0;     /* 진행 화면과 같은 한도. 작으면 캔버스로 그린 것을 쓴다 */
-    card_opt_t o = { .t = t, .bubble = 1, .host = 1, .people = 1, .exit_t = -1.0 };
+    card_opt_t o = { .t = t, .bubble = 1, .host = 1, .people = 1, .exit_t = -1.0, .guide = 1 };
     o.pane_dx = (int)lround(-(1.0 - ease_out(t / ART_CARD_DROP)) * 120.0);
     o.right_dx = (int)lround((1.0 - ease_out((t - 0.15) / 0.3)) * 170.0);
     draw_card(im, c, &o);

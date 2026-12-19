@@ -97,7 +97,9 @@ int  art_backdrop(image_t *im, double t);
  *          누르는 키를 키 묶음(card_key_layout)에서 눌린 모양으로. ui/preview.h). 미리보기 자료가 없으면 그 칸에 할 일 한마디와 키보드 모양의 큰 자판
  *   오른쪽 게임 이름(가장 크게), 몇째 판과 할 일, 시프봇의 흰 말풍선(규칙을 한 글자씩 말하고 맨 밑 줄에 누를 키),
  *          그 밑에 시프봇, 그 옆 땅 위에 참가자들과 초파리가 서 있다(준비하면 깡충 뛰고 머리 위에 체크)
- *   넘김   앞 화면(보통 판정 화면)이 아래로 떨어지며 카드가 드러난다(art_card_drop)
+ *   아래   내 칸 밑에 준비 안내 한 줄(ui/guide.h): 누르기 전이면 SPACE 자판과 "를 눌러 준비해요!", 누른 뒤에는 몇 명이
+ *          눌렀는지, 저절로 시작까지 20초 이하이면 남은 초
+ *   넘김  앞 화면(보통 판정 화면)이 아래로 떨어지며 카드가 드러난다(art_card_drop)
  * 그림이 너무 작으면(가로 960 미만, 진행 화면과 같은 한도) 그리지 않고 0을 돌려준다. t는 규칙 카드가 뜬 뒤 흐른 초다 */
 enum { ART_SEAT_EMPTY, ART_SEAT_WAIT, ART_SEAT_READY, ART_SEAT_OUT };   /* 빈 자리, 아직, 준비함, 이번 판은 뛰지 않음 */
 typedef struct {
@@ -115,6 +117,7 @@ typedef struct {
                                         시프봇이 "연장전!"을 알린다 */
     art_card_seat_t seat[3];
     uint64_t keys_down;              /* 지금 눌려 있는 키(keycap_bit의 비트). 그 자판이 눌린 모양이 된다 */
+    int auto_secs;                   /* 누르지 않은 사람이 있어도 저절로 시작할 때까지 남은 초. 모르면 0(적지 않는다) */
 } art_card_t;
 int art_card(image_t *im, const art_card_t *c, double t);
 /* 넘김: 규칙 카드를 그린 im 위에 앞 화면 from(같은 크기)을 아래로 떨어뜨려 얹는다. t가 ART_CARD_DROP 이상이면 아무것도
