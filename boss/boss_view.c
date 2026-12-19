@@ -353,7 +353,7 @@ static int shade_of(float d, int n)
     return k < 0 ? 0 : (k >= n ? n - 1 : k);
 }
 
-/* 맵마다의 색(가까운 것부터 먼 것까지). 강의실은 밝은 벽과 나무 책장과 마루, 일청담 광장은 숲과 흰 기둥과 붉은 벽돌과
+/* 맵마다의 색(가까운 것부터 먼 것까지). 강의실은 밝은 벽과 나무 책장과 마루, 일청담 광장은 연못가의 숲과 벚나무, 회색 돌판과
  * 하늘, 밤의 실습실은 푸른 벽과 짙은 서버 랙과 밝은 바닥 */
 static const color_t T_WALL[BOSS_ARENAS][CX_SHADES] = {
     { CX_WALL0, CX_WALL0 + 1, CX_WALL0 + 2, CX_WALL0 + 3, CX_WALL0 + 4, CX_WALL0 + 5, CX_WALL0 + 6 },
@@ -362,12 +362,12 @@ static const color_t T_WALL[BOSS_ARENAS][CX_SHADES] = {
 };
 static const color_t T_PILL[BOSS_ARENAS][CX_SHADES] = {
     { CX_PILL0, CX_PILL0 + 1, CX_PILL0 + 2, CX_PILL0 + 3, CX_PILL0 + 4, CX_PILL0 + 5, CX_PILL0 + 6 },
-    { C_WHITE, C_GRAY3, C_GRAY3, C_GRAY2, C_GRAY2, C_GRAY1, C_GRAY1 },
+    { C_PINK, C_PINK, C_GREEN, C_GREEN, CX_TEAL, CX_TEAL, C_GRAY1 },
     { C_GRAY2, C_GRAY2, C_GRAY1, C_GRAY1, CX_SLATE, CX_SLATE, CX_CEIL0 + 1 },
 };
 static const color_t T_FLOOR[BOSS_ARENAS][CX_FLOORS] = {
     { CX_PILL0 + 1, CX_PILL0 + 2, CX_PILL0 + 3, CX_PILL0 + 4, CX_PILL0 + 5 },
-    { CX_TAN, CX_CLAY, CX_CLAY, C_BROWN, C_BROWN },
+    { C_GRAY3, C_GRAY3, C_GRAY2, C_GRAY2, C_GRAY1 },
     { CX_WALL0 + 2, CX_WALL0 + 3, CX_WALL0 + 4, CX_WALL0 + 5, CX_WALL0 + 6 },
 };
 static const color_t T_CEIL[BOSS_ARENAS][CX_CEILS] = {
