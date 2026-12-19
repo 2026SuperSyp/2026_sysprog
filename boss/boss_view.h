@@ -45,6 +45,9 @@ typedef struct {
     const float *brain_stim, *brain_rate;
     const struct brain_map *brain_map;
     float takeoff;
+    /* 참가자마다 로비에서 쓰는 색의 번호 + 1(자리 번호 + 1, ui/arcade.h의 ARCADE_SEAT). 0이면 참가자 번호를 쓴다.
+     * 사람 모형의 옷, 작은 지도의 점, 이름 글자를 로비와 같은 색으로 그린다 */
+    int color[BOSS_PLAYERS];
     /* 서버와 같은 보스전 수치(boss/config.ini). 돌진의 길이, 겨누는 시간, 날갯짓의 넓이를 그린다. NULL이면 기본값 */
     const boss_cfg_t *cfg;
 } boss_view_t;

@@ -1281,7 +1281,10 @@ static boss_view_t boss_view(const phase_msg_t *ph)
         v.takeoff = S.boss_takeoff;
     }
     for (int s = 0; s < PROTO_SEATS; s++)
-        if (ph->pane_of[s] >= 0 && ph->pane_of[s] < BOSS_PLAYERS) v.name[ph->pane_of[s]] = ph->name[s];
+        if (ph->pane_of[s] >= 0 && ph->pane_of[s] < BOSS_PLAYERS) {
+            v.name[ph->pane_of[s]] = ph->name[s];
+            v.color[ph->pane_of[s]] = s + 1;                                 /* 로비의 색 순서(자리 번호) */
+        }
     v.end_ms = -1;
     if (S.have_boss && S.boss.outcome != BOSS_GOING) {          /* 승패가 났다: 끝 연출의 시계 */
         if (!S.boss_end_at) S.boss_end_at = now_ms();

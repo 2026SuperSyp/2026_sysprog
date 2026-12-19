@@ -20,6 +20,7 @@
  * 그려 두었다가 다시 쓴다(draw_background). 초파리와 상태 표시는 늘 제 해상도로 그린다. */
 #include "boss/boss_view.h"
 #include "brain.h"
+#include "ui/arcade.h"
 #include "ui/fx_big.h"
 #include "ui/hd.h"
 
@@ -42,7 +43,12 @@ typedef struct { float r, g, b, a; } acc_t;          /* 겹쳐 칠한 결과. �
 
 static const col_t FOG = { 12.0f, 15.0f, 27.0f };
 static const rgb_t INK = { 235, 235, 225 }, DIM = { 150, 155, 170 }, KEY = { 250, 220, 70 }, SKY = { 70, 200, 220 };
-static const rgb_t PCOL[BOSS_PLAYERS] = { { 70, 200, 220 }, { 60, 180, 75 }, { 245, 130, 180 } };
+/* 참가자 색: 로비, 규칙 카드, 판정 화면과 같은 색(ui/arcade.h의 ARCADE_SEAT, 자리 번호 순서) */
+static rgb_t seat_rgb(const boss_view_t *v, int i)
+{
+    int k = v && i >= 0 && i < BOSS_PLAYERS && v->color[i] > 0 ? v->color[i] - 1 : i;
+    return ARCADE_SEAT[(k % 3 + 3) % 3];
+}
 
 static uint8_t wall[BOSS_MAP][BOSS_MAP];
 static int     have_map;
@@ -1023,7 +1029,7 @@ static void floor_shadow(image_t *im, const thing_t *t, float fx, float fy, floa
 
 enum {
     FM_HEAD = 1, FM_EYE, FM_THORAX, FM_ABDOMEN, FM_LEG, FM_BRISTLE, FM_ANTENNA, FM_MOUTH, FM_WING,     /* 초파리 */
-    PM_HEAD, PM_BODY, PM_LIMB, PM_HAND, PM_SHOE, PM_HANDLE, PM_ITEM, PM_MESH                           /* 참가자 */
+    PM_HEAD, PM_BODY, PM_LIMB, PM_HAND, PM_SHOE, PM_HANDLE, PM_ITEM, PM_MESH, PM_HAIR                  /* 참가자 */
 };
 
 typedef struct {
@@ -1682,9 +1688,10 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
 }
 
 /* ---- 다른 참가자 ---------------------------------------------------------------------- */
-/* 머리가 큰 둥근 꼬마다. 머리는 참가자 색의 모자 달린 옷이 덮고 앞에 얼굴이 뚫려 있어서, 어느 쪽에서 보아도 그 색이 크게
- * 보이고 얼굴로 어디를 보는지 안다. 몸과 팔도 참가자 색이고 다리는 그 색을 짙게 한 것이다. 오른손에 든 것: 파리채(연두색 자루와
- * 빨간 머리), 스프레이, 끈끈이, 먹이. 방금 썼으면 앞으로 휘두른 모습이다.
+/* 로비와 규칙 카드, 판정 화면의 그 사람(ui/assets/person.spr)을 입체로 옮긴 머리 큰 꼬마다. 갈색 머리카락이 정수리와 옆과
+ * 뒤통수를 덮고(정수리에 삐친 머리 한 가닥), 앞에 살색 얼굴과 반짝이는 까만 눈, 볼, 웃는 입. 참가자 색 윗옷과 소매, 아래는
+ * 그 색을 짙게 한 반바지, 맨살 다리와 흰 신발. 옷 색은 로비와 같다(seat_rgb). 오른손에 든 것: 파리채(연두색 자루와
+ * 빨간 머리), 스프레이, 끈끈이, 먹이. 파리채는 1인칭과 같은 시간표로 오른쪽에서 왼쪽으로 휘두른다.
  * 걸을 때는 다리와 팔을 번갈아 흔들고 몸이 위아래로 흔들린다. 맞았을 때는 눈을 질끈 감고(> <) 입을 벌리며 뒤로 젖혀지고
  * 깜빡인다. 쓰러지면 바닥에 눕는다(눈은 X). 살금살금이면 조금 웅크린다.
  * 보낸 것에는 맞았는지와 걷는지가 없어서, 사건과 자리의 변화로 짐작해 적어 둔다.
@@ -1727,8 +1734,10 @@ static inline float chevron(float u, float v, float cu, float cv, float dir)
 
 static acc_t man_shade(const void *ctx, const rhit_t *h)
 {
-    static const col_t skin = { 252, 218, 186 }, ink = { 30, 24, 30 }, white = { 255, 255, 255 }, blush = { 250, 140, 140 };
-    static const col_t mouth = { 150, 40, 50 }, shoe = { 44, 44, 54 }, sole = { 225, 225, 232 };
+    /* 색은 로비의 사람 그림(ui/assets/person.spr)에서: 살색 CX_TAN, 갈색 머리 C_BROWN과 밝은 쪽 CX_CLAY, 흰 신발 */
+    static const col_t skin = { 240, 196, 150 }, ink = { 30, 24, 30 }, white = { 255, 255, 255 }, blush = { 245, 130, 160 };
+    static const col_t mouth = { 120, 36, 44 }, shoe = { 246, 246, 250 }, sole = { 178, 182, 196 };
+    static const col_t hair = { 140, 95, 60 }, hair_hi = { 193, 137, 88 }, hair_dk = { 92, 60, 38 };
     static const col_t swat_green = { 118, 222, 70 }, swat_groove = { 46, 128, 34 }, swat_red = { 218, 38, 32 }, swat_rim = { 240, 74, 58 };
     static const col_t item_col[BOSS_ITEMS] = { { 96, 102, 120 }, { 84, 212, 232 }, { 240, 140, 40 }, { 250, 200, 60 } };
     const man_ctx_t *f = ctx;
@@ -1741,10 +1750,15 @@ static acc_t man_shade(const void *ctx, const rhit_t *h)
         col_t c;
         switch (P->mat) {
         case PM_HEAD: {
-            /* 얼굴: 앞을 향한 둥근 자리. 그 둘레는 모자의 짙은 테, 나머지는 참가자 색 */
+            /* 로비의 그 사람: 갈색 머리가 정수리와 옆과 뒤통수를 덮고, 앞에 넓은 살색 얼굴(이마에 물결진 앞머리).
+             * 머리카락은 정수리에서 내려오는 결(옅은 줄)과 위쪽의 밝은 빛. 뒤에서 보면 머리카락이다 */
             float fd = q[0] * 0.985f - q[2] * 0.17f, u = q[1], vv = q[2] + 0.06f;
-            float face = clamp01(0.5f + (fd - 0.60f) / (fq * 1.2f)), ring = in_band(fd, 0.585f, 0.045f, fq) * (1.0f - face);
-            c = cmix(cmix(f->cloth, f->deep, ring * 0.8f), skin, face);
+            float fringe = 0.30f + 0.05f * cosf(u * 19.0f) - 0.12f * u * u;
+            float face = clamp01(0.5f + (fd - 0.42f) / (fq * 1.2f)) * clamp01(0.5f + (fringe - q[2]) / (fq * 1.2f));
+            float lon = atan2f(q[1], q[0]), strand = 0.5f + 0.5f * sinf(lon * 22.0f + q[2] * 3.0f);
+            col_t hc = cmix(hair, hair_hi, smooth(0.3f, 0.95f, q[2]) * 0.55f);
+            hc = cmix(hc, hair_dk, strand * 0.10f * clamp01((0.05f / fq) - 0.5f));
+            c = cmix(hc, skin, face);
             if (face > 0.0f && q[0] > 0.0f) {
                 float feat = 0.0f, glint = 0.0f;
                 for (int s = -1; s <= 1; s += 2) {
@@ -1756,8 +1770,8 @@ static acc_t man_shade(const void *ctx, const rhit_t *h)
                     } else if (f->ouch) {                /* 질끈 감은 눈: > < */
                         feat = maxf(feat, clamp01(0.5f + (0.022f - chevron(u, vv, eu, ev, (float)-s)) / fq));
                     } else {                             /* 까만 눈과 왼쪽 위의 하얀 반짝임, 눈 밑의 볼 */
-                        float du = (u - eu) / 0.072f, dvv = (vv - ev) / 0.105f, e = sqrtf(du * du + dvv * dvv);
-                        float in = clamp01(0.5f + (1.0f - e) * 0.072f / fq);
+                        float du = (u - eu) / 0.088f, dvv = (vv - ev) / 0.125f, e = sqrtf(du * du + dvv * dvv);
+                        float in = clamp01(0.5f + (1.0f - e) * 0.088f / fq);
                         float gu = u - eu + 0.025f, gv = vv - ev - 0.04f;
                         feat = maxf(feat, in);
                         glint = maxf(glint, clamp01(0.5f + (0.026f - sqrtf(gu * gu + gv * gv)) / fq) * in);
@@ -1780,18 +1794,21 @@ static acc_t man_shade(const void *ctx, const rhit_t *h)
             }
             break;
         }
-        case PM_BODY:                                    /* 몸: 배 쪽에 밝은 둥근 천을 댔다 */
-            c = cmix(f->cloth, cmix(f->cloth, white, 0.5f), clamp01(0.5f + (q[0] * 0.92f - q[2] * 0.3f - 0.70f) / (fq * 1.5f)));
+        case PM_BODY:                                    /* 몸: 참가자 색 윗옷, 아래쪽은 짙은 같은 색 반바지 */
+            c = cmix(f->cloth, f->deep, clamp01(0.5f + (-0.38f - q[2]) / (fq * 1.2f)));
             break;
-        case PM_LIMB:
-            c = P->part == 0 ? f->cloth : f->deep;
+        case PM_LIMB:                                    /* 팔은 소매(참가자 색), 다리는 맨살 */
+            c = P->part == 0 ? f->cloth : skin;
+            break;
+        case PM_HAIR:                                    /* 정수리에 삐친 머리 */
+            c = cmix(hair, hair_hi, 0.35f);
             break;
         case PM_HAND:
             c = skin;
             break;
         case PM_SHOE:
             c = cmix(shoe, sole, smooth(-0.35f, -0.6f, q[2]));
-            gloss = 0.3f;
+            gloss = 0.2f;
             break;
         case PM_HANDLE: {                                /* 파리채의 연두색 자루. 손잡이(part 1)에는 가로 홈이 촘촘하다 */
             c = swat_green;
@@ -1844,7 +1861,7 @@ static void draw_player(image_t *im, const boss_snap_t *b, const boss_view_t *v,
     float scale = UNIT / t->depth, cx = (float)VW * 0.5f * (1.0f + t->side / t->depth), fy = MID + EZ * scale;
     int i = t->idx, alive = b->p[i].alive, tick = (int)b->tick;
     float z = alive ? (float)b->p[i].z / 100.0f : 0.0f;          /* 뛰어올랐으면 그만큼 위에 그린다 */
-    rgb_t pc = PCOL[i % BOSS_PLAYERS];
+    rgb_t pc = seat_rgb(v, i);
     int ago = tick - memo[i].hit, ouch = alive && ago >= 0 && ago < OUCH_TICKS, blink = ouch && (ago / 2) % 2;
     int walking = alive && tick - memo[i].moved < 4;
     int sneak = alive && b->p[i].sneak, item = b->p[i].item, swing = alive && b->p[i].cool >= 6;
@@ -1877,6 +1894,12 @@ static void draw_player(image_t *im, const boss_snap_t *b, const boss_view_t *v,
     c[0] = 0.0f; c[1] = 0.0f; c[2] = (0.70f + bob) * k + (1.0f - k) * 0.12f;
     r[0] = 0.245f; r[1] = 0.25f; r[2] = 0.235f;
     rm_ell0(m, PM_HEAD, 0, 0, c, r);
+    {                                                /* 정수리에 뒤로 삐친 머리 한 가닥(로비 그림의 꼭대기) */
+        const float t0[3] = { -0.02f, 0.0f, c[2] + r[2] - 0.04f }, t1[3] = { -0.07f, 0.02f, c[2] + r[2] + 0.035f };
+        const float t2[3] = { -0.03f, 0.06f, c[2] + r[2] + 0.06f };
+        rm_cap(m, PM_HAIR, 0, 0, t0, t1, 0.04f);
+        rm_cap(m, PM_HAIR, 0, 1, t1, t2, 0.026f);
+    }
     c[2] = (0.33f + bob) * k;
     r[0] = 0.155f; r[1] = 0.175f; r[2] = 0.19f * k;
     rm_ell0(m, PM_BODY, 0, 0, c, r);
@@ -1954,7 +1977,7 @@ static void draw_player(image_t *im, const boss_snap_t *b, const boss_view_t *v,
     static man_ctx_t ctx;
     ctx.m = m;
     ctx.cloth = (col_t){ (float)pc.r, (float)pc.g, (float)pc.b };
-    ctx.deep = cmul(ctx.cloth, 0.55f);
+    ctx.deep = cmul(ctx.cloth, 0.7f);                /* 로비 그림의 그늘(30% 짙게) */
     ctx.fw = 1.0f / scale;
     ctx.vis = 0.35f + 0.65f * expf(-t->depth * FOG_K);
     ctx.lamp = lamp((int)cx < 0 ? 0 : ((int)cx >= VW ? VW - 1 : (int)cx));
@@ -2290,7 +2313,7 @@ static float draw_minimap(image_t *im, const boss_snap_t *b, const boss_view_t *
         if (!b->p[i].alive) continue;
         float pxx = (x + (float)b->p[i].x * cell / BOSS_FIX) * U, pyy = (y + (float)b->p[i].y * cell / BOSS_FIX) * U;
         float a = i == me ? my_ang : (float)b->p[i].ang * TWO_PI / 65536.0f;
-        rgb_t c = i == me ? hd_rgb(255, 255, 255) : PCOL[i];
+        rgb_t c = i == me ? hd_rgb(255, 255, 255) : seat_rgb(v, i);
         if (i == me)                                              /* 내가 보는 범위 */
             for (int s = -1; s <= 1; s += 2)
                 hd_line(im, pxx, pyy, pxx + cosf(a + (float)s * 0.58f) * 12.0f * U, pyy + sinf(a + (float)s * 0.58f) * 12.0f * U,
@@ -2351,7 +2374,7 @@ static void draw_status(image_t *im, const boss_snap_t *b, const boss_view_t *v,
     if (eye != v->me) {
         snprintf(line, sizeof line, "관전 %.10s   TAB 다른 사람", v->name[eye] ? v->name[eye] : "");
         plate(im, 12.0f, y + 14.0f, (float)ui_text_w(line) + 16.0f, 20.0f, 0.65f);
-        text(im, 20.0f, y + 18.0f, line, PCOL[eye], 1.0f, 1.0f);
+        text(im, 20.0f, y + 18.0f, line, seat_rgb(v, eye), 1.0f, 1.0f);
         return;
     }
     /* 체력(하트)과 막기. 막기는 쉬는 동안 막대가 차오르고, 다 차면 다시 쓸 수 있다 */
