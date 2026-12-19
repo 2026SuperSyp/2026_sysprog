@@ -22,6 +22,7 @@
  *                    (리눅스에 짝지어 둔 에어팟. N은 고개가 돈 각도에 곱하는 배율, 기본 3, 음수면 반대로)
  *   build/dev/client --airpods=블루투스주소 --airpods-test       게임 없이 5초 동안 센서 값을 찍어 본다
  *   build/dev/client --bot [--wait=N] [...]   화면 없이 접속해 준비하고 무작위로 누른다(검사용).
+ *                                             보트 탈출에서는 자기 차례에만 그 노를 젓는다(core/bot_boat.h).
  *                                             방장이면 참가자가 N명 이상일 때 시작한다
  *   build/dev/client --bot --bot-sec=초       봇이 스스로 끝나기까지의 시간(기본 120초). 시연처럼 한 판을 끝까지 같이 할 때 늘린다
  *
@@ -38,6 +39,7 @@
  * 서버에는 결과인 방향만 알린다(INPUT_LOOK). 서버를 거쳐 돌아온 방향으로 그리면 한두 틱 늦어서 마우스가 무겁다.
  * 터미널은 마우스를 가둘 수 없어서 화면 끝에서 더 못 움직이므로, 마우스가 화면 양 끝에 있는 동안은 계속 돈다. */
 #include "core/awards.h"
+#include "core/bot_boat.h"
 #include "core/combo.h"
 #include "core/frame.h"
 #include "core/msg.h"
@@ -2259,6 +2261,21 @@ static void send_key(uint16_t code)
 
 static int bot_sec = 120;            /* --bot-sec: 봇이 스스로 끝나기까지의 초 */
 
+/* 봇의 보트 탈출: 받은 화면을 풀어 내 칸 그림을 보고 저을 노를 고른다(core/bot_boat.h). 풀지 못하면 누르지 않는다 */
+static int bot_boat_frame(const uint8_t *body, uint32_t len, uint8_t flags, int pane, int frame, boat_bot_t *b)
+{
+    static canvas_t *fly, *panes[PROTO_PANES];
+    static frame_map_t fm;
+    static frame_head_t head;
+    if (!fly) {
+        fly = canvas_new(PANE_W, PANE_H);
+        for (int p = 0; p < PROTO_PANES; p++) panes[p] = canvas_new(PANE_W, PANE_H);
+    }
+    if (!fly || !panes[PROTO_PANES - 1] || pane < 0 || pane >= PROTO_PANES) return BOAT_BOT_NONE;
+    if (frame_unpack(body, len, flags, &head, fly, panes, &fm) != 0 || pane >= head.n_panes) return BOAT_BOT_NONE;
+    return boat_bot_key(b, frame, panes[pane]);
+}
+
 static int run_bot(int wait_players, int drop_at)
 {
     static uint8_t body[PROTO_MAX_LEN];
@@ -2266,6 +2283,9 @@ static int run_bot(int wait_players, int drop_at)
     static const uint16_t boss_keys[] = { 'w', IN_K_LEFT, 'e', 'w', '2', 'e', IN_K_RIGHT, 'W', '3', 'e', '1', ' ', 's', 'r' };
     int frames = 0, sent_ready = 0, sent_start = 0, rounds = 0, last_phase = -1, top_n = -1, boss_seen = 0, boss_n = 0, chase_hp = 0;
     int bonus = 0;                                   /* 판정마다 받은 보너스의 합(누적 점수에 이미 들어 있다) */
+    int boat = 0, my_pane = -1;                      /* 지금 판이 보트 탈출인가, 내 칸 */
+    boat_bot_t boat_bot;
+    boat_bot_reset(&boat_bot);
     int last_total = 0, chase_gain = 0;              /* 마지막 미니게임 판정의 누적 점수와, 추격 판정에서 누적이 그보다 는 만큼 */
     awards_msg_t aw = { .n = 0 };                    /* 판 끝의 숨은 보너스(누적 점수에 이미 들어 있다) */
     int64_t verdict_at = 0;                          /* 판정 화면이 뜬 때. 가장 짧았던 판정을 적어 둔다(검사가 본다) */
@@ -2292,7 +2312,13 @@ static int run_bot(int wait_players, int drop_at)
         if (h.type == MSG_TOP && h.len == sizeof(top_msg_t)) top_n = body[offsetof(top_msg_t, n)];
         if (h.type == MSG_AWARDS && h.len == sizeof aw) memcpy(&aw, body, sizeof aw);
         if (h.type == MSG_FRAME) {
-            if (++frames % 4 == 0) send_key(frames % 8 == 0 ? IN_K_LEFT : IN_K_RIGHT);
+            ++frames;
+            if (boat) {                              /* 보트 탈출: 내 차례에만 그 노를 젓는다(차례가 아닐 때 누르면 보트가 느려진다) */
+                int k = bot_boat_frame(body, h.len, h.flags, my_pane, frames, &boat_bot);
+                if (k != BOAT_BOT_NONE) send_key(k == BOAT_BOT_LEFT ? IN_K_LEFT : IN_K_RIGHT);
+            } else if (frames % 4 == 0) {
+                send_key(frames % 8 == 0 ? IN_K_LEFT : IN_K_RIGHT);
+            }
             continue;
         }
         if (h.type == MSG_BOSS) {                    /* 보스전: 받은 상태 3개마다 키를 하나 누른다 */
@@ -2302,6 +2328,9 @@ static int run_bot(int wait_players, int drop_at)
         if (h.type != MSG_PHASE || h.len != sizeof(phase_msg_t)) continue;
         phase_msg_t ph;
         memcpy(&ph, body, sizeof ph);
+        ph.title[sizeof ph.title - 1] = '\0';
+        boat = !(ph.flags & PHASE_F_CHASE) && strcmp(ph.title, BOAT_BOT_TITLE) == 0;
+        my_pane = ph.me >= 0 && ph.me < PROTO_SEATS ? ph.pane_of[ph.me] : -1;
         if (ph.phase != last_phase) {
             if (last_phase == PH_VERDICT && verdict_at) {    /* 판정 화면이 얼마나 떠 있었나 */
                 int shown = (int)(now_ms() - verdict_at);
