@@ -142,6 +142,14 @@ int boss_view_finisher(const boss_snap_t *b)
     return alive ? BOSS_FINISH_NONE : BOSS_FINISH_WIPE;
 }
 
+int boss_view_lose_rise(int ms)
+{
+    if (ms < BOSS_LOSE_WAIT) return -1;
+    if (ms >= BOSS_LOSE_SETTLE) return 0;
+    float q = 1.0f - (float)(ms - BOSS_LOSE_WAIT) / (float)(BOSS_LOSE_SETTLE - BOSS_LOSE_WAIT);   /* 남은 몫 */
+    return (int)lroundf(1000.0f * q * q * q);
+}
+
 int boss_view_eye(const boss_snap_t *b, const boss_view_t *v)
 {
     int n = b->n_players < BOSS_PLAYERS ? b->n_players : BOSS_PLAYERS, watch;
@@ -676,7 +684,7 @@ static void draw_bars(canvas_t *c, const boss_snap_t *b, const boss_view_t *v, i
     ui_text(c, CW - 2 - ui_text_w(line), 3, line, b->ticks_left < 600 ? C_WARN : C_TEXT);
 
     int y = VY + VH + 2;
-    if (eye < 0 || !b->p[eye].alive) { ui_text(c, 2, y, "모두 쓰러졌다", C_GRAY3); return; }
+    if (eye < 0 || !b->p[eye].alive) { ui_text(c, 2, y, "모두 쓰러졌어요", C_GRAY3); return; }
     if (eye != v->me) {
         snprintf(line, sizeof line, "관전 %.10s   Tab 다른 사람", v->name[eye] ? v->name[eye] : "");
         ui_text(c, 2, y, line, pcol[eye]);
@@ -701,56 +709,21 @@ static void draw_bars(canvas_t *c, const boss_snap_t *b, const boss_view_t *v, i
 
 #define TWO_PI_F 6.2831853f
 
-/* ---- 끝 연출과 등장 컷의 공용 수 ----
+/* ---- 끝 연출의 공용 수 ----
  * 폭죽: FW_BURSTS발이 FW_GAP초 간격으로 터진다. 한 발은 FW_PARTS개의 불티가 둥글게 퍼지며 떨어지고 FW_LIFE초에 꺼진다.
  * 자리와 색은 발 번호로 정한다(그릴 때마다 같다).
- * "死": 붓 획 여섯을 글자 상자(0~1)의 좌표로 적었다. 쓰는 것이 아니라 한 번에 "둥" 찍힌다: 화면이 DEATH_HIT초 동안
- * 어두워진 뒤, 글자 전체가 크게 나타나 DEATH_SLAM초 만에 제자리로 내리꽂히고, 그 순간 번쩍임과 흔들림이 있다.
- * DEATH_STILL초 뒤에는 움직이는 것이 없다. 픽셀 그림(boss_view_hd.c)과 같은 때를 쓴다 */
+ * 졌을 때: 화면이 가라앉고 "졌어요..."가 위에서 조용히 내려앉는다(boss_view_lose_rise). 픽셀 그림(boss_view_hd.c)과 같은 때를 쓴다 */
 #define FW_BURSTS 9
 #define FW_GAP    0.32f
 #define FW_PARTS  28
 #define FW_LIFE   1.1f
-#define DEATH_HIT    0.30f
-#define DEATH_SLAM   0.12f
-#define DEATH_STILL  0.75f
+#define LOSE_WORD "졌어요..."
 
 static float fx_hash(int a, int b)
 {
     uint32_t h = (uint32_t)a * 374761393u + (uint32_t)b * 668265263u;
     h = (h ^ (h >> 13)) * 1274126177u;
     return (float)((h ^ (h >> 16)) & 0xffffu) / 65535.0f;
-}
-
-/* 획: 꺾인 선(점 셋까지, 쓰지 않는 점은 음수)과 굵기 */
-typedef struct { float x[3], y[3]; float w; } fx_stroke_t;
-static const fx_stroke_t death_glyph[] = {
-    { { 0.02f, 0.98f, -1.0f }, { 0.12f, 0.09f, -1.0f }, 0.085f },     /* 맨 위의 가로획(오른쪽이 살짝 올라간다) */
-    { { 0.34f, 0.12f, -1.0f }, { 0.16f, 0.46f, -1.0f }, 0.075f },     /* 왼쪽 위에서 내려 긋는 삐침 */
-    { { 0.21f, 0.43f, 0.04f }, { 0.31f, 0.30f, 0.94f }, 0.085f },     /* 짧은 가로에서 왼쪽 아래로 길게 삐친다 */
-    { { 0.19f, 0.31f, -1.0f }, { 0.50f, 0.62f, -1.0f }, 0.07f },      /* 점 */
-    { { 0.86f, 0.58f, -1.0f }, { 0.30f, 0.52f, -1.0f }, 0.07f },      /* 오른쪽의 짧은 삐침 */
-    { { 0.60f, 0.62f, 0.98f }, { 0.22f, 0.86f, 0.74f }, 0.085f },     /* 세로로 내려와 오른쪽으로 꺾어 올린다 */
-};
-#define DEATH_STROKES ((int)(sizeof death_glyph / sizeof death_glyph[0]))
-
-/* "死"가 찍히는 모습(boss_view_hd.c의 death_slam과 같다): 아직이면 0, 나타났으면 1을 돌려주고 크기 배율,
- * 흔들림(글자 크기에 대한 몫), 번쩍임(0~1)을 채운다 */
-typedef struct { float scale, dx, dy, flash; } death_slam_t;
-static int death_slam(float t, death_slam_t *d)
-{
-    float tau = t - DEATH_HIT;
-    *d = (death_slam_t){ 1.0f, 0.0f, 0.0f, 0.0f };
-    if (tau < 0.0f) return 0;
-    if (tau < DEATH_SLAM) { float p = tau / DEATH_SLAM; d->scale = 1.0f + 0.45f * (1.0f - p * p); return 1; }
-    float a = tau - DEATH_SLAM;
-    if (a < 0.18f) d->flash = 1.0f - a / 0.18f;
-    if (t < DEATH_STILL) {
-        float amp = 0.035f * expf(-11.0f * a);
-        d->dx = amp * sinf(a * 95.0f);
-        d->dy = amp * 0.6f * cosf(a * 71.0f);
-    }
-    return 1;
 }
 
 /* 폭죽(이겼을 때). 불티를 점으로 찍는다 */
@@ -772,39 +745,30 @@ static void draw_fireworks(canvas_t *c, float t)
     }
 }
 
-/* 붉은 화면과 "死"(졌을 때). 붉은 화면은 한 칸 건너 하나씩 칠해 아래가 비치게 한다 */
-static void draw_death(canvas_t *c, float t)
+/* 졌을 때: 화면을 한 칸 건너 하나씩 검게 칠해 가라앉히고(아래가 비친다), "졌어요..."를 윤곽선 큰 글자로 위에서 내려앉힌다.
+ * 글자는 작은 캔버스에 윤곽선과 함께 그린 뒤 키워 놓는다. 아래쪽의 결과 상자(높이 44) 위에 들어간다 */
+static void draw_lose(canvas_t *c, int ms)
 {
-    death_slam_t d;
-    int shown = death_slam(t, &d);
-    /* 찍히기 전에는 한 칸 건너 검게(어두워짐), 찍히는 순간 붉은 화면이 되고 처음 잠깐은 밝은 빨강으로 번쩍인다 */
     for (int y = VY; y < VY + VH; y++)
-        for (int x = (y & 1); x < VW; x += 2 - shown) {
-            if (!shown) { ui_px(c, x, y, C_BLACK); continue; }
-            ui_px(c, x, y, d.flash > 0.5f ? C_RED : ((x + y) & 1 ? C_RED : CX_MAROON));
-        }
-    if (!shown) return;
-    /* 글자는 아래쪽의 결과 상자(높이 44) 위에 들어가게 놓는다 */
-    float base = (float)(VH - 52) * 0.9f, size = base * d.scale;
-    float gx = ((float)VW - size) * 0.5f + d.dx * base, gy = (float)VY + ((float)(VH - 52) - size) * 0.5f + d.dy * base;
-    for (int i = 0; i < DEATH_STROKES; i++) {
-        const fx_stroke_t *s = &death_glyph[i];
-        int n = s->x[2] < 0.0f ? 2 : 3, th = (int)(s->w * size * 0.6f) + 1;
-        float len = 0.0f, seg[2];
-        for (int k = 0; k + 1 < n; k++) { seg[k] = hypotf(s->x[k + 1] - s->x[k], s->y[k + 1] - s->y[k]); len += seg[k]; }
-        float left = len;
-        for (int k = 0; k + 1 < n && left > 0.0f; k++) {
-            float f = left < seg[k] ? left / seg[k] : 1.0f;
-            int x0 = (int)(gx + s->x[k] * size), y0 = (int)(gy + s->y[k] * size);
-            int x1 = (int)(gx + (s->x[k] + (s->x[k + 1] - s->x[k]) * f) * size), y1 = (int)(gy + (s->y[k] + (s->y[k + 1] - s->y[k]) * f) * size);
-            for (int dy = -th / 2; dy <= th / 2; dy++)
-                for (int dx = -th / 2; dx <= th / 2; dx++) ui_line(c, x0 + dx, y0 + dy, x1 + dx, y1 + dy, C_BLACK);
-            left -= seg[k];
-        }
-    }
+        for (int x = (y & 1); x < VW; x += 2) ui_px(c, x, y, C_BLACK);
+    int rise = boss_view_lose_rise(ms);
+    if (rise < 0) return;
+    int tw = ui_text_w(LOSE_WORD), th = ui_text_h(LOSE_WORD);
+    canvas_t *w = canvas_new(tw + 2, th + 2);
+    if (!w) return;
+    ui_clear(w, C_NONE);                             /* 글자 밖은 비워 둔다(아래가 비친다) */
+    for (int dy = -1; dy <= 1; dy++)                 /* 윤곽선: 검은 글자를 여덟 방향으로 한 칸씩 */
+        for (int dx = -1; dx <= 1; dx++)
+            if (dx || dy) ui_text(w, 1 + dx, 1 + dy, LOSE_WORD, C_BLACK);
+    ui_text(w, 1, 1, LOSE_WORD, C_GRAY3);
+    int k = 2 * BIG, gh = (th + 2) * k, room = VH - 52;
+    int y = VY + (room - gh) / 2 - rise * (gh / 2) / 1000;
+    if (y < VY) y = VY;                              /* 위 상태 줄을 덮지 않는다 */
+    canvas_blit_scaled(c, (VW - (tw + 2) * k) / 2, y, w, k);
+    canvas_free(w);
 }
 
-/* 보스전이 끝났으면 결과를 알린다: 이기면 폭죽, 지면 붉은 화면과 "死". 서버는 끝난 상태를 잠깐 그대로 둔 뒤 랭킹으로 넘어간다 */
+/* 보스전이 끝났으면 결과를 알린다: 이기면 폭죽, 지면 가라앉은 화면과 "졌어요...". 서버는 끝난 상태를 잠깐 그대로 둔 뒤 랭킹으로 넘어간다 */
 static void draw_outcome(canvas_t *c, const boss_snap_t *b, int end_ms)
 {
     if (b->outcome == BOSS_GOING) return;
@@ -813,9 +777,9 @@ static void draw_outcome(canvas_t *c, const boss_snap_t *b, int end_ms)
     float t = (float)end_ms / 1000.0f;
     int win = b->outcome == BOSS_PLAYERS_WIN, alive = 0;
     if (win) draw_fireworks(c, t);
-    else draw_death(c, t);
+    else draw_lose(c, end_ms);
     for (int i = 0; i < b->n_players && i < BOSS_PLAYERS; i++) alive += b->p[i].alive;
-    const char *head = win ? "초파리를 잡았다!" : (alive ? "시간이 다 됐다" : "모두 쓰러졌다");
+    const char *head = win ? "초파리를 잡았어요!" : (alive ? "시간이 다 됐어요" : "모두 쓰러졌어요");
     const char *sub  = win ? "살아남은 사람은 점수를 더 받아요" : "초파리가 이겼어요";
     color_t col = win ? C_GOOD : C_BAD;
     int hw = ui_text_w(head), sw = ui_text_w(sub);

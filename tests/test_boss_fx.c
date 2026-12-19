@@ -5,6 +5,8 @@
  *   - 등장 컷: 1페이즈(추격)를 거쳐 온 3D 싸움이면 WARNING 밑의 한 줄만 다르다("보스전 2페이즈")
  *   - 결정타: 초파리를 쓰러뜨린 것과 모두 쓰러진 것만이다(시간이 다 된 것, 아직 싸우는 것은 아니다)
  *   - 모두 쓰러졌을 때 볼 눈: 내가 참가자였으면 내 눈, 관전자면 마지막에 쓰러진 사람의 눈
+ *   - 졌을 때의 큰 글자: 처음 잠깐은 화면만 어두워지고, 그 뒤 위에서 내려와 제자리에 앉는다(빨리 내려오다 천천히,
+ *     되튀지 않는다). 앉은 뒤에는 그림이 바뀌지 않는다(시간 초과와 모두 쓰러짐 둘 다)
  *   - 보스전에 들어갈 때의 넘김: 단계마다 화면이 가운데로 줄어들고 끝에는 다 검다. 바깥은 검고 가운데는 원래 그림이다 */
 #include "boss/boss_view.h"
 #include "ui/fx_wipe.h"
@@ -152,6 +154,54 @@ static void eye(void)
     T_EQ_INT(boss_view_eye(&b, &v), -1);
 }
 
+/* 진 화면을 그림으로 그린다. wipe면 모두 쓰러졌다(결정타 정지 뒤로 ms), 아니면 시간이 다 됐다 */
+static void lose_frame(image_t *im, int wipe, int ms)
+{
+    boss_snap_t b;
+    boss_view_t v;
+    fresh(&b, 2);
+    memset(&v, 0, sizeof v);
+    v.me = 0;
+    v.hit_ms = v.hurt_ms = v.wave_ms = v.block_ms = v.dodge_ms = -1;
+    v.age_ms = 60000;
+    v.cfg = &C;
+    b.outcome = BOSS_FLY_WINS;
+    b.ticks_left = 0;
+    if (wipe) b.p[0].alive = b.p[1].alive = 0;
+    v.end_ms = (wipe ? BOSS_FINISH_MS : 0) + ms;
+    boss_view_draw_hd(im, &b, &v);
+}
+
+static void lose_drop(void)
+{
+    T_EQ_INT(boss_view_lose_rise(-1), -1);                        /* 아직 글자가 없다 */
+    T_EQ_INT(boss_view_lose_rise(BOSS_LOSE_WAIT - 1), -1);
+    T_EQ_INT(boss_view_lose_rise(BOSS_LOSE_WAIT), 1000);          /* 맨 위에서 나타난다 */
+    int last = 1000;
+    for (int ms = BOSS_LOSE_WAIT; ms <= BOSS_LOSE_SETTLE; ms += 10) {   /* 내려오기만 한다 */
+        int r = boss_view_lose_rise(ms);
+        T_CHECK(r >= 0 && r <= last);
+        last = r;
+    }
+    T_CHECK(boss_view_lose_rise((BOSS_LOSE_WAIT + BOSS_LOSE_SETTLE) / 2) < 300);   /* 빨리 내려오다 천천히 앉는다 */
+    T_EQ_INT(boss_view_lose_rise(BOSS_LOSE_SETTLE), 0);
+    T_EQ_INT(boss_view_lose_rise(BOSS_LOSE_SETTLE + 60000), 0);
+
+    const int w = 240 * 2, h = 134 * 2;
+    image_t *a = image_new(w, h), *p = image_new(w, h);
+    T_CHECK(a != NULL && p != NULL);
+    if (!a || !p) { image_free(a); image_free(p); return; }
+    for (int wipe = 0; wipe < 2; wipe++) {
+        lose_frame(a, wipe, BOSS_LOSE_SETTLE);
+        lose_frame(p, wipe, BOSS_LOSE_SETTLE + 4000);
+        T_CHECK(memcmp(a->px, p->px, (size_t)w * h * 3) == 0);   /* 앉은 뒤로는 그대로다 */
+        lose_frame(p, wipe, (BOSS_LOSE_WAIT + BOSS_LOSE_SETTLE) / 2);
+        T_CHECK(memcmp(a->px, p->px, (size_t)w * h * 3) != 0);   /* 내려오는 중에는 다르다 */
+    }
+    image_free(a);
+    image_free(p);
+}
+
 static void shrink(void)
 {
     T_CHECK(fx_shrink_scale(-1) < 0.0f);
@@ -206,6 +256,7 @@ int main(void)
     warning_phase2();
     finisher();
     eye();
+    lose_drop();
     shrink();
     T_DONE();
 }
