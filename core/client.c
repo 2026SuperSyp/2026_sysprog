@@ -2408,8 +2408,10 @@ static int run_screen(void)
                     canvas_place(hd_img->w / SCREEN_W, &k, &ox, &oy);
                     art_award_fx(hd_img, &aw_fx, aw_fx_t, k, ox, oy);
                 }
-            } else if (!fight && !lobby && !warn && !card_hd && !count_art && !play_art && !result_art) hd_from_canvas(full, items, n_items);
-            if (wipe >= 0.0 && !fight && !lobby && !warn && !card_hd) wipe_image(hd_img, wipe);
+            } else if (!slot && !fight && !lobby && !warn && !card_hd && !count_art && !play_art && !result_art) {
+                hd_from_canvas(full, items, n_items);        /* 맵 뽑기(slot)는 큰 그림에 다 그렸다: 캔버스로 덮지 않는다 */
+            }
+            if (wipe >= 0.0 && !slot && !fight && !lobby && !warn && !card_hd) wipe_image(hd_img, wipe);
             if (shrink >= 0.0f) fx_shrink_image(hd_img, shrink);
             show_hd();
             hd_shown = 1;
