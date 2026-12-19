@@ -19,6 +19,7 @@
 #include "brain/brain_host.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -241,7 +242,12 @@ static struct {
     color_t fly[PANE_W * PANE_H];          /* 이번 틱의 초파리 칸(초파리 윤곽과 선이 지나갈 바탕을 본다) */
     color_t bgc;                 /* 그 칸에서 가장 많은 색(바탕) */
     int has_fly;
-} S = { .tick = -1, .glow = { -1, -1 } };
+    int cause_k, cause_at;       /* 떠 있는 원인 한 줄의 종류(-1이면 없음)와 띄운 틱 */
+    int cause_last[BFX_KINDS];   /* 종류마다 마지막으로 원인 한 줄을 띄운 틱 */
+} S = { .tick = -1, .glow = { -1, -1 }, .cause_k = -1 };
+
+#define CAUSE_TICKS 12           /* 원인 한 줄을 두는 틱(0.6초) */
+#define CAUSE_GAP   20           /* 같은 행동의 원인 한 줄은 이만큼(1초)에 한 번 */
 
 static int slot(int age) { return age >= 0 && age < S.n ? ((S.tick - age) % HIST + HIST) % HIST : -1; }
 static float val(int age, int k) { int s = slot(age); return s < 0 ? 0.0f : S.v[s][k]; }
@@ -267,6 +273,30 @@ void brain_fx_reset(void)
     S.glow[0] = S.glow[1] = -1;
     S.hold = HOLD_TICKS + 1;
     S.has_fly = 0;
+    S.cause_k = -1;
+    for (int k = 0; k < BFX_KINDS; k++) S.cause_last[k] = -CAUSE_GAP;
+}
+
+int brain_fx_cause(int *age)
+{
+    int a = S.cause_k >= 0 && S.n > 0 ? S.tick - S.cause_at : -1;
+    if (a < 0 || a >= CAUSE_TICKS) return -1;
+    if (age) *age = a;
+    return S.cause_k;
+}
+
+/* 명령 종류마다 반응을 읽는 뉴런과 그것이 일으키는 행동(brain/brain_groups.h의 집단 표, README C-8). 방향은 DNa02(BR_STEER)와
+ * DNa02, DNa01(BR_TURN)의 두 집단이 있고 둘 다 DNa02를 읽는다 */
+const char *brain_fx_neuron(int kind)
+{
+    static const char *const N[BFX_KINDS] = { [BFX_ESCAPE] = "DNp01", [BFX_TURN] = "DNa02", [BFX_WALK] = "DNp09", [BFX_FEED] = "MN9" };
+    return kind >= 0 && kind < BFX_KINDS && N[kind] ? N[kind] : "";
+}
+
+const char *brain_fx_act(int kind)
+{
+    static const char *const A[BFX_KINDS] = { [BFX_ESCAPE] = "도약", [BFX_TURN] = "방향 전환", [BFX_WALK] = "걷기", [BFX_FEED] = "먹기" };
+    return kind >= 0 && kind < BFX_KINDS && A[kind] ? A[kind] : "";
 }
 
 static int sense_group(int g) { int k = brain_fx_kind(g); return k >= 0 && k < BFX_SENSES; }
@@ -316,6 +346,11 @@ void brain_fx_step(const hud_t *h, const canvas_t *fly)
         for (int o = BFX_SENSES; k >= BFX_SENSES && o < BFX_KINDS && !grouped; o++) grouped = o != k && age_of(o, 3) >= 0;
         if (!grouped) { S.burst[s][k] = 1; S.busy[k] += 6.0f; }   /* 발화는 띠에 올릴 종류를 고를 때 더 친다 */
     }
+    /* 원인 한 줄: 명령이 기준(스테이지가 행동을 일으키는 brain_fired의 기준)을 넘은 틱. 한 줄이 떠 있는 동안은 기다리고,
+     * 같은 행동은 CAUSE_GAP에 한 번(번쩍임이 초당 2번을 넘지 않는다) */
+    if (brain_fx_cause(NULL) < 0)
+        for (int k = BFX_SENSES; k < BFX_KINDS; k++)
+            if (S.burst[s][k] && tick - S.cause_last[k] >= CAUSE_GAP) { S.cause_k = k; S.cause_at = S.cause_last[k] = tick; break; }
     /* 이어지는 반응: 가닥마다 가장 센 종류. 켜고 끄는 값을 달리 해서 깜빡이지 않게 하고, 켜진 종류는 다른 것이 0.2 넘게
      * 셀 때만 바꾼다(바뀔 때마다 선을 다시 보내야 한다) */
     for (int lane = 0; lane < 2; lane++) {
@@ -580,6 +615,19 @@ void brain_fx_wire(px_t *p, const brain_fx_geo_t *g)
             else if (i % 3 == 0) px_dot(p, x, y, r);
         }
     }
+    /* 행동의 원인(brain_fx_cause)이 막 뜬 두 틱: 명령 가닥이 굵고 밝게 한 번 번쩍인다(뇌에서 초파리 몸까지) */
+    int fage, fk = brain_fx_cause(&fage);
+    if (fk >= 0 && fage <= 1) {
+        rgb_t hi = fage == 0 ? mixc(KIND[fk].col, PAPER, 0.55f) : KIND[fk].col, glow = KIND[fk].col;
+        float ga = fage == 0 ? 0.4f : 0.22f;
+        for (int i = 0; i < out[0].n; i += 2) px_blend(p, out[0].x[i] - 3, out[0].y[i] - 3, 7, 7, glow, ga);   /* 칸 밖만(게임 그림은 덮지 않는다) */
+        for (int i = 0; i < out[0].n; i++) px_rect(p, out[0].x[i] - 1, out[0].y[i] - 1, 3, 3, hi);
+        for (int i = 0; has_in && i < in.n; i++) {
+            int x = in.x[i], y = in.y[i], lx = x - g->fx, ly = y - g->fy;
+            if (lx < 0 || ly < 0 || lx >= g->fw || ly >= g->fh || S.fly[ly * PANE_W + lx] != S.bgc) continue;
+            px_rect(p, x, y, 2, 2, hi);
+        }
+    }
     /* 플러그와 소켓. 명령이 막 나가고 감각이 막 닿을 때 가운데 줄이 그 색으로 */
     int cage, ck = lane_burst(0, &cage), sage, sk = lane_burst(1, &sage);
     rgb_t lamp = rest;
@@ -768,4 +816,21 @@ void brain_fx_panel(px_t *p, const brain_fx_geo_t *g, const hud_t *h)
         if (rh > 7) rh = 7;
         draw_strip(p, g->bx + 1, y0, g->bw - 2, rh, ks, nr);
     }
+}
+
+/* 행동의 원인 한 줄: 뇌 칸 이름표 자리(뇌 칸 위 10칸)에 "DNp01 발화 → 도약!". 판 없이 테 두른 글자로 하늘 위에 쓴다.
+ * 오른쪽 끝을 넘으면 왼쪽으로 민다(선이 지나가는 빈 띠 위로). 떠 있지 않으면 0 */
+int brain_fx_cause_line(px_t *p, const brain_fx_geo_t *g, float size)
+{
+    int age, k = brain_fx_cause(&age);
+    if (k < 0) return 0;
+    char a[48];
+    snprintf(a, sizeof a, " 발화 → %s!", brain_fx_act(k));
+    const char *nm = brain_fx_neuron(k);
+    float w = tx_w(size, nm) + tx_w(size, a), x = (float)(g->bx - 2), y = (float)(g->by - 10) + (10.0f - size) * 0.5f;
+    if (x + w > (float)(PX_GW - 2)) x = (float)(PX_GW - 2) - w;
+    tx_ink_t nk = { KIND[k].col, INK, 1, 1, 0 }, ak = { PAPER, INK, 1, 1, 0 };
+    x += tx(p, x, y, size, nm, &nk);
+    tx(p, x, y, size, a, &ak);
+    return 1;
 }
