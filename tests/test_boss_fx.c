@@ -11,7 +11,8 @@
  *   - 파리채 휘두름: 오른쪽 위에서 시작해 왼쪽으로만 가며 왼쪽 아래를 지난 뒤 제자리로 돌아온다. 가운데를 지나는 틱은
  *     서버가 맞힘을 정해 보내는 틱(0틱) 하나이고, 전체가 쿨다운 안이며, 손잡이 끝은 화면 밖에 있다
  *   - 초파리가 쓰러지는 모션: 처음엔 서 있고 끝엔 배를 위로 뒤집혀 다리를 오므린 채 멈춘다. 끝난 뒤로는 값이 그대로이고,
- *     높이는 바닥 아래로 내려가지 않는다. 결정타로 이겼을 때만 있다(지면 없다) */
+ *     높이는 바닥 아래로 내려가지 않는다. 결정타로 이겼을 때만 있다(지면 없다)
+ *   - 머리 속 뇌의 빛: 자극과 반응이 클수록 밝고, 센 쪽 반이 더 밝고, 명령 뉴런이 새로 발화한 틱에만 번쩍인다 */
 #include "boss/boss_view.h"
 #include "ui/fx_wipe.h"
 #include "ui/hd.h"
@@ -419,6 +420,44 @@ static void die(void)
     T_EQ_INT(boss_view_die_ms(&b, 900), -1);
 }
 
+static void glow(void)
+{
+    float stim[BRAIN_GROUP_COUNT], rate[BRAIN_GROUP_COUNT], prev[BRAIN_GROUP_COUNT];
+    boss_glow_t g0, g1;
+    memset(stim, 0, sizeof stim);
+    memset(rate, 0, sizeof rate);
+    memset(prev, 0, sizeof prev);
+    boss_view_brain_glow(stim, rate, 1000, 0, &g0);              /* 조용하다: 어둡고, 번쩍임 없음, 좌우 같음 */
+    T_CHECK(g0.level < 1e-4f && g0.flash < 1e-4f && fabsf(g0.left - g0.right) < 1e-4f);
+    rate[BR_WALK_L] = 0.8f; stim[BR_LOOM_L] = 0.6f;
+    boss_view_brain_glow(stim, rate, 1000, 0, &g1);              /* 왼쪽이 세다: 밝아지고 왼쪽 반이 더 밝다 */
+    T_CHECK(g1.level > 0.4f && g1.level <= 1.0f && g1.left > g1.right);
+    for (int k = 0; k < BRAIN_GROUP_COUNT; k++) { stim[k] = 1.0f; rate[k] = 1.0f; }
+    boss_view_brain_glow(stim, rate, 1000, 0, &g1);
+    T_CHECK(g1.level <= 1.0f && g1.level > 0.99f);
+    /* 번쩍임: 발화한 틱에 1, BOSS_GLOW_FLASH틱 뒤로는 0 */
+    boss_view_brain_glow(stim, rate, 0, 0, &g1);
+    T_CHECK(g1.flash > 0.99f);
+    boss_view_brain_glow(stim, rate, BOSS_GLOW_FLASH, 0, &g1);
+    T_CHECK(g1.flash < 1e-4f);
+    T_CHECK(BOSS_GLOW_GAP >= 7);                                 /* 20틱(1초)에 세 번 이하 */
+    /* 맥박은 은은하다: 0.85~1 */
+    for (int t = 0; t < 40; t++) {
+        boss_view_brain_glow(stim, rate, 1000, t, &g1);
+        T_CHECK(g1.pulse >= 0.85f - 1e-4f && g1.pulse <= 1.0f + 1e-4f);
+    }
+    /* 발화: 넘어선 틱에만(이미 넘어 있으면 아니다) */
+    memset(rate, 0, sizeof rate);
+    T_EQ_INT(boss_view_brain_fired(rate, prev, 0.6f), 0);
+    rate[BR_ESCAPE] = 0.7f;
+    T_EQ_INT(boss_view_brain_fired(rate, prev, 0.6f), 1);
+    prev[BR_ESCAPE] = 0.7f;
+    T_EQ_INT(boss_view_brain_fired(rate, prev, 0.6f), 0);
+    rate[BR_STEER_R] = 0.55f;
+    T_EQ_INT(boss_view_brain_fired(rate, prev, 0.6f), 1);
+    T_EQ_INT(boss_view_brain_fired(NULL, prev, 0.6f), 0);
+}
+
 int main(void)
 {
     charge();
@@ -430,5 +469,6 @@ int main(void)
     shrink();
     swing();
     die();
+    glow();
     T_DONE();
 }

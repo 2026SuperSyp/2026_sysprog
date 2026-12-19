@@ -287,6 +287,48 @@ int boss_view_die_ms(const boss_snap_t *b, int end_ms)
     return end_ms - BOSS_FINISH_MS;
 }
 
+/* 뇌의 빛에 더하는 무리: 자극 넷(좌우)과 반응. 좌우가 있는 것은 [왼쪽, 오른쪽], 없는 것은 [가운데, -1] */
+static const int GLOW_GROUPS[][2] = {
+    { BR_LOOM_L, BR_LOOM_R }, { BR_OBJECT_L, BR_OBJECT_R }, { BR_SURFACE_L, BR_SURFACE_R }, { BR_SUGAR, -1 },
+    { BR_WALK_L, BR_WALK_R }, { BR_STEER_L, BR_STEER_R }, { BR_TURN_L, BR_TURN_R }, { BR_AIRTURN_L, BR_AIRTURN_R },
+    { BR_ESCAPE, -1 }, { BR_BACKWARD, -1 }, { BR_FEED, -1 }, { BR_LAND, -1 },
+};
+
+static float clamp_unit(float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); }
+
+void boss_view_brain_glow(const float *stim, const float *rate, int since_fire, int tick, boss_glow_t *o)
+{
+    float sum = 0.0f, l = 0.0f, r = 0.0f;
+    memset(o, 0, sizeof *o);
+    o->left = o->right = 1.0f;
+    o->pulse = 0.925f + 0.075f * sinf((float)tick * (6.2831853f / 20.0f));
+    if (!rate) return;
+    for (unsigned i = 0; i < sizeof GLOW_GROUPS / sizeof GLOW_GROUPS[0]; i++) {
+        int a = GLOW_GROUPS[i][0], b = GLOW_GROUPS[i][1];
+        int is_stim = a == BR_LOOM_L || a == BR_OBJECT_L || a == BR_SURFACE_L || a == BR_SUGAR;
+        const float *src = is_stim ? stim : rate;
+        if (!src) continue;
+        float va = clamp_unit(src[a]), vb = b >= 0 ? clamp_unit(src[b]) : 0.0f;
+        sum += va + vb;
+        if (b >= 0) { l += va; r += vb; }
+    }
+    o->level = clamp_unit(sum / BOSS_GLOW_FULL);
+    float bias = (r - l) / (r + l + 0.3f);           /* -1(왼쪽이 세다) ~ 1(오른쪽) */
+    o->left = 1.0f - 0.45f * bias;
+    o->right = 1.0f + 0.45f * bias;
+    if (since_fire >= 0 && since_fire < BOSS_GLOW_FLASH) o->flash = 1.0f - (float)since_fire / (float)BOSS_GLOW_FLASH;
+}
+
+int boss_view_brain_fired(const float *rate, const float *prev, float takeoff)
+{
+    static const int cmd[] = { BR_WALK_L, BR_WALK_R, BR_STEER_L, BR_STEER_R, BR_BACKWARD, BR_FEED, BR_LAND, BR_AIRTURN_L, BR_AIRTURN_R };
+    if (!rate || !prev) return 0;
+    if (takeoff > 0.0f && rate[BR_ESCAPE] >= takeoff && prev[BR_ESCAPE] < takeoff) return 1;
+    for (unsigned i = 0; i < sizeof cmd / sizeof cmd[0]; i++)
+        if (rate[cmd[i]] >= 0.5f && prev[cmd[i]] < 0.5f) return 1;
+    return 0;
+}
+
 int boss_view_eye(const boss_snap_t *b, const boss_view_t *v)
 {
     int n = b->n_players < BOSS_PLAYERS ? b->n_players : BOSS_PLAYERS, watch;

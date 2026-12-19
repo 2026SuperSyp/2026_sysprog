@@ -135,6 +135,23 @@ void boss_view_die(int ms, float h0, boss_die_t *o);
 /* 이 상태와 결과가 뜬 뒤 지난 시간(boss_view_t의 end_ms)으로 본 쓰러짐의 ms. 결정타로 이긴 것이 아니면 -1 */
 int boss_view_die_ms(const boss_snap_t *b, int end_ms);
 
+/* 3D 초파리의 머리 속에서 빛나는 뇌. 진짜 뇌로 도는 판에서만 쓴다(뇌 지도가 온 판. 가짜 뇌는 빛내지 않는다).
+ * 값은 왼쪽 위 뇌 표시와 같은 것(틱마다 받은 자극 stim과 반응 rate)이다:
+ *   level   자극(다가옴, 물체, 단맛, 다가오는 벽)과 반응(도주, 걷기, 방향 전환, 후진, 먹기, 착지, 날며 꺾기)의 합을
+ *           BOSS_GLOW_FULL로 나눈 것(0~1). 클수록 밝다
+ *   left, right  좌우 반쪽의 밝기 배율. 왼쪽 자극과 반응의 합이 오른쪽보다 크면 왼쪽 반이 더 밝다(1 언저리)
+ *   flash   명령 뉴런이 발화한 틱(boss_view_brain_fired)부터 BOSS_GLOW_FLASH틱 동안 1에서 0으로 줄어드는 번쩍임
+ *   pulse   평소의 은은한 맥박(초당 1번, 0.85~1) */
+#define BOSS_GLOW_FULL  2.5f
+#define BOSS_GLOW_FLASH 6
+#define BOSS_GLOW_GAP   7                /* 번쩍임 사이의 가장 짧은 틱(초당 3번 넘게 번쩍이지 않게) */
+typedef struct { float level, left, right, flash, pulse; } boss_glow_t;
+/* since_fire: 마지막으로 발화한 틱부터 지난 틱(없었으면 큰 값) */
+void boss_view_brain_glow(const float *stim, const float *rate, int since_fire, int tick, boss_glow_t *o);
+/* 이번 틱에 명령 뉴런이 새로 발화했는가: 도주(DNp01)가 뛰는 기준(takeoff)을 넘거나, 걷기, 방향 전환, 후진, 먹기, 착지,
+ * 날며 꺾기 명령이 0.5를 넘어선 틱(지난 틱 prev에는 밑이었다) */
+int boss_view_brain_fired(const float *rate, const float *prev, float takeoff);
+
 /* full은 240x134이거나 그것을 배율 N으로 키운 크기(240N x 134N)다. 키운 화면이면 3D는 그 크기에 맞춰
  * 촘촘하게 그리고, 글자와 상태 줄은 화면에 비해 작게 그려서 3D 화면이 넓어진다. */
 void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v);
