@@ -64,6 +64,8 @@ static float fly_speed, fly_strafe, pursue_turn, see_level, center_band, contact
 static int   lane_ticks, jump_ticks, slide_ticks, stumble_ticks, goo_ticks, eat_ticks, side_hold_ticks;
 static float speed_up, warn_gap;     /* 끝날 때 빠르기가 처음의 (1 + speed_up)배. 초파리가 warn_gap 안으로 오면 피하라고 알린다 */
 static int   look;                   /* 모습 시안(SSP_RUN_LOOK=a|b|c). 0이면 지금 모습 */
+static int   chr;                    /* 캐릭터 시안(SSP_RUN_CHAR=a|b|c). 0이면 앞의 시안의 사람 */
+static sprite_id_t spr_runner;
 static float seg_len;                /* 풍경 한 구간의 길이: 판 전체에서 달릴 거리의 1/3 */
 static float hint_dist;              /* 장애물이 이 거리 안으로 오면 무엇을 할지 화면에 적는다. 0이면 적지 않는다 */
 
@@ -121,6 +123,9 @@ void stage_start(const stage_ctx_t *ctx)
     if (gap_min < 3.0f) gap_min = 3.0f;
     const char *lk = getenv("SSP_RUN_LOOK");
     look = lk && lk[0] >= 'a' && lk[0] <= 'c' ? lk[0] - 'a' + 1 : 0;
+    const char *ck = getenv("SSP_RUN_CHAR");
+    chr = ck && ck[0] >= 'a' && ck[0] <= 'c' ? ck[0] - 'a' + 1 : 0;
+    if (chr) spr_runner = ui_sprite_load(chr == 1 ? "runner_a" : (chr == 2 ? "runner_b" : "runner_c"));
     seg_len = run_speed * (float)(n_ticks > 0 ? n_ticks : 600) * (1.0f + speed_up * 0.5f) / 3.0f;
     if (gap_max < gap_min) gap_max = gap_min;
 
@@ -1098,6 +1103,51 @@ static void blit_runner(canvas_t *cv, const cam_t *c, float x, float y0, float d
 
 static float nearness(const runner_t *r);
 
+
+/* ---- 캐릭터 시안(SSP_RUN_CHAR=a|b|c): stages/run/assets/runner_X.spr의 뒷모습 그림을 거리에 맞춰 키워 그린다 ----
+ * 그림은 20x32칸, 자세 10장 x 참가자 색 3(장 번호 = 자리 x 10 + 자세).
+ * 그림의 점을 읽는 ui_sprite_pixels는 아직 공개 약속(include/ui.h)에 없다. 시안을 고르면 공개 함수로 옮긴다 */
+const color_t *ui_sprite_pixels(sprite_id_t id, int frame, int *w, int *h);
+enum { RP_RUN = 0, RP_LEAN = 4, RP_LEAN_L, RP_JUMP, RP_SLIDE, RP_LOOK, RP_LOOK_L };
+#define RUNNER_U 0.0517f                                     /* 그림 한 칸의 월드 크기 */
+
+static void blit_sprite(canvas_t *cv, const cam_t *c, int frame, int flip, int flash, float x, float y0, float dz)
+{
+    int w = 0, h = 0;
+    const color_t *px = ui_sprite_pixels(spr_runner, frame, &w, &h);
+    if (!px || dz < 0.5f) return;
+    float hw = (float)w * 0.5f * RUNNER_U;
+    float l = (float)CX + FOCAL * (x - hw - c->x) / dz, r = (float)CX + FOCAL * (x + hw - c->x) / dz;
+    float t = (float)HOR + FOCAL * (c->h - (y0 + (float)(h - 2) * RUNNER_U)) / dz, b = (float)HOR + FOCAL * (c->h - (y0 - 2.0f * RUNNER_U)) / dz;
+    int xa = (int)floorf(l), xb = (int)ceilf(r), ya = (int)floorf(t), yb = (int)ceilf(b);
+    if (xa < 0) xa = 0;
+    if (xb > PANE_W) xb = PANE_W;
+    if (ya < 0) ya = 0;
+    if (yb > PANE_H) yb = PANE_H;
+    for (int py = ya; py < yb; py++) {
+        int sy = (int)(((float)py + 0.5f - t) / (b - t) * (float)h);
+        if (sy < 0 || sy >= h) continue;
+        for (int qx = xa; qx < xb; qx++) {
+            int sx = (int)(((float)qx + 0.5f - l) / (r - l) * (float)w);
+            if (sx < 0 || sx >= w) continue;
+            color_t k = px[sy * w + (flip ? w - 1 - sx : sx)];
+            if (!k) continue;
+            ui_px(cv, qx, py, flash && k != C_BLACK ? C_WHITE : k);
+        }
+    }
+}
+
+static void runner_sprite(canvas_t *cv, const cam_t *c, const runner_t *r, int who, float x, float y0, float dz, int hurt, int scared)
+{
+    int pose, flip = 0;
+    if (sliding(r)) pose = RP_SLIDE;
+    else if (in_air(r)) pose = RP_JUMP;
+    else if (scared) pose = fx < r->x ? RP_LOOK_L : RP_LOOK;                    /* 초파리가 있는 쪽으로 고개를 돌린다 */
+    else if (r->lane != r->from_lane && tick_no - r->lane_at <= lane_ticks) pose = r->lane < r->from_lane ? RP_LEAN_L : RP_LEAN;
+    else pose = RP_RUN + (tick_no / 2 + who) % 4;
+    blit_sprite(cv, c, (who % 3) * 10 + pose, flip, hurt && (tick_no / 2) % 2, x, y0, dz);
+}
+
 static void puff(canvas_t *cv, const cam_t *c, float x, float y, float dz, float s, color_t col)
 {
     box(cv, c, x - s, x + s, y, y + s * 1.4f, dz, col);
@@ -1113,14 +1163,17 @@ static void runner_look(canvas_t *cv, const cam_t *c, const runner_t *r, int who
     if (hurt && (tick_no / 2) % 2) body = C_BAD;
     box(cv, c, x - 0.32f, x + 0.32f, -0.02f, 0.02f, dz, C_BLACK);                 /* 그림자 */
     if (hurt) x += (tick_no / 2) % 2 ? 0.06f : -0.06f;
+    int scared = r->alive && nearness(r) > 0.5f;
     int lean = 0;
     if (r->lane != r->from_lane && tick_no - r->lane_at <= lane_ticks) lean = r->lane > r->from_lane ? 1 : -1;
-    int scared = r->alive && nearness(r) > 0.5f;
     int turn = 0;
     int pose = sliding(r) ? P_SLIDE : (in_air(r) ? P_JUMP : P_RUN);
     int k = (tick_no / 2 + who) % 4;
-    compose_runner(pose, k, lean * (pose == P_SLIDE ? 0 : 2), turn, body);
-    blit_runner(cv, c, x, y0, dz);
+    if (chr) runner_sprite(cv, c, r, who, x, y0, dz, hurt, scared);
+    else {
+        compose_runner(pose, k, lean * (pose == P_SLIDE ? 0 : 2), turn, body);
+        blit_runner(cv, c, x, y0, dz);
+    }
     /* 발밑 먼지: 발이 닿을 때마다 작은 먼지, 내려앉을 때 큰 먼지, 미끄러지는 동안 계속 */
     if (pose == P_RUN && !hurt) {
         int a = tick_no % 4;
