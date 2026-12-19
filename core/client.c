@@ -606,16 +606,12 @@ static int toggle_boss_help(void)
     return boss;
 }
 
-static void next_watch(void)
+#define WATCH_AUTO_MS 3000           /* 미니게임의 오른쪽 위 칸이 TAB 없이도 저절로 다음으로 넘어가는 간격 */
+static int64_t watch_at;             /* 그 칸이 마지막으로 바뀐 때(S.mu로 지킨다) */
+
+/* 미니게임의 오른쪽 위 칸을 다음 것으로 넘긴다. S.mu를 잡은 채로 부른다 */
+static void watch_step(void)
 {
-    pthread_mutex_lock(&S.mu);
-    if (S.have_phase && S.ph.phase == PH_BOSS) {     /* 보스전: 누구의 눈으로 볼지 바꾼다(내가 살아 있으면 쓰이지 않는다) */
-        S.boss_watch = (S.boss_watch + 1) % BOSS_PLAYERS;
-        S.dirty = 1;
-        pthread_cond_broadcast(&S.cv);
-        pthread_mutex_unlock(&S.mu);
-        return;
-    }
     int n = S.have_frame ? S.head.n_panes : 0, view = view_pane(&S.ph), w = S.watch;
     /* 다른 칸들을 차례로 돌고, 마지막 다음은 키보드 치는 초파리다. 픽셀 그림의 진행 화면에서는 그다음이 진행자(-1)이고
      * 진행자 다음이 첫 칸이다 */
@@ -627,6 +623,20 @@ static void next_watch(void)
         while (next < n && next == view) next++;
         S.watch = next < n ? next : WATCH_FLY;
     }
+    watch_at = now_ms();
+}
+
+static void next_watch(void)
+{
+    pthread_mutex_lock(&S.mu);
+    if (S.have_phase && S.ph.phase == PH_BOSS) {     /* 보스전: 누구의 눈으로 볼지 바꾼다(내가 살아 있으면 쓰이지 않는다) */
+        S.boss_watch = (S.boss_watch + 1) % BOSS_PLAYERS;
+        S.dirty = 1;
+        pthread_cond_broadcast(&S.cv);
+        pthread_mutex_unlock(&S.mu);
+        return;
+    }
+    watch_step();
     S.dirty = 1;
     pthread_cond_broadcast(&S.cv);
     pthread_mutex_unlock(&S.mu);
@@ -1386,6 +1396,10 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
     }
     *keys = keys_now();                                          /* 위 띠의 자판: 지금 누른 키만 빛낸다 */
     keys->tried = 0;
+    static int watch_tick = -1;
+    if ((int)S.head.tick < watch_tick) watch_at = now_ms();      /* 새 판: 처음 3초는 진행자를 그대로 둔다 */
+    watch_tick = (int)S.head.tick;
+    if (now_ms() - watch_at >= WATCH_AUTO_MS) watch_step();      /* TAB을 누르지 않아도 3초마다 다음 칸(다른 사람, 초파리, 진행자)으로 */
     int playing = ph->me >= 0 && ph->pane_of[ph->me] >= 0;
     *hud = (hud_t){
         .title = ph->title,
