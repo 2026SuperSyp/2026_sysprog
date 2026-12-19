@@ -25,6 +25,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -32,7 +33,7 @@
 #define TWO_PI      6.2831853f
 #define UNIT_PER_W  (104.0f / 240.0f)    /* 거리 1에 있는 벽의 높이 = 화면 너비 x 이 값(boss_view.c와 같다) */
 #define CELL        12.0f            /* 글자 한 칸의 크기(U) */
-#define FOG_K       0.075f           /* 멀수록 어둠에 묻히는 빠르기 */
+#define FOG_K       fog_k            /* 멀수록 어둠(안개)에 묻히는 빠르기. 방의 모습마다 다르다(arena_set_look) */
 #define WALL_H      BOSS_VIEW_WALL_H /* 벽의 높이(칸) */
 #define STILL_MS    120              /* 눈이 이만큼 멈춰 있으면 배경을 제 해상도로 그린다 */
 #define COURSES     18               /* 바깥 벽의 돌이 쌓인 줄 수. 한 줄의 높이가 1/3칸이다(WALL_H x 3) */
@@ -40,7 +41,8 @@
 typedef struct { float r, g, b; } col_t;
 typedef struct { float r, g, b, a; } acc_t;          /* 겹쳐 칠한 결과. 색에는 덮는 정도가 곱해져 있다 */
 
-static const col_t FOG = { 12.0f, 15.0f, 27.0f };
+static col_t FOG = { 12.0f, 15.0f, 27.0f };         /* 먼 곳이 묻히는 색. 방의 모습마다 다르다 */
+static float fog_k = 0.075f, lamp_a = 1.12f, lamp_k = 0.34f;
 static const rgb_t INK = { 235, 235, 225 }, DIM = { 150, 155, 170 }, KEY = { 250, 220, 70 }, SKY = { 70, 200, 220 };
 static const rgb_t PCOL[BOSS_PLAYERS] = { { 70, 200, 220 }, { 60, 180, 75 }, { 245, 130, 180 } };
 
@@ -111,7 +113,7 @@ static float grain(float x, float y, int seed, float px)
 }
 
 /* 화면 가운데가 더 밝다(손전등). x는 화면의 가로 자리 */
-static inline float lamp(int x) { float r = ((float)x / (float)VW - 0.5f) * 2.0f; return 1.12f - 0.34f * r * r; }
+static inline float lamp(int x) { float r = ((float)x / (float)VW - 0.5f) * 2.0f; return lamp_a - lamp_k * r * r; }
 
 static inline void px_set(image_t *im, int x, int y, col_t c)
 {
@@ -321,6 +323,8 @@ static void wall_columns(int from, int to, void *arg)
     }
 }
 
+#include "boss_arena_look.inc"
+
 /* ---- 배경을 빨리 그리기 ---------------------------------------------------------------- */
 /* 배경을 dst의 크기에 맞춰 그린다. 그리는 함수들이 보는 전역 값(화면의 크기, 지평선, 거리 1의 높이)을 dst에 맞췄다가
  * 되돌린다. zbuf에는 dst의 세로줄마다 벽까지의 거리가 남는다 */
@@ -330,8 +334,8 @@ static void render_background(image_t *dst, float px, float py, float dx, float 
     float mid = MID, unit = UNIT;
     view_job_t job = { dst, px, py, dx, dy };
     VW = dst->w; VH = dst->h; MID = (float)dst->h * 0.5f; UNIT = (float)dst->w * UNIT_PER_W;
-    par_for(VH, 8, ground_rows, &job);
-    par_for(VW, 16, wall_columns, &job);
+    par_for(VH, 8, arena_look ? arena_ground : ground_rows, &job);
+    par_for(VW, 16, arena_look ? arena_walls : wall_columns, &job);
     VW = vw; VH = vh; MID = mid; UNIT = unit;
 }
 
@@ -2432,6 +2436,7 @@ void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)
     int eye = -1;
     if (!im || im->w < SCREEN_W || im->w > SCREEN_W * HD_MAX_SCALE) return;
     if (!have_map) load_map();
+    arena_set_look();
     U = (float)im->w / HW;
     G = (float)im->w / 480.0f;
     VW = im->w;
@@ -2460,6 +2465,7 @@ void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)
             for (int x = 0; x < VW; x++) zbuf[x] = 1e9f;
         } else {
             draw_background(im, px, py, eye_ang, dx, dy);
+            arena_screen(im, b, v, px, py, dx, dy);
         }
         draw_things(im, b, v, eye, px, py, dx, dy);
     } else {
