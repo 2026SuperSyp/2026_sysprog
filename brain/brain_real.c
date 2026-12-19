@@ -11,6 +11,7 @@
 #include "brain/lif.h"
 #include "brain.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,6 +70,32 @@ static struct {
 
 static lif_t *brain;
 static uint64_t seen_total;
+
+/* 자발적 좌우 움직임(brain_real.h의 brain_real_wander) */
+#define WANDER_N        5
+#define WANDER_HZ_DEF   0.0f       /* 기본 세기(설정 SSP_BRAIN_WANDER_HZ). 0이면 논문 모델 그대로 */
+#define WANDER_TAU_DEF  1.0f
+static uint32_t wander_idx[2][WANDER_N];
+static int wander_n[2];
+static float wander_hz, wander_tau = WANDER_TAU_DEF;
+static double wander_x;
+static uint64_t wander_rng = 1;
+
+static double wander_gauss(void)
+{
+    double u[2];
+    for (int k = 0; k < 2; k++) {
+        wander_rng ^= wander_rng >> 12; wander_rng ^= wander_rng << 25; wander_rng ^= wander_rng >> 27;
+        u[k] = ((double)((wander_rng * 0x2545F4914F6CDD1DULL) >> 11) + 0.5) / 9007199254740992.0;
+    }
+    return sqrt(-2.0 * log(u[0])) * cos(6.283185307179586 * u[1]);
+}
+
+void brain_real_wander(float hz, float tau_s)
+{
+    wander_hz = hz > 0.0f ? hz : 0.0f;
+    wander_tau = tau_s > 0.05f ? tau_s : 0.05f;
+}
 static int tick_no;
 static uint32_t last_seed;
 
@@ -130,6 +157,16 @@ int brain_real_open(const char *dir)
         if (outputs[i].n == 0) { missing++; if (!first) first = name ? name : "?"; }
     }
     load_map(dir);
+    /* 자발적 좌우 움직임의 입구: DNa02(BR_STEER_L/R)의 앞단 */
+    static const int steer[2] = { BR_STEER_L, BR_STEER_R };
+    for (int s = 0; s < 2; s++) {
+        const uint32_t *tg;
+        const char *name = brain_group_name(steer[s]);
+        int n = name ? lif_group(brain, name, &tg) : 0;
+        wander_n[s] = n ? lif_top_inputs(brain, tg, n, WANDER_N, wander_idx[s]) : 0;
+    }
+    const char *wh = getenv("SSP_BRAIN_WANDER_HZ"), *wt = getenv("SSP_BRAIN_WANDER_TAU");
+    brain_real_wander(wh ? (float)atof(wh) : WANDER_HZ_DEF, wt ? (float)atof(wt) : WANDER_TAU_DEF);
     /* 배경 발화(brain/lif.c. 우리가 더한 단순화이고 기본은 끔: 논문 모델 그대로). 실험할 때만 SSP_BRAIN_BG_HZ로 켠다 */
     const char *bg = getenv("SSP_BRAIN_BG_HZ");
     if (bg && atof(bg) > 0.0) lif_bg_set(brain, (float)atof(bg));
@@ -158,6 +195,9 @@ void brain_real_reset(uint32_t seed)
     }
     seen_total = 0;
     tick_no = 0;
+    wander_x = 0.0;
+    wander_rng = ((uint64_t)seed * 0x9E3779B97F4A7C15ULL) ^ 0x5851F42D4C957F2DULL;
+    if (!wander_rng) wander_rng = 1;
     memset(map_heat, 0, sizeof map_heat);
     memset(map_mark, 0, sizeof map_mark);
 }
@@ -168,6 +208,13 @@ void brain_real_tick(const float *stim, float *rate)
     lif_stim_clear(brain);
     for (int i = 0; i < N_INPUTS; i++)
         lif_stim_add(brain, inputs[i].idx, inputs[i].n, stim[inputs[i].group] * inputs[i].full_hz);
+    if (wander_hz > 0.0f) {                          /* 자발적 좌우 움직임: x는 틱마다 평균으로 돌아오며 흔들린다 */
+        double a = TICK_SEC / wander_tau;
+        wander_x += -wander_x * a + sqrt(2.0 * a) * wander_gauss();
+        float hz = wander_hz * (float)fabs(wander_x);
+        int side = wander_x > 0.0 ? 0 : 1;
+        lif_stim_add(brain, wander_idx[side], wander_n[side], hz);
+    }
 
     lif_run(brain, TICK_STEPS);
 
