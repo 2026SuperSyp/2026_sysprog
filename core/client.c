@@ -78,6 +78,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -891,7 +892,11 @@ static void brain_fetch_start(void)
     dup2(out, STDOUT_FILENO);
     dup2(out, STDERR_FILENO);
     for (int fd = 3; fd < 256; fd++) close(fd);      /* 터미널, 소켓을 물려받지 않게 */
-    execlp("flock", "flock", "-n", "data/.brain_fetch.lock", tool, (char *)NULL);
+    /* 한 번에 하나만: 잠금 파일에 flock을 건다. 이미 누가 잡고 있으면(받는 중) 그만둔다. 잡은 fd는 O_CLOEXEC 없이
+     * 열어서 exec 뒤의 brain_data에 그대로 넘어간다: 잠금은 brain_data가 끝날 때 풀린다 */
+    int lock = open("data/.brain_fetch.lock", O_RDONLY | O_CREAT, 0644);
+    if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) _exit(1);
+    execl(tool, tool, (char *)NULL);
     _exit(127);
 }
 

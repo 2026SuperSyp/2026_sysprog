@@ -6,7 +6,7 @@
  *   FAKE_SYSFS          attach가 여기에 hci0을 만들고 detach가 지운다(커널에 어댑터가 나타나는 것을 흉내 낸다)
  *   FAKE_WSLBT_LOG      받은 명령을 한 줄씩 적을 파일(없으면 적지 않는다)
  *   FAKE_HANG           받은 명령에 이 글자열이 들어 있으면 답하지 않고 멈춰 있다(기다림의 한도를 볼 때)
- * 가짜 powershell이 winget을 받으면 이 실행 파일을 깔리는 자리에 복사한다 */
+ * 가짜 winget(tests/fake_winget.c)이 이 실행 파일을 깔리는 자리에 복사한다 */
 #include "fake.h"
 
 int main(int argc, char **argv)

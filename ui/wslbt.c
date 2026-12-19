@@ -16,6 +16,7 @@
 #include "ui/wslbt.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -31,12 +32,24 @@
 #define INSTALL_WAIT_MS 180000       /* INSTALL은 내려받고 관리자 권한도 묻는다 */
 #define RETURN_WAIT_MS  5000         /* wslbt_return이 detach를 기다리는 한도 */
 #define SETTLE_MS       1500
-#define HCI_TRIES       50           /* START에서 어댑터를 0.1초씩 몇 번 기다리나(5초) */
+#define HCI_TRIES       50           /* START에서 어댑터를 몇 번 보나 */
+#define HCI_GAP_MS      100          /* 그 사이(50번 x 0.1초 = 5초) */
 
-#define BIND_PS  "$u = (Get-Command usbipd -ErrorAction SilentlyContinue).Source; " \
-                 "if (-not $u) { $u = Join-Path $env:ProgramFiles 'usbipd-win\\usbipd.exe' }; " \
-                 "Start-Process $u -ArgumentList 'bind','--busid','%s' -Verb RunAs -Wait"
-#define INSTALL_PS "winget install --id dorssel.usbipd-win -e --silent --accept-source-agreements --accept-package-agreements"
+/* BIND: PowerShell에 넘기는 문장은 이 하나뿐이다. usbipd bind는 관리자 권한이 있어야 하고, 윈도우에서 권한을 올려
+ * 띄우는 길은 ShellExecuteEx의 runas(허락을 묻는 창)라 리눅스 프로그램이 직접 부를 수 없다. Start-Process -Verb RunAs가
+ * 그것을 부른다. -Wait는 사람이 창을 누르고 bind가 끝날 때까지 기다리게 한다(끝나야 다음 LIST로 결과를 본다).
+ * 넘기는 것: 띄울 usbipd(PATH에서 찾았으면 이름만, 깔리는 자리에서 찾았으면 그 자리의 윈도우 경로)와 어댑터의 자리.
+ * 둘 다 작은따옴표 안에 넣는다(경로와 자리에는 작은따옴표가 없다) */
+#define BIND_PS  "Start-Process -FilePath '%s' -ArgumentList 'bind','--busid','%s' -Verb RunAs -Wait"
+
+/* INSTALL: winget.exe에 바로 넘기는 인자들(PowerShell을 거치지 않는다) */
+static const char *const install_args[] = {
+    "install", "--id", "dorssel.usbipd-win", "-e", "--silent", "--accept-source-agreements", "--accept-package-agreements"
+};
+
+/* PREP: 올릴 드라이버. 하나씩 wsl.exe -u root -e modprobe 이름 으로 */
+static const char *const drivers[] = { "vhci_hcd", "btusb" };
+#define N_DRIVERS ((int)(sizeof drivers / sizeof *drivers))
 
 int wslbt_is_wsl(void)
 {
@@ -109,13 +122,13 @@ int wslbt_parse_list(const char *out, char *busid, size_t cap)
 }
 
 /* ---- 자식 -------------------------------------------------------------------------------- */
-/* argv[0]을 띄운다(이름에 /가 없으면 PATH에서 찾는다). 표준 입력은 /dev/null, 표준 출력과 오류는 한 파이프로 받는다
- * (부모 쪽은 논블로킹). 모은 출력은 비운다. 띄우지 못했으면 pid가 -1로 남는다: wait_child가 끝난 값 127로 친다 */
-static void spawn(wslbt_t *w, const char *const argv[])
+/* argv[0]을 띄운다(이름에 /가 없으면 PATH에서 찾는다). 셸을 거치지 않는다. 표준 입력은 /dev/null, 표준 출력과 오류는
+ * 한 파이프로 받는다(부모 쪽은 논블로킹). quiet_err면 표준 오류는 /dev/null로 버린다(셸의 2>/dev/null).
+ * 모은 출력은 그대로 두고 뒤에 붙인다(비우는 것은 go가 걸음에 들어갈 때). 띄우지 못했으면 pid가 -1로 남는다:
+ * wait_child가 끝난 값 127로 친다 */
+static void spawn(wslbt_t *w, const char *const argv[], int quiet_err)
 {
     int fd[2];
-    w->len = 0;
-    w->out[0] = '\0';
     if (pipe2(fd, O_CLOEXEC) != 0) return;
     pid_t pid = fork();
     if (pid < 0) {
@@ -127,9 +140,11 @@ static void spawn(wslbt_t *w, const char *const argv[])
          * /dev/null로 두는 것은 윈도우 프로그램이 게임의 터미널에서 키를 가져가지 않게 하려는 것이다.
          * 부르는 쪽이 무시하던 SIGPIPE는 되돌린다 */
         signal(SIGPIPE, SIG_DFL);
-        int in = open("/dev/null", O_RDONLY);
-        if (in < 0 || dup2(in, STDIN_FILENO) < 0 || dup2(fd[1], STDOUT_FILENO) < 0 || dup2(fd[1], STDERR_FILENO) < 0) _exit(126);
+        int in = open("/dev/null", O_RDONLY), err = quiet_err ? open("/dev/null", O_WRONLY) : fd[1];
+        if (in < 0 || err < 0 || dup2(in, STDIN_FILENO) < 0 || dup2(fd[1], STDOUT_FILENO) < 0 || dup2(err, STDERR_FILENO) < 0)
+            _exit(126);
         if (in > STDERR_FILENO) close(in);
+        if (quiet_err && err > STDERR_FILENO) close(err);
         execvp(argv[0], (char *const *)argv);
         _exit(127);                                              /* 셸이 "명령을 찾지 못함"에 쓰는 값 */
     }
@@ -207,34 +222,50 @@ static int powershell(const wslbt_t *w, const char **av)
     return 3;
 }
 
-/* av에 wsl.exe [-d 배포판] -u root -e sh -c 를 채운다. 채운 수. 배포판 이름을 모르면 -d를 빼서 기본 배포판으로 간다 */
-static int as_root(const wslbt_t *w, const char **av)
+/* root로 프로그램 하나를 셸 없이 띄운다: wsl.exe [-d 배포판] -u root -e 프로그램 인자... (-e는 셸을 거치지 않고 그
+ * 프로그램을 바로 exec한다). 배포판 이름을 모르면 -d를 빼서 기본 배포판으로 간다. quiet_err는 spawn의 것 */
+static void as_root(wslbt_t *w, int quiet_err, const char *prog, const char *a1, const char *a2)
 {
     const char *d = w->hooks.distro ? w->hooks.distro : getenv("WSL_DISTRO_NAME");
+    const char *av[12];
     int n = 0;
     av[n++] = w->hooks.wsl ? w->hooks.wsl : "wsl.exe";
     if (d && *d) { av[n++] = "-d"; av[n++] = d; }
     av[n++] = "-u"; av[n++] = "root";
-    av[n++] = "-e"; av[n++] = "sh"; av[n++] = "-c";
-    return n;
+    av[n++] = "-e"; av[n++] = prog;
+    if (a1) av[n++] = a1;
+    if (a2) av[n++] = a2;
+    av[n] = NULL;
+    spawn(w, av, quiet_err);
 }
 
-/* START에서 root로 돌릴 셸 명령: 어댑터(sysfs 폴더의 hci로 시작하는 것)가 나타나기를 5초까지 기다렸다가 데몬을 켠다.
- * 폴더 이름은 작은따옴표로 감싼다(그 안의 작은따옴표는 '\''로). 큰따옴표는 쓰지 않는다: wsl.exe로 넘어가는 윈도우의
- * 명령 줄에서 큰따옴표는 따로 풀이된다 */
-static void start_script(const wslbt_t *w, char *s, size_t cap)
+/* 커널에 어댑터가 있는가: sysfs 폴더에 hci로 시작하는 항목이 있다. 이 폴더는 root가 아니어도 읽힌다.
+ * 폴더가 없으면(드라이버가 아직 없다) 없는 것이다 */
+static int has_hci(const wslbt_t *w)
 {
-    const char *dir = w->hooks.sysfs ? w->hooks.sysfs : "/sys/class/bluetooth";
-    size_t n = (size_t)snprintf(s, cap, "n=0; while [ $n -lt %d ] && ! ls '", HCI_TRIES);
-    for (; *dir && n + 5 < cap; dir++) {
-        if (*dir == '\'') { memcpy(s + n, "'\\''", 4); n += 4; }
-        else s[n++] = *dir;
-    }
-    snprintf(s + n, cap - n, "' 2>/dev/null | grep -q ^hci; do sleep 0.1; n=$((n+1)); done; "
-                             "systemctl start bluetooth 2>/dev/null || service bluetooth start");
+    DIR *d = opendir(w->hooks.sysfs ? w->hooks.sysfs : "/sys/class/bluetooth");
+    if (!d) return 0;
+    int found = 0;
+    for (struct dirent *e; !found && (e = readdir(d)) != NULL;) found = strncmp(e->d_name, "hci", 3) == 0;
+    closedir(d);
+    return found;
 }
 
-/* 그 걸음에 들어가 그 걸음의 명령을 띄운다 */
+/* START에서 어댑터를 기다리는 차례. 0.1초마다 한 번 보고, 보이거나 50번 보고도 없으면 데몬을 켠다
+ * (어댑터가 늦게 붙는 컴퓨터도 데몬은 켜 둔다: 붙으면 데몬이 알아서 잡는다) */
+static void wait_hci(wslbt_t *w, int64_t now)
+{
+    if (now < w->next) return;
+    if (w->tries < HCI_TRIES && !has_hci(w)) {
+        w->tries++;
+        w->next = now + HCI_GAP_MS;
+        return;
+    }
+    w->sub = WSLBT_START_SYSTEMCTL;
+    as_root(w, 1, "systemctl", "start", "bluetooth");           /* systemctl의 오류는 버린다: 안 되면 service로 한다 */
+}
+
+/* 그 걸음에 들어가 그 걸음의 (첫) 명령을 띄운다 */
 static void go(wslbt_t *w, wslbt_step_t step, int64_t now)
 {
     const char *av[16];
@@ -242,38 +273,44 @@ static void go(wslbt_t *w, wslbt_step_t step, int64_t now)
     int n = 0;
     w->step = step;
     w->at = now;
+    w->sub = 0;
+    w->len = 0;
+    w->out[0] = '\0';
     switch (step) {
     case WSLBT_LIST:
         av[n++] = usbipd(w);
         av[n++] = "list";
         break;
     case WSLBT_INSTALL:
-        n = powershell(w, av);
-        av[n++] = INSTALL_PS;
+        av[n++] = w->hooks.winget ? w->hooks.winget : "winget.exe";
+        for (size_t i = 0; i < sizeof install_args / sizeof *install_args; i++) av[n++] = install_args[i];
         break;
     case WSLBT_BIND:
-        snprintf(arg, sizeof arg, BIND_PS, w->busid);
+        /* usbipd의 자리: 훅이 있으면 그것, 깔리는 자리에서 찾았으면 그 자리의 윈도우 경로, 아니면 이름만
+         * (WSL의 PATH는 윈도우의 PATH를 물려받은 것이라 윈도우에서도 같은 이름으로 찾힌다) */
+        snprintf(arg, sizeof arg, BIND_PS, w->hooks.usbipd ? w->hooks.usbipd : w->fallback ? WSLBT_USBIPD_WIN : "usbipd",
+                 w->busid);
         n = powershell(w, av);
         av[n++] = arg;
         break;
     case WSLBT_PREP:
-        n = as_root(w, av);
-        av[n++] = "modprobe vhci_hcd; modprobe btusb; true";
-        break;
+        as_root(w, 0, "modprobe", drivers[0], NULL);
+        return;
     case WSLBT_ATTACH:
         av[n++] = usbipd(w);
         av[n++] = "attach"; av[n++] = "--wsl"; av[n++] = "--busid"; av[n++] = w->busid;
         break;
     case WSLBT_START:
-        start_script(w, arg, sizeof arg);
-        n = as_root(w, av);
-        av[n++] = arg;
-        break;
+        w->sub = WSLBT_START_HCI;
+        w->tries = 0;
+        w->next = now;
+        wait_hci(w, now);                                        /* 바로 한 번 본다. 이미 있으면 데몬을 바로 켠다 */
+        return;
     default:
         return;
     }
     av[n] = NULL;
-    spawn(w, av);
+    spawn(w, av, 0);
 }
 
 static void fail(wslbt_t *w, wslbt_why_t why)
@@ -331,7 +368,11 @@ void wslbt_tick(wslbt_t *w, int64_t now_ms)
 {
     int code, r;
     if (w->step == WSLBT_IDLE || w->step == WSLBT_DONE || w->step == WSLBT_FAIL) return;
-    if (w->step == WSLBT_START && w->pid < 0) {                 /* 데몬을 켰다. 열쇠를 올릴 틈을 준다 */
+    if (w->step == WSLBT_START && w->sub == WSLBT_START_HCI) {   /* 어댑터를 기다린다(자식 없음) */
+        wait_hci(w, now_ms);
+        return;
+    }
+    if (w->step == WSLBT_START && w->sub == WSLBT_START_SETTLE) { /* 데몬을 켰다. 열쇠를 올릴 틈을 준다 */
         if (now_ms - w->at >= (w->hooks.settle_ms > 0 ? w->hooks.settle_ms : SETTLE_MS)) w->step = WSLBT_DONE;
         return;
     }
@@ -349,8 +390,11 @@ void wslbt_tick(wslbt_t *w, int64_t now_ms)
         if (r == 2) fail(w, WSLBT_WHY_REFUSED);
         else go(w, WSLBT_LIST, now_ms);                          /* 됐는지는 목록으로 본다 */
         break;
-    case WSLBT_PREP:                                             /* 드라이버가 커널에 들어 있으면 modprobe는 실패해도 된다 */
-        go(w, WSLBT_ATTACH, now_ms);
+    case WSLBT_PREP:
+        /* 드라이버가 커널에 들어 있으면 modprobe는 실패해도 된다: 끝난 값을 보지 않고 다음 드라이버로 간다.
+         * 한도(이 걸음에 들어온 때부터 잰다)가 지났으면 남은 드라이버는 건너뛰고 넘겨받는다 */
+        if (r == 1 && ++w->sub < N_DRIVERS) as_root(w, 0, "modprobe", drivers[w->sub], NULL);
+        else go(w, WSLBT_ATTACH, now_ms);
         break;
     case WSLBT_ATTACH:
         if (r == 1 && code == 0) {
@@ -361,6 +405,14 @@ void wslbt_tick(wslbt_t *w, int64_t now_ms)
         }
         break;
     case WSLBT_START:
+        /* systemctl이 실패했으면(0이 아닌 값, 띄우지 못한 것도) service로 한 번 더. 그 오류는 가리지 않는다.
+         * 한도가 지났으면 더 하지 않는다. 데몬 켜기의 결과는 보지 않는다: 안 켜졌으면 다음 단계(찾기)가 알려 준다 */
+        if (w->sub == WSLBT_START_SYSTEMCTL && r == 1 && code != 0) {
+            w->sub = WSLBT_START_SERVICE;
+            as_root(w, 0, "service", "bluetooth", "start");
+            break;
+        }
+        w->sub = WSLBT_START_SETTLE;
         w->at = now_ms;                                          /* 틈은 여기서부터 잰다 */
         break;
     default:
@@ -382,7 +434,7 @@ void wslbt_return(wslbt_t *w)
     stop_child(w);
     if (w->ours) {
         const char *av[] = { usbipd(w), "detach", "--busid", w->busid, NULL };
-        spawn(w, av);
+        spawn(w, av, 0);
         w->at = mono_ms();
         while (wait_child(w, mono_ms(), RETURN_WAIT_MS, &code) == 0) {
             struct timespec ts = { 0, 10 * 1000000L };
