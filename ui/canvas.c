@@ -167,3 +167,20 @@ void ui_palette_rgb(color_t c, uint8_t rgb[3])
     rgb[1] = palette[c][1];
     rgb[2] = palette[c][2];
 }
+
+/* 박자 알림(include/ui.h): 맨 위 줄 왼쪽 세 점의 C_BLACK/C_BG를 비트로 */
+void ui_beat_mark(canvas_t *c, int v)
+{
+    for (int i = 0; i < 3; i++) ui_px(c, i, 0, (v >> i) & 1 ? C_BG : C_BLACK);
+}
+
+int ui_beat_read(const canvas_t *c)
+{
+    if (!c || c->w < 3 || c->h < 1) return 0;
+    int v = 0;
+    for (int i = 0; i < 3; i++) {
+        if (c->px[i] == C_BG) v |= 1 << i;
+        else if (c->px[i] != C_BLACK) return 0;
+    }
+    return v;
+}

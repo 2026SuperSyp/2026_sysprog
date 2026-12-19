@@ -1455,6 +1455,8 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
     hud->fast = S.frame_fast;
     hud->auto_secs = S.frame_auto;
     snd_cue_clock(S.head.tick, hud->ticks_left, S.head.n_ticks, S.frame_fast);    /* 마지막 10초의 째깍 */
+    if ((ph->flags & PHASE_F_CHASE) && playing && view == ph->pane_of[ph->me] && !S.frame_fast)
+        snd_cue_beat(S.head.tick, ui_beat_read(S.panes[view]));    /* 추격의 할 일 알림 3, 2, 1, 지금 */
     if (playing && !hud->out && !hud->fast && idle >= IDLE_MS) hud->hint = (int)((idle - IDLE_MS) / 50) + 1;
     return view;
 }

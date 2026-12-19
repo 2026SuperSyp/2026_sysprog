@@ -59,6 +59,7 @@ int    ui_text_capture_end(const ui_text_item_t **items);
 int    ui_capture_note(const canvas_t *c, int kind, int x, int y, int w, int h, int a, const char *s);
 /* 그림 한 장의 픽셀(w x h개의 색 번호, 빈 곳은 C_NONE). 없는 그림이면 NULL */
 const color_t *ui_sprite_pixels(sprite_id_t id, int frame, int *w, int *h);
+int    ui_beat_read(const canvas_t *c);                  /* ui_beat_mark로 적은 값. 적힌 것이 아니면 0 */
 int    utf8_next(const char **s);                            /* 글자 하나를 읽고 다음으로 넘어간다. 끝이면 0 */
 size_t utf8_copy(char *dst, size_t cap, const char *src);    /* 넘치면 글자 경계에서 잘라 담는다 */
 

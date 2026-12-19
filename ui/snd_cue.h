@@ -68,6 +68,8 @@ void snd_cue_endword(int64_t at, double t, int finish);
 void snd_cue_net(int lost);
 /* 미니게임의 마지막 10초: 초가 바뀔 때마다 째깍(3초부터는 센 째깍). fast면(남은 시간을 빨리 감는 중) 내지 않는다 */
 void snd_cue_clock(int tick, int ticks_left, int n_ticks, int fast);
+/* 초파리 추격의 할 일 알림(내 칸의 ui_beat_read 값): 3, 2, 1이 될 때 짧은 삑, 지금(4)이 될 때 높은 삑. 새 틱일 때만 */
+void snd_cue_beat(int tick, int v);
 /* 판정 화면: 점수 세기의 드르륵과 땡, 보너스 한 줄마다 딩, 승자 공개 때 이김, 짐, 비겨서 통과(추격이면 그 판정),
  * 이유 한 줄의 때에 부활, 연승, 아슬, 기회를 잃음 */
 void snd_cue_verdict(const round_result_t *r);
