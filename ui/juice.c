@@ -63,9 +63,10 @@ void juice_step(int tick, int my_score, int fly_score, int state)
     int ev = combo_step(&J.c, tick, my_score, fly_score, state);
     if (!was_fever && combo_fever(&J.c)) J.fever_tick = tick;
     if ((ev & COMBO_EV_STEP) && J.c.step_gain > 0) judge_gain(tick, J.c.step_gain, my_score, fly_score);
+    long dl = J.my_have ? (long)my_score - J.my_last : 0, df = J.fly_have ? (long)fly_score - J.fly_last : 0;   /* 넘치지 않게 */
     snd_juice_t sj = { .tick = tick, .ev = ev, .combo = J.c.combo, .fever = !was_fever && combo_fever(&J.c), .state = state,
-                       .score = my_score, .delta = J.my_have ? my_score - J.my_last : 0,
-                       .fly_delta = J.fly_have ? fly_score - J.fly_last : 0, .judge = J.judge_tick == tick ? J.judge : JUDGE_NONE };
+                       .score = my_score, .delta = (int)(dl > 100000 ? 100000 : dl < -100000 ? -100000 : dl),
+                       .fly_delta = (int)(df > 100000 ? 100000 : df < -100000 ? -100000 : df), .judge = J.judge_tick == tick ? J.judge : JUDGE_NONE };
     snd_cue_juice(&sj);                              /* 효과음(ui/snd_cue.h) */
     J.my_have = 1;
     J.my_last = my_score;
