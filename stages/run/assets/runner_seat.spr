@@ -1,0 +1,7 @@
+; 참가자 색: 줄 = 자리(로비의 순서 ui/play_hd.c ARCADE_SEAT: 파랑, 초록, 분홍), 칸 = 빛, 몸, 그늘
+size 3 3
+frames 1
+palette . C_NONE c C_CYAN y C_BLUE b CX_SLATE G C_GOOD g C_GREEN e CX_TEAL w C_WEB p C_PINK P C_PURPLE
+cyb
+Gge
+wpP
