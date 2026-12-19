@@ -5,7 +5,10 @@ ui/assets/voice/*.raw 목소리 조각의 출처와 처리
 
 조각     하는 말        출처
 ready    Ready          Voiceover Pack: Fighter / Audio/ready.ogg
-go       Go!            Kokoro-82M / am_michael
+three    Three!         Kokoro-82M / am_michael (빠르기 1.3)
+two      Two!           Kokoro-82M / am_michael (빠르기 1.3)
+one      One!           Kokoro-82M / am_michael (빠르기 1.3)
+go       Go!!           Kokoro-82M / am_michael (빠르기 0.95, 다른 조각보다 1.36배 크게)
 fever    Fever time!    Kokoro-82M / am_michael
 timeup   Time!          Voiceover Pack: Fighter / Audio/time.ogg
 finish   Finish!        Kokoro-82M / am_michael
@@ -23,6 +26,6 @@ caught   Caught!        Kokoro-82M / am_michael
 champ    Winner!        Voiceover Pack: Fighter / Audio/winner.ogg
 
 처리(모두 같은 사람이 외치는 것처럼 들리게)
-- 합성한 말: 빠르기 1.12로 만든 뒤 성우 녹음의 음높이(가운데 92Hz) 쪽으로 5반음 낮추고 1.06배 빠르게
+- 합성한 말: 빠르기 1.12로(숫자는 1.3, Go!!는 0.95) 만든 뒤 성우 녹음의 음높이(가운데 92Hz) 쪽으로 5반음 낮추고 1.06배 빠르게
 - 성우 녹음: 1.12배 빠르게(음높이는 그대로)
-- 모두: 80Hz 아래 거르기, 압축(4:1), 70ms 슬랩백, 16000Hz 모노 16비트로 바꾸고 앞뒤의 조용한 곳을 자른 뒤 실효 크기를 고르게 맞춤(꼭대기 30000 이하, 1.45초 이하)
+- 모두: 80Hz 아래 거르기, 압축(4:1), 70ms 슬랩백, 16000Hz 모노 16비트로 바꾸고 앞뒤의 조용한 곳을 자른 뒤 실효 크기를 고르게 맞춤(꼭대기 30000 이하, 1.45초 이하). 숫자는 앞머리 5ms, 꼬리 40ms만 남겨 0.4초 안팎

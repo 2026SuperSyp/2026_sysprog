@@ -34,6 +34,22 @@ static int64_t mono_ms(void)
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+/* ---- 화면 사건에 맞추기 ----
+ * 그리는 장은 50ms까지 사이를 두고 오고, 넣은 소리는 SND_OUT_LAT_MS 뒤에 들린다. 시간표를 아는 사건(카운트다운, 마지막
+ * 3초, 판정의 공개, 1등 발표, 보스전의 결과)은 사건이 dt_ms 뒤에 있을 때 미리 넣되 그만큼 늦춰서(snd_play_at, snd_say의
+ * delay) 출력 지연과 말소리의 앞머리(snd_voice_onset_ms)를 빼고 들리게 한다. 다음 장을 기다리면 늦을 만큼 가까워지면 넣는다 */
+#define SND_FRAME_MS 60
+
+/* 사건이 dt_ms 뒤이고 들리기까지 lead_ms가 걸린다: 지금 넣어야 하면 늦출 시간(0 이상), 아직이면 -1 */
+int snd_cue_due(double dt_ms, int lead_ms)
+{
+    double d = dt_ms - lead_ms;
+    if (d > SND_FRAME_MS) return -1;
+    return d > 0.0 ? (int)lrint(d) : 0;
+}
+
+static int voice_lead(int v) { return SND_OUT_LAT_MS + snd_voice_onset_ms(v); }
+
 /* 목소리 한 마디(관전 중이어도 같은 크기. 효과음은 말하는 동안 소리 스레드가 낮춘다) */
 static void say(int v, float pitch, int delay_ms) { snd_say(v, 0.0f, 1.0f, pitch, delay_ms); }
 
@@ -42,6 +58,12 @@ static void cue(int kind, float pan, float gain, int step, int lvl)
 {
     if (atomic_load_explicit(&g_watch, memory_order_relaxed)) gain *= 0.45f;
     snd_play_ex(kind, pan, gain, step, lvl);
+}
+
+static void cue_at(int kind, float gain, int step, int delay_ms)
+{
+    if (atomic_load_explicit(&g_watch, memory_order_relaxed)) gain *= 0.45f;
+    snd_play_at(kind, 0.0f, gain, step, 0, delay_ms);
 }
 
 int snd_pal_of(const char *title)
@@ -193,20 +215,28 @@ void snd_cue_flip(int tick, int dir)
     else cue(SND_FLIP, 0.0f, 0.55f, -5, 0);          /* 추월당함: 같은 모양을 낮게 */
 }
 
+static int end_buzzed;               /* 이번 판의 끝 신호를 snd_cue_clock이 이미 냈다(시간이 다 됐을 때) */
+
 void snd_cue_clock(int tick, int ticks_left, int n_ticks, int fast)
 {
-    static int last_tick = -1, last_sec = -1;
+    static int last_tick = -1, done = 1 << 30;      /* done: 이미 소리를 넣은 경계(남은 틱) */
     if (!snd_on()) return;
-    if (tick < last_tick) last_sec = -1;
+    if (tick < last_tick) { done = 1 << 30; end_buzzed = 0; }   /* 새 판 */
     if (tick == last_tick) return;
     last_tick = tick;
-    if (n_ticks <= FXH_TEN || ticks_left >= FXH_TEN || ticks_left <= 0) return;   /* 10초보다 짧은 판에는 없다 */
-    int sec = ticks_left / 20 + 1;                   /* 화면의 큰 숫자와 같은 때에 바뀐다(10, 9, ... 1) */
-    if (sec != last_sec && !fast) {
-        if (sec <= 3) cue(SND_CLOCK_HI, 0.0f, 0.95f, 0, 0);
-        else cue(SND_CLOCK, 0.0f, 0.55f, 0, 0);
+    if (fast || n_ticks <= FXH_TEN || ticks_left > FXH_TEN || ticks_left < 0) return;   /* 10초보다 짧은 판에는 없다 */
+    /* 경계: 남은 틱이 199, 179, ... 19(화면의 큰 숫자 10...1이 뜨고 시간 판이 10.0...1.0이 되는 틱)와 -1(끝, 0.0 다음 틱).
+     * 지금 틱에서 다음 경계까지 (남은 틱 - 경계) x 50ms */
+    for (int b = ticks_left - ((ticks_left + 1) % 20); b >= -1 && b > ticks_left - 4; b -= 20) {
+        if (b >= done) continue;
+        int d = snd_cue_due((ticks_left - b) * 50.0, SND_OUT_LAT_MS);
+        if (d < 0) break;
+        int sec = (b + 1) / 20;
+        if (sec == 0) { snd_play_at(SND_TIMEUP, 0.0f, 0.9f, 0, 0, d); end_buzzed = 1; }     /* 끝: 1초 간격 그대로 */
+        else if (sec <= 3) snd_play_at(SND_CLOCK_HI, 0.0f, 0.95f, 0, 0, d);
+        else snd_play_at(SND_CLOCK, 0.0f, 0.55f, 0, 0, d);
+        done = b;
     }
-    last_sec = sec;
 }
 
 void snd_cue_beat(int tick, int v)
@@ -230,28 +260,36 @@ void snd_cue_beat(int tick, int v)
 }
 
 /* ---- 단계 ---- */
+/* 카운트다운: 화면의 3, 2, 1, "시작!"이 뜨는 때(card_count_at의 경계)와 그 목소리. 숫자마다의 삑은 목소리 밑에 작게 */
+static const int COUNT_VOICE[4] = { SND_V_THREE, SND_V_TWO, SND_V_ONE, SND_V_GO };
+double snd_cue_count_at(int k) { return 0.5 * k; }   /* k: 0 셋, 1 둘, 2 하나, 3 시작 */
+
 void snd_cue_phase(int phase, int64_t at, double t, int ready)
 {
     static int64_t cur_at = -1;
     static int cur = -1, beat = -1, go_done = 1, last_ready = -1;
     if (!snd_on()) return;
     if (at != cur_at || phase != cur) {              /* 새 단계 */
-        if (phase == PH_VERDICT && cur == PH_PLAY) snd_play(SND_TIMEUP, 0.0f, 0.9f);
-        if (phase == PH_PLAY && cur == PH_READY && !go_done) { snd_play(SND_GO, 0.0f, 1.0f); say(SND_V_GO, 1.0f, 0); }
-        if (phase == PH_READY && cur == PH_CARD) snd_play(SND_CARD_OUT, 0.0f, 0.7f);      /* 규칙 카드가 넘어간다 */
+        if (phase == PH_VERDICT && cur == PH_PLAY && !end_buzzed) snd_play(SND_TIMEUP, 0.0f, 0.9f);   /* 일찍 끝났다 */
+        if (phase == PH_PLAY && cur == PH_READY && !go_done) { snd_play(SND_GO, 0.0f, 0.6f); say(SND_V_GO, 1.0f, 0); }
+        if (phase == PH_READY && cur == PH_CARD) snd_play(SND_CARD_OUT, 0.0f, 0.5f);      /* 규칙 카드가 넘어간다 */
         if ((phase == PH_VERDICT || phase == PH_RANK) && cur >= 0) snd_play(SND_WIPE, 0.0f, 0.55f);   /* 화면 쓸림 */
-        if (phase == PH_READY) { beat = -1; go_done = 0; if (t < 0.3) say(SND_V_READY, 1.0f, 0); }
+        if (phase == PH_READY) { beat = -1; go_done = 0; }
+        if (phase == PH_PLAY) end_buzzed = 0;
         cur = phase;
         cur_at = at;
         last_ready = ready;
     }
     if (phase == PH_READY) {
-        /* 카운트다운의 숫자는 그림과 같은 함수로(ui/card_hd.c). 3, 2, 1은 같은 음, 시작은 높은 음 */
-        card_count_t c = card_count_at(t);
-        int k = c.go ? 3 : 3 - c.digit;
-        if (k > beat) {
-            if (k == 3) { snd_play(SND_GO, 0.0f, 1.0f); go_done = 1; say(SND_V_GO, 1.0f, 0); }
-            else snd_play(SND_COUNT, 0.0f, 0.9f);
+        for (int k = beat + 1; k <= 3; k++) {
+            double dt = (snd_cue_count_at(k) - t) * 1000.0;
+            if (k == 0 && t > 0.3) { beat = 0; continue; }          /* 도중에 봤다 */
+            int dv = snd_cue_due(dt, voice_lead(COUNT_VOICE[k]));
+            if (dv < 0) break;
+            int ds = dt - SND_OUT_LAT_MS > 0 ? (int)lrint(dt - SND_OUT_LAT_MS) : 0;
+            if (k == 3) { snd_play_at(SND_GO, 0.0f, 0.6f, 0, 0, ds); go_done = 1; }
+            else snd_play_at(SND_COUNT, 0.0f, 0.35f, 0, 0, ds);
+            snd_say(COUNT_VOICE[k], 0.0f, k == 3 ? 1.0f : 0.9f, 1.0f, dv);
             beat = k;
         }
     }
@@ -275,6 +313,11 @@ void snd_cue_seats(const phase_msg_t *ph)
     static uint8_t seated[PROTO_SEATS], ready[PROTO_SEATS];
     if (!snd_on() || !ph) return;
     if (ph->phase != PH_LOBBY && ph->phase != PH_CARD) { have = 0; return; }
+    if (have && ph->phase == PH_CARD && ph->me >= 0 && ph->me < PROTO_SEATS && ph->ready[ph->me] && !ready[ph->me]) {
+        int waiting = 0;                             /* 아직 안 누른 사람이 있으면 카운트다운이 곧바로 오지 않는다 */
+        for (int s = 0; s < PROTO_SEATS; s++) waiting |= s != ph->me && ph->seated[s] && ph->pane_of[s] >= 0 && !ph->ready[s];
+        if (waiting) say(SND_V_READY, 1.0f, 0);
+    }
     if (have) {
         for (int s = 0; s < PROTO_SEATS; s++) {
             if (s == ph->me) continue;
@@ -368,45 +411,74 @@ static int bonus_lines(const round_result_t *r)      /* 줄마다의 보너스 �
     return nb;
 }
 
+/* 결과 두구두구: 끝 신호("Time!", "Finish!") 뒤 ROLL_FROM부터 공개 ROLL_STOP초 앞까지 점점 촘촘하고 크게 치다가 뚝 멈춘다.
+ * 친 때(판정 화면의 시간, fx_end_time)를 돌려준다. 다 쳤으면 -1 */
+#define ROLL_FROM 0.85
+#define ROLL_STOP 0.06
+double snd_cue_roll_at(int i)
+{
+    double te = ROLL_FROM, end = FX_END_REVEAL - ROLL_STOP;
+    for (int k = 0; k < i; k++) {
+        double f = (te - ROLL_FROM) / (end - ROLL_FROM);
+        te += 0.11 - 0.078 * f;                      /* 0.11초 사이에서 0.032초 사이로 */
+    }
+    return te <= end ? te : -1.0;
+}
+
+/* 격파의 "K.O.!": 착지(BOSS_FINISH_MS + BOSS_DIE_LAND_MS)의 쾅 뒤 0.8초. K_KO의 팡파르(2400)보다 앞 */
+#define SND_KO_VOICE_MS 1800
+
+/* 공개의 팡파르는 공개 순간에, 목소리는 첫 두 타격 뒤에(VOICE_AFTER) 얹는다 */
+#define VOICE_AFTER 0.30
+
 void snd_cue_verdict(const round_result_t *r)
 {
-    static double last_t = 1e9, last_te = -1.0;
-    static int tick_k = -1;
+    static double last_t = 1e9;
+    static int roll, reveal_done, voice_done, bonus_done;
     if (!snd_on() || !r) return;
-    double te = fx_end_time(r->t, r->dur);
-    if (r->t < last_t) { last_te = te > 0.1 ? te - 0.06 : -1.0; tick_k = -1; }   /* 새 판정. 도중에 봤으면 지난 것은 내지 않는다 */
+    double te = fx_end_time(r->t, r->dur), k = te > 0.0 && r->t > 0.0 ? te / r->t : 1.0;   /* 판정 시간 / 실제 시간 */
+    if (r->t < last_t) {                             /* 새 판정. 도중에 봤으면 지난 것은 내지 않는다 */
+        roll = 0;
+        while (snd_cue_roll_at(roll) >= 0.0 && snd_cue_roll_at(roll) < te) roll++;
+        reveal_done = voice_done = te > FX_END_REVEAL;
+        bonus_done = fx_end_bonus_shown(te, 4);
+    }
     last_t = r->t;
-    int nb = bonus_lines(r), any = 0;
-    for (int i = 0; i < r->n && i < 8; i++) any |= r->score[i] != 0.0f;
-    /* 점수 세기: 숫자가 구르는 동안 드르륵(한 알마다 높아진다), 멈추면 땡 */
-    double c0 = fx_end_count(last_te, nb), c1 = fx_end_count(te, nb);
-    if (any && c1 > 0.0 && c1 < 1.0) {
-        int k = (int)((te - FX_END_COUNT_AT) / 0.05);
-        if (k > tick_k) { cue(SND_TALLY, 0.0f, 0.5f, (int)(c1 * 12.0), 0); tick_k = k; }
+    int nb = bonus_lines(r), me = r->me >= 0 && r->me < r->n ? r->me : -1, chase = fx_end_chase(r);
+    #define DT(x) (((x) - te) / k * 1000.0)          /* 판정 시간 x까지 남은 실제 ms */
+    for (double at; (at = snd_cue_roll_at(roll)) >= 0.0; roll++) {
+        int d = snd_cue_due(DT(at), SND_OUT_LAT_MS);
+        if (d < 0) break;
+        double f = (at - ROLL_FROM) / (FX_END_REVEAL - ROLL_STOP - ROLL_FROM);
+        snd_play_at(SND_ROLL, 0.0f, (float)(0.3 + 0.6 * f), (int)(f * 5.0), 0, d);
     }
-    if (any && c0 < 1.0 && c1 >= 1.0) cue(SND_TALLY_END, 0.0f, 0.8f, 0, 0);
-    int shown0 = fx_end_bonus_shown(last_te, nb), shown1 = fx_end_bonus_shown(te, nb);
-    if (shown1 > shown0) {
-        cue(SND_BONUS, 0.0f, 0.8f, (shown1 - 1) * 2, 0);        /* 줄마다 한 음씩 높게 */
-        if (shown0 == 0) say(SND_V_BONUS, 1.0f, 0);              /* 첫 줄에 한 번 */
+    /* 보너스 줄: 화면에 한 줄씩 들어오는 때를 앞서 찾아 맞춘다 */
+    for (double x = te; x <= te + 0.15 * k && bonus_done < nb; x += 0.005) {
+        if (fx_end_bonus_shown(x, nb) <= bonus_done) continue;
+        int d = snd_cue_due(DT(x), SND_OUT_LAT_MS);
+        if (d < 0) break;
+        cue_at(SND_BONUS, 0.8f, bonus_done * 2, d);  /* 줄마다 한 음씩 높게 */
+        if (bonus_done == 0) say(SND_V_BONUS, 1.0f, snd_cue_due(DT(x), voice_lead(SND_V_BONUS)) > 0 ? snd_cue_due(DT(x), voice_lead(SND_V_BONUS)) : 0);
+        bonus_done++;
     }
-    int me = r->me >= 0 && r->me < r->n ? r->me : -1, chase = fx_end_chase(r);
-    if (last_te < FX_END_REVEAL && te >= FX_END_REVEAL) {
-        if (me < 0) snd_play(SND_PASS, 0.0f, 0.5f);                /* 관전 */
-        else if (chase) { snd_play(r->passed[me] ? SND_CHASE_SAFE : SND_CHASE_CAUGHT, 0.0f, 1.0f); say(r->passed[me] ? SND_V_SAFE : SND_V_CAUGHT, 1.0f, 0); }
-        else if (fxb_win_on(r)) { snd_play(SND_WIN, 0.0f, 1.0f); say(SND_V_WIN, 1.0f, 0); }
-        else if (!r->passed[me]) { snd_play(SND_LOSE, 0.0f, 0.9f); say(SND_V_LOSE, 1.0f, 0); }
-        else snd_play(SND_PASS, 0.0f, 0.9f);                       /* 비겨서 통과 */
+    /* 공개: 팡파르의 첫 타격이 공개 순간에 */
+    int win = me >= 0 && !chase && fxb_win_on(r), lose = me >= 0 && !chase && !r->passed[me];
+    if (!reveal_done) {
+        int d = snd_cue_due(DT(FX_END_REVEAL), SND_OUT_LAT_MS);
+        if (d >= 0) {
+            int kind = me < 0 ? SND_PASS : chase ? (r->passed[me] ? SND_CHASE_SAFE : SND_CHASE_CAUGHT)
+                     : win ? SND_WIN : lose ? SND_LOSE : SND_PASS;
+            snd_play_at(kind, 0.0f, me < 0 ? 0.5f : 1.0f, 0, 0, d);
+            reveal_done = 1;
+        }
     }
-    /* 이유 한 줄의 때: 부활, 연승, 아슬하게 이김, 기회를 잃음 가운데 하나 */
-    if (me >= 0 && !chase && last_te < FX_END_REASON && te >= FX_END_REASON) {
-        float margin = r->score[me] - r->fly_score;
-        if (r->revived[me]) cue(SND_LIFE_BACK, 0.0f, 0.85f, 0, 0);
-        else if (r->passed[me] && r->streak[me] >= 2) cue(SND_STREAK, 0.0f, 0.8f, 0, 0);
-        else if (r->passed[me] && margin > 0.0f && margin <= 3.0f) cue(SND_STAMP_CLOSE, 0.0f, 0.7f, 0, 0);
-        else if (!r->passed[me]) cue(SND_LIFE_LOST, 0.0f, 0.75f, 0, 0);
+    /* 목소리: 팡파르의 첫 두 타격 뒤에 */
+    int v = me < 0 ? -1 : chase ? (r->passed[me] ? SND_V_SAFE : SND_V_CAUGHT) : win ? SND_V_WIN : lose ? SND_V_LOSE : -1;
+    if (!voice_done && v >= 0) {
+        int d = snd_cue_due(DT(FX_END_REVEAL) + VOICE_AFTER * 1000.0, voice_lead(v));
+        if (d >= 0) { say(v, 1.0f, d); voice_done = 1; }
     }
-    last_te = te;
+    #undef DT
 }
 
 void snd_cue_award(const award_view_t *v, double t)
@@ -424,21 +496,29 @@ void snd_cue_award(const award_view_t *v, double t)
     }
 }
 
-void snd_cue_champ(int c)
+/* 1등 발표: tc는 장면의 시간(초). 틱 i(0.05초마다)의 북채, 쾅(FXB_CHAMP_HIT, 하얀 화면)과 "Winner!", 우승 팡파르를
+ * 그 틱이 화면에 뜨는 순간에 들리게 앞서 넣는다 */
+void snd_cue_champ(double tc)
 {
-    static int last = -1;
-    if (!snd_on() || c < 0) return;
-    if (c < last) last = -1;                         /* 새 발표 */
-    int from = last + 1 > c - 2 ? last + 1 : c - 2;  /* 건너뛴 틱은 두 틱까지만 따라잡는다(도중에 봤으면 한꺼번에 치지 않는다) */
-    for (int i = from; i <= c; i++) {
-        int h = fxb_drum_hit(i);                     /* 북채 그림과 같은 함수: 1 왼쪽, 2 오른쪽, 3 둘이 함께 */
-        if (h == 1 || h == 3) snd_play(SND_DRUM, -0.35f, h == 3 ? 1.0f : 0.8f);
-        if (h == 2 || h == 3) snd_play(SND_DRUM, 0.35f, h == 3 ? 1.0f : 0.8f);
-        if (i == FXB_CHAMP_HIT) snd_play(SND_CRASH, 0.0f, 1.0f);          /* 한 틱 하얀 화면 */
-        if (i == FXB_CHAMP_HIT + 1) say(SND_V_CHAMP, 1.0f, 0);            /* 쾅 직후 "최종 일등!" */
-        if (i == FXB_CHAMP_HIT + 2) snd_play(SND_CHAMP, 0.0f, 1.0f);
+    static double last = 1e9;
+    static int next = 0;
+    if (!snd_on() || tc < 0.0 || fxb_champ_tick(tc) < 0) { last = 1e9; return; }
+    if (tc < last) next = (int)ceil(tc * 20.0 - 1e-6) < 0 ? 0 : (int)ceil(tc * 20.0 - 1e-6);   /* 새 발표. 지난 틱은 내지 않는다 */
+    last = tc;
+    for (; next < FXB_CHAMP_TICKS; next++) {
+        double dt = (next * 0.05 - tc) * 1000.0;
+        int lead = next == FXB_CHAMP_HIT ? voice_lead(SND_V_CHAMP) : SND_OUT_LAT_MS;
+        if (snd_cue_due(dt, lead) < 0) break;
+        int d = dt > SND_OUT_LAT_MS ? (int)lrint(dt - SND_OUT_LAT_MS) : 0;   /* 목소리 때문에 일찍 넣었으면 그만큼 늦춘다 */
+        int h = fxb_drum_hit(next);                  /* 북채 그림과 같은 함수: 1 왼쪽, 2 오른쪽, 3 둘이 함께 */
+        if (h == 1 || h == 3) snd_play_at(SND_DRUM, -0.35f, h == 3 ? 1.0f : 0.8f, 0, 0, d);
+        if (h == 2 || h == 3) snd_play_at(SND_DRUM, 0.35f, h == 3 ? 1.0f : 0.8f, 0, 0, d);
+        if (next == FXB_CHAMP_HIT) {                 /* 한 틱 하얀 화면: 쾅과 "Winner!" */
+            snd_play_at(SND_CRASH, 0.0f, 1.0f, 0, 0, d);
+            say(SND_V_CHAMP, 1.0f, snd_cue_due(dt, voice_lead(SND_V_CHAMP)));
+        }
+        if (next == FXB_CHAMP_HIT + 2) snd_play_at(SND_CHAMP, 0.0f, 1.0f, 0, 0, d);
     }
-    last = c;
 }
 
 /* ---- 내 조작 ---- */
@@ -472,7 +552,7 @@ void snd_cue_key(int code)
     case SND_PAL_BOAT:
         if (left || right) {                         /* 왼쪽 노는 왼쪽에서, 오른쪽 노는 오른쪽에서 */
             int64_t now = mono_ms();
-            if (act_ok(3, 60)) cue(now - oar_at < OAR_EARLY_MS ? SND_OAR_MISS : SND_OAR, left ? -0.7f : 0.7f, 0.8f, 0, 0);
+            if (act_ok(3, 60)) cue(now - oar_at < OAR_EARLY_MS ? SND_OAR_MISS : SND_OAR, left ? -0.7f : 0.7f, 1.0f, left ? -2 : 1, 0);   /* 왼쪽 노는 조금 낮게 */
             oar_at = now;
         } else if (code == 'w' && act_ok(4, 200)) cue(SND_SPLASH, 0.0f, 0.8f, 0, 0);
         else if (code == 'f' && act_ok(5, 200)) cue(SND_FRUIT, 0.0f, 0.8f, 0, 0);
@@ -580,8 +660,16 @@ void snd_cue_boss(const boss_snap_t *b, int me, uint16_t look, float wave_r)
         my_sneak = b->p[me].sneak;
     }
     if (b->outcome != last_outcome) {
-        if (b->outcome == BOSS_PLAYERS_WIN) { snd_play(SND_KO, 0.0f, 1.0f); say(SND_V_KO, 1.0f, BOSS_FINISH_MS); }   /* 결정타 정지 뒤 쾅 */
-        else if (b->outcome == BOSS_FLY_WINS) { snd_play(SND_DEFEAT, 0.0f, 1.0f); say(SND_V_DEFEAT, 1.0f, BOSS_LOSE_WAIT); }
+        /* 화면: 결정타 정지(BOSS_FINISH_MS) 뒤 하얀 번쩍과 격파. 졌으면 BOSS_LOSE_WAIT 뒤(모두 쓰러져 끝났으면 정지 뒤에 그만큼)
+         * "졌어요..." 글자. 쾅(K_KO 안에서 출력 지연만큼 앞당김)과 목소리를 그 순간에 맞춘다 */
+        if (b->outcome == BOSS_PLAYERS_WIN) {
+            snd_play(SND_KO, 0.0f, 1.0f);
+            say(SND_V_KO, 1.0f, SND_KO_VOICE_MS - voice_lead(SND_V_KO));   /* 착지의 쾅이 잦아든 뒤, 팡파르 앞 */
+        } else if (b->outcome == BOSS_FLY_WINS) {
+            int show = BOSS_LOSE_WAIT + (boss_view_finisher(b) != BOSS_FINISH_NONE ? BOSS_FINISH_MS : 0);
+            snd_play_at(SND_DEFEAT, 0.0f, 1.0f, 0, 0, show - SND_OUT_LAT_MS);
+            say(SND_V_DEFEAT, 1.0f, show - voice_lead(SND_V_DEFEAT));
+        }
         last_outcome = b->outcome;
     }
 }

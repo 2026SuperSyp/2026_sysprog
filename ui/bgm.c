@@ -1175,14 +1175,8 @@ bgm_cmd_t bgm_pick(const bgm_scene_t *s)
         c.level = over || s->last10 ? 2 : s->fever ? 1 : 0;
         break;
     case BGM_S_VERDICT:
-        /* 점수를 세는 동안(보너스 줄의 딩)은 낮게, 공개(이김, 짐 효과음) 직후 1.2초도 낮게 */
-        if (s->result == 1 || s->result == 2) {
-            c.track = s->result == 1 ? BGM_WIN : BGM_LOSE;
-            c.gain = s->since < 1.2 ? 0.45f : 1.0f;
-        } else {
-            c.track = BGM_JUDGE;
-            c.gain = s->result == 3 ? 0.8f : 0.55f;
-        }
+        /* 판정은 효과음이 맡는다(ui/snd_cue.c: 끝 신호 뒤 두구두구, 공개의 팡파르, 목소리). 곡이 겹쳐 묻히지 않게 끈다 */
+        c.track = BGM_NONE;
         break;
     case BGM_S_AWARD: c.track = BGM_AWARD; c.gain = 0.75f; break;            /* 받는 사람마다의 "짠"을 받친다 */
     case BGM_S_GATE_GO: c.track = BGM_GATE_GO; break;
@@ -1190,7 +1184,7 @@ bgm_cmd_t bgm_pick(const bgm_scene_t *s)
     case BGM_S_WARN: c.track = BGM_WARN; break;
     case BGM_S_BOSS_HELP: c.track = BGM_FIGHT; c.var = BGM_V_PULSE; break;
     case BGM_S_FIGHT:
-        if (s->outcome == 1) { c.track = BGM_BOSS_WIN; c.gain = s->since < 2.0 ? 0.3f : 1.0f; }      /* 격파의 쾅과 팡파르 */
+        if (s->outcome == 1) { c.track = BGM_BOSS_WIN; c.gain = s->since < 3.6 ? 0.3f : 1.0f; }      /* 쓰러짐의 부우웅과 쾅, K.O.!, 팡파르(3.5초) */
         else if (s->outcome == 2) { c.track = BGM_BOSS_LOSE; c.gain = s->since < 1.5 ? 0.5f : 1.0f; }
         else { c.track = BGM_FIGHT; c.level = s->fly_hp < 0.15f ? 2 : s->fly_hp < 0.4f ? 1 : 0; }
         break;

@@ -61,14 +61,10 @@ enum {
     SND_WIPE,          /* 화면이 넘어가는 쓸림 */
     SND_JOIN,          /* 로비: 누가 들어옴 */
     SND_READY,         /* 로비, 규칙 카드: 다른 사람이 준비함 */
-    SND_TALLY,         /* 판정: 점수가 세어 올라가는 드르륵의 한 알 */
-    SND_TALLY_END,     /* 판정: 세기가 멈춤(땡) */
+    SND_ROLL,          /* 판정: 끝 신호 뒤 공개 직전까지 점점 빨라지는 두구두구의 한 타 */
     SND_STAMP_GOOD,    /* 도장 "좋아!" */
     SND_STAMP_PERFECT, /* 도장 "PERFECT" */
     SND_STAMP_CLOSE,   /* 도장 "아슬!", "접전!" */
-    SND_STREAK,        /* 연승 */
-    SND_LIFE_LOST,     /* 판정: 기회를 잃음 */
-    SND_LIFE_BACK,     /* 판정: 부활(기회를 되찾음) */
     SND_OVERTIME,      /* 연장전 시작 */
     SND_GATE_GO,       /* 갈림길: 보스전 진출! */
     SND_GATE_FAIL,     /* 갈림길: 보스전 실패 */
@@ -150,9 +146,15 @@ void snd_play(int kind, float pan, float gain);
 /* snd_play에 더해: step은 음 높이를 반음 단위로 올리고 내림(-24~24. 연속 득점이 음계를 타고 오를 때),
  * lvl은 세기(0~3. 클수록 화려한 음이 더 붙는다) */
 void snd_play_ex(int kind, float pan, float gain, int step, int lvl);
+/* snd_play_ex를 delay_ms(2550까지) 늦춰서. 화면의 사건보다 조금 앞서 불러 그 순간에 맞춰 들리게 할 때 쓴다 */
+void snd_play_at(int kind, float pan, float gain, int step, int lvl, int delay_ms);
+/* 소리를 넣은 때부터 스피커에서 들리기까지(ms): WSLg의 PulseAudio가 정한 버퍼(tlength 40ms)와 장치 쪽 지연(20ms),
+ * build/logs/sound.log의 "버퍼 tlength 7056(40.0ms) ... 장치 쪽 지연 20.0ms". 화면 사건에 맞출 소리는 이만큼 앞서 낸다 */
+#define SND_OUT_LAT_MS 60
+int  snd_voice_onset_ms(int v);     /* 조각의 말소리가 시작하는 자리(ms. 앞머리의 숨, 약한 자음) */
 
 /* 목소리의 말 */
-enum { SND_V_READY, SND_V_GO, SND_V_FEVER, SND_V_TIMEUP, SND_V_FINISH, SND_V_PERFECT, SND_V_WARNING, SND_V_COMBO, SND_V_BONUS,
+enum { SND_V_READY, SND_V_THREE, SND_V_TWO, SND_V_ONE, SND_V_GO, SND_V_FEVER, SND_V_TIMEUP, SND_V_FINISH, SND_V_PERFECT, SND_V_WARNING, SND_V_COMBO, SND_V_BONUS,
        SND_V_WIN, SND_V_LOSE, SND_V_GATE, SND_V_KO, SND_V_DEFEAT, SND_V_SAFE, SND_V_CAUGHT, SND_V_CHAMP, SND_V_N };
 const char *snd_voice_file(int v);   /* 조각 파일의 이름("ready") */
 const char *snd_voice_text(int v);   /* 하는 말("Ready") */
@@ -265,6 +267,7 @@ void snd_mix_start(snd_mix_t *m, int kind, float pan, float gain);   /* 그 종�
  * 맞는 음만 넣는다. 갈래의 음량을 곱한다. 같은 종류를 방금(40ms 안) 냈거나 동시에 나는 소리가 한도이고 이것이 더
  * 중요하지 않으면 내지 않고 0을 돌려준다(더 중요하면 가장 덜 중요한 소리를 끊는다) */
 int  snd_mix_play(snd_mix_t *m, int kind, float pan, float gain, int step, int lvl);
+int  snd_mix_play_at(snd_mix_t *m, int kind, float pan, float gain, int step, int lvl, int delay_ms);   /* delay_ms 뒤에 */
 void snd_mix_buzz(snd_mix_t *m, float pan, float gain, float pitch);
 void snd_mix_render(snd_mix_t *m, int16_t *out, int frames);        /* 좌우가 번갈아 놓인 frames쌍 */
 int  snd_mix_busy(const snd_mix_t *m);                              /* 아직 나오는(또는 나올) 음의 수 */
@@ -292,8 +295,11 @@ int  snd_mix_saying(const snd_mix_t *m);                            /* 말이 �
 /* 게임 쪽 스레드들이 넣고 소리 스레드가 꺼내는 고리. 넣는 쪽이 여럿이어도 된다(넣는 동안 다른 쪽은 버리고 돌아간다) */
 #define SND_RING 64
 typedef struct { uint8_t kind; int8_t pan; uint8_t gain; int8_t step; uint8_t lvl, pad[3]; } snd_req_t;   /* pan: -100~100, gain: 0~255 */
-/* 목소리의 요청은 kind가 SND_REQ_VOICE + 말이고, step은 높이(백분율로 100에서 더한 값), pad[0]은 늦출 시간(10ms 단위) */
+/* 효과음의 요청은 pad[0]이 늦출 시간(10ms 단위). 목소리의 요청은 kind가 SND_REQ_VOICE + 말이고, step은 높이(백분율로 100에서 더한 값), pad[0]은 늦출 시간(10ms 단위) */
 #define SND_REQ_VOICE 200
+/* 검사용: 소리 스레드 없이 켠 것처럼 하고(목소리 조각도 읽는다) 넣은 요청을 꺼내 본다 */
+void snd_test_capture(void);
+int  snd_test_pop(snd_req_t *r);
 /* 한 번에 꺼낸 요청들을 낸다: 같은 종류는 가장 큰 것 하나만, 중요한 차례로 SND_BATCH_FULL개는 제 크기로,
  * SND_BATCH_MAX개까지는 0.6배로, 나머지는 버린다. 낸 수를 돌려준다(q의 차례는 바뀐다) */
 int  snd_mix_batch(snd_mix_t *m, snd_req_t *q, int n);

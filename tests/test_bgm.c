@@ -246,10 +246,11 @@ static void test_off(void)
 
 static void test_pick(void)
 {
-    /* 모든 화면에 곡이 있다 */
+    /* 판정(효과음이 맡는다)을 빼고 모든 화면에 곡이 있다 */
     for (int sc = 0; sc < BGM_S_N; sc++)
         for (int r = 0; r < 4; r++)
             for (int o = 0; o < 3; o++) {
+                if (sc == BGM_S_VERDICT) continue;
                 bgm_scene_t s = { .screen = sc, .title = "돌 피하기", .result = r, .outcome = o, .since = 0.5, .fly_hp = 0.5f };
                 bgm_cmd_t c = bgm_pick(&s);
                 T_CHECK(c.track > BGM_NONE && c.track < BGM_N);
@@ -280,20 +281,11 @@ static void test_pick(void)
     T_EQ_INT(bgm_pick(&s).level, 1);
     s.last10 = 1;
     T_EQ_INT(bgm_pick(&s).level, 2);
-    /* 판정: 점수를 세는 동안은 낮게, 이김과 짐은 다른 곡, 공개 직후에는 낮게 */
-    s = (bgm_scene_t){ .screen = BGM_S_VERDICT, .result = 0 };
-    c = bgm_pick(&s);
-    T_EQ_INT(c.track, BGM_JUDGE);
-    T_CHECK(c.gain < 0.7f);
-    s.result = 1;
-    s.since = 0.2;
-    c = bgm_pick(&s);
-    T_EQ_INT(c.track, BGM_WIN);
-    T_CHECK(c.gain < 0.6f);
-    s.since = 3.0;
-    T_CHECK(bgm_pick(&s).gain == 1.0f);
-    s.result = 2;
-    T_EQ_INT(bgm_pick(&s).track, BGM_LOSE);
+    /* 판정: 두구두구와 팡파르, 목소리는 효과음(ui/snd_cue.c)이 맡고 곡은 끈다(겹쳐 묻히지 않게) */
+    for (int r = 0; r < 4; r++) {
+        s = (bgm_scene_t){ .screen = BGM_S_VERDICT, .result = r, .since = 0.2 };
+        T_EQ_INT(bgm_pick(&s).track, BGM_NONE);
+    }
     /* 1등 발표: 북 동안은 타악 없는 곡을 낮게, 쾅 뒤 잠시 랭킹 곡을 낮게, 그다음 되돌린다 */
     s = (bgm_scene_t){ .screen = BGM_S_CHAMP, .since = -0.5 };
     c = bgm_pick(&s);
