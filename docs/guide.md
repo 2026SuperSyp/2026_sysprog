@@ -193,7 +193,7 @@
 - 창 크기가 바뀌면 SIGWINCH로 알아채고, 랭킹 파일은 fsync와 rename으로 전원이 나가도 남게 쓴다.
 - 서버 찾기: `client --host=auto`가 같은 망에 UDP 브로드캐스트로 물어 서버의 주소를 알아낸다. 주소를 몰라도 된다.
 - 관리 창구: 서버가 뜨면 `/tmp/ssp_ctl_포트`라는 이름 있는 파이프가 생긴다. 다른 터미널에서 `echo status > /tmp/ssp_ctl_4620`처럼 쓴다. 명령은 `status`(상태를 로그에), `boss`(보스전으로 건너뜀), `lobby`(로비로), `quit`(끝냄)이다.
-- 데몬: `server --daemon [--log=파일] [--pid=파일]`은 터미널에서 떨어져 뒤에서 돈다. 로그는 `build/logs/server.log`, pid는 `build/server.pid`에 있다. 끝내려면 `echo quit > /tmp/ssp_ctl_포트` 또는 `kill $(cat build/server.pid)`.
+- 데몬: `server --daemon [--log=파일] [--pid=파일]`은 터미널에서 떨어져 뒤에서 돈다. 로그는 `build/logs/server.log`, pid는 `build/server.pid`에 있다(폴더가 없으면 만든다). 데몬이 포트를 열고 준비를 마친 뒤에 명령이 0으로 끝나고, 로그나 pid 파일, 포트를 열지 못하면 까닭을 찍고 1로 끝난다(pid 파일은 남기지 않는다). 데몬이 끝나면 pid 파일을 지운다. 끝내려면 `echo quit > /tmp/ssp_ctl_포트` 또는 `kill $(cat build/server.pid)`.
 - 서버의 틱은 주기 타이머(setitimer, SIGALRM)가 박자를 준다. 한 판이 끝나면 쓴 CPU 시간과 메모리(getrusage)를 로그에 찍는다. `server --nice=N`은 우선순위를 낮춘다.
 
 ## 11/24에 바뀐 것 (스테이지를 만드는 사람은 꼭 읽기)
@@ -253,7 +253,7 @@ cd ~/2026_sysprog
 | `make bot STAGE=example` | 화면 없이 여러 판을 돌려 검사한다. "통과"가 나와야 한다 |
 | `make screen SCREEN=lobby CASE=2` | 화면 하나를 예시 상태로 띄운다(`lobby`, `result`, `ranking`, `spectate`). 아무 키나 누르면 끝난다 |
 | `make log STAGE=example` | 스테이지의 `printf` 출력과 경고를 본다 |
-| `make test-fail` | 서버가 고장 상황을 버티는지 본다(스테이지 죽이기, 접속 끊기, 잘못된 메시지, 남은 시간 넘기기 등 11가지). 서버 코드를 고친 뒤에 돌린다 |
+| `make test-fail` | 서버가 고장 상황을 버티는지 본다(스테이지 죽이기, 접속 끊기, 잘못된 메시지, 남은 시간 넘기기, 데몬으로 뜨기 등 12가지). 서버 코드를 고친 뒤에 돌린다 |
 | `make termbench` | 이 터미널이 초당 20장을 따라오는지 잰다. 도는 동안 마우스를 움직이면 마우스 보고도 확인한다 |
 | `make run STAGE=example BRAIN=real` | 진짜 초파리 뇌 배선으로 돌린다. 아래 "진짜 뇌"의 준비를 먼저 한다 |
 | `make test-stage STAGE=example` | 그 스테이지가 서버에서도 도는지 본다(서버와 봇 2명으로 2라운드). 올리기 전에 돌린다. `BRAIN=real`도 된다 |
