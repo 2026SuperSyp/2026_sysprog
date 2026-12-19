@@ -628,51 +628,81 @@ static void ilcheongdam(canvas_t *cv, const cam_t *c, float cz, int night)
     }
 }
 
-/* 본관: 왼쪽 x0..x1에 앞면이 z(카메라 쪽)인 건물 */
 /* 카메라 쪽 앞면이 zface인 상자(깊이 depth만큼 카메라 반대쪽으로) */
 static void solid_f(canvas_t *cv, const cam_t *c, float x0, float x1, float y0, float y1, float zface, float depth, color_t front, color_t side)
 {
     solid(cv, c, x0, x1, y0, y1, c->back ? zface - depth : zface, depth, front, side);
 }
 
+/* 본관(사진으로 맞춤): 회색~베이지의 거친 화강암. 가운데 현관이 가장 높고 앞으로 나와 있다: 넓은 돌계단 위에 3~4층 높이의 가늘고
+ * 높은 네모 돌기둥 여섯(칸 다섯, 사이는 어두운 유리), 그 위에 낮고 넓은 삼각 지붕과 가운데 둥근 교표 자리. 현관 뒤에는 세로 창이
+ * 촘촘한 둥근 원통 위에 낮고 넓은 녹청색 돔과 작은 꼭지. 양 날개는 3~4층, 짙은 남색 유리창이 세로 돌 띠 사이에 촘촘해 세로 줄무늬가
+ * 강하고 옥상선이 평평하다. 앞에는 잿빛의 큰 입체 글자 KNU, 둥글게 다듬은 나무, 깃대 둘. 통로의 왼쪽에 앞면이 카메라를 보게 놓는다 */
+#define BONGWAN_Z (2.0f * seg_len + 4.0f)   /* 가: 정문 구간에 들어서자마자 왼쪽에 */
 static void bongwan(canvas_t *cv, const cam_t *c, float z, int night)
 {
-    const float x0 = -13.0f, x1 = -3.4f, cxm = (x0 + x1) * 0.5f;
+    const float cxm = -9.0f, pw = 2.4f;                      /* 현관의 가운데와 반폭 */
+    const float wing = 6.5f, wh = 2.4f, ph = 3.0f;           /* 날개의 길이와 높이, 현관 기둥의 높이 */
+    float toward = c->back ? 1.0f : -1.0f;                   /* 카메라 쪽(앞)으로 */
     float d = dep(c, z);
-    if (d < 0.6f || d > VIEW_FAR + 4.0f) return;
-    color_t stone = night ? C_GRAY2 : C_GRAY3, dark = night ? C_GRAY1 : C_GRAY2;
-    blob(cv, c, cxm, 4.9f, dep(c, c->back ? z - 2.5f : z + 2.5f), 1.1f, 0.85f, C_GOOD, C_CYAN, C_GREEN, 11);   /* 청록 돔(뒤쪽 지붕 위) */
-    box(cv, c, cxm - 0.25f, cxm + 0.25f, 4.2f, 4.6f, dep(c, c->back ? z - 2.5f : z + 2.5f), dark);
-    for (int s = -1; s <= 1; s += 2) {                       /* 좌우의 긴 날개와 짙은 창 */
-        float a = s < 0 ? x0 : cxm + 1.9f, b = s < 0 ? cxm - 1.9f : x1;
-        solid_f(cv, c, a, b, 0.0f, 3.4f, z, 2.0f, stone, dark);
-        box(cv, c, a, b, 3.25f, 3.4f, d, dark);
-        for (int row = 0; row < 3; row++)
-            for (float wx = a + 0.35f; wx < b - 0.4f; wx += 0.75f) {
-                color_t win = night ? ((hsh2((int)(wx * 10.0f), row) % 3u) ? C_WARN : C_BG) : C_BG;
-                box(cv, c, wx, wx + 0.38f, 0.5f + (float)row * 0.95f, 1.1f + (float)row * 0.95f, d, win);
-            }
+    if (d < 0.6f || d > VIEW_FAR + 6.0f) return;
+    color_t stone = night ? C_GRAY2 : C_GRAY3, light = night ? C_GRAY3 : C_WEB, dark = night ? C_GRAY1 : C_GRAY2;
+    color_t glass = night ? C_BG : C_GRAY1;
+    /* 돔: 현관 뒤의 원통(세로 창이 촘촘)과 그 위의 낮고 넓은 녹청 돔, 작은 꼭지 */
+    float zd = z - toward * 3.0f, dd = dep(c, zd);
+    if (dd > 0.6f) {
+        box(cv, c, cxm - 1.7f, cxm + 1.7f, ph, ph + 1.1f, dd, stone);
+        for (float x = cxm - 1.55f; x < cxm + 1.5f; x += 0.38f) box(cv, c, x, x + 0.2f, ph + 0.45f, ph + 0.95f, dd, night ? C_WARN : glass);
+        blob(cv, c, cxm, ph + 1.15f, dd, 2.0f, 0.85f, C_GOOD, C_CYAN, C_GREEN, 13);
+        box(cv, c, cxm - 2.0f, cxm + 2.0f, ph + 1.05f, ph + 1.15f, dd, C_GREEN);
+        box(cv, c, cxm - 0.1f, cxm + 0.1f, ph + 1.95f, ph + 2.25f, dd, dark);   /* 꼭지 */
     }
-    /* 가운데 현관: 안쪽 벽, 높은 사각 기둥 여섯, 위의 가로대와 삼각 지붕 */
-    float zp = c->back ? z + 0.6f : z - 0.6f, dp = dep(c, zp);
-    solid_f(cv, c, cxm - 1.9f, cxm + 1.9f, 0.0f, 3.8f, z, 1.0f, dark, dark);
-    box(cv, c, cxm - 0.5f, cxm + 0.5f, 0.4f, 1.8f, d, night ? C_WARN : C_BG);   /* 정문(밤에는 불빛) */
+    /* 양 날개: 세로 돌 띠 사이의 짙은 유리, 층마다 가로 띠, 평평한 옥상선 */
+    for (int s = -1; s <= 1; s += 2) {
+        float a = s < 0 ? cxm - pw - wing : cxm + pw, b = s < 0 ? cxm - pw : cxm + pw + wing * 0.55f;   /* 오른쪽 날개는 길 앞에서 끊는다 */
+        solid_f(cv, c, a, b, 0.0f, wh, z, 2.5f, stone, dark);
+        for (float x = a + 0.15f; x < b - 0.3f; x += 0.6f)
+            box(cv, c, x, x + 0.36f, 0.3f, wh - 0.3f, d, night && (hsh2((int)(x * 10.0f), 1) % 3u) == 0 ? C_WARN : glass);
+        for (int fl = 1; fl < 3; fl++) box(cv, c, a, b, 0.3f + (float)fl * 0.6f - 0.05f, 0.3f + (float)fl * 0.6f + 0.05f, d, stone);
+        box(cv, c, a, b, wh - 0.2f, wh, d, light);
+    }
+    /* 현관: 앞으로 나온 몸체와 어두운 유리, 높은 네모 돌기둥 여섯, 가로대와 낮고 넓은 삼각 지붕, 교표 자리 */
+    float zp = z + toward * 1.2f, dp = dep(c, zp);
+    solid_f(cv, c, cxm - pw, cxm + pw, 0.0f, ph + 0.4f, z, 1.0f, dark, dark);
+    box(cv, c, cxm - pw + 0.2f, cxm + pw - 0.2f, 0.7f, ph - 0.1f, d, night ? C_WARN : glass);
     for (int i = 0; i < 6; i++) {
-        float px = cxm - 1.7f + (float)i * 0.66f;
-        solid_f(cv, c, px, px + 0.3f, 0.45f, 3.6f, zp, 0.3f, night ? C_GRAY3 : C_WEB, stone);
+        float px = cxm - pw + 0.1f + (float)i * ((2.0f * pw - 0.5f) / 5.0f);
+        solid_f(cv, c, px, px + 0.32f, 0.7f, ph, zp, 0.35f, light, stone);
     }
-    solid_f(cv, c, cxm - 2.0f, cxm + 2.0f, 3.6f, 3.9f, zp, 1.2f, stone, dark);
-    for (int k = 0; k < 5; k++) {                            /* 삼각 지붕: 위로 갈수록 좁은 층 */
-        float w = 2.0f * (1.0f - (float)k / 5.0f);
-        box(cv, c, cxm - w, cxm + w, 3.9f + (float)k * 0.16f, 4.06f + (float)k * 0.16f, dp, k == 0 ? dark : (night ? C_GRAY3 : C_WEB));
+    solid_f(cv, c, cxm - pw - 0.15f, cxm + pw + 0.15f, ph, ph + 0.4f, zp, 1.3f, light, stone);
+    for (int k = 0; k < 6; k++) {                            /* 낮고 넓은 삼각 지붕 */
+        float w = (pw + 0.15f) * (1.0f - (float)k / 6.0f), y = ph + 0.4f + (float)k * 0.12f;
+        box(cv, c, cxm - w, cxm + w, y, y + 0.13f, dp, k == 0 ? stone : light);
     }
-    for (int k = 0; k < 3; k++) {                            /* 넓은 계단 */
-        float zs = c->back ? zp + 0.35f * (float)(k + 1) : zp - 0.35f * (float)(k + 1);
-        solid_f(cv, c, cxm - 2.4f - 0.2f * (float)k, cxm + 2.4f + 0.2f * (float)k, 0.0f, 0.45f - 0.15f * (float)k, zs, 0.35f, k % 2 ? stone : C_WEB, dark);
+    blob(cv, c, cxm, ph + 0.62f, dp - 0.05f, 0.17f, 0.17f, dark, C_NONE, dark, 3);   /* 교표 자리(둥근 무늬) */
+    for (int k = 0; k < 4; k++) {                            /* 넓은 돌계단 */
+        float zs = zp + toward * 0.3f * (float)(k + 1);
+        solid_f(cv, c, cxm - pw - 0.5f - 0.3f * (float)k, cxm + pw + 0.5f + 0.3f * (float)k, 0.0f, 0.7f - 0.17f * (float)k, zs, 0.3f,
+                k % 2 ? stone : light, dark);
     }
-    /* 앞 잔디밭의 돌 글자 */
-    float zl = c->back ? z + 4.0f : z - 4.0f, dl = dep(c, zl);
-    if (dl > 0.6f) word3d(cv, c, "KNU", cxm, 0.15f, dl, 0.36f, night ? C_GRAY3 : C_WHITE, C_GRAY2);   /* 사람 키보다 큰 은빛 글자 */
+    /* 앞: 깃대 둘, 둥글게 다듬은 나무, 잿빛의 큰 입체 글자 KNU */
+    float zf = zp + toward * 2.4f, df = dep(c, zf);
+    if (df > 0.6f)
+        for (int s = -1; s <= 1; s += 2) {
+            float fxp = cxm + (float)s * (pw + 1.0f);
+            box(cv, c, fxp - 0.04f, fxp + 0.04f, 0.0f, 3.8f, df, C_WHITE);
+            box(cv, c, fxp + 0.04f, fxp + 0.75f, 3.3f, 3.75f, df, s < 0 ? C_WHITE : C_RED);
+            if (s < 0) blob(cv, c, fxp + 0.4f, 3.52f, df - 0.01f, 0.12f, 0.12f, C_RED, C_NONE, C_BLUE, 1);
+        }
+    for (int t = 0; t < 4; t++) {
+        float tz = zp + toward * (1.6f + 0.9f * (float)(t & 1)), tx = cxm + (t < 2 ? -pw - 2.2f : pw + 2.0f) + (float)(t & 1) * 0.8f, td = dep(c, tz);
+        if (td > 0.6f) blob(cv, c, tx, 0.55f, td, 0.6f, 0.55f, C_GREEN, C_GOOD, C_GREEN, (uint32_t)(t + 20));
+    }
+    float zl = zp + toward * 4.2f, dl = dep(c, zl);
+    if (dl > 0.6f) {
+        box(cv, c, cxm - 2.8f, cxm + 2.8f, 0.0f, 0.35f, dl, dark);   /* 글자 받침돌 */
+        word3d(cv, c, "KNU", cxm, 0.35f, dl, 0.42f, night ? C_GRAY3 : C_WEB, C_GRAY1);
+    }
 }
 
 /* ---- 가: 낮의 캠퍼스 길 ---- */
@@ -720,7 +750,7 @@ static color_t wall_a(float v, float u)
 static void props_a(canvas_t *cv, const cam_t *c)
 {
     /* 정문: 돌기둥 둘과 위의 보, 그 위에 선 붉은 글자 KNU */
-    float gz = look == 1 ? 2.0f * seg_len + 30.0f : 30.0f, dz = dep(c, gz);   /* 정면 구도에서는 판의 끝 무렵에 정문을 나선다 */
+    float gz = look == 1 ? 2.0f * seg_len + 40.0f : 30.0f, dz = dep(c, gz);   /* 정면 구도에서는 판의 끝 무렵에 정문을 나선다 */
     if (dz > 0.6f && dz < VIEW_FAR) {
         for (int s = -1; s <= 1; s += 2) {
             float x0 = s < 0 ? -3.7f : 2.5f;
@@ -748,7 +778,7 @@ static void props_a(canvas_t *cv, const cam_t *c)
                 solid(cv, c, lx - 0.2f, lx + 0.2f, 2.9f, 3.15f, z, 0.2f, C_WHITE, C_GRAY3);
             }
             if (s == 2 && side < 0) continue;                /* 연못 쪽 */
-            if (i % 3 == 1) {                                /* 둥근 나무 */
+            if (i % 3 == 1 && !(side < 0 && fabsf(z - BONGWAN_Z) < 12.0f)) {   /* 둥근 나무(본관 앞은 비운다) */
                 float tx = (float)side * (3.8f + (float)(h % 4u) * 0.3f);
                 solid(cv, c, tx - 0.15f, tx + 0.15f, 0.0f, 1.6f, z, 0.25f, C_BROWN, C_FLY_BODY);
                 blob(cv, c, tx, 2.4f, d, 1.1f, 1.05f, C_GREEN, C_GOOD, C_GREEN, h);
@@ -764,7 +794,7 @@ static void props_a(canvas_t *cv, const cam_t *c)
     {   /* 일청담과 본관(정문 구간에서 정문을 나서기 전) */
         float zs[2];
         for (int i = 0, n = pond_list(zs); i < n; i++) ilcheongdam(cv, c, zs[i], 0);
-        bongwan(cv, c, 2.0f * seg_len + 12.0f, 0);
+        bongwan(cv, c, BONGWAN_Z, 0);
     }
     if (seg_at(wat(c, 4.0f)) == 1)                            /* 떨어지는 꽃잎(화면 자리) */
         for (int j = 0; j < 16; j++) {
