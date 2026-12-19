@@ -2,10 +2,9 @@
  *
  * 그리는 것은 boss_view.c와 같다. 다른 점은 색과 해상도가 넉넉하다는 것이다. 그래서
  *   - 3D 화면이 그림 전체를 쓰고, 상태 표시는 그 위에 작게 띄운다(둠 같은 1인칭 게임의 배치).
- *   - 벽과 바닥에 무늬를 넣고(돌, 널빤지, 타일), 멀수록 어둠에 묻히게 한다. 무늬는 그림 파일이 아니라 식으로 만든다.
- *     돌과 나무와 타일에는 결(자리마다 정해진 무늬를 여러 크기로 겹친 것), 깨진 금, 모서리의 입체감(위와 왼쪽은
- *     밝게, 아래와 오른쪽은 어둡게)을 넣는다. 무늬는 벽과 바닥의 자리에 붙어 있어서 움직여도 따라 움직인다.
- *     화면 가운데가 조금 더 밝다(손전등처럼).
+ *   - 맵이 셋(경북대 IT대학 강의실, 일청담 광장, 밤의 IT대학 실습실, boss_arena_look.inc)이다. 방의 구조는 같고
+ *     벽과 바닥과 천장(하늘)의 무늬, 창 밖의 풍경, 교표와 KNU, 큰 화면의 초파리 뇌를 맵마다 식으로 칠한다(그림 파일을
+ *     쓰지 않는다). 무늬는 벽과 바닥의 자리에 붙어 있어서 움직여도 따라 움직이고, 멀수록 그 맵의 안개 색에 묻힌다.
  *   - 바닥과 천장은 줄마다 "그 줄이 눈에서 얼마나 먼가"를 구해 픽셀이 가리키는 바닥의 자리를 찾는다(바닥 캐스팅).
  *   - 가장자리는 픽셀이 덮인 만큼만 칠한다. 벽의 위아래 끝, 초파리와 참가자의 윤곽, 상태 표시의 도형이 모두 그렇다.
  *   - 초파리와 다른 참가자는 타원체, 둥근 막대, 얇은 판 수십 개로 된 둥근 모형이다. 화면의 점마다 선을 그어 닿는
@@ -26,6 +25,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -33,15 +33,15 @@
 #define TWO_PI      6.2831853f
 #define UNIT_PER_W  (104.0f / 240.0f)    /* 거리 1에 있는 벽의 높이 = 화면 너비 x 이 값(boss_view.c와 같다) */
 #define CELL        12.0f            /* 글자 한 칸의 크기(U) */
-#define FOG_K       0.075f           /* 멀수록 어둠에 묻히는 빠르기 */
+#define FOG_K       fog_k            /* 멀수록 안개에 묻히는 빠르기. 맵마다 다르다(arena_set_look) */
 #define WALL_H      BOSS_VIEW_WALL_H /* 벽의 높이(칸) */
 #define STILL_MS    120              /* 눈이 이만큼 멈춰 있으면 배경을 제 해상도로 그린다 */
-#define COURSES     18               /* 바깥 벽의 돌이 쌓인 줄 수. 한 줄의 높이가 1/3칸이다(WALL_H x 3) */
 
 typedef struct { float r, g, b; } col_t;
 typedef struct { float r, g, b, a; } acc_t;          /* 겹쳐 칠한 결과. 색에는 덮는 정도가 곱해져 있다 */
 
-static const col_t FOG = { 12.0f, 15.0f, 27.0f };
+static col_t FOG = { 12.0f, 15.0f, 27.0f };         /* 먼 곳이 묻히는 색. 맵마다 다르다 */
+static float fog_k = 0.075f, lamp_a = 1.12f, lamp_k = 0.34f;
 static const rgb_t INK = { 235, 235, 225 }, DIM = { 150, 155, 170 }, KEY = { 250, 220, 70 }, SKY = { 70, 200, 220 };
 /* 참가자 색: 로비, 규칙 카드, 판정 화면과 같은 색(ui/arcade.h의 ARCADE_SEAT, 자리 번호 순서) */
 static rgb_t seat_rgb(const boss_view_t *v, int i)
@@ -117,7 +117,7 @@ static float grain(float x, float y, int seed, float px)
 }
 
 /* 화면 가운데가 더 밝다(손전등). x는 화면의 가로 자리 */
-static inline float lamp(int x) { float r = ((float)x / (float)VW - 0.5f) * 2.0f; return 1.12f - 0.34f * r * r; }
+static inline float lamp(int x) { float r = ((float)x / (float)VW - 0.5f) * 2.0f; return lamp_a - lamp_k * r * r; }
 
 static inline void px_set(image_t *im, int x, int y, col_t c)
 {
@@ -153,179 +153,7 @@ static inline void over(acc_t *o, col_t c, float cov)
     o->a += (1.0f - o->a) * cov;
 }
 
-/* ---- 바닥과 천장 -------------------------------------------------------------------- */
-/* 화면의 줄 하나는 바닥(또는 천장)에서 눈으로부터 같은 거리에 있는 곳들이다. 지평선에서 p픽셀 아래의 줄은
- * 눈높이 x UNIT / p 만큼 멀고, p픽셀 위의 줄은 (벽 높이 - 눈높이) x UNIT / p 만큼 멀다. 그래서 뛰어오르면 바닥이
- * 멀어지고 천장이 가까워진다. 그 줄의 왼쪽 끝과 오른쪽 끝이 가리키는 자리를 구해 고르게 나누면
- * 픽셀마다 바닥의 자리가 나온다. 바닥은 한 칸짜리 돌판이고 천장은 두 칸짜리 판에 들보가 지나간다.
- * 돌판마다 빛깔이 조금 다르고 결과 금이 있다. 가장자리는 위와 왼쪽이 밝고 아래와 오른쪽이 어두워 도드라져 보인다.
- * 멀리서는 무늬가 픽셀보다 잘아져서 어른거리므로 무늬를 흐리게 한다. */
-typedef struct { image_t *im; float px, py, dx, dy; } view_job_t;
-
-static void ground_rows(int from, int to, void *arg)
-{
-    static const col_t slab = { 86, 104, 124 }, slab2 = { 70, 86, 108 }, grout = { 24, 32, 46 };
-    static const col_t panel = { 50, 54, 78 }, beam = { 74, 54, 40 }, gap = { 20, 22, 34 };
-    const view_job_t *j = arg;
-    image_t *im = j->im;
-    float px = j->px, py = j->py, plx = -j->dy * PLANE, ply = j->dx * PLANE;
-    float lx = j->dx - plx, ly = j->dy - ply, rx = j->dx + plx, ry = j->dy + ply;
-    for (int y = VY + from; y < VY + to; y++) {
-        float p = (float)y + 0.5f - MID, ap = fabsf(p) < 0.5f ? 0.5f : fabsf(p);
-        int floor_row = p > 0.0f;
-        float dist = (floor_row ? EZ : WALL_H - EZ) * UNIT / ap, ppu = UNIT / dist;
-        float sx = dist * (rx - lx) / (float)VW, sy = dist * (ry - ly) / (float)VW;
-        float wx = px + dist * lx + sx * 0.5f, wy = py + dist * ly + sy * 0.5f;
-        float vis = expf(-dist * FOG_K), detail = clamp01((ppu - 4.0f) / 22.0f);
-        float gpx = minf(ppu, 4.0f * ap / dist);     /* 바닥은 비스듬히 보여서 먼 쪽으로는 픽셀 하나가 더 넓은 자리를 덮는다 */
-        uint8_t *o = im->px + (size_t)y * (size_t)im->w * 3;
-        for (int x = 0; x < VW; x++, wx += sx, wy += sy, o += 3) {
-            col_t c;
-            if (floor_row) {
-                /* 돌판의 줄은 칸의 경계에서 1/4칸 비켜 있다. 참가자는 칸의 경계나 가운데에 서서 시작하고 반 칸씩
-                 * 걷는데, 줄이 바로 발밑으로 지나가면 화면 가운데에 굵은 쐐기로 보인다 */
-                float tx = wx + 0.25f, ty = wy + 0.25f, gx = floorf(tx), gy = floorf(ty), fx = tx - gx, fy = ty - gy;
-                int ix = (int)gx, iy = (int)gy;
-                float tone = 0.84f + 0.3f * hash2(ix * 7 + 3, iy * 13 + 1);
-                float g = grain(wx * 7.0f, wy * 7.0f, 3, gpx / 7.0f);
-                c = cmul(((ix + iy) & 1) ? slab : slab2, tone * (1.0f + (g - 0.5f) * 0.55f * detail));
-                /* 금: 돌판 넷에 하나꼴로, 구불구불한 선 */
-                if (hash2(ix + 91, iy + 17) > 0.74f) {
-                    float bend = fx + (noise(fy * 5.0f + (float)ix, (float)iy, 9) - 0.5f) * 0.3f - 0.5f;
-                    c = cmul(c, 1.0f - 0.5f * detail * clamp01(0.5f + (0.012f - fabsf(bend)) * ppu));
-                }
-                /* 가장자리의 입체감과 줄눈 */
-                float e = minf(minf(fx, 1.0f - fx), minf(fy, 1.0f - fy));
-                float lit_edge = clamp01(0.5f + (0.05f - minf(fx, fy)) * ppu * 0.5f) * detail;
-                float dark_edge = clamp01(0.5f + (0.05f - minf(1.0f - fx, 1.0f - fy)) * ppu * 0.5f) * detail;
-                c = cmul(c, 1.0f + 0.2f * lit_edge - 0.26f * dark_edge);
-                c = cmix(c, grout, clamp01(0.5f + (0.014f - e) * ppu) * (0.4f + 0.6f * detail));
-            } else {
-                float hx = (wx + 1.0f) * 0.5f, hy = (wy + 1.0f) * 0.5f, fx = hx - floorf(hx), fy = hy - floorf(hy);
-                float g = grain(wx * 5.0f, wy * 5.0f, 21, gpx / 5.0f);
-                c = cmul(panel, 1.0f + (g - 0.5f) * 0.4f * detail);
-                float e = minf(minf(fx, 1.0f - fx), minf(fy, 1.0f - fy)) * 2.0f;
-                c = cmix(c, gap, clamp01(0.5f + (0.02f - e) * ppu) * (0.4f + 0.6f * detail));
-                /* 들보: 네 칸마다 한 줄, 나무결 */
-                float bx = (wy + 1.0f) * 0.25f, fb = bx - floorf(bx), be = fabsf(fb - 0.5f) * 4.0f;
-                float on = clamp01(0.5f + (0.16f - be) * ppu);
-                if (on > 0.0f) {
-                    float wood = grain(wx * 2.0f, wy * 26.0f, 33, gpx / 26.0f);
-                    c = cmix(c, cmul(beam, (0.8f + 0.5f * wood) * (1.0f - 0.35f * clamp01(be / 0.16f))), on);
-                }
-            }
-            c = cmix(FOG, cmul(c, lamp(x)), vis);
-            o[0] = to8(c.r); o[1] = to8(c.g); o[2] = to8(c.b);
-        }
-    }
-}
-
-/* ---- 벽 ---------------------------------------------------------------------------- */
-/* 벽의 한 점을 정하는 데 필요한 것: 칸 안에서의 가로 자리 at(0~1), 벽이 놓인 칸과 면, 한 칸이 화면에서 몇 픽셀인가(ppu) */
-typedef struct { float at, ppu, px, py; int mx, my, side, face; } hit_t;     /* face: 벽면의 고정된 좌표(x 또는 y) */
-
-/* 바깥 벽: 돌을 열여덟 줄로 쌓았고 줄마다 반 칸씩 어긋난다. v는 위에서 아래로(0~1), u는 벽을 따라 잰 자리(칸).
- * 돌마다 빛깔이 다르고, 결과 얼룩과 금이 있고, 가장자리가 깎여 도드라져 보인다. 아래쪽은 습기로 어둡고 이끼가 낀다.
- * 바닥에서 두 칸과 네 칸 남짓한 높이에 밝은 돌로 띠를 둘렀고(그 밑에 그늘이 진다), 위로 갈수록 빛이 덜 닿아 어둡다 */
-static col_t stone(const hit_t *h, float v, float u)
-{
-    static const col_t base = { 158, 164, 182 }, warm = { 172, 160, 150 }, mortar = { 58, 62, 78 }, moss = { 70, 92, 74 };
-    static const col_t ledge = { 196, 198, 210 };
-    float vr = v * (float)COURSES, ppu = h->ppu, up = (1.0f - v) * WALL_H, down = v * WALL_H;    /* 바닥에서, 천장에서(칸) */
-    int row = vr >= (float)COURSES ? COURSES - 1 : (int)vr, lvl = COURSES - 1 - row;             /* lvl: 바닥에서 몇째 줄인가 */
-    int band = lvl == 6 || lvl == 13;                                                            /* 띠를 두른 줄 */
-    float uu = u * (band ? 1.0f : 2.0f) + ((row & 1) ? 0.5f : 0.0f), block = floorf(uu), fu = uu - block, fv = vr - (float)row;
-    int id = (int)block * COURSES + row + h->face * 131 + h->side * 17;
-    float t = hash2(id, 5), g = grain(u * 9.0f, down * 9.0f + (float)h->face, 7, ppu / 9.0f);
-    col_t c = cmul(cmix(base, warm, hash2(id, 9) * 0.6f), (0.8f + 0.34f * t) * (1.0f + (g - 0.5f) * 0.5f));
-    if (band) c = cmix(c, ledge, 0.42f);
-    else if (hash2(id, 23) > 0.7f) {                 /* 금 */
-        float bend = fu + (noise(fv * 4.0f, (float)id, 11) - 0.5f) * 0.35f - 0.3f - 0.4f * hash2(id, 31);
-        c = cmul(c, 1.0f - 0.55f * clamp01(0.5f + (0.008f - fabsf(bend) * 0.5f) * ppu));
-    }
-    /* 가장자리: 위와 왼쪽은 빛을 받고 아래와 오른쪽은 그늘진다. 칸 단위의 거리로 잰다 */
-    float wide = band ? 1.0f : 0.5f, el = fu * wide, er = (1.0f - fu) * wide, et = fv / 3.0f, eb = (1.0f - fv) / 3.0f;
-    c = cmul(c, 1.0f + 0.24f * clamp01(0.5f + (0.03f - minf(el, et)) * ppu * 0.6f)
-                     - 0.3f * clamp01(0.5f + (0.03f - minf(er, eb)) * ppu * 0.6f));
-    if (lvl == 5 || lvl == 12) c = cmul(c, 1.0f - 0.3f * smooth(0.5f, 0.0f, fv));                /* 띠 밑의 그늘 */
-    c = cmix(c, moss, smooth(0.38f, 0.0f, up - (g - 0.5f) * 0.5f) * 0.38f);
-    c = cmul(c, 1.0f - 0.3f * smooth(0.2f, 0.0f, up) - 0.14f * smooth(0.15f, 0.0f, down));       /* 바닥과 천장에 닿는 곳의 그늘 */
-    c = cmul(c, 1.0f - 0.5f * smooth(1.0f, WALL_H, up));                                         /* 위로 갈수록 어둡다 */
-    return cmix(c, mortar, clamp01(0.5f + (0.016f - minf(minf(el, er), minf(et, eb))) * ppu));
-}
-
-/* 기둥: 세로 널빤지 넷이 천장까지 닿는다. 나무결이 세로로 흐르고 옹이가 있다. 위와 아래, 그리고 1.5칸마다 쇠띠를
- * 두르고 못을 박았다 */
-static col_t plank(const hit_t *h, float v, float u)
-{
-    static const col_t wood = { 196, 136, 84 }, dark = { 96, 60, 36 }, iron = { 96, 102, 116 }, rivet = { 196, 200, 210 };
-    float uu = h->at * 4.0f, board = floorf(uu), fu = uu - board, ppu = h->ppu, up = (1.0f - v) * WALL_H, down = v * WALL_H;
-    if (board > 3.0f) board = 3.0f;
-    int id = (int)board + h->mx * 31 + h->my * 17 + h->side * 7;
-    float g = grain(u * 30.0f + (float)id, down * 2.2f, 41, ppu / 30.0f), ring = noise(u * 9.0f + (float)id * 3.0f, down * 1.2f, 43);
-    col_t c = cmul(cmix(wood, dark, ring * 0.45f), (0.84f + 0.3f * hash2(id, 3)) * (0.78f + 0.5f * g));
-    /* 옹이: 널빤지마다 하나꼴 */
-    if (hash2(id, 13) > 0.3f) {
-        float ku = fu - 0.3f - 0.4f * hash2(id, 14), kv = (down - 0.35f - (WALL_H - 0.8f) * hash2(id, 15)) * 3.0f, r = sqrtf(ku * ku + kv * kv);
-        c = cmix(c, dark, clamp01(1.0f - r * 7.0f) * 0.8f);
-    }
-    float e = minf(fu, 1.0f - fu) * 0.25f;
-    c = cmul(c, 1.0f + 0.16f * clamp01(0.5f + (0.012f - fu * 0.25f) * ppu) - 0.2f * clamp01(0.5f + (0.012f - (1.0f - fu) * 0.25f) * ppu));
-    c = cmix(c, cmul(dark, 0.5f), clamp01(0.5f + (0.007f - e) * ppu));
-    /* 쇠띠와 못 */
-    float bt = fabsf(down - 0.09f), bb = fabsf(up - 0.09f);
-    float bm = up > 0.75f && down > 0.75f ? fabsf(up - 1.5f * roundf(up / 1.5f)) : 9.0f, band = minf(bt, minf(bb, bm));
-    float on = clamp01(0.5f + (0.045f - band) * ppu);
-    if (on > 0.0f) {
-        float sheen = 0.8f + 0.5f * clamp01(1.0f - band / 0.045f) * (bb <= band ? 0.7f : 1.0f);
-        col_t m = cmul(iron, sheen * (0.86f + 0.3f * noise(u * 40.0f, down * 40.0f, 51)));
-        float ru = fu - 0.5f, rr = sqrtf(ru * ru * 0.0625f + band * band);
-        m = cmix(m, rivet, clamp01(0.5f + (0.014f - rr) * ppu));
-        c = cmix(c, m, on);
-    }
-    return cmul(c, (1.0f - 0.26f * smooth(0.16f, 0.0f, up)) * (1.0f - 0.5f * smooth(1.0f, WALL_H, up)));
-}
-
-static void wall_columns(int from, int to, void *arg)
-{
-    const view_job_t *j = arg;
-    image_t *im = j->im;
-    float px = j->px, py = j->py, dx = j->dx, dy = j->dy, plx = -dy * PLANE, ply = dx * PLANE;
-    for (int x = from; x < to; x++) {
-        float cam = 2.0f * ((float)x + 0.5f) / (float)VW - 1.0f;
-        float rx = dx + plx * cam, ry = dy + ply * cam;
-        int mx = (int)px, my = (int)py, sx, sy, side = 0;
-        float ddx = fabsf(rx) < 1e-6f ? 1e6f : fabsf(1.0f / rx), ddy = fabsf(ry) < 1e-6f ? 1e6f : fabsf(1.0f / ry);
-        float sdx, sdy;
-        if (rx < 0) { sx = -1; sdx = (px - (float)mx) * ddx; } else { sx = 1; sdx = ((float)mx + 1.0f - px) * ddx; }
-        if (ry < 0) { sy = -1; sdy = (py - (float)my) * ddy; } else { sy = 1; sdy = ((float)my + 1.0f - py) * ddy; }
-        for (int k = 0; k < 2 * BOSS_MAP; k++) {
-            if (sdx < sdy) { sdx += ddx; mx += sx; side = 0; }
-            else           { sdy += ddy; my += sy; side = 1; }
-            if (solid(mx, my)) break;
-        }
-        float d = side == 0 ? sdx - ddx : sdy - ddy;
-        if (d < 0.05f) d = 0.05f;
-        zbuf[x] = d;
-        float at = side == 0 ? py + d * ry : px + d * rx;
-        at -= floorf(at);
-        float yt = MID - (WALL_H - EZ) * UNIT / d, yb = MID + EZ * UNIT / d;     /* 벽의 위 끝과 아래 끝 */
-        int y0 = (int)floorf(yt), y1 = (int)ceilf(yb);
-        if (y0 < VY) y0 = VY;
-        if (y1 > VY + VH) y1 = VY + VH;
-        int pillar = mx > 0 && my > 0 && mx < BOSS_MAP - 1 && my < BOSS_MAP - 1;
-        /* 벽면의 좌표: 광선이 +쪽으로 가다 닿았으면 그 칸의 앞면(mx), -쪽이면 뒷면(mx + 1) */
-        hit_t h = { at, UNIT / d, px, py, mx, my, side, side == 0 ? (sx > 0 ? mx : mx + 1) : (sy > 0 ? my : my + 1) };
-        float along_u = (float)(side == 0 ? my : mx) + at;          /* 벽을 따라 잰 자리(칸) */
-        float vis = expf(-d * FOG_K), shade = (side ? 0.72f : 1.0f) * lamp(x);
-        for (int y = y0; y < y1; y++) {
-            float v = clamp01(((float)y + 0.5f - yt) / (yb - yt));
-            float cov = minf(minf((float)(y + 1) - yt, yb - (float)y), 1.0f);     /* 위아래 끝의 픽셀은 덮인 만큼만 */
-            col_t c = pillar ? plank(&h, v, along_u) : stone(&h, v, along_u);
-            px_mix(im, x, y, cmix(FOG, cmul(c, shade), vis), cov);
-        }
-    }
-}
+#include "boss_arena_look.inc"
 
 /* ---- 배경을 빨리 그리기 ---------------------------------------------------------------- */
 /* 배경을 dst의 크기에 맞춰 그린다. 그리는 함수들이 보는 전역 값(화면의 크기, 지평선, 거리 1의 높이)을 dst에 맞췄다가
@@ -336,8 +164,8 @@ static void render_background(image_t *dst, float px, float py, float dx, float 
     float mid = MID, unit = UNIT;
     view_job_t job = { dst, px, py, dx, dy };
     VW = dst->w; VH = dst->h; MID = (float)dst->h * 0.5f; UNIT = (float)dst->w * UNIT_PER_W;
-    par_for(VH, 8, ground_rows, &job);
-    par_for(VW, 16, wall_columns, &job);
+    par_for(VH, 8, arena_ground, &job);
+    par_for(VW, 16, arena_walls, &job);
     VW = vw; VH = vh; MID = mid; UNIT = unit;
 }
 
@@ -378,6 +206,7 @@ static void draw_background(image_t *im, float px, float py, float ang, float dx
     if (!kept) kept = image_new(im->w, im->h);
     if (!half) half = image_new(im->w / 2, im->h / 2);
     if (!kept || !half || (im->w & 1) || (im->h & 1)) { render_background(im, px, py, dx, dy); return; }
+    if (bg_reset) { k_ok = 0; bg_reset = 0; }        /* 맵이 바뀌었거나 맵 뽑기의 카드를 그렸다 */
     int same = k_ok && k_px == px && k_py == py && k_ang == ang && k_ez == EZ;
     if (same && k_full) {
         memcpy(im->px, kept->px, bytes);             /* zbuf도 그때 것 그대로다 */
@@ -2579,6 +2408,7 @@ void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)
     int eye = -1;
     if (!im || im->w < SCREEN_W || im->w > SCREEN_W * HD_MAX_SCALE) return;
     if (!have_map) load_map();
+    arena_set_look(b->arena);
     U = (float)im->w / HW;
     G = (float)im->w / 480.0f;
     VW = im->w;
@@ -2607,6 +2437,7 @@ void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)
             for (int x = 0; x < VW; x++) zbuf[x] = 1e9f;
         } else {
             draw_background(im, px, py, eye_ang, dx, dy);
+            arena_screen(im, b, v, px, py, dx, dy);
         }
         draw_things(im, b, v, eye, px, py, dx, dy);
     } else {

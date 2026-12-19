@@ -684,14 +684,14 @@ static struct {
 static double look_scale = 1.0;
 
 /* 내 시선을 d만큼(65536이 한 바퀴, 양수가 오른쪽) 돌린다. 싸우는 중이고 내가 살아 있을 때만 돈다(키 안내가 떠 있을
- * 때, 서버가 싸움을 멈춰 둔 동안(hold)은 돌지 않는다). 돌았으면 1을 돌려준다 */
+ * 때는 돌지 않는다). 돌았으면 1을 돌려준다 */
 static int look_turn(double d)
 {
     int ok = 0;
     pthread_mutex_lock(&S.mu);
     int me = (S.ph.me >= 0 && S.ph.me < PROTO_SEATS) ? S.ph.pane_of[S.ph.me] : -1;
     if (S.have_phase && S.ph.phase == PH_BOSS && S.have_boss && S.have_look && !S.boss_help && S.boss.tick > 0 &&
-        S.boss.outcome == BOSS_GOING && !S.boss.hold && me >= 0 && me < S.boss.n_players && me < BOSS_PLAYERS && S.boss.p[me].alive) {
+        S.boss.outcome == BOSS_GOING && me >= 0 && me < S.boss.n_players && me < BOSS_PLAYERS && S.boss.p[me].alive) {
         double a = (double)S.look_ang + d + look.frac, whole = floor(a);
         look.frac = a - whole;
         S.look_ang = (uint16_t)((long long)whole & 0xffff);
@@ -1200,7 +1200,7 @@ static void jump_predict(void)
     pthread_mutex_lock(&S.mu);
     int me = (S.have_phase && S.ph.me >= 0 && S.ph.me < PROTO_SEATS) ? S.ph.pane_of[S.ph.me] : -1;
     int64_t now = now_ms(), dur = (int64_t)boss_cfg.jump_ticks * 50;
-    if (S.have_boss && !S.boss_help && S.boss.tick > 0 && S.boss.outcome == BOSS_GOING && !S.boss.hold && me >= 0 && me < S.boss.n_players &&
+    if (S.have_boss && !S.boss_help && S.boss.tick > 0 && S.boss.outcome == BOSS_GOING && me >= 0 && me < S.boss.n_players &&
         me < BOSS_PLAYERS && S.boss.p[me].alive && dur > 0) {
         if (!S.jump_at) { S.jump_at = now; snd_cue_boss_jump(); }     /* 뛰어오름 소리도 누른 순간에 */
         else if (now - S.jump_at >= dur - (int64_t)boss_cfg.jump_buffer * 50) S.jump_queued = 1;
@@ -1270,7 +1270,7 @@ static boss_view_t boss_view(const phase_msg_t *ph)
                       .wave_ms = ms_since(S.boss_wave_at), .block_ms = ms_since(S.boss_block_at),
                       .dodge_ms = ms_since(S.boss_dodge_at),
                       .watch = S.boss_watch, .help = S.boss_help, .keys = keys_now(),
-                      .age_ms = (int)(now_ms() - S.phase_at) - gate_shift(),    /* 갈림길이 끝난 때부터 */
+                      .age_ms = (int)(now_ms() - S.phase_at) - gate_shift() - BOSS_SLOT_MS,   /* 갈림길과 맵 뽑기 뒤부터 */
                       .phase2 = S.chase_seen,                                   /* 추격을 거쳐 온 3D 싸움 */
                       .look_on = S.have_look, .look_ang = S.have_look ? shown_look() : 0,
                       .cfg = &boss_cfg };
@@ -2256,6 +2256,26 @@ static int run_title(const char **host, int *port)
     }
 }
 
+/* 맵 뽑기의 소리(boss_view.h의 boss_view_slot): 가운데의 카드가 바뀔 때마다 북 한 타(좌우를 번갈아), 멈출 때 쾅.
+ * 그리는 장은 50ms쯤마다라 그 사이에 여러 장이 지나가도 북은 한 번만 친다(처음엔 두구두구, 느려지면 둥 둥) */
+static void slot_sound(int ms, int arena)
+{
+    static int last_card = -1, stopped = 1, side;
+    static int64_t at;
+    if (!snd_on()) return;
+    int64_t now = now_ms();
+    if (now - at > 400 || ms < 100) { last_card = -1; stopped = 0; }   /* 새 연출 */
+    at = now;
+    int card = (int)floorf(boss_view_slot(ms, arena) + 0.5f);
+    if (ms >= BOSS_VIEW_SLOT_STOP_MS) {
+        if (!stopped) snd_play(SND_CRASH, 0.0f, 1.0f);
+        stopped = 1;
+    } else if (card != last_card) {
+        snd_play(SND_DRUM, (side ^= 1) ? -0.3f : 0.3f, 0.8f);
+    }
+    last_card = card;
+}
+
 static int run_screen(void)
 {
     canvas_t *full = full_canvas;
@@ -2289,10 +2309,12 @@ static int run_screen(void)
         int gate = gate_on();                                    /* 보스전 갈림길은 캔버스에 그려 키운다 */
         int fight = boss && !gate && !(S.boss.outcome == BOSS_GOING && (S.boss_help || S.boss.tick == 0));
         int lobby = S.have_phase && S.ph.phase == PH_LOBBY;      /* 로비도 큰 그림에 바로 그린다 */
-        /* 보스전이 시작하기 전(갈림길 뒤) 처음 2초: 등장 컷도 큰 그림에 바로 그린다 */
-        int warn_age = (int)(now_ms() - S.phase_at) - gate_shift();
-        int warn = boss && !gate && S.boss.outcome == BOSS_GOING && S.boss.tick == 0 && !S.boss_help &&
-                   warn_age >= 0 && warn_age < BOSS_VIEW_WARN_MS;
+        /* 보스전이 시작하기 전(갈림길 뒤): 맵 뽑기(BOSS_SLOT_MS)와 그 뒤 2초의 등장 컷도 큰 그림에 바로 그린다 */
+        int warn_age = (int)(now_ms() - S.phase_at) - gate_shift() - BOSS_SLOT_MS;
+        int intro = boss && !gate && S.boss.outcome == BOSS_GOING && S.boss.tick == 0 && !S.boss_help;
+        int slot = intro && warn_age >= -BOSS_SLOT_MS && warn_age < 0;
+        int warn = intro && warn_age >= 0 && warn_age < BOSS_VIEW_WARN_MS;
+        if (slot) slot_sound(warn_age + BOSS_SLOT_MS, S.boss.arena);
         int rank = S.have_phase && S.ph.phase == PH_RANK && !S.rejoining && !gate;    /* 랭킹은 오로라 위에 얹는다 */
         int card = S.have_phase && S.ph.phase == PH_CARD && !S.rejoining && !gate, card_hd = 0;   /* 규칙 설명도 바로 그린다 */
         /* 미니게임 진행 화면과 판정 화면도 바로 그린다(창이 너무 작으면 캔버스를 키운다) */
@@ -2322,7 +2344,9 @@ static int run_screen(void)
             else fx_end_drop();
         }
         if (result_art) wipe = -1.0;
-        if (hd && warn) {
+        if (hd && slot) {
+            boss_view_slot_hd(hd_img, warn_age + BOSS_SLOT_MS, S.boss.arena);
+        } else if (hd && warn) {
             boss_view_warning_hd(hd_img, warn_age, S.boss.fly.hp, S.chase_seen);
         } else if (hd && fight) {
             boss_view_t v = boss_view(&S.ph);
@@ -2417,6 +2441,8 @@ static int run_bot(int wait_players, int drop_at)
     msg_hdr_t h;
     static const uint16_t boss_keys[] = { 'w', IN_K_LEFT, 'e', 'w', '2', 'e', IN_K_RIGHT, 'W', '3', 'e', '1', ' ', 's', 'r' };
     int frames = 0, sent_ready = 0, sent_start = 0, rounds = 0, last_phase = -1, top_n = -1, boss_seen = 0, boss_n = 0, chase_hp = 0;
+    int arena = -1;                                  /* 마지막으로 받은 3D 싸움의 맵 */
+    unsigned arenas = 0;                             /* 받은 맵 번호들(비트) */
     int bonus = 0;                                   /* 판정마다 받은 보너스의 합(누적 점수에 이미 들어 있다) */
     int boat = 0, my_pane = -1;                      /* 지금 판이 보트 탈출인가, 내 칸 */
     boat_bot_t boat_bot;
@@ -2457,6 +2483,12 @@ static int run_bot(int wait_players, int drop_at)
             continue;
         }
         if (h.type == MSG_BOSS) {                    /* 보스전: 받은 상태 3개마다 키를 하나 누른다 */
+            if (h.len >= sizeof(boss_snap_t)) {      /* 받은 맵 번호들(검사가 재접속한 사람도 같은 맵인지 본다) */
+                boss_snap_t bs;
+                memcpy(&bs, body, sizeof bs);
+                if (bs.arena < 8) arenas |= 1u << bs.arena;
+                arena = bs.arena;
+            }
             if (++boss_n % 3 == 0) send_key(boss_keys[(boss_n / 3) % (int)(sizeof boss_keys / sizeof boss_keys[0])]);
             continue;
         }
@@ -2500,6 +2532,7 @@ static int run_bot(int wait_players, int drop_at)
                 if (ph.me >= 0 && ph.me < PROTO_SEATS && ((aw.award[k].winners >> ph.me) & 1)) award += aw.award[k].points;
             /* rounds는 미니게임 판정 수다(보스전 1페이즈의 판정은 세지 않는다). chase_hp는 1페이즈의 판정에서 받은 3D 싸움의
              * 체력(1페이즈를 하지 않았으면 0) */
+            if (arena >= 0) printf("BOT arena=%d arenas=%d\n", arena, __builtin_popcount(arenas));
             printf("BOT rounds=%d frames=%d verdict=%d me=%d total=%d bonus=%d award=%d chase_gain=%d chase_hp=%d top=%d boss=%d\n",
                    rounds, frames, verdict_min, ph.me, ph.me >= 0 ? ph.total[ph.me] : 0, bonus, award, chase_gain, chase_hp, top_n,
                    boss_seen);
