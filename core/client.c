@@ -694,6 +694,8 @@ static struct {
  * 곱한다(마우스 장치는 mouse_gain에 곱한다). 입장 화면이 끝날 때 정하고 그 뒤로는 바뀌지 않는다 */
 static double look_scale = 1.0;
 
+static int paused_now(void);
+
 /* 내 시선을 d만큼(65536이 한 바퀴, 양수가 오른쪽) 돌린다. 싸우는 중이고 내가 살아 있을 때만 돈다(키 안내가 떠 있을
  * 때는 돌지 않는다). 돌았으면 1을 돌려준다 */
 static int look_turn(double d)
@@ -702,7 +704,8 @@ static int look_turn(double d)
     pthread_mutex_lock(&S.mu);
     int me = (S.ph.me >= 0 && S.ph.me < PROTO_SEATS) ? S.ph.pane_of[S.ph.me] : -1;
     if (S.have_phase && S.ph.phase == PH_BOSS && S.have_boss && S.have_look && !S.boss_help && S.boss.tick > 0 &&
-        S.boss.outcome == BOSS_GOING && me >= 0 && me < S.boss.n_players && me < BOSS_PLAYERS && S.boss.p[me].alive) {
+        S.boss.outcome == BOSS_GOING && me >= 0 && me < S.boss.n_players && me < BOSS_PLAYERS && S.boss.p[me].alive &&
+        !paused_now()) {
         double a = (double)S.look_ang + d + look.frac, whole = floor(a);
         look.frac = a - whole;
         S.look_ang = (uint16_t)((long long)whole & 0xffff);
@@ -746,6 +749,13 @@ static int send_boss_key(uint16_t code)
 #define HELD_MS 30
 static struct { int on[4], shift; int64_t next_at; } held;      /* on: w, a, s, d */
 
+/* 일시 정지 중인가(include/protocol.h의 PAUSE_*: 멈춰 있거나 곧 계속한다). 그동안은 조작음과 시선을 쓰지 않는다.
+ * S.mu를 잡은 채로 부른다 */
+static int paused_now(void)
+{
+    return S.have_phase && (S.ph.pause & (PAUSE_ON | PAUSE_RESUME)) != 0;
+}
+
 /* 보스전에서 내가 걸을 수 있는가(발소리를 낼까). *sneak은 살금살금을 켜 두었는가. S.mu를 잡지 않은 채로 부른다 */
 static int boss_can_walk(int *sneak)
 {
@@ -753,7 +763,7 @@ static int boss_can_walk(int *sneak)
     int me = (S.have_phase && S.ph.me >= 0 && S.ph.me < PROTO_SEATS) ? S.ph.pane_of[S.ph.me] : -1;
     int ok = S.have_phase && S.ph.phase == PH_BOSS && S.have_boss && !S.boss_help && S.boss.tick > 0 &&
              S.boss.outcome == BOSS_GOING && me >= 0 && me < S.boss.n_players && me < BOSS_PLAYERS &&
-             S.boss.p[me].alive;
+             S.boss.p[me].alive && !paused_now();
     *sneak = ok && S.boss.p[me].sneak;
     pthread_mutex_unlock(&S.mu);
     return ok;
@@ -765,7 +775,7 @@ static int play_can_act(void)
     pthread_mutex_lock(&S.mu);
     int pane = (S.have_phase && S.ph.me >= 0 && S.ph.me < PROTO_SEATS) ? S.ph.pane_of[S.ph.me] : -1;
     int ok = S.have_phase && S.ph.phase == PH_PLAY && S.have_frame && pane >= 0 && pane < S.head.n_panes &&
-             (S.head.state[pane] & FRAME_STATE_MASK) == STAGE_PLAYING && !S.frame_fast;
+             (S.head.state[pane] & FRAME_STATE_MASK) == STAGE_PLAYING && !S.frame_fast && !paused_now();
     pthread_mutex_unlock(&S.mu);
     return ok;
 }
@@ -1298,6 +1308,7 @@ static boss_view_t boss_view(const phase_msg_t *ph)
                       .watch = S.boss_watch, .help = S.boss_help, .keys = keys_now(),
                       .age_ms = (int)(now_ms() - S.phase_at) - gate_shift() - BOSS_SLOT_MS,   /* 갈림길과 맵 뽑기 뒤부터 */
                       .phase2 = S.chase_seen,                                   /* 추격을 거쳐 온 3D 싸움 */
+                      .pause_can = (ph->pause & PAUSE_CAN) != 0,                /* 키 안내의 "P 일시 정지" */
                       .look_on = S.have_look, .look_ang = S.have_look ? shown_look() : 0,
                       .cfg = &boss_cfg };
     if (S.have_boss_brain) {
@@ -1385,6 +1396,16 @@ static void draw_gate(canvas_t *full, double t)
 /* 미니게임 진행 화면의 띠와 효과에 쓸 것(hud)을 채운다. 글자 칸 화면(compose_stage_frame)과 픽셀 그림(art_play)이 같이
  * 쓴다. 알림과 콤보를 새 틱마다 센다(그리는 쪽이 한 장에 한 번 부른다). stim, rate(BRAIN_GROUP_COUNT개)와 keys는 hud가
  * 가리키는 곳이다. 크게 보는 칸을 돌려준다. S.mu를 잡은 채로 부른다 */
+/* 미니게임 위 띠의 조작 키. 혼자라서 일시 정지를 할 수 있으면 끝에 "P 일시 정지"를 붙인다 */
+static const char *play_controls(const phase_msg_t *ph)
+{
+    static char buf[sizeof ph->controls + 24];
+    if (!(ph->pause & PAUSE_CAN)) return ph->controls;
+    snprintf(buf, sizeof buf, "%.*s%sP 일시 정지", (int)strnlen(ph->controls, sizeof ph->controls), ph->controls,
+             ph->controls[0] ? " " : "");
+    return buf;
+}
+
 static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
 {
     const phase_msg_t *ph = &S.ph;
@@ -1409,7 +1430,7 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
         .my_score = S.head.score[view],
         .fly_score = S.head.fly_score,
         .lives = (ph->me >= 0 && ph->pane_of[ph->me] >= 0) ? ph->lives[ph->me] : -1,
-        .controls = ph->controls,
+        .controls = play_controls(ph),
         .watch = S.watch,
         .brain_stim = stim,
         .brain_rate = rate,
@@ -1505,7 +1526,7 @@ static void result_fill(round_result_t *rr, double t)
  * S.mu를 잡은 채로 부른다 */
 static void sound_cues(void)
 {
-    if (!snd_on() || !S.have_phase || S.rejoining) return;
+    if (!snd_on() || !S.have_phase || S.rejoining || paused_now()) return;     /* 일시 정지 중에는 효과음을 내지 않는다 */
     const phase_msg_t *ph = &S.ph;
     double t = (double)(now_ms() - S.phase_at) / 1000.0;
     int me = ph->me >= 0 && ph->me < PROTO_SEATS ? ph->me : -1;
@@ -1592,6 +1613,7 @@ static void music_cues(void)
         }
     }
     bgm_cmd_t c = bgm_pick(&sc);
+    if (ph->pause & PAUSE_ON) c.gain *= 0.3f;        /* 일시 정지: 음악을 낮춘다 */
     bgm_play(c.track, c.var, c.level, c.gain);
 }
 
@@ -2139,6 +2161,31 @@ static int draw_champ_hd(double tc)
     return art_champion(hd_img, &v, tc);
 }
 
+/* 일시 정지 화면: 그림을 어둡게 하고 가운데에 "일시 정지"와 "P 계속"(곧 계속하면 "곧 계속해요")을 쓴다 */
+static void pause_overlay_hd(image_t *im, int state)
+{
+    if (!im || !state) return;
+    size_t n = (size_t)im->w * (size_t)im->h * 3;
+    for (size_t i = 0; i < n; i++) im->px[i] = (uint8_t)(im->px[i] * 2 / 5);
+    const char *big = "일시 정지", *sub = (state & PAUSE_RESUME) ? "곧 계속해요" : "P 계속";
+    float k1 = (float)im->h * 0.09f, k2 = (float)im->h * 0.04f;
+    float y = (float)im->h * 0.5f - k1, bw = hd_text_w(big, k1) + k1 * 1.6f, bh = k1 * 2.5f;
+    hd_rrect(im, ((float)im->w - bw) * 0.5f, y - k1 * 0.45f, bw, bh, k1 * 0.25f, hd_rgb(8, 10, 18), 0.85f);
+    hd_text(im, ((float)im->w - hd_text_w(big, k1)) * 0.5f, y, big, hd_rgb(255, 255, 255), k1, 1.0f);
+    hd_text(im, ((float)im->w - hd_text_w(sub, k2)) * 0.5f, y + k1 * 1.35f, sub, hd_rgb(250, 220, 70), k2, 1.0f);
+}
+
+static void pause_overlay_canvas(canvas_t *c, int state)
+{
+    if (!c || !state) return;
+    const char *big = "일시 정지", *sub = (state & PAUSE_RESUME) ? "곧 계속해요" : "P 계속";
+    int w = (ui_text_w(big) > ui_text_w(sub) ? ui_text_w(big) : ui_text_w(sub)) + 16, h = 34;
+    int x = (c->w - w) / 2, y = (c->h - h) / 2;
+    ui_rect(c, x, y, w, h, C_BLACK);
+    ui_text(c, (c->w - ui_text_w(big)) / 2, y + 4, big, C_WHITE);
+    ui_text(c, (c->w - ui_text_w(sub)) / 2, y + 19, sub, C_YELLOW);
+}
+
 static void show_hd(void)
 {
     const term_caps_t *tc = term_caps();
@@ -2412,6 +2459,7 @@ static int run_screen(void)
             if (shrink >= 0.0f) fx_shrink_canvas(full, shrink);
         }
         fin_play_w = play_art ? hd_img->w : 0;           /* 이번 장이 진행 화면이면 다음 장이 판정일 때 잡는다 */
+        int pause_state = S.have_phase && !S.rejoining ? S.ph.pause & (PAUSE_ON | PAUSE_RESUME) : 0;
         pthread_mutex_unlock(&S.mu);
 
         if (hd) {
@@ -2429,9 +2477,11 @@ static int run_screen(void)
             }
             if (wipe >= 0.0 && !slot && !fight && !lobby && !warn && !card_hd) wipe_image(hd_img, wipe);
             if (shrink >= 0.0f) fx_shrink_image(hd_img, shrink);
+            pause_overlay_hd(hd_img, pause_state);
             show_hd();
             hd_shown = 1;
         } else {
+            pause_overlay_canvas(shown, pause_state);
             show(shown);
         }
     }

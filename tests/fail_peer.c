@@ -29,6 +29,13 @@
  *   half      HELLO를 절반만 보내고 닫는다. 항상 0
  *   cut       HELLO 뒤에 INPUT을 절반만 보내고 닫는다. 항상 0
  *   fill      접속을 n개 열어 HELLO를 보내고, 받아 준 수와 거절된 수를 찍은 뒤 --sec 동안 붙들고 있는다
+ *   pause     일시 정지(tests/scn_pause.c). 들어가서 준비하고, 방장이면 앉은 사람이 --n명 이상이고 모두 준비했을 때 R로
+ *             시작한다. 규칙 설명은 넘어갈 때까지 스페이스를 누른다. --pause-in의 단계(PLAY 또는 BOSS)에서 화면을 --after장
+ *             받으면 P를 누른다. 멈췄다는 단계 메시지가 오면 "PAUSED ms_left=.."를 찍고, --quit-paused이면 바로 끊고 0으로
+ *             끝난다. --hold(ms, 기본 1500)가 지나면 다시 P를 눌러 계속한다(0이면 누르지 않는다). 끝(--until)에
+ *             "PAUSE can=멈출 수 있다고 받았는가 ack=멈췄는가 auto=누르지 않았는데 계속했는가 paused_frames=멈춘 동안(멈추고
+ *             0.3초 뒤부터) 받은 화면 수 left_pause=멈췄을 때의 ms_left left_resume=계속할 때의 ms_left tick_before=멈춘
+ *             동안의 마지막 화면 틱 tick_after=계속한 뒤 첫 화면 틱"을 찍는다(틱은 미니게임 화면만, 보스전은 -1)
  *
  * 가짜 스테이지: 이 파일을 build/dev/stage_t_<종류>로 복사해 두면 서버가 --pipe=R,W를 주어 띄운다.
  *   crash     뜨자마자 죽는다
@@ -74,6 +81,8 @@ static int port = PROTO_PORT, n_conn = 20, rcvbuf = 0, after_ms = 1500, as_bot =
 static int stage_players = 1, stage_ticks = 0;  /* 가짜 스테이지: 서버가 준 --players, --ticks(없으면 0) */
 static double limit_sec = 20.0;
 static const char *mode = "", *name = "PEER", *until = "RANK";
+static int hold_ms = 1500, quit_paused = 0;    /* pause: 멈춘 뒤 다시 누르기까지, 멈추자마자 끊는가 */
+static const char *pause_in = "PLAY";
 
 static int64_t now_ms(void)
 {
@@ -301,6 +310,79 @@ static int run_watch(int flood)
             }
         }
     }
+}
+
+/* ---- pause ------------------------------------------------------------------------ */
+static int run_pause(void)
+{
+    static uint8_t body[sizeof(phase_msg_t) + sizeof(frame_head_t)];
+    int fd = dial(), last_phase = -1, sent_ready = 0, sent_start = 0, want = strcmp(pause_in, "BOSS") == 0 ? PH_BOSS : PH_PLAY;
+    int state = 0;                                   /* 0 누르기 전, 1 P를 눌렀다, 2 멈췄다, 3 계속을 눌렀다, 4 계속했다, 5 거절됐다 */
+    int can = 0, ack = 0, autores = 0, last_tick = -1, tick_before = -1, tick_after = -1;
+    long in_frames = 0, paused_frames = 0;
+    uint32_t left_pause = 0, left_resume = 0;
+    int64_t t0 = now_ms(), sent_at = 0, paused_at = 0, next_card = 0, pinged = 0;
+    if (fd < 0 || put_hello(fd, PROTO_VERSION) != 0) { printf("END 접속 실패\n"); return 1; }
+#define PAUSE_LINE() printf("PAUSE can=%d ack=%d auto=%d paused_frames=%ld left_pause=%u left_resume=%u tick_before=%d tick_after=%d\n", \
+                            can, ack, autores, paused_frames, left_pause, left_resume, tick_before, tick_after)
+    for (;;) {
+        int64_t now = now_ms();
+        if ((double)(now - t0) > limit_sec * 1000.0) { PAUSE_LINE(); printf("END 시간 초과\n"); return 3; }
+        if (now - pinged >= 1000) { pinged = now; put_msg(fd, MSG_PING, NULL, 0); }
+        if (last_phase == PH_CARD && now >= next_card) { put_key(fd, ' '); next_card = now + 300; }
+        if (state == 1 && now - sent_at > 1500) state = 5;                  /* 답이 없다: 거절됐다 */
+        if (state == 2 && hold_ms > 0 && now - paused_at >= hold_ms) { put_key(fd, 'p'); state = 3; }
+        struct pollfd pf = { fd, POLLIN, 0 };
+        if (poll(&pf, 1, 50) <= 0) continue;
+        if (pull(fd) < 0) { PAUSE_LINE(); printf("END 접속이 끊겼습니다\n"); return 1; }
+        msg_hdr_t h;
+        while (take(&h, body, sizeof body)) {
+            now = now_ms();
+            if (h.type == MSG_FRAME || h.type == MSG_BOSS) {
+                if (h.type == MSG_FRAME && h.len >= sizeof(frame_head_t)) {
+                    frame_head_t fh;
+                    memcpy(&fh, body, sizeof fh);
+                    last_tick = fh.tick;
+                    if (state == 4 && tick_after < 0) tick_after = fh.tick;
+                }
+                if ((state == 2 || state == 3) && now - paused_at > 300) paused_frames++;
+                if (last_phase == want) in_frames++;
+                if (state == 0 && last_phase == want && in_frames >= after_ms) { put_key(fd, 'p'); state = 1; sent_at = now; }
+                continue;
+            }
+            if (h.type != MSG_PHASE || h.len != sizeof(phase_msg_t)) continue;
+            phase_msg_t ph;
+            memcpy(&ph, body, sizeof ph);
+            if (ph.phase == want && (ph.pause & PAUSE_CAN)) can = 1;
+            if (ph.phase == PH_LOBBY && ph.me >= 0 && ph.me < PROTO_SEATS) {
+                int all = 1;
+                if (!ph.ready[ph.me] && !sent_ready) { put_key(fd, ' '); sent_ready = 1; }
+                for (int s = 0; s < PROTO_SEATS; s++) if (ph.seated[s] && !ph.ready[s]) all = 0;
+                if (ph.host == ph.me && all && ph.n_seats >= n_conn && !sent_start) { put_key(fd, 'r'); sent_start = 1; }
+            }
+            if ((state == 1) && (ph.pause & PAUSE_ON)) {
+                state = 2;
+                ack = 1;
+                paused_at = now;
+                left_pause = ph.ms_left;
+                printf("PAUSED ms_left=%u ms=%lld\n", ph.ms_left, (long long)(now - t0));
+                if (quit_paused) { close(fd); PAUSE_LINE(); return 0; }
+            } else if ((state == 2 || state == 3) && !(ph.pause & PAUSE_ON)) {
+                autores = state == 2;
+                state = 4;
+                left_resume = ph.ms_left;
+                tick_before = last_tick;
+                printf("RESUMED ms_left=%u auto=%d ms=%lld\n", ph.ms_left, autores, (long long)(now - t0));
+            }
+            if (ph.phase != last_phase) {
+                printf("PHASE %s ms=%lld me=%d\n", phase_name(ph.phase), (long long)(now - t0), ph.me);
+                int was = last_phase;
+                last_phase = ph.phase;
+                if (was >= 0 && strcmp(phase_name(ph.phase), until) == 0) { PAUSE_LINE(); printf("END %s\n", until); return 0; }
+            }
+        }
+    }
+#undef PAUSE_LINE
 }
 
 /* ---- 서버가 끊기를 기다리는 것들 ------------------------------------------------ */
@@ -620,6 +702,9 @@ int main(int argc, char **argv)
         else if (strncmp(a, "--until=", 8) == 0)   until = a + 8;
         else if (strncmp(a, "--after=", 8) == 0)   after_ms = atoi(a + 8);
         else if (strcmp(a, "--bot") == 0)          as_bot = 1;
+        else if (strncmp(a, "--hold=", 7) == 0)    hold_ms = atoi(a + 7);
+        else if (strncmp(a, "--pause-in=", 11) == 0) pause_in = a + 11;
+        else if (strcmp(a, "--quit-paused") == 0)  quit_paused = 1;
         else { printf("모르는 옵션: %s\n", a); return 2; }
     }
     if (strcmp(mode, "watch") == 0) return run_watch(0);
@@ -628,7 +713,8 @@ int main(int argc, char **argv)
     if (strcmp(mode, "skip") == 0)  return run_watch(3);
     if (strcmp(mode, "fill") == 0)  return run_fill();
     if (strcmp(mode, "drip") == 0)  return run_drip();
+    if (strcmp(mode, "pause") == 0) return run_pause();
     int r = run_bad();
-    if (r == 2) printf("--mode=watch|flood|probe|skip|slow|stuck|silent|idle|version|hugelen|garbage|late|half|cut|fill|drip 을 주세요\n");
+    if (r == 2) printf("--mode=watch|flood|probe|skip|slow|stuck|silent|idle|version|hugelen|garbage|late|half|cut|fill|drip|pause 을 주세요\n");
     return r;
 }
