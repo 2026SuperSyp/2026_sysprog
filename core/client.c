@@ -49,6 +49,7 @@
 #include "core/toplist.h"
 #include "boss/boss.h"
 #include "boss/boss_view.h"
+#include "boss/sneak_want.h"
 #include "ui/fx_wipe.h"
 #include "brain.h"
 #include "protocol.h"
@@ -791,6 +792,18 @@ static int held_send(void)
     return 0;
 }
 
+/* 살금살금은 Shift를 누른 채 움직이는 동안만이다(boss/sneak_want.h). 바라는 상태가 받은 상태와 다르면 서버의
+ * 켜고 끄는 키('c')를 보내 맞춘다. 사람이 누른 C는 서버로 올리지 않는다. 입력 스레드만 쓴다. 보내지 못하면 -1 */
+static sneak_want_t sneak_w;
+
+static int sneak_send(void)
+{
+    int have, can = boss_can_walk(&have);
+    int64_t now = now_ms();
+    int want = sneak_want(&sneak_w, held.on[0] | held.on[1] | held.on[2] | held.on[3], held.shift, now);
+    return sneak_want_sync(&sneak_w, want, can, have, now) ? send_boss_key('c') : 0;
+}
+
 /* ---- 마우스를 장치에서 직접 읽기(--mouse-dev=/dev/input/eventN) -------------------------------
  * 터미널이 알려 주는 마우스는 글자 칸 단위라서, 글자가 크면 시선이 뚝뚝 끊겨 돈다. 리눅스는 입력 장치를
  * /dev/input/event* 파일로 내놓는다. 그 파일을 읽으면 마우스가 보낸 그대로의 움직임(struct input_event:
@@ -1077,8 +1090,9 @@ static void *input_main(void *arg)
             look.last_cx = -1;
             look.edge = 0;
             memset(&held, 0, sizeof held);
+            sneak_want_reset(&sneak_w);
         } else {
-            if (held_send() != 0) { quit_with("서버와의 접속이 끊겼습니다"); return NULL; }
+            if (held_send() != 0 || sneak_send() != 0) { quit_with("서버와의 접속이 끊겼습니다"); return NULL; }
             /* 마우스가 화면 끝에 있는 동안은 계속 돈다. 그리고 바뀐 시선을 서버에 알린다 */
             if (look.edge) {
                 int64_t now = now_ms();
@@ -1106,7 +1120,7 @@ static void *input_main(void *arg)
         while (len > 0 && input_parse(buf, len, &ev, &used)) {
             memmove(buf, buf + used, len - used);
             len -= used;
-            if (ev.kind == IN_BLUR) { memset(&held, 0, sizeof held); continue; }       /* 창이 뒤로 갔다: 모두 뗀 것으로 친다 */
+            if (ev.kind == IN_BLUR) { memset(&held, 0, sizeof held); sneak_want_reset(&sneak_w); continue; }   /* 창이 뒤로 갔다: 모두 뗀 것으로 친다 */
             keys_note_event(&ev);
             if (ev.kind == IN_KEY_UP) { held_set(ev.code, 0, 0); continue; }
             if (ev.kind == IN_KEY && ev.code == 3) { quit_with(""); return NULL; }
@@ -1147,6 +1161,8 @@ static void *input_main(void *arg)
                 if (look_send(1) != 0) { quit_with("서버와의 접속이 끊겼습니다"); return NULL; }
                 continue;
             }
+            if (boss && ev.kind == IN_KEY && (ev.code == 'c' || ev.code == 'C')) continue;   /* 살금살금은 Shift로 한다(sneak_send) */
+            if (boss && ev.kind == IN_KEY && !(ev.flags & IN_F_HELD)) sneak_want_key(&sneak_w, ev.code, now_ms());
             if (boss && ev.kind == IN_KEY && (ev.flags & IN_F_HELD) && held_set(ev.code, 1, (ev.flags & IN_F_SHIFT) != 0)) {
                 if (ev.flags & IN_F_REPEAT) continue;        /* 눌려 있는 동안의 되풀이는 여기서 만든다(held_send) */
                 held.next_at = now_ms() + HELD_MS;

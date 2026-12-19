@@ -2255,7 +2255,7 @@ static void draw_status(image_t *im, const boss_snap_t *b, const boss_view_t *v,
 static void draw_hint(image_t *im)
 {
     static const char *const part[][2] = { { "WASD", "이동" }, { "마우스", "시선" }, { "클릭", "쓰기" }, { "SPACE", "점프" },
-                                           { "R", "막기" }, { "C", "살금살금" }, { "H", "안내" } };
+                                           { "R", "막기" }, { "SHIFT", "살금살금" }, { "H", "안내" } };
     const int n = (int)(sizeof part / sizeof part[0]);
     float w = 0.0f, k = 0.7f;
     for (int i = 0; i < n; i++) w += (float)(ui_text_w(part[i][0]) + ui_text_w(part[i][1])) * k + 3.0f + (i + 1 < n ? 10.0f : 0.0f);
@@ -2402,9 +2402,9 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
     else if (v->block_ms >= 0 && v->block_ms < 700) { note = "막았다!"; note_col = hd_rgb(85, 200, 120); }
     else if (v->dodge_ms >= 0 && v->dodge_ms < 700) { note = "뛰어넘었다!"; note_col = hd_rgb(85, 200, 120); }
     else if (v->wave_ms >= 0 && v->wave_ms < 500) note = "날갯짓!";
-    else if (b->fly.feeding) { note = "먹고 있다!  C 살금살금 다가가라"; note_col = hd_rgb(85, 200, 120); }
+    else if (b->fly.feeding) { note = "먹고 있다!  SHIFT 누른 채 살금살금 다가가라"; note_col = hd_rgb(85, 200, 120); }
     else if (b->fly.stun) note = "멈췄다! 지금이다";
-    else if (b->fly.air) note = "달아난다!  C 살금살금";
+    else if (b->fly.air) note = "달아난다!  SHIFT 살금살금";
     else if (b->fly.lured) note = "먹이를 보고 다가간다";
     if (note && eye >= 0 && b->outcome == BOSS_GOING) {
         float w = (float)ui_text_w(note) * 1.1f, x = (HW - w) * 0.5f;

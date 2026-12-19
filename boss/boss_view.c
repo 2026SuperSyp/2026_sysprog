@@ -854,7 +854,7 @@ static void draw_guide(canvas_t *c, int intro, int age_ms, const keycap_press_t 
     static const guide_item_t items[3][3] = {
         { { { "W" }, NULL }, { { "A", "S", "D" }, "걷기" }, { { "마우스" }, "시선" } },
         { { { "클릭" }, "쓰기" }, { { "1", "2", "3", "4" }, "무기" }, { { "F" }, "다음 무기" } },
-        { { { "SPACE" }, "점프" }, { { "R" }, "막기" }, { { "C" }, "살금살금" } },
+        { { { "SPACE" }, "점프" }, { { "R" }, "막기" }, { { "SHIFT" }, "살금" } },
     };
     static const guide_item_t misc[3] = { { { "H" }, "안내" }, { { "TAB" }, "관전" }, { { "Q" }, "나가기" } };
     const int bx = 4, by = 14, bw = SCREEN_W - 8, bh = 77, row0 = by + 16, pitch = KEYCAP_H + 2;
@@ -879,16 +879,16 @@ static void draw_guide(canvas_t *c, int intro, int age_ms, const keycap_press_t 
     int cy = SCREEN_H - ui_sprite_h(cat), frames = ui_sprite_frames(cat), x = 64, ty = by + bh + 1;
     ui_sprite(c, cat, 10, cy, frames > 0 ? (age_ms < 0 ? 0 : age_ms / 300) % frames : 0);
     for (int i = 0; i < 3; i++) x = guide_item(c, x, ty, &misc[i], C_GRAY3, p) + 10;
-    put_text(c, 64, ty + KEYCAP_H + 1, "먹이(4)를 놓으면 와서 먹어요", C_TEXT);
-    put_text(c, 64, ty + KEYCAP_H + 13, "먹을 때 C로 살금살금 다가가요", C_CYAN);
+    put_text(c, 64, ty + KEYCAP_H + 1, "SHIFT 누르는 동안만 살금살금", C_CYAN);
+    put_text(c, 64, ty + KEYCAP_H + 13, "Caps Lock은 꺼 두세요", C_TEXT);   /* 켜져 있으면 대소문자가 뒤집혀 거꾸로 된다 */
 }
 
 /* 싸우는 동안 3D 화면의 왼쪽 아래에 늘 보이는 짧은 안내. 무기를 고르는 숫자 키는 아래 상태 줄에 적혀 있다.
- * 살금살금이 켜져 있으면 그 글자가 하늘색이 된다. 오른쪽 끝(166)은 손에 든 무기의 왼쪽 끝보다 안쪽이어야 한다 */
+ * 살금살금(SHIFT를 누른 채 걷는 동안)이면 그 글자가 하늘색이 된다. 오른쪽 끝(166)은 손에 든 무기의 왼쪽 끝보다 안쪽이어야 한다 */
 static void draw_legend(canvas_t *c, int sneak)
 {
     static const key_hint_t a[] = { { "클릭", "쓰기" }, { "SPACE", "점프" }, { "R", "막기" }, { NULL, NULL } };
-    static const key_hint_t b[] = { { "WASD", "이동" }, { "C", "살금살금" }, { "H", "안내" }, { NULL, NULL } };
+    static const key_hint_t b[] = { { "WASD", "이동" }, { "SHIFT", "살금" }, { "H", "안내" }, { NULL, NULL } };     /* 166픽셀 안에 들게 줄였다 */
     ui_rect(c, 0, VY + VH - 29, 166, 29, C_BLACK);
     put_hints(c, 3, VY + VH - 27, a, 8, -1);
     put_hints(c, 3, VY + VH - 14, b, 8, sneak ? 1 : -1);     /* 살금살금이 둘째다 */
@@ -1054,9 +1054,9 @@ static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v
     else if (v->block_ms >= 0 && v->block_ms < 700) { note = "막았다!"; note_col = C_GOOD; }
     else if (v->dodge_ms >= 0 && v->dodge_ms < 700) { note = "뛰어넘었다!"; note_col = C_GOOD; }
     else if (v->wave_ms >= 0 && v->wave_ms < 500) note = "날갯짓!";
-    else if (b->fly.feeding) { note = "먹고 있다! C 살금살금"; note_col = C_GOOD; }
+    else if (b->fly.feeding) { note = "먹고 있다! SHIFT 살금살금"; note_col = C_GOOD; }
     else if (b->fly.stun) note = "붙었다! 지금이다";
-    else if (b->fly.air) note = "달아났다! C 살금살금";
+    else if (b->fly.air) note = "달아났다! SHIFT 살금살금";
     if (note && b->outcome == BOSS_GOING) {             /* 가운데에 놓되, 왼쪽의 뇌 표시와 오른쪽의 작은 지도를 피한다 */
         int w = ui_text_w(note), x = (VW - w) / 2;
         if (x + w > right) x = right - w;
