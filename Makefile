@@ -306,13 +306,14 @@ play: release
 
 # 봇은 서버가 꺼져도 얼마 동안 다시 붙으려 한다. 남은 봇이 다음에 띄운 서버의 자리를 차지하면 사람이 관전으로 밀리므로,
 # 시작할 때 지난번의 봇을 치우고 끝날 때 봇도 같이 끈다.
+# 봇은 따로 정하지 않으면 120초 뒤 스스로 끝난다(검사가 멈추지 않게 하려는 값). 한 판은 그보다 길어서 --bot-sec를 넉넉히 준다.
 demo-local: all brain-check
 	@mkdir -p build/logs
-	@pkill -f "^build/[a-z]*/client --bot --wait=3 --port=$(or $(PORT),4620) " 2>/dev/null; \
+	@pkill -f "^build/[a-z]*/client --bot --bot-sec=3600 --wait=3 --port=$(or $(PORT),4620) " 2>/dev/null; \
 	 $(B)/server --port=$(or $(PORT),4620) $(if $(ORDER),--order=$(ORDER)) --brain=$(or $(BRAIN),real) \
 	    > build/logs/server.log 2>&1 & sv=$$!; sleep 0.5; \
-	 $(B)/client --bot --wait=3 --port=$(or $(PORT),4620) --name=BOT1 > build/logs/bot1.log 2>&1 & b1=$$!; \
-	 sleep 0.2; $(B)/client --bot --wait=3 --port=$(or $(PORT),4620) --name=BOT2 > build/logs/bot2.log 2>&1 & b2=$$!; \
+	 $(B)/client --bot --bot-sec=3600 --wait=3 --port=$(or $(PORT),4620) --name=BOT1 > build/logs/bot1.log 2>&1 & b1=$$!; \
+	 sleep 0.2; $(B)/client --bot --bot-sec=3600 --wait=3 --port=$(or $(PORT),4620) --name=BOT2 > build/logs/bot2.log 2>&1 & b2=$$!; \
 	 sleep 0.2; $(B)/client --port=$(or $(PORT),4620) --name=$(or $(NAME),YOU); st=$$?; $(RESTORE); \
 	 kill $$sv $$b1 $$b2 2>/dev/null; exit $$st
 
