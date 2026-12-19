@@ -162,5 +162,60 @@ int main(void)
         T_CHECK(!hit);
         T_CHECK(fabsf(extra - want) <= 0.05f);
     }
+
+    /* 조작이 씹히지 않는다: 누른 것은 버리지 않고 될 수 있는 가장 이른 틱에 실행한다(장애물 없이, 매 틱 run_one만) */
+    n_ob = 0;
+    fz = -1000.0f;
+    struct { int k1, k2, gap, from; } C[] = {
+        { SK_LEFT, SK_LEFT, 1, 1 },                          /* 1틱 사이로 왼쪽 두 번: 두 차선을 끊김 없이 */
+        { SK_LEFT, SK_UP, 1, 1 },                            /* 차선을 옮기는 중에 점프: 바로 뛴다 */
+        { SK_LEFT, SK_UP, 0, 1 },                            /* 한 틱에 두 키: 둘 다 */
+        { SK_UP, SK_UP, 3, 0 },                              /* 떠 있는 동안 점프: 내려앉는 틱에 다시 뛴다 */
+        { SK_DOWN, SK_DOWN, 3, 0 },                          /* 미끄러지는 동안 슬라이드: 끝나는 틱에 다시 */
+    };
+    for (size_t i = 0; i < sizeof C / sizeof C[0]; i++) {
+        pl[0] = (runner_t){ .z = 50.0f, .x = (float)C[i].from, .lane = C[i].from, .from_lane = C[i].from, .alive = 1, .lane_at = -1000,
+                            .jump_at = -1000, .slide_at = -1000, .stumble_until = -1, .goo_until = -1 };
+        tick_no = 1000;
+        int t1 = tick_no, t2 = tick_no + C[i].gap, jumps = 0, slides = 0, last_jump = -1000, last_slide = -1000;
+        for (int k = 0; k < 40; k++) {
+            if (tick_no == t1) stage_input(0, C[i].k1, 0.0);
+            if (tick_no == t2) stage_input(0, C[i].k2, 0.0);
+            take_buffered(&pl[0]);
+            if (pl[0].jump_at != last_jump && pl[0].jump_at >= t1) { jumps++; last_jump = pl[0].jump_at; }
+            if (pl[0].slide_at != last_slide && pl[0].slide_at >= t1) { slides++; last_slide = pl[0].slide_at; }
+            run_one(&pl[0], 0);
+            tick_no++;
+        }
+        int ok;
+        if (i == 0) ok = pl[0].lane == -1 && fabsf(pl[0].x + 1.0f) < 0.01f;
+        else if (i == 1 || i == 2) ok = pl[0].lane == 0 && jumps == 1 && last_jump == t2;
+        else if (i == 3) ok = jumps == 2 && last_jump <= t1 + jump_ticks + 1;
+        else ok = slides == 2 && last_slide <= t1 + slide_ticks + 1;
+        if (!ok) printf("  조작 %zu: 차선 %d, 뛴 수 %d(마지막 %d), 미끄러진 수 %d(마지막 %d), 누른 틱 %d %d\n", i, pl[0].lane, jumps, last_jump - t1,
+                        slides, last_slide - t1, 0, C[i].gap);
+        T_CHECK(ok);
+    }
+
+    /* 일찍 누른 점프는 누른 그 틱에 바로 뛰기 시작한다(기다렸다가 뛰지 않는다). 그래도 가로대는 넘는다 */
+    n_players = 1;
+    n_ob = 1;
+    ob[0].z = 60.0f; ob[0].kind = OB_BAR; ob[0].lanes = 7;
+    pl[0] = (runner_t){ .z = 50.0f, .alive = 1, .lane_at = -1000, .jump_at = -1000, .slide_at = -1000, .stumble_until = -1, .goo_until = -1 };
+    tick_no = 2000;
+    fz = 45.0f;
+    int pressed_at = -1;
+    for (int i = 0; i < 60 && pl[0].next_ob == 0; i++) {
+        cue_t q = cue_for(&pl[0]);
+        float wait = q.t - (float)q.now_t;
+        if (pressed_at < 0 && wait <= (float)CUE_BEAT && wait > 1.0f) { stage_input(0, SK_UP, 0.0); pressed_at = tick_no; }
+        take_buffered(&pl[0]);
+        run_one(&pl[0], 0);
+        fz += run_speed;
+        tick_no++;
+    }
+    if (pl[0].jump_at != pressed_at || pl[0].stumble_until >= 0) printf("  일찍 누른 점프: 누른 틱 %d, 뛴 틱 %d, 걸림 %d\n", pressed_at, pl[0].jump_at, pl[0].stumble_until >= 0);
+    T_EQ_INT(pl[0].jump_at, pressed_at);
+    T_CHECK(pl[0].stumble_until < 0);
     T_DONE();
 }

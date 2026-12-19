@@ -48,7 +48,8 @@ typedef struct {
     int   next_ob;               /* 아직 지나지 않은 첫 장애물 */
     int   alive, out_tick;
     int   msg, msg_until;
-    int   buf_key, buf_at;       /* 조금 일찍 누른 키와 그것을 실행할 틱(없으면 buf_key가 0) */
+    int   q_key[3], q_at[3], nq; /* 바로 할 수 없어 기억해 둔 키(차례대로)와 누른 틱. KEEP_TICKS가 지나면 버린다 */
+    int   jump_len, slide_len;   /* 이번 점프와 슬라이드의 틱 수(일찍 누르면 그만큼 길다). 0이면 jump_ticks, slide_ticks */
     int   streak, away_at;       /* 연달아 깨끗이 넘긴 수, "멀어졌다!"를 띄운 틱 */
     float boost;                 /* 깨끗이 넘겨 앞으로 더 갈 거리(gain_ticks에 걸쳐 고르게 준다) */
 } runner_t;
@@ -198,12 +199,13 @@ void stage_start(const stage_ctx_t *ctx)
 static float jump_z(const runner_t *r)
 {
     int t = tick_no - r->jump_at;
-    if (t < 0 || t >= jump_ticks) return 0.0f;
-    float u = (float)t / (float)(jump_ticks - 1);            /* 0 -> 1 */
+    int len = r->jump_len > 0 ? r->jump_len : jump_ticks;
+    if (t < 0 || t >= len) return 0.0f;
+    float u = (float)t / (float)(len - 1);                   /* 0 -> 1 */
     return jump_height * 4.0f * u * (1.0f - u);
 }
-static int sliding(const runner_t *r) { int t = tick_no - r->slide_at; return t >= 0 && t < slide_ticks; }
-static int in_air(const runner_t *r)  { int t = tick_no - r->jump_at;  return t >= 0 && t < jump_ticks; }
+static int sliding(const runner_t *r) { int t = tick_no - r->slide_at; return t >= 0 && t < (r->slide_len > 0 ? r->slide_len : slide_ticks); }
+static int in_air(const runner_t *r)  { int t = tick_no - r->jump_at;  return t >= 0 && t < (r->jump_len > 0 ? r->jump_len : jump_ticks); }
 
 static void say(runner_t *r, int m) { r->msg = m; r->msg_until = tick_no + 12; }
 
@@ -292,46 +294,73 @@ static int key_fits(const cue_t *q, int key)
     return 0;
 }
 
-static void do_input(runner_t *r, int key)
+/* 키 하나를 지금 할 수 있으면 하고 1, 할 수 없으면(차선을 옮기는 중, 떠 있는 중, 미끄러지는 중) 0.
+ * extra: 일찍 누른 점프와 슬라이드를 그만큼 길게(누른 틱에 바로 시작해도 알맞은 때에 장애물을 넘는다) */
+static int do_input(runner_t *r, int key, int extra)
 {
-    if ((key == SK_LEFT || key == SK_RIGHT) && tick_no - r->lane_at >= lane_ticks) {
+    if (key == SK_LEFT || key == SK_RIGHT) {
         int to = r->lane + (key == SK_LEFT ? -1 : 1);
-        if (to < -1 || to > 1) return;
+        if (to < -1 || to > 1) return 1;                     /* 끝 차선에서 더 바깥: 할 일이 없다(기억하지 않는다) */
+        if (tick_no - r->lane_at < lane_ticks) return 0;
         r->from_lane = r->lane;
         r->lane = to;
         r->lane_at = tick_no;
-    } else if ((key == SK_UP || key == SK_ACT) && !in_air(r)) {
+        return 1;
+    }
+    if (key == SK_UP || key == SK_ACT) {
+        if (in_air(r)) return 0;
         r->slide_at = -1000;                                 /* 미끄러지다가도 바로 뛴다 */
         r->jump_at = tick_no;
-    } else if (key == SK_DOWN && !sliding(r)) {
+        r->jump_len = jump_ticks + extra;
+        return 1;
+    }
+    if (key == SK_DOWN) {
+        if (sliding(r)) return 0;
         r->jump_at = -1000;                                  /* 공중에서 누르면 바로 내려와 미끄러진다 */
         r->slide_at = tick_no;
+        r->slide_len = slide_ticks + extra;
+        return 1;
+    }
+    return 1;
+}
+
+/* 기억해 둔 키를 차례대로, 할 수 있는 것은 이번 틱에 바로 한다. KEEP_TICKS가 지난 것은 버린다(늦게 튀어나오지 않게) */
+#define KEEP_TICKS 8
+static void take_buffered(runner_t *r)
+{
+    while (r->nq > 0) {
+        if (tick_no - r->q_at[0] > KEEP_TICKS || !r->alive) {
+            for (int i = 1; i < r->nq; i++) { r->q_key[i - 1] = r->q_key[i]; r->q_at[i - 1] = r->q_at[i]; }
+            r->nq--;
+            continue;
+        }
+        if (!do_input(r, r->q_key[0], 0)) break;              /* 앞의 것을 아직 못 하면 뒤의 것도 기다린다(차례를 지킨다) */
+        for (int i = 1; i < r->nq; i++) { r->q_key[i - 1] = r->q_key[i]; r->q_at[i - 1] = r->q_at[i]; }
+        r->nq--;
     }
 }
 
-/* 조금 일찍 누르기: 알림이 "1"일 때(누를 때까지 CUE_BEAT틱 안) 할 일의 키를 누르면 기억해 두었다가 누를 때에 실행한다.
- * 그보다 이르면 지금처럼 바로 실행한다(너무 일찍 뛰면 걸린다). 다른 키를 누르면 기억한 것은 버린다 */
-static void take_buffered(runner_t *r)
-{
-    if (!r->buf_key || tick_no < r->buf_at) return;
-    int key = r->buf_key;
-    r->buf_key = 0;
-    if (r->alive) do_input(r, key);
-}
-
+/* 누른 키는 버리지 않는다: 지금 할 수 있으면 바로, 아니면 세 개까지 기억했다가 할 수 있게 되는 첫 틱에 한다.
+ * 알림이 "1"일 때(누를 때까지 CUE_BEAT틱 안) 누른 점프와 슬라이드는 누른 틱에 바로 시작하되 남은 틱만큼 길게 해서
+ * 알맞은 때에 누른 것과 똑같이 넘는다(조금 일찍 누르기). 그보다 이르면 보통 길이라 일찍 내려와 걸린다 */
 void stage_input(int player, int key, double t)
 {
     runner_t *r = &pl[player];
     if (!r->alive) return;
-    cue_t q = cue_for(r);
-    float wait = q.t - (float)q.now_t;
-    if (q.act != ACT_NONE && key_fits(&q, key) && wait > 0.0f && wait <= (float)CUE_BEAT) {
-        r->buf_key = key;
-        r->buf_at = tick_no + (int)ceilf(wait);
-        return;
+    int extra = 0;
+    if (key == SK_UP || key == SK_ACT || key == SK_DOWN) {
+        cue_t q = cue_for(r);
+        float wait = q.t - (float)q.now_t;
+        if (q.act != ACT_NONE && key_fits(&q, key) && wait > 0.0f && wait <= (float)CUE_BEAT) extra = (int)ceilf(wait);
     }
-    r->buf_key = 0;
-    do_input(r, key);
+    if (r->nq == 0 && do_input(r, key, extra)) return;
+    if (r->nq == 3) {                                        /* 가득 찼으면 가장 오래된 것을 버린다 */
+        for (int i = 1; i < 3; i++) { r->q_key[i - 1] = r->q_key[i]; r->q_at[i - 1] = r->q_at[i]; }
+        r->nq--;
+    }
+    r->q_key[r->nq] = key;
+    r->q_at[r->nq] = tick_no;
+    r->nq++;
 }
 
 /* 참가자 하나를 한 틱 달리게 한다. */
@@ -1399,7 +1428,7 @@ static void runner_look(canvas_t *cv, const cam_t *c, const runner_t *r, int who
         float fx0 = x + ((tick_no / 4 + who) % 2 ? 0.16f : -0.16f);
         puff(cv, c, fx0, 0.02f + 0.05f * (float)a, dz + behind * (0.15f + 0.12f * (float)a), 0.05f + 0.025f * (float)a, a < 2 ? C_WHITE : C_GRAY3);
     }
-    int land = tick_no - (r->jump_at + jump_ticks);
+    int land = tick_no - (r->jump_at + (r->jump_len > 0 ? r->jump_len : jump_ticks));
     if (land >= 0 && land < 5)
         for (int e = -1; e <= 1; e += 2)
             for (int j = 0; j < 2; j++)
@@ -1791,7 +1820,7 @@ static void draw_cue(canvas_t *cv, const cam_t *c, const runner_t *r)
     color_t col = TILE[ob[q.k].kind];
     int now = ph == 4;
     /* "지금"이 된 뒤 3틱은 화살표가 크게 튄다. 숫자는 바뀐 뒤 2틱 동안 한 단계 크다(깜빡임 없음) */
-    int pop = now ? (wait > -3.0f && !r->buf_key) : ((float)ph * (float)CUE_BEAT - wait < 2.0f);
+    int pop = now ? wait > -3.0f : ((float)ph * (float)CUE_BEAT - wait < 2.0f);
     const float R = now && pop ? 10.5f : 8.5f;
     disk(cv, cx, cy, R + 1.5f, C_BLACK);
     disk(cv, cx, cy, R, now ? C_WHITE : col);
