@@ -209,6 +209,20 @@ void snd_cue_clock(int tick, int ticks_left, int n_ticks, int fast)
     last_sec = sec;
 }
 
+void snd_cue_beat(int tick, int v)
+{
+    static int last_tick = -1, last_v = 0;
+    if (!snd_on()) return;
+    if (tick < last_tick) last_v = 0;
+    if (tick == last_tick) return;
+    last_tick = tick;
+    if (v != last_v && v >= 1 && v <= 4) {
+        if (v == 4) cue(SND_COUNT, 0.0f, 0.85f, 12, 0);          /* 지금: 한 옥타브 높게 */
+        else cue(SND_COUNT, 0.0f, 0.6f, 0, 0);                    /* 3, 2, 1: 같은 음 */
+    }
+    last_v = v;
+}
+
 /* ---- 단계 ---- */
 void snd_cue_phase(int phase, int64_t at, double t, int ready)
 {

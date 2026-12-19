@@ -48,6 +48,7 @@ typedef struct {
     int   next_ob;               /* 아직 지나지 않은 첫 장애물 */
     int   alive, out_tick;
     int   msg, msg_until;
+    int   buf_key, buf_at;       /* 조금 일찍 누른 키와 그것을 실행할 틱(없으면 buf_key가 0) */
 } runner_t;
 
 static runner_t pl[STAGE_MAX_PLAYERS];
@@ -191,10 +192,51 @@ static int on_tail(const runner_t *r)
     return r->alive && !passed(r) && r->z - fz < warn_gap && fabsf(r->x - fx) <= contact_x;
 }
 
-void stage_input(int player, int key, double t)
+/* ---- 할 일 알림의 때(그리기와 조금 일찍 누르기가 같이 쓴다) ----
+ * 내 차선을 막는 가장 가까운 장애물마다 "누를 때"를 판정에서 거꾸로 셈한다(점프는 닿기 2~7틱 전에 누르면 넘는다).
+ * 화면은 누를 때보다 CUE_LEAD틱 앞서 3, 2, 1을 CUE_BEAT틱씩 세고 누를 때에 "지금"이 된다(빨라져도 틱으로 같다). */
+#define CUE_LEAD   ((int)front_warn)     /* "지금"보다 이 틱 수 앞서 세기 시작한다(config.ini의 front_warn) */
+#define CUE_BEAT   (CUE_LEAD / 3 > 0 ? CUE_LEAD / 3 : 1)   /* 숫자 하나의 길이 */
+enum { ACT_NONE, ACT_JUMP, ACT_SLIDE, ACT_SIDE };
+
+typedef struct { int k, act, left, right; float t; int now_t; } cue_t;   /* t: 닿기까지 남은 틱, now_t: 누를 때(닿기 몇 틱 전) */
+
+/* 지금 달리는 빠르기로 닿기까지 남은 틱 */
+static float ticks_to(const runner_t *r, float z) { return (z - r->z) / (run_speed * pace()); }
+
+/* 내 차선을 막는 가장 가까운 장애물(앞의 둘 가운데). 없으면 act가 ACT_NONE */
+static cue_t cue_for(const runner_t *r)
 {
-    runner_t *r = &pl[player];
-    if (!r->alive) return;
+    cue_t q = { -1, ACT_NONE, 0, 0, 0.0f, 0 };
+    for (int k = r->next_ob; k < n_ob && k < r->next_ob + 2; k++) {
+        if (!(ob[k].lanes & (1 << (r->lane + 1)))) continue;
+        q.k = k;
+        q.t = ticks_to(r, ob[k].z);
+        if (ob[k].kind == OB_PILLAR) {
+            q.act = ACT_SIDE;
+            q.now_t = 4;
+            for (int o = -1; o <= 1; o++)
+                if (!(ob[k].lanes & (1 << (o + 1)))) { if (o < r->lane) q.left = 1; else if (o > r->lane) q.right = 1; }
+        } else {
+            q.act = ob[k].kind == OB_BEAM ? ACT_SLIDE : ACT_JUMP;
+            q.now_t = ob[k].kind == OB_BEAM ? 5 : (jump_ticks + 1) / 2;
+        }
+        break;
+    }
+    return q;
+}
+
+/* 이 키가 알림의 할 일인가 */
+static int key_fits(const cue_t *q, int key)
+{
+    if (q->act == ACT_JUMP) return key == SK_UP || key == SK_ACT;
+    if (q->act == ACT_SLIDE) return key == SK_DOWN;
+    if (q->act == ACT_SIDE) return (key == SK_LEFT && q->left) || (key == SK_RIGHT && q->right);
+    return 0;
+}
+
+static void do_input(runner_t *r, int key)
+{
     if ((key == SK_LEFT || key == SK_RIGHT) && tick_no - r->lane_at >= lane_ticks) {
         int to = r->lane + (key == SK_LEFT ? -1 : 1);
         if (to < -1 || to > 1) return;
@@ -208,6 +250,31 @@ void stage_input(int player, int key, double t)
         r->jump_at = -1000;                                  /* 공중에서 누르면 바로 내려와 미끄러진다 */
         r->slide_at = tick_no;
     }
+}
+
+/* 조금 일찍 누르기: 알림이 "1"일 때(누를 때까지 CUE_BEAT틱 안) 할 일의 키를 누르면 기억해 두었다가 누를 때에 실행한다.
+ * 그보다 이르면 지금처럼 바로 실행한다(너무 일찍 뛰면 걸린다). 다른 키를 누르면 기억한 것은 버린다 */
+static void take_buffered(runner_t *r)
+{
+    if (!r->buf_key || tick_no < r->buf_at) return;
+    int key = r->buf_key;
+    r->buf_key = 0;
+    if (r->alive) do_input(r, key);
+}
+
+void stage_input(int player, int key, double t)
+{
+    runner_t *r = &pl[player];
+    if (!r->alive) return;
+    cue_t q = cue_for(r);
+    float wait = q.t - (float)q.now_t;
+    if (q.act != ACT_NONE && key_fits(&q, key) && wait > 0.0f && wait <= (float)CUE_BEAT) {
+        r->buf_key = key;
+        r->buf_at = tick_no + (int)ceilf(wait);
+        return;
+    }
+    r->buf_key = 0;
+    do_input(r, key);
 }
 
 /* 참가자 하나를 한 틱 달리게 한다. */
@@ -306,7 +373,7 @@ static void fly_think(void)
 void stage_tick(double dt)
 {
     for (int p = 0; p < n_players; p++)
-        if (pl[p].alive) run_one(&pl[p], p);
+        if (pl[p].alive) { take_buffered(&pl[p]); run_one(&pl[p], p); }
     fly_think();
     for (int p = 0; p < n_players; p++)                      /* 초파리가 바로 뒤에 오면 날갯짓에 화면이 떨린다 */
         if (pl[p].alive && !passed(&pl[p]) && pl[p].z - fz < warn_gap && tick_no % 4 == 0) fx_shake(p, 1, 100);
@@ -1531,36 +1598,6 @@ static void mark_arrow(canvas_t *cv, int cx, int cy, int s, int dir, int both)
  * 누를 때는 판정에서 거꾸로 셈한다: 점프는 장애물에 닿는 틱에 jump_z가 0.4 넘게 떠 있으려면 닿기 2~7틱 전에 누른다.
  * 슬라이드는 닿기 0~9틱 전, 옆으로는 닿기 1틱 전보다 앞서 누르면 된다. 알림의 "지금"은 그 가운데쯤(아래 CUE_*).
  * 제때 지나가면 머리 위에 작은 반짝임이 잠깐 오른다 */
-#define CUE_LEAD   ((int)front_warn)  /* "지금"보다 이 틱 수 앞서 알림을 띄운다(config.ini의 front_warn) */
-enum { ACT_NONE, ACT_JUMP, ACT_SLIDE, ACT_SIDE };
-
-typedef struct { int k, act, left, right; float t; int now_t; } cue_t;   /* t: 닿기까지 남은 틱, now_t: 누를 때(닿기 몇 틱 전) */
-
-/* 내 캐릭터가 지금 달리는 빠르기로 닿기까지 남은 틱 */
-static float ticks_to(const runner_t *r, float z) { return (z - r->z) / (run_speed * pace()); }
-
-/* 내 차선을 막는 가장 가까운 장애물(앞의 둘 가운데). 없으면 act가 ACT_NONE */
-static cue_t cue_for(const runner_t *r)
-{
-    cue_t q = { -1, ACT_NONE, 0, 0, 0.0f, 0 };
-    for (int k = r->next_ob; k < n_ob && k < r->next_ob + 2; k++) {
-        if (!(ob[k].lanes & (1 << (r->lane + 1)))) continue;
-        q.k = k;
-        q.t = ticks_to(r, ob[k].z);
-        if (ob[k].kind == OB_PILLAR) {
-            q.act = ACT_SIDE;
-            q.now_t = 4;
-            for (int o = -1; o <= 1; o++)
-                if (!(ob[k].lanes & (1 << (o + 1)))) { if (o < r->lane) q.left = 1; else if (o > r->lane) q.right = 1; }
-        } else {
-            q.act = ob[k].kind == OB_BEAM ? ACT_SLIDE : ACT_JUMP;
-            q.now_t = ob[k].kind == OB_BEAM ? 5 : (jump_ticks + 1) / 2;
-        }
-        break;
-    }
-    return q;
-}
-
 static const color_t TILE[4] = { C_RED, C_YELLOW, C_ORANGE, C_GREEN };   /* 장애물 종류마다(기둥, 가로대, 들보, 끈끈이) */
 
 /* 바닥 칸: 알림을 띄운 때부터 "지금"까지 화면 아래쪽에서 내 발밑의 판정선까지 다가온다 */
@@ -1602,15 +1639,32 @@ static void disk(canvas_t *cv, int cx, int cy, float rad, color_t col)
             if ((float)(dx * dx + dy * dy) <= rad * rad) ui_px(cv, cx + dx, cy + dy, col);
 }
 
-/* 고리: 두께 2의 둘레(바깥에 검은 테) */
-static void ring(canvas_t *cv, int cx, int cy, float rad, color_t col)
+/* 알림의 단계: 0 없음, 3 2 1 세는 숫자, 4 "지금"(누를 때부터 닿을 때까지). 이미 했으면 0 */
+static int cue_phase(const runner_t *r, cue_t *q)
 {
-    int R = (int)ceilf(rad + 2.0f);
-    for (int dy = -R; dy <= R; dy++)
-        for (int dx = -R; dx <= R; dx++) {
-            float d = sqrtf((float)(dx * dx + dy * dy));
-            if (d > rad - 1.0f && d <= rad + 1.0f) ui_px(cv, cx + dx, cy + dy, col);
-            else if (d > rad + 1.0f && d <= rad + 2.0f) ui_px(cv, cx + dx, cy + dy, C_BLACK);
+    *q = cue_for(r);
+    if (!r->alive || q->act == ACT_NONE) return 0;
+    float wait = q->t - (float)q->now_t;
+    if (wait > (float)CUE_LEAD || q->t < -0.5f) return 0;
+    if (q->act == ACT_JUMP && in_air(r)) return 0;
+    if (q->act == ACT_SLIDE && sliding(r)) return 0;
+    if (q->act == ACT_SIDE && r->lane != r->from_lane && tick_no - r->lane_at <= lane_ticks) return 0;
+    if (wait <= 0.0f) return 4;
+    int d = (int)ceilf(wait / (float)CUE_BEAT);
+    return d < 1 ? 1 : (d > 3 ? 3 : d);
+}
+
+/* 큰 숫자(3x5 점을 sc배로, 흰 속에 검은 테) */
+static void big_digit(canvas_t *cv, int x, int y, int d, int sc)
+{
+    static const char *const G[4] = { "", ".#.##..#..#.###", "###..#####..###", "###..#.##..####" };
+    const char *g = G[d];
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < 15; i++) {
+            if (g[i] != '#') continue;
+            int gx = x + (i % 3) * sc, gy = y + (i / 3) * sc;
+            if (pass == 0) ui_rect(cv, gx - 1, gy - 1, sc + 2, sc + 2, C_BLACK);
+            else ui_rect(cv, gx, gy, sc, sc, C_WHITE);
         }
 }
 
@@ -1642,32 +1696,45 @@ static void draw_cue(canvas_t *cv, const cam_t *c, const runner_t *r)
             }
         }
     }
-    cue_t q = cue_for(r);
-    if (q.act == ACT_NONE) return;
+    cue_t q;
+    int ph = cue_phase(r, &q);
+    if (!ph) return;
     float wait = q.t - (float)q.now_t;
-    if (wait > (float)CUE_LEAD || q.t < -0.5f) return;
-    if (q.act == ACT_JUMP && in_air(r)) return;               /* 이미 했으면 거둔다 */
-    if (q.act == ACT_SLIDE && sliding(r)) return;
-    if (q.act == ACT_SIDE && r->lane != r->from_lane && tick_no - r->lane_at <= lane_ticks) return;
     color_t col = TILE[ob[q.k].kind];
-    int now = wait <= 0.0f;
-    const float R = 8.5f;
-    if (!now) ring(cv, cx, cy, R + 2.0f + 14.0f * clampf(wait / (float)CUE_LEAD, 0.0f, 1.0f), col);
+    int now = ph == 4;
+    /* "지금"이 된 뒤 3틱은 화살표가 크게 튄다. 숫자는 바뀐 뒤 2틱 동안 한 단계 크다(깜빡임 없음) */
+    int pop = now ? (wait > -3.0f && !r->buf_key) : ((float)ph * (float)CUE_BEAT - wait < 2.0f);
+    const float R = now && pop ? 10.5f : 8.5f;
     disk(cv, cx, cy, R + 1.5f, C_BLACK);
     disk(cv, cx, cy, R, now ? C_WHITE : col);
-    color_t arrow = now ? col : C_WHITE;
     int dir = q.act == ACT_JUMP ? 3 : (q.act == ACT_SLIDE ? 4 : (q.right && !q.left ? 1 : 0));
-    int both = q.act == ACT_SIDE && q.left && q.right;
+    int both = q.act == ACT_SIDE && q.left && q.right, as = now && pop ? 7 : 5;
     for (int dy = -1; dy <= 1; dy++)
         for (int dx = -1; dx <= 1; dx++)
-            if (dx || dy) arrow_shape(cv, cx + dx, cy + dy, 5, dir, both, C_BLACK);
-    arrow_shape(cv, cx, cy, 5, dir, both, arrow);
-    /* 누를 키 */
-    if (q.act == ACT_JUMP) keycap(cv, cx + 12, cy - 5, "W");
-    else if (q.act == ACT_SLIDE) keycap(cv, cx + 12, cy - 5, "S");
+            if (dx || dy) arrow_shape(cv, cx + dx, cy + dy, as, dir, both, C_BLACK);
+    arrow_shape(cv, cx, cy, as, dir, both, now ? col : C_WHITE);
+    /* 누를 키(세는 동안에도 늘 보인다) */
+    int kx = cx + (int)R + 4;
+    if (q.act == ACT_JUMP) keycap(cv, kx, cy - 5, "W");
+    else if (q.act == ACT_SLIDE) keycap(cv, kx, cy - 5, "S");
     else {
-        if (q.left) keycap(cv, cx - 21, cy - 5, "A");
-        if (q.right) keycap(cv, cx + 12, cy - 5, "D");
+        if (q.left) keycap(cv, cx - (int)R - 13, cy - 5, "A");
+        if (q.right) keycap(cv, kx, cy - 5, "D");
+    }
+    /* 큰 숫자 3, 2, 1(동그라미의 왼쪽), "지금"에는 그 자리에 "지금!" */
+    int left_edge = cx - (int)R - 4 - (q.act == ACT_SIDE && q.left ? 14 : 0);
+    if (!now) {
+        int sc = pop ? 4 : 3;
+        int x = left_edge - 3 * sc - 1;
+        if (x < 1) x = 1;
+        big_digit(cv, x, cy - (5 * sc) / 2, ph, sc);
+    } else {
+        int w = ui_text_w("지금!"), x = left_edge - w - 1;
+        if (x < 1) x = 1;
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+                if (dx || dy) ui_text(cv, x + dx, cy - 6 + dy, "지금!", C_BLACK);
+        ui_text(cv, x, cy - 6, "지금!", C_YELLOW);
     }
 }
 
@@ -1779,6 +1846,9 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
             outline_text(me, (PANE_W - w) / 2, PANE_H - UI_KFONT_H - 1, line, col);
         }
     }
+    /* 박자 소리: 내 칸에 내 알림의 단계(3, 2, 1, 지금)를 적어 두면 클라이언트가 읽어 삑 소리를 낸다(ui_beat_mark) */
+    cue_t q;
+    ui_beat_mark(me, view == player ? cue_phase(self, &q) : 0);
 }
 
 /* 물린 사람은 더 할 일이 없다(되살아나지 않는다). 사람 참가자가 모두 물리면 코어가 남은 시간을 빨리 돌린다 */

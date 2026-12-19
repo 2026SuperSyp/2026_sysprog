@@ -86,12 +86,13 @@ int main(void)
     pl[0].next_ob = 0;
     tick_no = 200;
     stage_draw(0, eye, me);
-    int left = 0, right = 0;
-    for (int y = PANE_H / 2; y < PANE_H; y++)
+    int reds = 0, sumx = 0;                                  /* 카메라가 내 차선 쪽으로 조금 따라가므로 빨간 칸의 가운데를 본다 */
+    for (int y = PANE_H * 2 / 3; y < PANE_H; y++)              /* 발밑 아래(머리 위 알림은 빼고) */
         for (int x = 0; x < PANE_W; x++)
-            if (me->px[y * PANE_W + x] == C_RED) { if (x < PANE_W / 2) left++; else right++; }
-    if (left <= right * 4) printf("  왼쪽 차선 표시: 왼쪽 %d칸, 오른쪽 %d칸\n", left, right);
-    T_CHECK(left > 10 && left > right * 4);
+            if (me->px[y * PANE_W + x] == C_RED) { reds++; sumx += x; }
+    int redx = reds ? sumx / reds : PANE_W;
+    if (reds <= 10 || redx >= PANE_W / 2 - 2) printf("  왼쪽 차선 표시: 빨간 점 %d개, 가운데 x %d\n", reds, redx);
+    T_CHECK(reds > 10 && redx < PANE_W / 2 - 2);
     /* 그 칸의 화살표는 열린 쪽(가운데 차선, 화면 오른쪽 = D로 가는 쪽)을 가리킨다: 칸 가운데보다 오른쪽에 흰 점이 더 많다 */
     int x0 = PANE_W, x1 = -1, y0 = PANE_H, y1 = -1, wl = 0, wr = 0;
     for (int y = PANE_H * 2 / 3; y < PANE_H; y++)            /* 발밑 아래 빨간 칸이 차지한 네모(머리 위 알림은 빼고) */
@@ -110,5 +111,28 @@ int main(void)
     T_CHECK(wr > wl);
     canvas_free(me);
     canvas_free(eye);
+
+    /* 조금 일찍 누르기: 가로대 앞에서 알림이 "1"(누를 때까지 10틱 안)일 때 누른 점프는 알맞은 틱에 뛰어 넘는다.
+     * "2"(누를 때까지 11틱 이상)일 때 누르면 지금처럼 바로 뛰어서 너무 일찍 내려와 걸린다. 매 틱 run_one만 돌린다 */
+    jump_ticks = 10; jump_height = 0.9f; slide_ticks = 10; stumble_ticks = 10; stumble_keep = 0.5f; speed_up = 0.0f; n_ticks = 600;
+    for (int early = 0; early <= 1; early++) {
+        n_players = 1;
+        n_ob = 1;
+        ob[0].z = 60.0f; ob[0].kind = OB_BAR; ob[0].lanes = 7;
+        pl[0] = (runner_t){ .z = 50.0f, .alive = 1, .lane_at = -1000, .jump_at = -1000, .slide_at = -1000, .stumble_until = -1, .goo_until = -1 };
+        tick_no = 300;
+        int pressed = 0;
+        for (int i = 0; i < 40 && pl[0].next_ob == 0; i++) {
+            cue_t q = cue_for(&pl[0]);
+            float wait = q.t - (float)q.now_t;
+            if (!pressed && wait <= (early ? 15.0f : 6.0f)) { stage_input(0, SK_UP, 0.0); pressed = 1; }
+            take_buffered(&pl[0]);
+            run_one(&pl[0], 0);
+            tick_no++;
+        }
+        int hit = pl[0].stumble_until >= 0;
+        if (hit != early) printf("  %s 누른 점프: %s\n", early ? "\"2\"에서" : "\"1\"에서", hit ? "걸림" : "넘음");
+        T_EQ_INT(hit, early);
+    }
     T_DONE();
 }

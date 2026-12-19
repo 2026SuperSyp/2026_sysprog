@@ -61,6 +61,11 @@ void        ui_sprite(canvas_t *c, sprite_id_t id, int x, int y, int frame);
 /* 그림 한 장의 점(색 번호, w x h개, 왼쪽 위부터 줄 순서). 키우거나 색을 바꿔 직접 그릴 때 쓴다. 없으면 NULL */
 const color_t *ui_sprite_pixels(sprite_id_t id, int frame, int *w, int *h);
 
+/* 박자 알림: 칸의 맨 위 줄 왼쪽 세 점(0~2, 0)에 0~7의 값을 C_BLACK(0)과 C_BG(1)의 비트로 적는다. 두 색은 거의 같은
+ * 검정이라 눈에 띄지 않는다. 클라이언트가 내 칸에서 읽어 박자 소리를 낸다(초파리 추격의 3, 2, 1, 지금 = 3, 2, 1, 4).
+ * 그 자리는 위 띠의 검은 바탕 위라야 한다 */
+void ui_beat_mark(canvas_t *c, int v);
+
 /* 손맛 이펙트. 첫 인자는 칸 번호다.
  *  - 사건이 난 틱에 stage_tick, stage_input, stage_pointer에서 부른다.
  *    stage_draw에서는 부르지 않는다.
