@@ -2009,7 +2009,7 @@ static void draw_lobby_hd(void)
     art_lobby(hd_img, seat, n, top, top_lines(&S.top, top, 6), (double)(now_ms() - S.phase_at) / 1000.0);
     if (pods_setup_holding(&pods)) {                 /* 소리가 안 나는 까닭: 고개 인식 때문에 블루투스를 넘겨받아 쓰는 중이다 */
         const char *note = "고개 인식 켜짐 · 블루투스 소리 꺼짐";
-        float k = (float)hd_img->h * 0.024f;
+        float k = (float)hd_img->h * 0.032f;          /* 로비의 다른 글자보다 한 단계 크게 */
         hd_text(hd_img, (float)hd_img->w - hd_text_w(note, k) - k, k * 0.8f, note, hd_rgb(85, 200, 120), k, 1.0f);
     }
 }
