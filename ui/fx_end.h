@@ -60,9 +60,19 @@ enum {
     FX_END_WHY_LOSE,         /* 내 3점 · 초파리 22점 */
     FX_END_WHY_LOSE_COMBO,   /* 최고 콤보 6번 · 3 대 22 */
     FX_END_WHY_WATCH,        /* 3명 중 2명 통과 · 초파리 9점 */
-    FX_END_WHY_OT_LOSE       /* 10 대 10 동점 · 연장전 패 */
+    FX_END_WHY_OT_LOSE,      /* 10 대 10 동점 · 연장전 패 */
+    FX_END_WHY_CHASE_SAFE,   /* 보스전 1페이즈(추격), 안 물림: 이제 3D 싸움! */
+    FX_END_WHY_CHASE_BIT,    /* 물림: 체력 하나 잃고 · 이제 3D 싸움! */
+    FX_END_WHY_CHASE_WATCH   /* 관전자: 3명 중 2명 안 물림 · 이제 3D 싸움! */
 };
 int fx_end_reason(const round_result_t *r, char *out, size_t cap);
+/* 보스전 1페이즈(초파리 추격)의 판정인가(r->next가 NEXT_FIGHT). 이 판정은 물렸는가와 3D 싸움에 들고 갈 체력(lives)만
+ * 정한다: 점수 견주기, 순위, 통과, 초파리 선을 보이지 않는다 */
+int fx_end_chase(const round_result_t *r);
+#define FX_END_CHASE_SUB "보스전 1페이즈 · 초파리 추격"   /* 추격 판정의 부제(스테이지 줄 자리) */
+#define FX_END_CHASE_HP  "3D 싸움 체력"                   /* 하트 줄의 이름 */
+/* 결과 한 마디(판정 화면 맨 위): 이겼어요! / 비겼어요! / 아쉬워요... / 관전자는 결과. 추격은 안 물렸어요! / 물렸어요... */
+const char *fx_end_head(const round_result_t *r);
 int fx_end_draw(const round_result_t *r);     /* 보는 사람이 초파리와 같은 점수다(통과지만 따로 보인다) */
 /* 보는 사람이 초파리와 같은 점수인데 졌다: 비긴 뒤 연장전(core/late.h)에서 초파리가 먼저 1점을 냈다. 판정의 점수에는 연장전의
  * 점수가 들어가지 않으므로(이긴 쪽만 1점을 더한다) 진 사람은 같은 점수로 보인다 */

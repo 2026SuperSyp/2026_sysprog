@@ -486,12 +486,13 @@ static void art_mark(image_t *im, float u, float x, float y, int m, int still, d
 /* 안내 세 줄(첫 줄은 조금 크고 밝게)과 직전에 안 된 일(경고 색)을 y부터 쌓는다. 빈 줄은 건너뛴다 */
 static void art_say(image_t *im, float u, float y, const char say[3][96], const char *note)
 {
+    /* 안내에는 사용자가 그대로 쳐야 하는 명령("sudo apt install bluez")과 프로그램, 파일, 기기 이름이 든다: 소문자를 그대로 */
     for (int i = 0; i < 3; i++) {
         if (!say[i][0]) continue;
-        text(im, u, PANEL_X, y, say[i], i == 0 ? ink : soft, i == 0 ? 0.8f : 0.75f, 1.0f);
+        hd_text_keep(im, PANEL_X * u, y * u, say[i], i == 0 ? ink : soft, 12.0f * (i == 0 ? 0.8f : 0.75f) * u, 1.0f);
         y += 15.0f;
     }
-    if (note[0]) text(im, u, PANEL_X, y + 1.0f, note, warn, 0.75f, 1.0f);
+    if (note[0]) hd_text_keep(im, PANEL_X * u, (y + 1.0f) * u, note, warn, 12.0f * 0.75f * u, 1.0f);
 }
 
 /* 꼬리표 줄과 첫 줄(art_head가 돌려주는 높이) 사이에 "이름  홍길동". editing이면 s(고치는 글)를 노란 테두리 칸에 깜빡이는

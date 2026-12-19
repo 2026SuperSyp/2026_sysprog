@@ -103,7 +103,8 @@ fxh_timer_t fxh_timer(int n_ticks, int ticks_left, int ten_age);
  * 전광판(FXH_SKY_NEON). 하늘은 피버 여부와 콤보로만 정해진다. 피버가 끊기면 바로 보통 하늘이다(빨리 감기에는 걸음 없이
  * 바로 바꾼다). 큰 글자는 위 띠를 오른쪽 밖에서 왼쪽 밖으로 가로지르며 남은 시간 숫자의 오른쪽(판 수와 알림 자리)에서
  * 머문다: 라운드의 첫 피버에 "FEVER!", 20콤보에 "20콤보!", 30콤보에 "30콤보!"(10콤보는 알림 자리의 "10콤보!").
- * 지나갈 때는 시간 판의 초시계와 숫자, 시프봇 열(말풍선) 뒤로 지나간다(남은 시간과 말풍선은 언제나 보인다). 떠 있는 동안
+ * 지나갈 때는 시간 판의 초시계와 숫자, 시프봇 열(말풍선) 뒤로 지나간다(남은 시간과 말풍선은 언제나 보인다). 나가면서 시간 판
+ * 뒤로 들어가기 시작하면 앞의 숫자는 통째로 빠진다("20콤보!"가 "0콤보!"로 읽히지 않게, fxh_banner_text). 떠 있는 동안
  * 알림 자리의 작은 글자와 두 딱지, 시간 판의 판 수는 쉬고, 같은 때의 콤보 마디 글자는 띄우지 않는다(큰 글자가 대신한다) */
 enum { FXH_SKY_PLAIN, FXH_SKY_FEVER, FXH_SKY_SPEED, FXH_SKY_NIGHT, FXH_SKY_NEON, FXH_SKY_N };
 enum { FXH_BANNER_NONE, FXH_BANNER_FEVER, FXH_BANNER_20, FXH_BANNER_30 };
@@ -114,6 +115,10 @@ int   fxh_banner_now(const fxh_state_t *s, int *age);
  * 열 앞까지: 머무는 동안 남은 시간과 말풍선을 가리지 않는다). fxh_banner_cx는 화면 전체를 머무는 곳으로 본다 */
 float fxh_banner_cx_in(int age, int w, int lo, int hi);
 float fxh_banner_cx(int age, int w);
+/* 큰 글자 s의 왼쪽 끝 left가 머무는 곳의 왼쪽 lo보다 두 칸 넘게 왼쪽이면(나가면서 시간 판 뒤로 들어가기 시작했다. 두 칸은
+ * 머무는 동안의 반올림과 글자의 테두리 몫) 앞의 숫자를 뺀 글을
+ * 준다: "20콤보!"의 "2"만 가려져 "0콤보!"로 읽히는 장이 없게 숫자는 통째로 사라진다. 아니면 s 그대로 */
+const char *fxh_banner_text(const char *s, int left, int lo);
 /* 지금 하늘. 바뀌는 중이면 from에 앞의 하늘, fill에 아래부터 바뀐 몫(0~1). 다 바뀌었으면 fill이 1 */
 int   fxh_sky_now(const fxh_state_t *s, int *from, float *fill);
 

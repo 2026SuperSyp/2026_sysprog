@@ -506,6 +506,30 @@ static void banner_room(void)
     for (int a = 0; a < FXH_BANNER_LIFE; a++) T_CHECK(fabsf(fxh_banner_cx_in(a, 90, 0, PX_GW) - fxh_banner_cx(a, 90)) < 0.01f);
 }
 
+/* 큰 글자가 왼쪽으로 나가며 시간 판 뒤로 들어가기 시작하면(왼쪽 끝이 머무는 곳의 왼쪽 lo보다 왼쪽) 앞의 숫자를 통째로
+ * 뺀다: "20콤보!"의 "2"만 가려 "0콤보!"로 읽히는 장이 없다. 숫자가 없는 글자와 머무는 동안은 그대로다 */
+static void banner_digits(void)
+{
+    const int lo = 132;
+    T_CHECK(strcmp(fxh_banner_text("20콤보!", lo, lo), "20콤보!") == 0);
+    T_CHECK(strcmp(fxh_banner_text("20콤보!", lo + 40, lo), "20콤보!") == 0);
+    T_CHECK(strcmp(fxh_banner_text("20콤보!", lo - 2, lo), "20콤보!") == 0);   /* 반올림과 테두리 몫 */
+    T_CHECK(strcmp(fxh_banner_text("20콤보!", lo - 3, lo), "콤보!") == 0);
+    T_CHECK(strcmp(fxh_banner_text("30콤보!", -80, lo), "콤보!") == 0);
+    T_CHECK(strcmp(fxh_banner_text("10콤보!", lo - 5, lo), "콤보!") == 0);
+    T_CHECK(strcmp(fxh_banner_text("FEVER!", lo - 30, lo), "FEVER!") == 0);
+    /* 머무는 동안(8~19틱)에는 왼쪽 끝이 lo 안쪽이라 뺄 일이 없다(진행 화면이 주는 lo는 130~134쯤, 끝은 시프봇 열 앞 224) */
+    const char *words[3] = { "FEVER!", "20콤보!", "30콤보!" };
+    for (int l = 128; l <= 136; l++)
+        for (int i = 0; i < 3; i++) {
+            int w = fxb_word_rainbow(NULL, 0, 0, words[i], 2, -1, 0);
+            for (int a = 8; a < 20; a++) {
+                int left = (int)fxh_banner_cx_in(a, w, l, 224) - w / 2;
+                T_CHECK(strcmp(fxh_banner_text(words[i], left, l), words[i]) == 0);
+            }
+        }
+}
+
 /* ---- 그림: 연출이 칸 안쪽을 덮지 않고, 큰 글자는 알림 자리에 그려진다 ---- */
 static canvas_t *panes[3], *fly;
 
@@ -734,6 +758,7 @@ int main(void)
     rings();
     timer_look();
     banner_room();
+    banner_digits();
     drawing();
     banner_clear();
     T_DONE();

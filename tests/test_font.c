@@ -1,6 +1,7 @@
 /* 글자: UTF-8 읽기, 글자 경계에서 자르는 복사, 한글 글꼴.
  * 저장소 맨 위 폴더에서 실행한다(ui/assets/hangul12.fnt를 읽는다). */
 #include "ui/ui_internal.h"
+#include "ui/hd.h"
 #include "core/log.h"
 #include "protocol.h"
 #include "t.h"
@@ -146,11 +147,63 @@ static void test_draw(void)
     canvas_free(b);
 }
 
+/* 윤곽선 글꼴(ui/assets/font_outline.fnt, 그림 화면의 큰 글꼴): hd_text는 영문 소문자를 대문자 꼴로 그리고(전과 같다),
+ * hd_text_keep은 소문자 꼴로 그린다. 에어팟 화면의 "sudo apt install bluez"가 "SUDO APT INSTALL BLUEZ"로 보이지 않게 */
+static void test_hd_case(void)
+{
+    image_t *a = image_new(160, 40), *b = image_new(160, 40);
+    T_CHECK(a && b);
+    if (!a || !b) return;
+    const rgb_t black = hd_rgb(0, 0, 0), white = hd_rgb(255, 255, 255);
+    const size_t bytes = (size_t)a->w * (size_t)a->h * 3;
+    hd_fill(b, black);
+    hd_text(b, 2.0f, 4.0f, "SUDO APT", white, 24.0f, 1.0f);
+    hd_fill(a, black);
+    hd_text(a, 2.0f, 4.0f, "sudo apt", white, 24.0f, 1.0f);
+    T_CHECK(memcmp(a->px, b->px, bytes) == 0);             /* 장식 글은 그대로 대문자 꼴 */
+    hd_fill(a, black);
+    hd_text_keep(a, 2.0f, 4.0f, "SUDO APT", white, 24.0f, 1.0f);
+    T_CHECK(memcmp(a->px, b->px, bytes) == 0);             /* 대문자는 어느 쪽이든 같다 */
+    hd_fill(a, black);
+    hd_text_keep(a, 2.0f, 4.0f, "sudo apt", white, 24.0f, 1.0f);
+    T_CHECK(memcmp(a->px, b->px, bytes) != 0);             /* 소문자 꼴이 있다 */
+    for (int c = 'a'; c <= 'z'; c++) {                     /* 소문자마다 대문자와 다른 꼴이 있다(글꼴 파일에 26자 모두) */
+        const char lo[2] = { (char)c, 0 }, up[2] = { (char)(c - 'a' + 'A'), 0 };
+        hd_fill(a, black);
+        hd_fill(b, black);
+        hd_text_keep(a, 2.0f, 4.0f, lo, white, 24.0f, 1.0f);
+        hd_text_keep(b, 2.0f, 4.0f, up, white, 24.0f, 1.0f);
+        int ink_a = 0;
+        for (size_t k = 0; k < bytes; k++) ink_a += a->px[k] != 0;
+        T_CHECK(ink_a > 0 && memcmp(a->px, b->px, bytes) != 0);
+    }
+    /* 소문자 꼴인지(대문자 꼴을 대신 키운 것이 아닌지): x 높이 글자는 위가 낮고, 내림 글자는 밑으로 내려간다 */
+    int top[2], bot[2];
+    const char *pair[2][2] = { { "x", "X" }, { "p", "P" } };
+    for (int k = 0; k < 2; k++) {
+        for (int j = 0; j < 2; j++) {
+            hd_fill(a, black);
+            hd_text_keep(a, 2.0f, 4.0f, pair[k][j], white, 24.0f, 1.0f);
+            top[j] = -1;
+            bot[j] = -1;
+            for (int y = 0; y < a->h; y++)
+                for (int x = 0; x < a->w; x++)
+                    if (a->px[((size_t)y * (size_t)a->w + (size_t)x) * 3] > 128) { if (top[j] < 0) top[j] = y; bot[j] = y; }
+        }
+        if (k == 0) T_CHECK(top[0] >= top[1] + 2);           /* x는 X보다 낮게 시작한다(칸 24픽셀에서 3픽셀) */
+        else T_CHECK(bot[0] >= bot[1] + 3);                  /* p는 P보다 밑으로 내려간다(4픽셀) */
+    }
+    T_EQ_INT((int)hd_text_w("sudo apt", 24.0f), (int)hd_text_w("SUDO APT", 24.0f));
+    image_free(a);
+    image_free(b);
+}
+
 int main(void)
 {
     test_utf8_next();
     test_utf8_copy();
     test_size();
     test_draw();
+    test_hd_case();
     T_DONE();
 }

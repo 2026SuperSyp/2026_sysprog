@@ -9,6 +9,7 @@
 #include "screen.h"
 #include "core/toplist.h"
 #include "ui/ui_internal.h"
+#include "ui/fx_end.h"
 
 #include <stdio.h>
 
@@ -230,6 +231,7 @@ WEAK void screen_result(canvas_t *full, const round_result_t *r)
     int panel = n_lines > 0 && fly_y >= V_PANEL_Y + 4 * V_LPITCH + 2 + UI_KFONT_H + 1;
     int cx = panel ? V_PANEL_X / 2 : SCREEN_W / 2;                   /* 내 승패의 가로 가운데 */
     int win = me >= 0 && r->passed[me];
+    int chase = fx_end_chase(r);                                     /* 보스전 1페이즈(추격): 물렸는가와 3D 싸움 체력만 */
     double row_bonus_at = V_LINES + (panel ? n_lines : 0) * V_GAP;  /* 줄마다의 "+N"이 뜨는 때(내 합계와 같이) */
 
     /* 색종이(이겼을 때). 글자보다 먼저 그려 글자를 가리지 않게 한다 */
@@ -237,12 +239,22 @@ WEAK void screen_result(canvas_t *full, const round_result_t *r)
         verdict_confetti(full, cx, V_HEAD_Y + 15, te - V_SLAM);
 
     /* 내 승패와 그 아래의 짧은 말. 크게 내리꽂히는 몇 장 동안 제목에 닿으므로 제목을 그 뒤에 그려 위에 둔다 */
-    if (me >= 0)
+    if (chase) {                                                     /* 한글 머리말(안 물렸어요! / 물렸어요...)을 두 배로 */
+        if (te >= V_SLAM) {
+            const char *s = fx_end_head(r);
+            compose_big_text(full, cx - compose_big_w(s, 2) / 2, V_HEAD_Y + 1, s, me < 0 ? C_CYAN : (win ? C_GOOD : C_BAD), 2);
+        }
+    } else if (me >= 0)
         verdict_headline(full, win ? "WIN!" : "LOSE", cx, win, win ? C_GOOD : C_BAD, te);
     else
         verdict_headline(full, "RESULT", cx, 0, C_CYAN, te);
-    center(full, 2, r->stage_name ? r->stage_name : "", C_YELLOW);
-    if (me >= 0 && te >= V_TAGS && V_TAG_Y + 12 <= fly_y) {
+    center(full, 2, chase ? FX_END_CHASE_SUB : (r->stage_name ? r->stage_name : ""), C_YELLOW);
+    if (chase && te >= V_TAGS && V_TAG_Y + 12 <= fly_y) {            /* 다음 단계: 이제 3D 싸움! */
+        char next[128];
+        fx_end_reason(r, next, sizeof next);
+        center(full, V_TAG_Y, next, C_TEXT);
+    }
+    if (me >= 0 && !chase && te >= V_TAGS && V_TAG_Y + 12 <= fly_y) {
         const char *tag[3];
         color_t tcol[3];
         char streak[24];
@@ -288,8 +300,9 @@ WEAK void screen_result(canvas_t *full, const round_result_t *r)
     /* 초파리 점수와 줄들. 점수는 0부터 세어 올라가고, 승패와 남은 기회는 내 승패와 같이 뜬다 */
     double count = ease_out(prog(te, 0.0, V_COUNT));
     int shown_res = te >= V_SLAM;
-    snprintf(buf, sizeof buf, "FLY %d", round_i((double)r->fly_score * count));
-    center(full, fly_y, buf, C_TEXT);
+    if (chase) snprintf(buf, sizeof buf, "물리면 %s -1", FX_END_CHASE_HP);   /* 추격은 초파리 점수로 가르지 않는다 */
+    else snprintf(buf, sizeof buf, "FLY %d", round_i((double)r->fly_score * count));
+    center(full, chase ? fly_y - 4 : fly_y, buf, C_TEXT);     /* 추격의 한글 줄은 영문보다 키가 커서 조금 위로 */
     for (int i = 0; i < n; i++) {
         int y = top + i * pitch;
         int dx = -round_i(60.0 * (1.0 - ease_out(prog(te, i * 0.06, 0.2))));
@@ -301,7 +314,11 @@ WEAK void screen_result(canvas_t *full, const round_result_t *r)
         row_text(full, 11 + dx, y, r->name[i], col);
         snprintf(buf, sizeof buf, "%d", round_i((double)r->score[i] * count));
         row_text_r(full, 132 + dx, y, buf, col);
-        if (shown_res) {
+        if (shown_res && chase) {                                    /* 추격: 물렸는가와 3D 싸움에 들고 갈 체력 */
+            row_text(full, 137 + dx, y, r->passed[i] ? "안 물림" : "물림", col);
+            snprintf(buf, sizeof buf, "체력 %d", r->lives[i]);
+            row_text(full, 189 + dx, y, buf, col);
+        } else if (shown_res) {
             /* 기회 0에서 이겨 돌아온 사람은 WIN 자리에 "부활!"을 쓴다 */
             if (r->revived[i]) row_text(full, 137 + dx, y, "부활!", C_ORANGE);
             else row_text(full, 137 + dx, y, r->passed[i] ? "WIN" : "LOSE", col);

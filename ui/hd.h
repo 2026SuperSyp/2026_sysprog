@@ -60,8 +60,11 @@ static inline void hd_blend(image_t *im, int x, int y, rgb_t c, float a)
 }
 
 /* 글자. (x, y)는 왼쪽 위이고 cell은 한글 한 글자가 차지하는 칸의 크기(픽셀)다. 영문과 숫자는 그 절반 폭이다.
- * 놓는 규칙은 ui_text와 같다(한글이 섞인 줄에서는 영문을 조금 내려 그린다). */
+ * 놓는 규칙은 ui_text와 같다(한글이 섞인 줄에서는 영문을 조금 내려 그린다). 영문 소문자는 대문자 꼴로 그린다.
+ * hd_text_keep은 같은 글꼴의 소문자 꼴로 그린다: 사용자가 그대로 쳐야 하는 명령과 프로그램 이름, 파일 이름이 든 안내에 쓴다
+ * (글꼴 파일에 소문자가 없으면 대문자 꼴로). 폭은 같다(hd_text_w) */
 void  hd_text(image_t *im, float x, float y, const char *s, rgb_t c, float cell, float a);
+void  hd_text_keep(image_t *im, float x, float y, const char *s, rgb_t c, float cell, float a);
 float hd_text_w(const char *s, float cell);
 
 /* 입장 화면, 지난 랭킹, 에어팟 설정, 방 만들기와 방 참가, 설정, 로비를 글자로 찍은 그림으로 그린다(art.c): 화면마다 다른
