@@ -11,6 +11,7 @@
  * 움직임은 모두 시각 t의 식이라 상태를 들고 있지 않다. */
 #include "ui/hd.h"
 #include "ui/art_grid.h"
+#include "ui/guide.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -395,13 +396,40 @@ static void art_bubble(image_t *im, float u, const char *state, double t)
     }
 }
 
+/* 로비의 준비 안내 한 줄(ui/guide.h)을 (x, y)에 쓰고 그 밑의 높이를 돌려준다. 키가 있으면 자판 그림(노란 테두리, 눌러야
+ * 하면 0.8초마다 노랗게 눌렸다 떼졌다) 뒤에 말을 잇는다. 눌러야 할 때의 말은 흰색과 노란색 사이를 천천히 오간다 */
+static float lobby_guide(image_t *im, float u, float x, float y, guide_t g, double t)
+{
+    if (g.tone == GUIDE_NONE) return y;
+    const float k = 1.15f, kk = 0.85f, kh = 20.0f, top = y - 3.0f;
+    float pulse = guide_pulse(t);
+    int down = g.tone == GUIDE_PRESS && pulse > 0.5f;
+    if (g.key) {
+        float kw = hd_text_w(g.key, 12.0f * kk) + 14.0f, dy = down ? 1.5f : 0.0f;
+        rgb_t face = down ? key : hd_rgb(26, 32, 56), label = down ? hd_rgb(20, 20, 30) : key;
+        if (!down) hd_rrect(im, x * u, (top + 1.0f) * u, kw * u, (kh + 1.5f) * u, 4.0f * u, hd_rgb(110, 92, 30), 1.0f);   /* 옆면 */
+        hd_rrect(im, x * u, (top + dy) * u, kw * u, kh * u, 4.0f * u, key, 1.0f);
+        hd_rrect(im, (x + 1.3f) * u, (top + 1.3f + dy) * u, (kw - 2.6f) * u, (kh - 2.6f) * u, 3.0f * u, face, 1.0f);
+        text(im, u, x + 7.0f, top + (kh - 12.0f * kk) * 0.5f - 0.5f + dy, g.key, label, kk, 1.0f);
+        x += kw + 4.0f;
+    }
+    rgb_t c = g.tone == GUIDE_PRESS ? hd_mix(ink, key, pulse) : hd_mix(dim, ink, 0.55f);
+    text(im, u, x, y - 1.0f, g.say, c, k, 1.0f);
+    y += 28.0f;
+    if (g.sub[0]) {
+        text(im, u, PANEL_X, y - 3.0f, g.sub, dim, 0.75f, 1.0f);
+        y += 15.0f;
+    }
+    return y;
+}
+
 /* 로비: 참가자, 안내, 역대 순위. 글자는 작게 */
 void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *const top[], int n_top, double t)
 {
     float u = art_scene(im, BG_ROOM, t);
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "LOBBY");
-    int ready = 0, me_host = 0, me_wait = 0;
+    int ready = 0, me_host = 0, me_wait = 0, me_in = 0, me_ready = 0;
     char line[64];
     for (int i = 0; i < n_seats; i++) {
         const art_seat_t *s = &seat[i];
@@ -409,6 +437,8 @@ void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *con
         ready += s->ready;
         me_host |= s->me && s->host;
         me_wait |= s->me && !s->ready;
+        me_in |= s->me;
+        me_ready |= s->me && s->ready;
         snprintf(line, sizeof line, "%d", i + 1);
         text(im, u, x, y, line, dim, 0.9f, 1.0f);
         text(im, u, x + 16.0f, y, s->name ? s->name : "", c, 0.9f, 1.0f);
@@ -422,6 +452,7 @@ void art_lobby(image_t *im, const art_seat_t *seat, int n_seats, const char *con
     snprintf(line, sizeof line, "참가 %d   준비 %d", n_seats, ready);
     text(im, u, x, y, line, dim, 0.75f, 1.0f);
     y += 22.0f;
+    y = lobby_guide(im, u, x, y, guide_lobby(me_in, me_ready, me_host, ready, n_seats), t);
     text(im, u, x, y, "SPACE", key, 0.8f, 1.0f);
     text(im, u, x + 34.0f, y, "준비", ink, 0.8f, 1.0f);
     text(im, u, x + 70.0f, y, "R", key, 0.8f, 1.0f);

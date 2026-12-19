@@ -10,6 +10,7 @@
 #include "core/toplist.h"
 #include "ui/ui_internal.h"
 #include "ui/fx_end.h"
+#include "ui/guide.h"
 
 #include <stdio.h>
 
@@ -99,16 +100,32 @@ WEAK void screen_lobby(canvas_t *full, const lobby_state_t *s)
     int pitch = row_pitch(n, 22, 120, 10);
     ui_clear(full, C_BG);
     center(full, 8, "SUPER SYSPROG PARTY", C_YELLOW);
+    int n_ready = 0, me_ready = 0, me_host = 0;
     for (int i = 0; i < n; i++) {
         int y = 22 + i * pitch;
         color_t col = i == s->me ? C_WHITE : C_GRAY3;
         if (i == s->me) row_text(full, 30, y, ">", col);
         row_text(full, 42, y, s->p[i].name, col);
-        snprintf(buf, sizeof buf, "%s%s", s->p[i].ready ? "READY" : "...", s->p[i].is_host ? "  HOST" : "");
-        row_text(full, 138, y, buf, col);
+        snprintf(buf, sizeof buf, "%s%s", s->p[i].ready ? "준비" : "대기", s->p[i].is_host ? "  방장" : "");
+        row_text(full, 138, y, buf, s->p[i].ready && i != s->me ? C_GOOD : col);
+        n_ready += s->p[i].ready != 0;
+        if (i == s->me) { me_ready = s->p[i].ready; me_host = s->p[i].is_host; }
     }
-    if ((int)(s->t * 2) % 2 == 0)
-        center(full, 120, "SPACE: READY   R: START   Q: QUIT", C_CYAN);
+    /* 맨 아래: 지금 무엇을 누르면 되는지(ui/guide.h). 눌러야 하면 0.5초마다 노랑과 흰색을 오간다. 자리가 남으면 나가는 키도 */
+    guide_t g = guide_lobby(s->me >= 0 && s->me < n, me_ready, me_host, n_ready, n);
+    char say[96];
+    guide_text(&g, say, sizeof say);
+    color_t gc = g.tone == GUIDE_PRESS ? ((int)(s->t * 2) % 2 == 0 ? C_YELLOW : C_WHITE) : C_GRAY3;
+    const char *quit = "Q 나가기";
+    if (g.tone == GUIDE_NONE) {
+        center(full, 120, quit, C_GRAY3);
+    } else if (ui_text_w(say) + 16 + ui_text_w(quit) <= SCREEN_W - 8) {
+        int x = (SCREEN_W - ui_text_w(say) - 16 - ui_text_w(quit)) / 2;
+        ui_text(full, x, 120, say, gc);
+        ui_text(full, x + ui_text_w(say) + 16, 120, quit, C_GRAY2);
+    } else {
+        center(full, 120, say, gc);
+    }
 }
 
 /* ---- 판정 ----
