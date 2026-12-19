@@ -1,1 +1,28 @@
-ui/assets/voice/*.raw 의 목소리 조각은 윈도우에 들어 있는 TTS 목소리(영어 말은 Microsoft Zira Desktop, 한국어 말은 Microsoft Heami Desktop)로 만들었다.
+ui/assets/voice/*.raw 목소리 조각의 출처와 처리
+
+성우 녹음: Kenney, "Voiceover Pack: Fighter" (https://kenney.nl/assets/voiceover-pack-fighter), CC0 1.0 (퍼블릭 도메인)
+음성 합성: Kokoro-82M (https://huggingface.co/hexgrad/Kokoro-82M), Apache License 2.0, 목소리 am_michael (영어, 남자)
+
+조각     하는 말        출처
+ready    Ready          Voiceover Pack: Fighter / Audio/ready.ogg
+go       Go!            Kokoro-82M / am_michael
+fever    Fever time!    Kokoro-82M / am_michael
+timeup   Time!          Voiceover Pack: Fighter / Audio/time.ogg
+finish   Finish!        Kokoro-82M / am_michael
+perfect  Perfect!       Kokoro-82M / am_michael
+warning  Warning!       Kokoro-82M / am_michael
+combo    Combo!         Voiceover Pack: Fighter / Audio/combo.ogg
+bonus    Bonus!         Kokoro-82M / am_michael
+win      You win!       Voiceover Pack: Fighter / Audio/you_win.ogg
+lose     You lose       Voiceover Pack: Fighter / Audio/you_lose.ogg
+gate     Final round    Voiceover Pack: Fighter / Audio/final_round.ogg
+ko       K.O.!          Kokoro-82M / am_michael
+defeat   Game over      Voiceover Pack: Fighter / Audio/game_over.ogg
+safe     Safe!          Kokoro-82M / am_michael
+caught   Caught!        Kokoro-82M / am_michael
+champ    Winner!        Voiceover Pack: Fighter / Audio/winner.ogg
+
+처리(모두 같은 사람이 외치는 것처럼 들리게)
+- 합성한 말: 빠르기 1.12로 만든 뒤 성우 녹음의 음높이(가운데 92Hz) 쪽으로 5반음 낮추고 1.06배 빠르게
+- 성우 녹음: 1.12배 빠르게(음높이는 그대로)
+- 모두: 80Hz 아래 거르기, 압축(4:1), 70ms 슬랩백, 16000Hz 모노 16비트로 바꾸고 앞뒤의 조용한 곳을 자른 뒤 실효 크기를 고르게 맞춤(꼭대기 30000 이하, 1.45초 이하)

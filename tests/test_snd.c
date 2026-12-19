@@ -701,6 +701,7 @@ static void test_voice(void)
         T_CHECK(c.n <= c.rate * 3 / 2 && c.n >= c.rate / 5);
         T_CHECK(pk > 15000 && pk <= 32767);
         T_CHECK(strcmp(snd_voice_text(v), "?") != 0);
+        for (const char *t = snd_voice_text(v); *t; t++) T_CHECK((unsigned char)*t < 128);   /* 모두 영어 외침 */
         /* 섞으면 길이가 표본율만큼 늘고(16000 -> 44100), 범위 안이고, 효과음과 같은 정도의 크기다 */
         snd_mix_init(&m);
         snd_mix_say(&m, &c, 0.0f, 1.0f, 1.0f, 0);

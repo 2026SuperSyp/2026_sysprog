@@ -361,9 +361,9 @@ static void *snd_main(void *arg)
 /* ---- 목소리 조각 ---- */
 static const char *const VFILE[SND_V_N] = { "ready", "go", "fever", "timeup", "finish", "perfect", "warning", "combo", "bonus",
                                             "win", "lose", "gate", "ko", "defeat", "safe", "caught", "champ" };
-static const char *const VTEXT[SND_V_N] = { "Ready", "Go!", "Fever!", "Time up!", "Finish!", "Perfect!", "Warning!", "Combo!",
-                                            "Bonus!", "이겼어요!", "아쉬워요", "보스전 진출!", "격파!", "졌어요", "안 물렸어요!",
-                                            "물렸어요", "최종 일등!" };
+static const char *const VTEXT[SND_V_N] = { "Ready", "Go!", "Fever time!", "Time!", "Finish!", "Perfect!", "Warning!", "Combo!",
+                                            "Bonus!", "You win!", "You lose", "Final round", "K.O.!", "Game over", "Safe!",
+                                            "Caught!", "Winner!" };
 const char *snd_voice_file(int v) { return v >= 0 && v < SND_V_N ? VFILE[v] : "?"; }
 const char *snd_voice_text(int v) { return v >= 0 && v < SND_V_N ? VTEXT[v] : "?"; }
 void snd_voice_enable(int on) { G.voice_off = !on; }

@@ -424,8 +424,12 @@ make demo-local                      (한 컴퓨터에서 서버, 봇 2명, 나 
   - 같은 종류는 40ms 안에 다시 내지 않음. 한꺼번에 몰린 소리는 같은 종류를 하나로 줄이고 중요한 차례로 둘은 제 크기, 그다음 둘은 0.6배, 나머지는 버림
   - 동시에 나는 소리는 10개까지. 넘치면 더 중요한 소리가 가장 덜 중요한 소리를 끊고, 아니면 새 소리를 버림
   - 겹쳐서 커지면 최대의 0.7부터 부드럽게 눌러 잘려 찌그러지지 않음
-- 목소리: 화면에 뜨는 말을 목소리로도 냄. 미리 만든 조각(`ui/assets/voice/이름.raw`, 16000Hz 모노 16비트, 17개 330KB)을 처음에 읽어 두고 소리 스레드가 다른 소리와 섞음. 실행할 때 TTS 프로그램을 부르지 않음. 조각은 윈도우에 들어 있는 TTS 목소리(영어 Microsoft Zira, 한국어 Microsoft Heami)로 만들어 앞뒤의 조용한 곳을 자르고 크기를 맞춘 것(`ui/assets/voice/SOURCE.txt`). 파일 꼴은 `ui/snd.h`의 `snd_vclip_t` 주석
-  - 거는 곳: 카운트다운의 READY와 GO!, FEVER!, 10, 20, 30콤보의 COMBO!(마디가 클수록 조금 높게), PERFECT! 도장(이어서 5번째마다), 판정 첫 장의 TIME UP!과 FINISH!, 첫 보너스 줄의 BONUS!, 승자 공개의 이겼어요!와 아쉬워요, 추격 판정의 안 물렸어요!와 물렸어요, 갈림길의 보스전 진출!, 등장 컷의 WARNING!, 격파!(하얀 화면 때)와 졌어요, 1등 발표의 쾅 직후 최종 일등!
+- 목소리: 화면에 뜨는 말을 목소리로도 냄. 미리 만든 조각(`ui/assets/voice/이름.raw`, 16000Hz 모노 16비트, 17개 450KB)을 처음에 읽어 두고 소리 스레드가 다른 소리와 섞음. 실행할 때 음성 합성 프로그램을 부르지 않음. 목소리는 모두 영어 남자 아나운서의 외침
+  - 출처: 8개(Ready, Time!, Combo!, You win!, You lose, Final round, Game over, Winner!)는 Kenney의 `Voiceover Pack: Fighter`(CC0) 성우 녹음, 팩에 없는 9개(Go!, Fever time!, Finish!, Perfect!, Warning!, Bonus!, K.O.!, Safe!, Caught!)는 Kokoro-82M(Apache 2.0)의 `am_michael` 목소리
+  - 같은 사람처럼 들리게: 합성한 것은 성우의 음높이(가운데 92Hz) 쪽으로 5반음 낮추고, 성우 녹음은 1.12배 빠르게, 모두 압축과 짧은 슬랩백(70ms)을 거쳐 앞뒤를 자르고 크기를 맞춤. 대사별 출처와 처리는 `ui/assets/voice/SOURCE.txt`
+  - 화면의 한국어 문구와 뜻이 같은 외침: 이김 You win!, 짐 You lose, 보스전 진출 Final round, 격파 K.O.!, 보스전 패배 Game over, 추격 안 물림 Safe!, 물림 Caught!, 1등 발표 Winner!, 시간 끝 Time!
+  - 파일 꼴은 `ui/snd.h`의 `snd_vclip_t` 주석
+  - 거는 곳: 카운트다운의 Ready와 Go!, Fever time!, 10, 20, 30콤보의 Combo!(마디가 클수록 조금 높게), PERFECT 도장(이어서 5번째마다)의 Perfect!, 판정 첫 장의 Time!과 Finish!, 첫 보너스 줄의 Bonus!, 승자 공개의 You win!과 You lose, 추격 판정의 Safe!와 Caught!, 갈림길의 Final round, 등장 컷의 Warning!, 격파의 K.O.!(하얀 화면 때)와 패배의 Game over, 1등 발표의 쾅 직후 Winner!
   - 한 번에 한 말만: 나중 말이 앞의 말을 끊음(5ms에 걸쳐 사라짐). 말하는 동안 효과음은 0.7배로 낮아져 말이 또렷함(같은 사건의 효과음은 그대로 남)
   - 조각 파일이 없거나 깨졌으면 그 말만 빠지고 게임은 그대로(`build/logs/sound.log`에 남음). 저장소 맨 위가 아닌 곳에서 띄우면 실행 파일에서 두 층 올라간 곳에서 찾음
   - 목소리만 끄기: 클라이언트의 `--no-voice`, 환경 변수 `SSP_VOICE=0`. 소리 전체를 끄면(`M`, `--no-sound`, `SSP_SOUND=0`) 목소리도 꺼짐
