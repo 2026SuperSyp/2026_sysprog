@@ -406,6 +406,21 @@ void lif_run(lif_t *l, int steps)
     for (int s = 0; s < steps; s++) step_once(l);
 }
 
+int lif_run_capped(lif_t *l, int steps, uint32_t max_spikes, uint32_t max_5ms)
+{
+    l->n_recent = 0;
+    uint32_t mark = 0;
+    for (int s = 0; s < steps; s++) {
+        step_once(l);
+        if (l->n_recent > max_spikes) return s + 1;
+        if ((s + 1) % (5 * LIF_STEPS_PER_MS) == 0) {
+            if (l->n_recent - mark > max_5ms) return s + 1;
+            mark = l->n_recent;
+        }
+    }
+    return steps;
+}
+
 int lif_top_inputs(const lif_t *l, const uint32_t *tg, int ntg, int k, uint32_t *out)
 {
     int32_t *score = calloc(l->n, sizeof(int32_t));

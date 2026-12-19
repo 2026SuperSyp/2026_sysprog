@@ -3,6 +3,7 @@
  *   - 켜면 자극이 없어도 뉴런들이 발화한다. 뉴런마다 비율이 다르다(불균일)
  *   - 게임이 쓰는 집단의 뉴런(자극하는 감각 뉴런, 반응을 읽는 명령, 운동 뉴런)은 배경 발화의 직접 대상이 아니다
  *   - 같은 씨앗이면 같은 결과, 다른 씨앗이면 다른 결과
+ *   - 폭주는 틱 도중에 끊는다: lif_run_capped는 발화가 한도를 넘는 스텝에서 멈춘다
  * 배경 발화는 기본으로 꺼져 있다: 켜면 아주 약하게(뉴런당 0.001~0.01 Hz)도 몇 초 안에 뇌가 스스로 도는 상태에 불붙는다
  * (docs/brain-notes.md "배경 발화"). 그래서 행동이 그대로인지는 여기서 보지 않는다 */
 #include "brain/lif.h"
@@ -89,6 +90,27 @@ int main(void)
     T_CHECK(memcmp(a, b, sizeof(uint32_t) * n) == 0);
     run_loom(l, 10, b);
     T_CHECK(memcmp(a, b, sizeof(uint32_t) * n) != 0);
+
+    /* 폭주는 틱 도중에 끊는다(lif_run_capped): 배경 발화로 일부러 불붙이면 발화가 한도를 넘는 스텝에서 멈춘다 */
+    lif_bg_set(l, 0.01f);
+    lif_reset(l, 1);
+    int cut = -1;
+    for (int t = 0; t < 200 && cut < 0; t++) {
+        int steps = lif_run_capped(l, TICK, 10000, 1000000);
+        uint32_t fired = lif_fired(l, NULL);
+        if (steps < TICK) { cut = t; T_CHECK(fired > 10000 && fired < 10000 + 2000); }   /* 한 스텝의 발화만큼만 넘는다 */
+        else T_CHECK(fired <= 10000);
+    }
+    T_CHECK(cut >= 0);
+    /* 5ms마다 본 발화로도 끊는다: 폭주는 5ms에 수천 번이라 한도 3,000이면 총 10,000에 닿기 전에 멈춘다 */
+    lif_reset(l, 1);
+    cut = -1;
+    for (int t = 0; t < 200 && cut < 0; t++) {
+        int steps = lif_run_capped(l, TICK, 10000, 3000);
+        if (steps < TICK) { cut = t; T_CHECK(lif_fired(l, NULL) < 10000); T_CHECK(steps % (5 * LIF_STEPS_PER_MS) == 0); }
+    }
+    T_CHECK(cut >= 0);
+    lif_bg_set(l, 0.0f);
 
     free(a);
     free(b);

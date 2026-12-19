@@ -19,6 +19,8 @@ const brain_map_t *brain_real_map(void);
  * 가장 많이 보내는 뉴런 다섯(좌우 따로, 게임 집단 밖)에, 평균으로 돌아오는 무작위 걸음 x(시간 상수 tau_s초, 표준 편차 1)에
  * 따라 x > 0이면 왼쪽에 hz * x, x < 0이면 오른쪽에 hz * (-x)로 초당 발화를 넣는다. 방향 명령은 뇌가 계산해서 나온다.
  * hz가 0이면 논문 모델 그대로다. 난수는 brain_real_reset의 씨앗에서 나온다 */
-void brain_real_wander(float hz, float tau_s);      /* 위치 자료(brain_map.bin)가 없으면 NULL */
+void brain_real_wander(float hz, float tau_s);
+/* 게임이 정한 세기(설정 파일의 brain_wander). 환경 변수 SSP_BRAIN_WANDER_HZ가 있으면 무시한다(실험이 이긴다) */
+void brain_real_wander_game(float hz);      /* 위치 자료(brain_map.bin)가 없으면 NULL */
 
 #endif

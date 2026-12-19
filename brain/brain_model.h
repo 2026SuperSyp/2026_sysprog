@@ -14,6 +14,7 @@ int  brain_model_open_real(const char *dir);
 /* 판을 시작한다. rate에 첫 틱에 보여 줄 반응을 채운다(BRAIN_GROUP_COUNT개).
  * 진짜 뇌를 골랐는데 열려 있지 않으면 빠른 가짜 뇌로 바꾼다. 실제로 쓰는 모델을 돌려준다. */
 brain_mode_t brain_model_reset(uint32_t seed, brain_mode_t mode, float *rate);
+void brain_model_wander(float hz);    /* 진짜 뇌의 자발적 좌우 움직임(brain_real_wander_game). 다음 reset부터 */
 
 /* 한 틱(50ms)을 계산한다. stim은 이번 틱의 자극, rate는 다음 틱에 보여 줄 반응이다. */
 void brain_model_tick(const float *stim, float *rate);

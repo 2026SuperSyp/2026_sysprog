@@ -34,7 +34,7 @@ typedef struct {
     uint32_t game_no;                  /* 판 번호. 0은 아직 판이 없다는 뜻. 바뀌면 뇌가 처음 상태로 돌아간다 */
     uint32_t seed;
     uint32_t tick;                     /* 지금까지 자극을 확정한 틱 수 */
-    uint32_t reserved;
+    uint32_t reserved;                 /* 자발적 좌우 움직임의 세기(1/1000 Hz, brain_host_wander). 뇌가 판을 시작할 때 읽는다 */
     int64_t  sent_ns;                  /* 이 틱을 올린 시각(단조 시계). 걸린 시간을 재는 데만 쓴다 */
     float    stim[BRAIN_GROUP_COUNT];
 } brain_shm_game_t;
