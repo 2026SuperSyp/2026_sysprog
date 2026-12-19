@@ -13,7 +13,8 @@
  *          물린 것이고 그 참가자는 바로 탈락한다. 반응은 몇 틱 늦게 오므로 닿은 직후에 벌어지면 살 수 있다.
  *
  * 화면: 내 칸은 내 캐릭터의 앞에서 뒤를 돌아본 통로다(정면 구도). 사람은 화면 쪽으로 달려오고 큰 초파리가 뒤에서 날아온다.
- *       앞으로 올 길은 사람 아래의 짧은 띠라서, 다가오는 장애물은 그 차선의 바닥 칸에 미리 표시한다(front_warn).
+ *       앞으로 올 길은 사람 아래의 짧은 띠라서, 내 차선을 막는 장애물은 머리 위의 행동 표시(화살표와 키, 줄어드는 고리)와
+ *       발밑 판정선으로 다가오는 바닥 칸으로 미리 알린다(draw_cue, draw_marks).
  *       좌우는 화면 기준이다(A를 누르면 화면에서 왼쪽으로). 초파리가 가까워지면 가장자리가 붉어진다.
  *       배경은 판마다 씨앗으로 셋 중 하나(낮의 캠퍼스 길, IT대학 복도, 해 질 녘에서 밤)를 뽑는다.
  *       초파리 칸은 초파리의 자리에서 본 통로와 달아나는 참가자들이고,
@@ -63,7 +64,7 @@ static float fly_speed, fly_strafe, pursue_turn, see_level, center_band, contact
 static int   lane_ticks, jump_ticks, slide_ticks, stumble_ticks, goo_ticks, eat_ticks, side_hold_ticks;
 static float speed_up, warn_gap;     /* 끝날 때 빠르기가 처음의 (1 + speed_up)배. 초파리가 warn_gap 안으로 오면 피하라고 알린다 */
 static int   look;                   /* 이 판의 배경: 1 낮의 캠퍼스 길, 2 IT대학 복도, 3 해 질 녘에서 밤. 씨앗에서 뽑는다 */
-static float front_warn;             /* 정면 구도에서 다가오는 장애물을 바닥에 미리 표시하는 거리(빨라지면 그만큼 늘린다) */
+static float front_warn;             /* 할 일 알림을 누를 때보다 몇 틱 앞서 띄우는가 */
 static float seg_len;                /* 풍경 한 구간의 길이: 판 전체에서 달릴 거리의 1/3 */
 static float hint_dist;              /* 장애물이 이 거리 안으로 오면 무엇을 할지 화면에 적는다. 0이면 적지 않는다 */
 
@@ -120,7 +121,7 @@ void stage_start(const stage_ctx_t *ctx)
     if (gap_far < 1.0f) gap_far = 1.0f;
     if (speed_up < 0.0f) speed_up = 0.0f;
     if (gap_min < 3.0f) gap_min = 3.0f;
-    front_warn = cfg_get("front_warn", 18.0f);
+    front_warn = cfg_get("front_warn", 30.0f);
     /* 배경은 씨앗을 섞은 값으로 셋 중 하나를 고른다. 장애물을 만드는 난수(아래 rng)와는 따로라서 판의 내용은 그대로다.
      * 모든 참가자의 칸과 초파리의 눈 칸이 같은 배경이다 */
     uint32_t mix = ctx->seed * 2654435761u;
@@ -1446,9 +1447,8 @@ static void draw_chaser_flying(canvas_t *cv, const cam_t *c)
     draw_chaser(cv, c, fx, fz, 0.2f + BOB[(tick_no / 2) % 4], FLAP[tick_no % 4]);
 }
 
-/* 다가오는 장애물의 바닥 표시: 내 앞 front_warn 거리 안의 다음 장애물을 그 차선의 바닥 칸에 칠한다.
- * 멀면 아래쪽에 있고, 다가올수록 내 발밑으로 올라온다. 칸 위의 흰 화살표가 할 일이다:
- * 노랑 위 화살표(점프), 주황 아래 화살표(슬라이드), 빨강 옆 화살표(열린 차선 쪽으로 비키기. 화면의 왼쪽이 A), 초록 위 화살표(끈끈이를 뛰어넘기) */
+/* 바닥 칸 하나: 차선의 x0..x1, z0..z1을 col로 칠하고 검은 테를 두른다. 칸 위의 흰 화살표가 할 일이다:
+ * 노랑 위(점프), 주황 아래(슬라이드), 빨강 옆(열린 차선 쪽으로 비키기. 화면의 왼쪽이 A), 초록 위(끈끈이를 뛰어넘기) */
 static void floor_tile(canvas_t *cv, const cam_t *c, float x0, float x1, float z0, float z1, color_t col)
 {
     float d0 = dep(c, z1), d1 = dep(c, z0);                  /* 가까운 쪽, 먼 쪽 */
@@ -1493,32 +1493,151 @@ static void mark_arrow(canvas_t *cv, int cx, int cy, int s, int dir, int both)
     arrow_shape(cv, cx, cy, s, dir, both, C_WHITE);
 }
 
+/* ---- 할 일 알림(그리기만. 판정의 때는 그대로다) ----
+ * 무엇을: 내 차선을 막는 가장 가까운 장애물 하나에 대해, 내 캐릭터 머리 위에 큰 행동 표시(바닥 표시와 같은 색의 동그라미 안에
+ *        흰 화살표)와 누를 키를 띄운다. 점프 W, 슬라이드 S, 옆으로 A 또는 D(열린 차선 쪽).
+ * 언제: 그 차선의 바닥 칸이 리듬 게임의 노트처럼 내 발밑의 판정선으로 다가오고, 동그라미 둘레의 고리가 줄어든다.
+ *       칸이 판정선에 닿고 고리가 동그라미에 붙는 때가 누를 때다(그때부터 동그라미가 희게 바뀌어 "지금"을 보인다. 깜빡이지 않는다).
+ * 누를 때는 판정에서 거꾸로 셈한다: 점프는 장애물에 닿는 틱에 jump_z가 0.4 넘게 떠 있으려면 닿기 2~7틱 전에 누른다.
+ * 슬라이드는 닿기 0~9틱 전, 옆으로는 닿기 1틱 전보다 앞서 누르면 된다. 알림의 "지금"은 그 가운데쯤(아래 CUE_*).
+ * 제때 지나가면 머리 위에 작은 반짝임이 잠깐 오른다 */
+#define CUE_LEAD   ((int)front_warn)  /* "지금"보다 이 틱 수 앞서 알림을 띄운다(config.ini의 front_warn) */
+enum { ACT_NONE, ACT_JUMP, ACT_SLIDE, ACT_SIDE };
+
+typedef struct { int k, act, left, right; float t; int now_t; } cue_t;   /* t: 닿기까지 남은 틱, now_t: 누를 때(닿기 몇 틱 전) */
+
+/* 내 캐릭터가 지금 달리는 빠르기로 닿기까지 남은 틱 */
+static float ticks_to(const runner_t *r, float z) { return (z - r->z) / (run_speed * pace()); }
+
+/* 내 차선을 막는 가장 가까운 장애물(앞의 둘 가운데). 없으면 act가 ACT_NONE */
+static cue_t cue_for(const runner_t *r)
+{
+    cue_t q = { -1, ACT_NONE, 0, 0, 0.0f, 0 };
+    for (int k = r->next_ob; k < n_ob && k < r->next_ob + 2; k++) {
+        if (!(ob[k].lanes & (1 << (r->lane + 1)))) continue;
+        q.k = k;
+        q.t = ticks_to(r, ob[k].z);
+        if (ob[k].kind == OB_PILLAR) {
+            q.act = ACT_SIDE;
+            q.now_t = 4;
+            for (int o = -1; o <= 1; o++)
+                if (!(ob[k].lanes & (1 << (o + 1)))) { if (o < r->lane) q.left = 1; else if (o > r->lane) q.right = 1; }
+        } else {
+            q.act = ob[k].kind == OB_BEAM ? ACT_SLIDE : ACT_JUMP;
+            q.now_t = ob[k].kind == OB_BEAM ? 5 : (jump_ticks + 1) / 2;
+        }
+        break;
+    }
+    return q;
+}
+
+static const color_t TILE[4] = { C_RED, C_YELLOW, C_ORANGE, C_GREEN };   /* 장애물 종류마다(기둥, 가로대, 들보, 끈끈이) */
+
+/* 바닥 칸: 알림을 띄운 때부터 "지금"까지 화면 아래쪽에서 내 발밑의 판정선까지 다가온다 */
 static void draw_marks(canvas_t *cv, const cam_t *c, const runner_t *r)
 {
-    float reach = front_warn * pace();
-    for (int k = r->next_ob, n = 0; k < n_ob && n < 1; k++, n++) {
-        float d = ob[k].z - r->z;
-        if (d > reach) break;
-        float f = clampf(d / reach, 0.0f, 1.0f), zm = r->z + 0.22f + f * 0.45f;  /* 멀수록 화면 아래(맨 아래 안내 글의 위까지) */
-        static const color_t TILE[4] = { C_RED, C_YELLOW, C_ORANGE, C_GREEN };
-        for (int lane = -1; lane <= 1; lane++) {
-            if (!(ob[k].lanes & (1 << (lane + 1)))) continue;
-            floor_tile(cv, c, (float)lane - 0.44f, (float)lane + 0.44f, zm - 0.16f, zm + 0.16f, TILE[ob[k].kind]);
-            float dz = dep(c, zm);
-            int cx = px_of(c, (float)lane, dz), cy = py_of(c, 0.0f, dz), s = (int)(FOCAL * 0.34f / dz);
-            if (s < 3) s = 3;
-            if (ob[k].kind == OB_PILLAR) {                   /* 막힌 칸: 비켜야 할 쪽(열린 차선 쪽)을 가리키는 화살표. 화면의 왼쪽이 A다 */
-                int left = 0, right = 0;
-                for (int o = -1; o <= 1; o++)
-                    if (!(ob[k].lanes & (1 << (o + 1)))) { if (o < lane) left = 1; else right = 1; }
-                if (left && right) mark_arrow(cv, cx, cy, s, 2, 1);
-                else mark_arrow(cv, cx, cy, s, right ? 1 : 0, 0);
-            } else if (ob[k].kind == OB_BEAM) {
-                mark_arrow(cv, cx, cy, s, 4, 0);             /* 높은 막대: 아래 화살표(슬라이드) */
-            } else {
-                mark_arrow(cv, cx, cy, s, 3, 0);             /* 낮은 막대와 끈끈이: 위 화살표(점프) */
+    cue_t q = cue_for(r);
+    if (q.act == ACT_NONE || q.t - (float)q.now_t > (float)CUE_LEAD) return;
+    float f = clampf((q.t - (float)q.now_t) / (float)CUE_LEAD, 0.0f, 1.0f);
+    float line = r->z + 0.12f, zm = line + 0.16f + f * 0.5f;    /* 멀수록 화면 아래(맨 아래 안내 글의 위까지) */
+    float dl = dep(c, line);                                  /* 판정선: 세 차선을 가로지르는 흰 점선 */
+    int y = py_of(c, 0.0f, dl), xa = px_of(c, -HALF, dl), xb = px_of(c, HALF, dl);
+    for (int x = xa; x <= xb; x++) {
+        ui_px(cv, x, y + 1, C_BLACK);
+        if ((x / 3) % 2 == 0) ui_px(cv, x, y, C_WHITE);
+    }
+    int k = q.k;
+    for (int lane = -1; lane <= 1; lane++) {
+        if (!(ob[k].lanes & (1 << (lane + 1)))) continue;
+        floor_tile(cv, c, (float)lane - 0.44f, (float)lane + 0.44f, zm - 0.16f, zm + 0.16f, TILE[ob[k].kind]);
+        float dz = dep(c, zm);
+        int cx = px_of(c, (float)lane, dz), cy = py_of(c, 0.0f, dz), s = (int)(FOCAL * 0.34f / dz);
+        if (s < 3) s = 3;
+        if (ob[k].kind == OB_PILLAR) {                       /* 막힌 칸: 비켜야 할 쪽(열린 차선 쪽)을 가리킨다. 화면의 왼쪽이 A다 */
+            int left = 0, right = 0;
+            for (int o = -1; o <= 1; o++)
+                if (!(ob[k].lanes & (1 << (o + 1)))) { if (o < lane) left = 1; else right = 1; }
+            if (left && right) mark_arrow(cv, cx, cy, s, 2, 1);
+            else mark_arrow(cv, cx, cy, s, right ? 1 : 0, 0);
+        } else mark_arrow(cv, cx, cy, s, ob[k].kind == OB_BEAM ? 4 : 3, 0);
+    }
+}
+
+/* 동그라미(안을 칠함) */
+static void disk(canvas_t *cv, int cx, int cy, float rad, color_t col)
+{
+    int R = (int)ceilf(rad);
+    for (int dy = -R; dy <= R; dy++)
+        for (int dx = -R; dx <= R; dx++)
+            if ((float)(dx * dx + dy * dy) <= rad * rad) ui_px(cv, cx + dx, cy + dy, col);
+}
+
+/* 고리: 두께 2의 둘레(바깥에 검은 테) */
+static void ring(canvas_t *cv, int cx, int cy, float rad, color_t col)
+{
+    int R = (int)ceilf(rad + 2.0f);
+    for (int dy = -R; dy <= R; dy++)
+        for (int dx = -R; dx <= R; dx++) {
+            float d = sqrtf((float)(dx * dx + dy * dy));
+            if (d > rad - 1.0f && d <= rad + 1.0f) ui_px(cv, cx + dx, cy + dy, col);
+            else if (d > rad + 1.0f && d <= rad + 2.0f) ui_px(cv, cx + dx, cy + dy, C_BLACK);
+        }
+}
+
+/* 누를 키: 흰 키 모양 위의 검은 글자 */
+static void keycap(canvas_t *cv, int x, int y, const char *k)
+{
+    ui_rect(cv, x - 1, y - 1, 10, 12, C_BLACK);
+    ui_rect(cv, x, y, 8, 10, C_WHITE);
+    ui_rect(cv, x, y + 8, 8, 2, C_GRAY3);
+    ui_text(cv, x + 1, y + 1, k, C_BLACK);
+}
+
+/* 머리 위의 행동 표시, 줄어드는 고리, 누를 키. 그리고 제때 지나간 뒤의 반짝임 */
+static void draw_cue(canvas_t *cv, const cam_t *c, const runner_t *r)
+{
+    float dz = dep(c, r->z);
+    int cx = px_of(c, r->x, dz), head = py_of(c, jump_z(r) + 1.7f, dz), cy = head - 11;
+    if (cy < HUD_H + 9) cy = HUD_H + 9;
+    /* 반짝임: 바로 앞에 지난 장애물이 내 차선을 막았고 부딪히지 않았으면, 지난 뒤 8틱 동안 작은 마름모 셋이 오른다 */
+    if (r->next_ob > 0) {
+        int k = r->next_ob - 1;
+        float since = -ticks_to(r, ob[k].z);
+        if ((ob[k].lanes & (1 << (r->lane + 1))) && since >= 0.0f && since < 8.0f && tick_no > r->stumble_until && tick_no > r->goo_until) {
+            int a = (int)since;
+            for (int i = 0; i < 3; i++) {
+                int sx = cx - 10 + i * 10, sy = head - 4 - a - (i == 1 ? 3 : 0);
+                color_t col = a < 5 ? C_YELLOW : C_WHITE;
+                ui_px(cv, sx, sy - 1, col); ui_px(cv, sx - 1, sy, col); ui_px(cv, sx, sy, C_WHITE); ui_px(cv, sx + 1, sy, col); ui_px(cv, sx, sy + 1, col);
             }
         }
+    }
+    cue_t q = cue_for(r);
+    if (q.act == ACT_NONE) return;
+    float wait = q.t - (float)q.now_t;
+    if (wait > (float)CUE_LEAD || q.t < -0.5f) return;
+    if (q.act == ACT_JUMP && in_air(r)) return;               /* 이미 했으면 거둔다 */
+    if (q.act == ACT_SLIDE && sliding(r)) return;
+    if (q.act == ACT_SIDE && r->lane != r->from_lane && tick_no - r->lane_at <= lane_ticks) return;
+    color_t col = TILE[ob[q.k].kind];
+    int now = wait <= 0.0f;
+    const float R = 8.5f;
+    if (!now) ring(cv, cx, cy, R + 2.0f + 14.0f * clampf(wait / (float)CUE_LEAD, 0.0f, 1.0f), col);
+    disk(cv, cx, cy, R + 1.5f, C_BLACK);
+    disk(cv, cx, cy, R, now ? C_WHITE : col);
+    color_t arrow = now ? col : C_WHITE;
+    int dir = q.act == ACT_JUMP ? 3 : (q.act == ACT_SLIDE ? 4 : (q.right && !q.left ? 1 : 0));
+    int both = q.act == ACT_SIDE && q.left && q.right;
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+            if (dx || dy) arrow_shape(cv, cx + dx, cy + dy, 5, dir, both, C_BLACK);
+    arrow_shape(cv, cx, cy, 5, dir, both, arrow);
+    /* 누를 키 */
+    if (q.act == ACT_JUMP) keycap(cv, cx + 12, cy - 5, "W");
+    else if (q.act == ACT_SLIDE) keycap(cv, cx + 12, cy - 5, "S");
+    else {
+        if (q.left) keycap(cv, cx - 21, cy - 5, "A");
+        if (q.right) keycap(cv, cx + 12, cy - 5, "D");
     }
 }
 
@@ -1568,6 +1687,7 @@ static void draw_front(canvas_t *me, const runner_t *r, int view)
         else if (item[i].idx == view && !r->alive) draw_bitten_front(me, &c, r, view);
         else if (pl[item[i].idx].alive) draw_runner(me, &c, &pl[item[i].idx], item[i].idx);
     }
+    if (r->alive) draw_cue(me, &c, r);                       /* 내 칸에서는 나의 할 일만 크게 */
 }
 
 /* 검은 테를 두른 글자(바탕 상자 없이) */
