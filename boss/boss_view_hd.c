@@ -2255,8 +2255,8 @@ static void draw_status(image_t *im, const boss_snap_t *b, const boss_view_t *v,
 static void draw_hint(image_t *im, int pause_can)
 {
     static const char *const part[][2] = { { "WASD", "이동" }, { "마우스", "시선" }, { "클릭", "쓰기" }, { "SPACE", "점프" },
-                                           { "R", "막기" }, { "SHIFT", "살금살금" }, { "H", "안내" }, { "P", "일시 정지" } };
-    const int n = (int)(sizeof part / sizeof part[0]) - (pause_can ? 0 : 1);     /* P는 혼자일 때만 */
+                                           { "R", "막기" }, { "SHIFT", "살금살금" }, { "H", "안내" }, { "ESC", "일시 정지" } };
+    const int n = (int)(sizeof part / sizeof part[0]) - (pause_can ? 0 : 1);     /* ESC 일시 정지는 혼자일 때만 */
     float w = 0.0f, k = 0.7f;
     for (int i = 0; i < n; i++) w += (float)(ui_text_w(part[i][0]) + ui_text_w(part[i][1])) * k + 3.0f + (i + 1 < n ? 10.0f : 0.0f);
     float x = (HW - w) * 0.5f, y = HH - 12.0f;

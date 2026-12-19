@@ -51,7 +51,7 @@ typedef struct {
     int color[BOSS_PLAYERS];
     /* 서버와 같은 보스전 수치(boss/config.ini). 돌진의 길이, 겨누는 시간, 날갯짓의 넓이를 그린다. NULL이면 기본값 */
     const boss_cfg_t *cfg;
-    int pause_can;                       /* 혼자라서 P로 일시 정지할 수 있다(include/protocol.h의 PAUSE_CAN). 키 안내에 "P 일시 정지" */
+    int pause_can;                       /* 혼자라서 ESC로 일시 정지할 수 있다(include/protocol.h의 PAUSE_CAN). 키 안내에 "ESC 일시 정지" */
 } boss_view_t;
 
 /* ---- 연출에서 계산만 하는 곳(boss_view.c). 두 그리는 쪽이 같이 쓰고 tests/test_boss_fx.c가 본다 ----

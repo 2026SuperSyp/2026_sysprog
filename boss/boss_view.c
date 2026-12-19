@@ -856,9 +856,10 @@ static void draw_guide(canvas_t *c, int intro, int age_ms, const keycap_press_t 
         { { { "클릭" }, "쓰기" }, { { "1", "2", "3", "4" }, "무기" }, { { "F" }, "다음 무기" } },
         { { { "SPACE" }, "점프" }, { { "R" }, "막기" }, { { "SHIFT" }, "살금" } },
     };
-    /* 혼자이면(일시 정지를 할 수 있으면) 볼 다른 사람이 없으므로 TAB 관전 자리에 P 일시정지를 둔다 */
+    /* 혼자이면(일시 정지를 할 수 있으면) 볼 다른 사람이 없으므로 TAB 관전 자리에 ESC 일시 정지를 둔다. 자리가 좁아
+     * 할 일은 "정지"로 줄여 쓴다(ESC 자판이 P보다 넓다. 줄 끝이 말풍선의 오른쪽 236픽셀 안에 들어야 한다) */
     static const guide_item_t misc_all[2][3] = { { { { "H" }, "안내" }, { { "TAB" }, "관전" }, { { "Q" }, "나가기" } },
-                                                 { { { "H" }, "안내" }, { { "P" }, "일시정지" }, { { "Q" }, "나가기" } } };
+                                                 { { { "H" }, "안내" }, { { "ESC" }, "정지" }, { { "Q" }, "나가기" } } };
     const guide_item_t *misc = misc_all[pause_can ? 1 : 0];
     const int bx = 4, by = 14, bw = SCREEN_W - 8, bh = 77, row0 = by + 16, pitch = KEYCAP_H + 2;
     const char *right = intro ? "M 소리   곧 시작해요" : "M 소리   H 닫기";      /* M: 효과음을 켜고 끈다 */

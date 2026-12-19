@@ -244,5 +244,13 @@ typedef struct {
  * 모르는 바이트는 사건 없이 건너뛴다(used만 늘고 kind는 0). */
 int  input_parse(const uint8_t *buf, size_t n, in_event_t *ev, size_t *used);
 int  input_stage_key(const in_event_t *ev);      /* SK_* 또는 SK_NONE */
+/* ESC 키. 보통의 터미널에서 ESC 키는 0x1b 한 바이트로 오는데, 방향키나 마우스 보고 같은 제어 문자열도 0x1b로 시작한다.
+ * 그래서 input_parse는 0x1b 하나만 와서는 키를 내지 않고 뒤를 기다린다. 버퍼에 남은 것이 0x1b 한 바이트뿐이고 그것을
+ * 처음 본 뒤 IN_ESC_MS가 지나도록 뒤따르는 바이트가 없으면 ESC 키로 친다(1을 돌려준다. 부르는 쪽이 그 바이트를 먹고
+ * 0x1b 키 사건으로 쓴다). 터미널은 제어 문자열을 한 번에 쓰므로 쪼개져 와도 뒤따르는 바이트는 곧 온다.
+ * Windows Terminal의 키 모드(win32-input-mode)에서는 ESC 키가 사건으로 따로 오므로 이것이 필요 없다 */
+#define IN_ESC_MS 40
+typedef struct { int64_t at; } in_esc_t;        /* 혼자 남은 0x1b를 처음 본 때(ms). 없으면 0 */
+int  input_esc_alone(in_esc_t *e, const uint8_t *buf, size_t len, int64_t now_ms);
 
 #endif

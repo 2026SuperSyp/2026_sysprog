@@ -176,6 +176,15 @@ int input_parse(const uint8_t *buf, size_t n, in_event_t *ev, size_t *used)
     return 0;
 }
 
+int input_esc_alone(in_esc_t *e, const uint8_t *buf, size_t len, int64_t now)
+{
+    if (len != 1 || buf[0] != 0x1b) { e->at = 0; return 0; }
+    if (e->at == 0) { e->at = now ? now : 1; return 0; }
+    if (now - e->at < IN_ESC_MS) return 0;
+    e->at = 0;
+    return 1;
+}
+
 int input_stage_key(const in_event_t *ev)
 {
     if (!ev || ev->kind != IN_KEY) return SK_NONE;
