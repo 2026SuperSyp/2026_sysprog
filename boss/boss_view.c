@@ -47,7 +47,14 @@ static void set_view(int w, int h, int bar)
     UNIT = (float)w * UNIT_PER_W;
     BIG = w / bar >= 440 ? 2 : 1;
 }
-static const color_t pcol[BOSS_PLAYERS] = { C_CYAN, C_GREEN, C_PINK };
+/* 참가자 색: 로비의 색 순서(자리 번호, ui/arcade.h의 ARCADE_SEAT 파랑, 초록, 분홍)에 가장 가까운 글자 칸 색 */
+static const color_t SEAT_COL[3] = { C_BLUE, C_GREEN, C_PINK };
+static const boss_view_t *seat_v;    /* 그리는 중인 화면의 것(참가자의 로비 색 번호). boss_view_draw가 적는다 */
+static color_t pcol_of(int i)
+{
+    int k = seat_v && i >= 0 && i < BOSS_PLAYERS && seat_v->color[i] > 0 ? seat_v->color[i] - 1 : i;
+    return SEAT_COL[(k % 3 + 3) % 3];
+}
 
 /* 벽의 배치는 계산부가 정한다. 한 번만 받아 온다 */
 static void load_map(void)
@@ -477,7 +484,7 @@ static void draw_fly(canvas_t *c, const boss_snap_t *b, const thing_t *t, float 
 }
 
 /* ---- 다른 참가자 ---------------------------------------------------------------------- */
-/* 모든 미니게임이 같이 쓰는 사람(ui/assets/person.spr)을 세운 모습이다. 회색 머리, 참가자 색 티, 파란 바지, 검은 신발.
+/* 모든 미니게임이 같이 쓰는 사람(ui/assets/person.spr)을 세운 모습이다. 갈색 머리, 살색 얼굴, 로비와 같은 참가자 색 티와 반바지, 맨살 다리, 흰 신발.
  * 보낸 것에는 맞았는지와 걷는지가 없어서, 사건과 자리의 변화로 짐작해 적어 둔다 */
 #define OUCH_TICKS 16                /* 맞은 뒤 이만큼 찡그리고 깜빡인다(0.8초) */
 
@@ -528,30 +535,29 @@ static color_t person_pixel(float u, float w, float fs, float fc, int step, int 
             }
             if (fc > 0.3f && (ouch ? in_oval(u, w, 0.15f * fs, -0.815f, 0.05f, 0.035f) : in_oval(u, w, 0.15f * fs, -0.815f, 0.04f, 0.02f)))
                 return ouch ? C_GOOD : C_PINK;
-            if (in_oval(u, w, 0.11f * fs, -0.865f, 0.13f * (0.6f + 0.4f * fabsf(fc)), 0.105f)) return C_TEXT;   /* 얼굴 */
+            if (w > -0.93f && in_oval(u, w, 0.11f * fs, -0.865f, 0.13f * (0.6f + 0.4f * fabsf(fc)), 0.105f)) return CX_TAN;   /* 얼굴(이마 위는 앞머리) */
         }
-        int back = (fabsf(fs) > 0.4f && u * fs < -0.06f) || (fc < -0.3f && w > -0.86f);   /* 뒤통수 쪽은 그늘 */
-        return back ? C_GRAY1 : C_GRAY2;
+        return C_BROWN;                                                            /* 갈색 머리카락(로비의 그 사람) */
     }
     if (seg_d2(u, w, 0.0f, -0.47f, 0.0f, -0.64f) <= 0.16f * 0.16f) return tee;    /* 몸통 */
     for (int sd = -1; sd <= 1; sd += 2)                                            /* 팔: 위는 소매, 아래는 맨팔 */
-        if (seg_d2(u, w, (float)sd * 0.19f, -0.7f, (float)sd * 0.215f, -0.42f) <= 0.05f * 0.05f) return w < -0.6f ? tee : C_TEXT;
+        if (seg_d2(u, w, (float)sd * 0.19f, -0.7f, (float)sd * 0.215f, -0.42f) <= 0.05f * 0.05f) return w < -0.5f ? tee : CX_TAN;
     for (int sd = -1; sd <= 1; sd += 2) {                                          /* 다리와 신발. 든 발은 짧다 */
         float lift = step == sd ? 0.07f : 0.0f;
-        if (in_oval(u, w, (float)sd * 0.085f, -0.035f - lift, 0.075f, 0.04f)) return C_BLACK;
-        if (seg_d2(u, w, (float)sd * 0.075f, -0.36f, (float)sd * 0.075f, -0.06f - lift) <= 0.06f * 0.06f) return C_BLUE;
+        if (in_oval(u, w, (float)sd * 0.085f, -0.035f - lift, 0.075f, 0.04f)) return C_WHITE;                 /* 흰 신발 */
+        if (seg_d2(u, w, (float)sd * 0.075f, -0.36f, (float)sd * 0.075f, -0.06f - lift) <= 0.06f * 0.06f) return w < -0.24f ? tee : CX_TAN;
     }
-    if (seg_d2(u, w, -0.07f, -0.37f, 0.07f, -0.37f) <= 0.075f * 0.075f) return C_BLUE;
+    if (seg_d2(u, w, -0.07f, -0.37f, 0.07f, -0.37f) <= 0.075f * 0.075f) return tee;                          /* 반바지 */
     return C_NONE;
 }
 
 /* 쓰러진 사람: 바닥에 누웠다. 머리가 왼쪽 */
 static color_t down_pixel(float u, float w, color_t tee)
 {
-    if (in_oval(u, w, -0.34f, -0.075f, 0.12f, 0.075f)) return in_oval(u, w, -0.3f, -0.045f, 0.07f, 0.04f) ? C_TEXT : C_GRAY2;
+    if (in_oval(u, w, -0.34f, -0.075f, 0.12f, 0.075f)) return in_oval(u, w, -0.3f, -0.045f, 0.07f, 0.04f) ? CX_TAN : C_BROWN;
     if (seg_d2(u, w, -0.18f, -0.065f, 0.04f, -0.065f) <= 0.065f * 0.065f) return tee;
-    if (in_oval(u, w, 0.39f, -0.06f, 0.045f, 0.055f)) return C_BLACK;
-    if (seg_d2(u, w, 0.06f, -0.05f, 0.34f, -0.05f) <= 0.05f * 0.05f) return C_BLUE;
+    if (in_oval(u, w, 0.39f, -0.06f, 0.045f, 0.055f)) return C_WHITE;
+    if (seg_d2(u, w, 0.06f, -0.05f, 0.34f, -0.05f) <= 0.05f * 0.05f) return u < 0.14f ? tee : CX_TAN;
     return C_NONE;
 }
 
@@ -561,7 +567,7 @@ static void draw_player(canvas_t *c, const boss_snap_t *b, const thing_t *t, flo
     int i = t->idx, alive = b->p[i].alive, tick = (int)b->tick;
     int cx = (int)((float)VW / 2.0f * (1.0f + t->side / t->depth)), floor_y = VY + VH / 2 + (int)(EZ * scale);
     if (alive) floor_y -= (int)((float)b->p[i].z / 100.0f * scale);                /* 뛰어올랐으면 그만큼 위에 */
-    color_t tee = pcol[i % BOSS_PLAYERS];
+    color_t tee = pcol_of(i);
     /* 얼굴이 어느 쪽을 보는가: 나에게서 그 사람으로 가는 방향에 견준다 */
     float pa = (float)b->p[i].ang * TWO_PI / 65536.0f, hx = cosf(pa), hy = sinf(pa);
     float vx = t->x - eye_x, vy = t->y - eye_y, len = sqrtf(vx * vx + vy * vy);
@@ -710,9 +716,9 @@ static void draw_minimap(canvas_t *c, const boss_snap_t *b, const boss_view_t *v
         int x = ox + b->p[i].x * cell / BOSS_FIX, y = oy + b->p[i].y * cell / BOSS_FIX;
         float a = i == me ? my_ang : (float)b->p[i].ang * TWO_PI / 65536.0f;
         if (!b->p[i].alive) continue;
-        ui_rect(c, x - dot, y - dot, 2 * dot, 2 * dot, i == me ? C_WHITE : pcol[i]);
+        ui_rect(c, x - dot, y - dot, 2 * dot, 2 * dot, i == me ? C_WHITE : pcol_of(i));
         ui_rect(c, x + (int)(cosf(a) * 3.0f * (float)dot), y + (int)(sinf(a) * 3.0f * (float)dot), dot, dot,
-                i == me ? C_WHITE : pcol[i]);
+                i == me ? C_WHITE : pcol_of(i));
     }
 }
 
@@ -884,7 +890,7 @@ static void draw_bars(canvas_t *c, const boss_snap_t *b, const boss_view_t *v, i
     if (eye < 0 || !b->p[eye].alive) { ui_text(c, 2, y, "모두 쓰러졌어요", C_GRAY3); return; }
     if (eye != v->me) {
         snprintf(line, sizeof line, "관전 %.10s   Tab 다른 사람", v->name[eye] ? v->name[eye] : "");
-        ui_text(c, 2, y, line, pcol[eye]);
+        ui_text(c, 2, y, line, pcol_of(eye));
         return;
     }
     /* 체력(빨간 칸), 그리고 무기 셋. 이름 앞의 숫자가 그 무기를 고르는 키다 */
@@ -1090,6 +1096,7 @@ void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v)
     int hud = scale >= 3 ? 2 : 1;
     if (!have_map) load_map();
     fly_die_ms = boss_view_die_ms(b, v->end_ms);
+    seat_v = v;
 
     /* 시프봇의 키 안내는 다른 장면들처럼 240x134 한 장을 화면 크기로 키워 보여 준다. tick 0: 아직 시작하지 않았다 */
     if (b->outcome == BOSS_GOING && (v->help || b->tick == 0)) {
