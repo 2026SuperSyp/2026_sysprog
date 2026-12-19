@@ -54,6 +54,7 @@ static struct { float z; int kind, lanes; } ob[MAX_OBS];     /* lanes: 막힌 �
 static int   n_ob;
 static float fz, fx;                 /* 초파리가 온 거리, 옆 자리 */
 static int   fly_side, fly_side_at = -1000, fly_target, fly_touch, fly_eat_until, fly_bites;
+static int   fly_bit = -1;           /* 초파리가 마지막으로 문 사람(그리기에만 쓴다). 없으면 -1 */
 static float feed_now, walk_now;
 static int   n_players, n_ticks, tick_no;
 
@@ -150,6 +151,7 @@ void stage_start(const stage_ctx_t *ctx)
     fz = -start_gap;
     fx = 0.0f;
     fly_target = -1;
+    fly_bit = -1;
 }
 
 static float jump_z(const runner_t *r)
@@ -267,10 +269,10 @@ static void fly_think(void)
             r->alive = 0;
             r->out_tick = tick_no;
             fly_bites++;
+            fly_bit = best;
             fly_eat_until = tick_no + eat_ticks;
             fx_shake(best, 3, 300);
-            fx_flash(best, C_BAD, 150);
-            fx_shockwave(PANE_FLY, PANE_W / 2, PANE_H / 2);
+            fx_flash(best, C_BAD, 150);          /* 클라이언트는 이 번쩍임을 걷어 내고 "맞았다"는 신호로만 쓴다 */
             return;
         }
         say(r, MSG_TOUCH);
@@ -408,16 +410,156 @@ static void draw_runner(canvas_t *cv, const cam_t *c, const runner_t *r, int who
     box(cv, c, x + 0.18f, x + 0.26f, y0 + 1.02f, y0 + 1.42f, dz, C_GRAY1);       /* 머리 그림자 */
 }
 
-/* 뒤에서 본 초파리(내 앞으로 지나간 경우에 보인다) */
-static void draw_fly_back(canvas_t *cv, const cam_t *c)
+/* 뒤에서 본 초파리의 몸과 날개. (x, z)에서 lift만큼 떠 있다 */
+static void draw_fly_body(canvas_t *cv, const cam_t *c, float x, float z, float lift)
 {
-    float dz = fz - c->z;
+    float dz = z - c->z;
     if (dz < 0.6f || dz > VIEW_FAR) return;
-    box(cv, c, fx - 0.95f, fx - 0.3f, 0.9f, 1.25f, dz, C_WING);
-    box(cv, c, fx + 0.3f, fx + 0.95f, 0.9f, 1.25f, dz, C_WING);
-    box(cv, c, fx - 0.5f, fx + 0.5f, 0.15f, 1.1f, dz, C_FLY_BODY);
-    box(cv, c, fx - 0.5f, fx + 0.5f, 0.35f, 0.48f, dz, C_BLACK);
-    box(cv, c, fx - 0.5f, fx + 0.5f, 0.62f, 0.75f, dz, C_BLACK);
+    box(cv, c, x - 0.95f, x - 0.3f, lift + 0.9f, lift + 1.25f, dz, C_WING);
+    box(cv, c, x + 0.3f, x + 0.95f, lift + 0.9f, lift + 1.25f, dz, C_WING);
+    box(cv, c, x - 0.5f, x + 0.5f, lift + 0.15f, lift + 1.1f, dz, C_FLY_BODY);
+    box(cv, c, x - 0.5f, x + 0.5f, lift + 0.35f, lift + 0.48f, dz, C_BLACK);
+    box(cv, c, x - 0.5f, x + 0.5f, lift + 0.62f, lift + 0.75f, dz, C_BLACK);
+}
+
+/* 뒤에서 본 초파리(내 앞으로 지나간 경우에 보인다) */
+static void draw_fly_back(canvas_t *cv, const cam_t *c) { draw_fly_body(cv, c, fx, fz, 0.0f); }
+
+/* ---- 물리는 장면(그리기에만 쓴다. 판정과 점수는 그대로다) ----
+ * 물린 화면부터 BITE_TICKS(0.3초) 동안 뒤에서 쫓던 초파리가 뛰어올라 내 캐릭터를 덮친다. 캐릭터는 놀라 팔을 들었다가
+ * 앞으로 엎어지고, 초파리는 그 등에 올라탄 채 고개를 끄덕이며 먹는다. 화면 가장자리는 조금 어두워진다.
+ * 살아 있는 사람이 있어도 WATCH_TICKS(0.5초) 동안은 내가 물린 자리를 보여 주고 그 뒤에 관전으로 넘어간다 */
+#define BITE_TICKS      6
+#define WATCH_TICKS     10
+#define SURPRISE_TICKS  2            /* 놀라 팔을 든 화면 수. 그 뒤로는 엎어져 있다 */
+#define RIDE_DZ         0.05f        /* 올라탄 초파리의 자리: 캐릭터 허리의 바로 앞 */
+#define RIDE_LIFT       0.14f        /* 올라탄 초파리가 바닥에서 뜬 높이(몸 아래가 엎어진 캐릭터의 등에 닿는다) */
+
+/* 물린 뒤 지난 화면 수. 물린 틱의 화면이 0이다(물기는 stage_tick 안에서 정해지고 그리기는 tick_no를 올린 뒤에 한다) */
+static int since_bite(const runner_t *r) { return tick_no - 1 - r->out_tick; }
+
+/* 물린 뒤 t번째 화면에서 초파리가 물기 전 자리에서 올라탈 자리까지 간 몫(0~1). 처음에 빠르고 내려앉으며 느려진다 */
+static float bite_reach(int t)
+{
+    float u = clampf((float)(t + 1) / (float)BITE_TICKS, 0.0f, 1.0f);
+    return 1.0f - (1.0f - u) * (1.0f - u);
+}
+
+/* 같은 때 초파리가 뛰어오른 높이. 덮치는 포물선이라 내려앉으면 0이다 */
+static float bite_hop(int t)
+{
+    float u = clampf((float)(t + 1) / (float)BITE_TICKS, 0.0f, 1.0f);
+    return 0.8f * 4.0f * u * (1.0f - u);
+}
+
+/* player의 칸이 따라가는 사람. 살아 있으면 자기, 물렸으면 WATCH_TICKS 동안 자기, 그 뒤로는 살아 있는 첫 사람(없으면 자기) */
+static int view_of(int player)
+{
+    const runner_t *self = &pl[player];
+    if (self->alive || since_bite(self) < WATCH_TICKS) return player;
+    for (int p = 0; p < n_players; p++)
+        if (pl[p].alive) return p;
+    return player;
+}
+
+/* 초파리가 이 사람 위에 올라타 있는가: 마지막으로 문 사람이고, 아직 먹는 중이거나 쫓을 사람이 없어 그 자리에 머문다 */
+static int fly_rides(int who) { return who == fly_bit && (tick_no <= fly_eat_until || fly_target < 0); }
+
+/* 바닥에 누운 납작한 덩어리: 높이 h의 윗면(z0~z1, z0이 가깝다)과 가까운 쪽의 앞면 */
+static void slab(canvas_t *cv, const cam_t *c, float x0, float x1, float h, float z0, float z1, color_t top, color_t front)
+{
+    float d0 = z0 - c->z, d1 = z1 - c->z;
+    if (d0 < 0.6f || d1 > VIEW_FAR || h >= c->h) return;
+    for (int y = py_of(c, h, d1); y <= py_of(c, h, d0); y++) {           /* 윗면: 줄마다 그 줄의 거리에서 폭을 구한다 */
+        float dz = y > HOR ? clampf(FOCAL * (c->h - h) / (float)(y - HOR), d0, d1) : d1;
+        int xl = px_of(c, x0, dz), xr = px_of(c, x1, dz);
+        ui_rect(cv, xl, y, xr - xl + 1, 1, top);
+    }
+    box(cv, c, x0, x1, 0.0f, h, d0, front);
+}
+
+/* 앞으로 엎어진 사람(뒤에서 본다. 머리가 먼 쪽). 몸의 부분 가운데 가운데 자리가 (zmin, zmax] 안(캐릭터 z 기준)인 것만
+ * 먼 것부터 그린다. 올라탄 초파리를 그 사이에 끼워 그릴 수 있다 */
+static void draw_down(canvas_t *cv, const cam_t *c, float x, float z, color_t body, float zmin, float zmax)
+{
+    static const struct { float x0, x1, h, z0, z1; int part; } P[] = {
+        { -0.22f,  0.22f, 0.30f,  0.42f, 0.78f, 0 },     /* 뒤통수 */
+        { -0.78f, -0.62f, 0.10f,  0.56f, 0.72f, 1 },     /* 양옆으로 뻗은 손(만세 자세) */
+        {  0.62f,  0.78f, 0.10f,  0.56f, 0.72f, 1 },
+        { -0.64f, -0.30f, 0.14f,  0.22f, 0.56f, 2 },     /* 소매 */
+        {  0.30f,  0.64f, 0.14f,  0.22f, 0.56f, 2 },
+        { -0.30f,  0.30f, 0.26f, -0.05f, 0.45f, 2 },     /* 등(티) */
+        { -0.24f, -0.03f, 0.16f, -0.50f, -0.05f, 3 },    /* 다리 */
+        {  0.03f,  0.24f, 0.16f, -0.50f, -0.05f, 3 },
+        { -0.24f, -0.03f, 0.22f, -0.62f, -0.50f, 4 },    /* 하늘을 본 신발 바닥 */
+        {  0.03f,  0.24f, 0.22f, -0.62f, -0.50f, 4 },
+    };
+    box(cv, c, x - 0.5f, x + 0.5f, -0.02f, 0.02f, z - 0.3f - c->z, C_BLACK);  /* 그림자 */
+    for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) {
+        float mid = (P[i].z0 + P[i].z1) * 0.5f;
+        if (mid <= zmin || mid > zmax) continue;
+        color_t top = P[i].part == 0 ? C_GRAY2 : P[i].part == 1 ? C_TEXT : P[i].part == 2 ? body : P[i].part == 3 ? C_BLUE : C_BLACK;
+        color_t front = P[i].part == 0 ? C_GRAY1 : P[i].part == 4 ? C_GRAY1 : top;
+        slab(cv, c, x + P[i].x0, x + P[i].x1, P[i].h, z + P[i].z0, z + P[i].z1, top, front);
+    }
+}
+
+/* 덮치거나 올라탄 초파리: 몸과 날개에 머리(먼 쪽, 고개를 끄덕인다)를 더하고, 내려앉았으면 다리로 바닥을 짚는다 */
+static void draw_fly_riding(canvas_t *cv, const cam_t *c, float x, float z, float lift, float nod, int landed)
+{
+    float dz = z - c->z, hz = z + 0.45f - c->z;
+    if (dz < 0.6f || dz > VIEW_FAR) return;
+    box(cv, c, x - 0.34f, x + 0.34f, lift + 1.0f - nod, lift + 1.42f - nod, hz, C_FLY_BODY);    /* 머리(몸 위로 조금 보인다) */
+    box(cv, c, x - 0.42f, x - 0.30f, lift + 1.1f - nod, lift + 1.34f - nod, hz, C_FLY_EYE);     /* 겹눈의 뒤 가장자리 */
+    box(cv, c, x + 0.30f, x + 0.42f, lift + 1.1f - nod, lift + 1.34f - nod, hz, C_FLY_EYE);
+    if (landed)
+        for (int s = -1; s <= 1; s += 2) {                   /* 다리 넷: 몸 옆에서 바닥까지 */
+            box(cv, c, x + s * 0.50f - 0.04f, x + s * 0.50f + 0.04f, 0.0f, lift + 0.4f, dz + 0.25f, C_BLACK);
+            box(cv, c, x + s * 0.62f - 0.04f, x + s * 0.62f + 0.04f, 0.0f, lift + 0.3f, dz - 0.25f, C_BLACK);
+        }
+    draw_fly_body(cv, c, x, z, lift);
+}
+
+/* 물린 사람의 칸(관전으로 넘어가기 전, 또는 살아 있는 사람이 없을 때) */
+static void draw_bitten(canvas_t *cv, const cam_t *c, const runner_t *r, int who)
+{
+    int t = since_bite(r);
+    color_t body = BODY[who % 3];
+    if (!fly_rides(who)) {                                   /* 초파리가 다른 사람에게 갔다: 엎어진 나와 초파리를 먼 것부터 */
+        if (fz > r->z) draw_fly_back(cv, c);
+        draw_down(cv, c, r->x, r->z, body, -9.0f, 9.0f);
+        if (fz <= r->z) draw_fly_back(cv, c);
+        return;
+    }
+    int landed = t >= BITE_TICKS - 1;
+    float k = bite_reach(t), lift = bite_hop(t) + k * RIDE_LIFT;
+    float nod = landed && (tick_no / 3) % 2 ? 0.14f : 0.0f; /* 먹는 동안 고개를 끄덕인다 */
+    float x = fx + (r->x - fx) * k, z = fz + (r->z + RIDE_DZ - fz) * k;
+    if (t < SURPRISE_TICKS) {    /* 장애물에 부딪힌 것과 같은 맞은 모습(팔을 들고 휘청). 쫓을 때처럼 나를 초파리 위에 그린다 */
+        runner_t hit = *r;
+        hit.stumble_until = tick_no;
+        hit.slide_at = -1000;
+        hit.jump_at = -1000;
+        draw_fly_riding(cv, c, x, z, lift, 0.0f, 0);
+        draw_runner(cv, c, &hit, who);
+        return;
+    }
+    draw_down(cv, c, r->x, r->z, body, z - r->z, 9.0f);      /* 초파리보다 먼 부분(머리, 팔, 등) */
+    draw_fly_riding(cv, c, x, z, lift + nod * 0.3f, nod, landed);
+    draw_down(cv, c, r->x, r->z, body, -9.0f, z - r->z);     /* 가까운 부분(다리, 신발) */
+}
+
+/* 물린 뒤 화면 가장자리를 조금 어둡게: 바깥은 반, 안쪽은 4분의 1만 검은 점을 찍는다 */
+static void draw_dim(canvas_t *cv, float k)
+{
+    int w = (int)(k * 10.0f);
+    for (int y = HUD_H; y < PANE_H - MIR_H; y++)
+        for (int x = 0; x < PANE_W; x++) {
+            int e = x < PANE_W - 1 - x ? x : PANE_W - 1 - x, ey = y - HUD_H < PANE_H - MIR_H - 1 - y ? y - HUD_H : PANE_H - MIR_H - 1 - y;
+            if (ey * 2 < e) e = ey * 2;                      /* 위아래는 좌우의 절반 폭 */
+            if (e >= w) continue;
+            if (e < w / 2 ? ((x + y) & 1) == 0 : ((x & 1) && (y & 1))) ui_px(cv, x, y, C_BLACK);
+        }
 }
 
 /* 초파리가 가까운 정도. 0이면 멀고(gap_far의 0.4배 밖) 1이면 닿았다. 앞질러 간 초파리는 위협이 아니다 */
@@ -499,10 +641,15 @@ static float hex_edge(int x, int y, float *hx, float *hy)
 
 /* 초파리의 눈: 초파리의 자리에서 앞을 본 통로와 달아나는 참가자들을 그리고, 그 위에 겹눈의 벌집 무늬를 얹는다.
  * 가운데는 또렷하고 가장자리로 갈수록 낱눈의 경계가 짙어지며, 눈 밖(네 귀퉁이)은 붉은 낱눈으로 덮인다.
- * 쫓고 있는 참가자에게는 표시를 한다. */
+ * 쫓고 있는 참가자에게는 표시를 한다. 문 사람은 먹는 동안 눈앞 바닥에 엎어져 있고, 눈은 덮칠 때 솟았다가 먹으며 끄덕인다. */
 static void draw_fly_eye(canvas_t *cv)
 {
     cam_t c = { fx, fz + 0.3f, 0.8f };
+    int eat = fly_bit >= 0 && fly_rides(fly_bit);
+    if (eat) {
+        int t = since_bite(&pl[fly_bit]);
+        c.h += bite_hop(t) * 0.5f - (t >= BITE_TICKS - 1 && (tick_no / 3) % 2 ? 0.12f : 0.0f);
+    }
     int drawn[STAGE_MAX_PLAYERS] = { 0 };
     float nearest = 1e9f;                                    /* 가장 가까운 참가자까지. 그보다 가까운 장애물은 그리지 않는다 */
     for (int p = 0; p < n_players; p++)
@@ -537,6 +684,7 @@ static void draw_fly_eye(canvas_t *cv)
             }
         }
     }
+    if (eat) draw_down(cv, &c, c.x, c.z + 1.7f, BODY[fly_bit % 3], -9.0f, 9.0f);     /* 올라탄 채 내려다보므로 눈 바로 앞 */
     /* 겹눈의 무늬 */
     const float ecx = (float)PANE_W * 0.5f, ecy = (float)(HUD_H + PANE_H) * 0.5f;
     for (int y = HUD_H; y < PANE_H; y++) {
@@ -588,11 +736,8 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
 {
     char buf[24];
     const runner_t *self = &pl[player];
-    /* 물린 사람은 살아 있는 사람을 따라가며 본다(관전). 아무도 없으면 물린 자리에 머문다 */
-    int view = player;
-    if (!self->alive)
-        for (int p = 0; p < n_players; p++)
-            if (pl[p].alive) { view = p; break; }
+    /* 물린 사람은 물리는 장면을 0.5초 본 뒤 살아 있는 사람을 따라가며 본다(관전). 아무도 없으면 물린 자리에 머문다 */
+    int view = view_of(player);
     const runner_t *r = &pl[view];
     cam_t c = { r->x * 0.6f, r->z - CAM_BACK, CAM_H };
 
@@ -606,19 +751,30 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
     for (int p = 0; p < n_players; p++)
         if (p != view && pl[p].alive && pl[p].z > r->z) draw_runner(me, &c, &pl[p], p);
     draw_shadow(me, &c, r);
-    draw_fly_back(me, &c);
-    if (r->alive) draw_runner(me, &c, r, view);
+    if (r->alive) {
+        draw_fly_back(me, &c);
+        draw_runner(me, &c, r, view);
+    } else {
+        draw_bitten(me, &c, r, view);                        /* 덮치는 초파리와 엎어진 나(초파리는 한 마리만 그린다) */
+    }
     for (int p = 0; p < n_players; p++)
         if (p != view && pl[p].alive && pl[p].z <= r->z) draw_runner(me, &c, &pl[p], p);
     draw_alarm(me, r);
+    if (!r->alive) draw_dim(me, bite_reach(since_bite(r)));
 
     /* 위 띠: 초파리와의 거리. 막대가 찰수록 가깝다 */
     float gap = r->z - fz;
     int danger = gap < gap_far * 0.25f;
     ui_rect(me, 0, 0, PANE_W, HUD_H, C_BLACK);
     if (!self->alive) {
-        ui_text(me, 2, 1, view != player ? "물렸다 관전" : "물렸다!", C_BAD);
-        if (view == player) ui_sprite(me, SPR_FLY_EAT, (PANE_W - ui_sprite_w(SPR_FLY_EAT)) / 2, 56, tick_no / 3);
+        if (view != player) {                                /* "물렸어요 · 관전". 글꼴에 가운뎃점이 없어 점을 찍는다 */
+            int w = ui_text_w("물렸어요");
+            ui_text(me, 2, 1, "물렸어요", C_BAD);
+            ui_rect(me, 2 + w + 3, 6, 2, 2, C_BAD);
+            ui_text(me, 2 + w + 8, 1, "관전", C_BAD);
+        } else {
+            ui_text(me, 2, 1, "물렸어요!", C_BAD);
+        }
     } else {
         /* 같은 차선으로 바짝 붙었으면 피하라고 알린다. 차선을 바꾸거나 뛰어 있는 동안에는 물리지 않는다 */
         const char *head = on_tail(self) ? "옆으로 피해!" : (danger ? "뒤에 있다!" : "달려!");
