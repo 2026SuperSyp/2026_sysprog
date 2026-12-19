@@ -129,6 +129,9 @@ int brain_real_open(const char *dir)
         if (outputs[i].n == 0) { missing++; if (!first) first = name ? name : "?"; }
     }
     load_map(dir);
+    /* 배경 발화(brain/lif.c. 우리가 더한 단순화이고 기본은 끔: 논문 모델 그대로). 실험할 때만 SSP_BRAIN_BG_HZ로 켠다 */
+    const char *bg = getenv("SSP_BRAIN_BG_HZ");
+    if (bg && atof(bg) > 0.0) lif_bg_set(brain, (float)atof(bg));
     /* 집단이 없으면 그 자극은 들어가지 않고 그 반응은 늘 0이다. 자료를 만든 뒤에 게임이 쓰는 집단이 늘었으면
      * 집단 목록을 다시 만들어야 한다(C 도구라 몇 초면 된다). 무엇을 치면 되는지까지 알려 준다 */
     if (missing)

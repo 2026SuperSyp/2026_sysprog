@@ -28,6 +28,13 @@ int    lif_group(const lif_t *l, const char *name, const uint32_t **idx);
 void   lif_stim_clear(lif_t *l);
 void   lif_stim_add(lif_t *l, const uint32_t *idx, int n, float hz);
 
+/* 배경 발화(우리가 더한 단순화. 논문 모델은 기저 발화 0 Hz). 뉴런마다 고정된 비율로 무작위 발화하게 한다. mean_hz는
+ * 뉴런 하나의 평균(Hz)이고, 뉴런마다의 비율은 로그 정규 분포로 제각각이다. 게임이 쓰는 집단의 뉴런은 직접 대상이 아니다.
+ * 0이면 끈다(논문 모델 그대로). lif_reset으로 지워지지 않는다. 난수는 lif_reset의 씨앗에서 나온다 */
+void   lif_bg_set(lif_t *l, float mean_hz);
+float  lif_bg_hz(const lif_t *l, uint32_t idx);          /* 이 뉴런의 배경 발화율(Hz). 대상이 아니면 0 */
+uint64_t lif_bg_spikes(const lif_t *l);                  /* lif_reset 뒤로 배경으로 넣은 발화 수 */
+
 /* steps만큼 시간을 진행한다. */
 void   lif_run(lif_t *l, int steps);
 
