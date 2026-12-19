@@ -200,6 +200,26 @@ int px_text_x2(px_t *p, int cx, int y, const char *s, const pf_ink_t *k)
     return w;
 }
 
+int px_text_scaled(px_t *p, int cx, int y, const char *s, float scale, const pf_ink_t *k)
+{
+    if (scale <= 1.0f) return px_text_c(p, cx, y, s, k);
+    if (scale > 3.0f) scale = 3.0f;
+    memset(body, 0, sizeof body);
+    int w0 = pf_mask(body, MW, MH, PAD, PAD, s), ws = (int)lroundf((float)w0 * scale);
+    if (ws > MW - 2 * PAD) ws = MW - 2 * PAD;
+    memset(tmp, 0, sizeof tmp);
+    for (int y2 = PAD; y2 < MH; y2++) {                      /* 가장 가까운 칸을 옮긴다 */
+        int sy = PAD + (int)((float)(y2 - PAD) / scale);
+        if (sy >= MH) break;
+        for (int x2 = PAD; x2 < PAD + ws; x2++) tmp[y2 * MW + x2] = body[sy * MW + PAD + (int)((float)(x2 - PAD) / scale)];
+    }
+    memcpy(body, tmp, sizeof body);
+    used_w = ws;
+    int w = used_w + 2 * k->outline;
+    if (p) dress(p, cx - w / 2 - PAD + k->outline, y - PAD, PAD, (int)lroundf((float)pf_cap() * scale), k);
+    return w;
+}
+
 int px_num_x2(px_t *p, int cx, int y, const char *s, const pf_ink_t *k)
 {
     num_mask(s);

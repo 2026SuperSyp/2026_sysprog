@@ -61,6 +61,9 @@ int  px_num_c(px_t *p, int cx, int y, const char *s, const pf_ink_t *k);
 /* 두 배로 키운 글자와 큰 숫자. 가로 가운데가 cx다(할 일 한 마디, 마지막 3초처럼 칸 가운데에 크게 띄우는 것) */
 int  px_text_x2(px_t *p, int cx, int y, const char *s, const pf_ink_t *k);
 int  px_num_x2(px_t *p, int cx, int y, const char *s, const pf_ink_t *k);
+/* 글자를 scale배(1~3, 소수여도 된다)로 가장 가까운 칸을 옮겨 키운다. 나타날 때 잠깐 커졌다 줄어드는 글자에 쓴다(1배면
+ * px_text_c와 같다). 가로 가운데 cx, 위 y. 너비를 돌려준다 */
+int  px_text_scaled(px_t *p, int cx, int y, const char *s, float scale, const pf_ink_t *k);
 /* 큰 숫자를 scale배로(규칙 카드의 카운트다운 3, 2, 1). 윤곽선과 그림자는 격자 칸 단위로 키우지 않는다. 너비를 돌려준다 */
 int  px_num_big(px_t *p, int cx, int y, const char *s, int scale, const pf_ink_t *k);
 

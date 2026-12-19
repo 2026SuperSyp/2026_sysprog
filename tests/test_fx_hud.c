@@ -8,7 +8,8 @@
  *   - 역전: 내가 앞지른 알림이 새로 뜬 틱에만, FXH_FLIP_GAP틱 안에는 다시 띄우지 않는다. 따라잡힌 알림은 큰 글자를 띄우지
  *     않고 떠 있던 콤보 마디 글자를 거둔다(점수 차이 딱지가 보이게)
  *   - 10초 진입: 10초보다 많이 남았다가 10초 이하가 되는 틱에 한 번. 10초 이하인 판, 도중에 들어온 사람, 빨리 감기에는 없다
- *   - 알림 자리의 순서: 역전 > 10초 > 콤보 마디. 낮은 것은 높은 것을 밀어내지 못한다
+ *   - 알림 자리의 순서: 역전 > 콤보 마디. 낮은 것은 높은 것을 밀어내지 못한다. "마지막 10초!"는 초파리 칸 위의 따로 된
+ *     알림이라 둘과 함께 뜨고, 2초쯤 머물며, 첫 틱에 커졌다 제 크기로 돌아온다. 언제나 초파리 칸 안쪽(위 띠와 말풍선 밖)이다
  *   - 시간 판: 마지막 10초에만 커지고, 진입 때 FXH_FLASH틱만 밝게 뒤집히고, 테두리 색은 FXH_PULSE틱 넘게 머물러 1초에 세 번
  *     넘게 뒤집히지 않는다
  *   - 그림: 연출이 떠 있어도 내 칸과 초파리 칸의 안쪽 픽셀은 연출이 없을 때와 같다. 큰 글자는 알림 자리에 그려진다
@@ -337,7 +338,9 @@ static int run_ten(int n, int from_left, int step, int quiet)
             T_EQ_INT(got, -1);                               /* 한 번만 */
             got = left;
             int age;
-            T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_TEN);
+            T_EQ_INT(fxh_notice_now(&s, &age), FXH_STAMP_TEN);   /* 초파리 칸의 알림이다(위 띠의 알림 자리가 아니다) */
+            T_EQ_INT(age, 0);
+            T_CHECK(fxh_stamp_now(&s, &age) != FXH_STAMP_TEN);
         }
     }
     return got;
@@ -365,20 +368,38 @@ static void priority(void)
 {
     fxh_state_t s;
     int age;
-    /* 10초 글자가 떠 있을 때 콤보 마디는 밀어내지 못하고, 역전은 밀어낸다 */
+    /* "마지막 10초!"는 초파리 칸의 알림이라 위 띠의 알림 자리와 따로다: 떠 있어도 콤보 마디와 역전은 위 띠에 뜨고,
+     * 역전은 콤보 마디를 밀어낸다. 그동안 "마지막 10초!"는 그대로 FXH_NOTICE_LIFE틱 머문다 */
     fxh_reset(&s);
     fxh_in_t in = at(1, 400, 190); in.combo = 2;
     fxh_step(&s, &in);
     in = at(1, 400, 199); in.combo = 2;
     T_CHECK(fxh_step(&s, &in) & FXH_EV_TEN);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_NONE);
     in = at(1, 400, 201); in.combo = 3;
     fxh_step(&s, &in);
-    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_TEN);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_MARK);
+    T_EQ_INT(fxh_notice_now(&s, &age), FXH_STAMP_TEN);
     in = at(1, 400, 203); in.combo = 3; in.flip = 1;
     fxh_step(&s, &in);
     T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_FLIP);
     T_EQ_INT(age, 0);
-    /* 역전 글자가 떠 있을 때 10초 진입: 글자는 역전 그대로(시간 판은 바뀐다) */
+    T_EQ_INT(fxh_notice_now(&s, &age), FXH_STAMP_TEN);
+    T_EQ_INT(age, 4);
+    for (int t = 204; t < 199 + FXH_NOTICE_LIFE; t++) {
+        in = at(1, 400, t);
+        fxh_step(&s, &in);
+        T_EQ_INT(fxh_notice_now(&s, &age), FXH_STAMP_TEN);
+    }
+    in = at(1, 400, 199 + FXH_NOTICE_LIFE);
+    fxh_step(&s, &in);
+    T_EQ_INT(fxh_notice_now(&s, &age), FXH_STAMP_NONE);
+    T_CHECK(FXH_NOTICE_LIFE >= 30 && FXH_NOTICE_LIFE <= 50);   /* 2초쯤 */
+    /* 나타날 때 한 번 커졌다 제 크기로: 첫 틱이 가장 크고, 몇 틱 안에 1배가 되어 그대로 머문다 */
+    T_CHECK(fxh_notice_scale(0) > fxh_notice_scale(1));
+    T_CHECK(fxh_notice_scale(1) > 1.0f);
+    for (int a = 3; a < FXH_NOTICE_LIFE; a++) T_CHECK(fxh_notice_scale(a) == 1.0f);
+    /* 역전 글자가 떠 있을 때 10초 진입: 역전 그대로, 10초 알림도 뜬다 */
     fxh_reset(&s);
     in = at(1, 400, 195);
     fxh_step(&s, &in);
@@ -387,8 +408,9 @@ static void priority(void)
     in = at(1, 400, 199); in.flip = 1;
     T_CHECK(fxh_step(&s, &in) & FXH_EV_TEN);
     T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_FLIP);
+    T_EQ_INT(fxh_notice_now(&s, &age), FXH_STAMP_TEN);
     T_EQ_INT(s.ten_tick, 199);
-    /* 콤보 마디가 떠 있을 때 10초 진입: 밀어낸다. 콤보 마디끼리는 새것이 밀어낸다 */
+    /* 콤보 마디가 떠 있을 때 10초 진입: 콤보 마디는 그대로. 콤보 마디끼리는 새것이 밀어낸다 */
     fxh_reset(&s);
     in = at(1, 400, 196); in.combo = 2;
     fxh_step(&s, &in);
@@ -396,7 +418,8 @@ static void priority(void)
     fxh_step(&s, &in);
     in = at(1, 400, 199); in.combo = 3;
     fxh_step(&s, &in);
-    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_TEN);
+    T_EQ_INT(fxh_stamp_now(&s, &age), FXH_STAMP_MARK);
+    T_EQ_INT(fxh_notice_now(&s, &age), FXH_STAMP_TEN);
     fxh_reset(&s);
     in = at(1, 400, 10); in.combo = 2;
     fxh_step(&s, &in);
@@ -596,7 +619,7 @@ static void drawing(void)
     T_CHECK(diff_in(a, b, 140, 0, 85, 21) > 1000);                      /* 알림 자리(시간 판 오른쪽 위 띠) */
     T_CHECK(diff_in(a, b, MX, PY + PANE_H, PANE_W, PX_GH - PY - PANE_H) > 100);   /* 내 점수 위의 "+5" */
 
-    /* 10초 진입 장: 시간 판이 바뀌고, 그래도 칸 안쪽은 그대로. 초파리는 멀리 앞서게 둔다(초파리가 붙어 있으면 10초에
+    /* 10초 진입 장: 시간 판이 바뀌고, 내 칸 안쪽은 그대로. 초파리는 멀리 앞서게 둔다(초파리가 붙어 있으면 10초에
      * 칸 안 손맛이 초파리 머리에 땀을 띄워서, 아래의 10초 앞 장과 견줄 때 초파리 칸이 달라진다) */
     fx_hud_reset();
     fx_pane_reset();
@@ -605,13 +628,47 @@ static void drawing(void)
     view(&v, &h, 400 - 1 - FXH_TEN, 10, 30, 0, 0);
     art_play(a, &v);
     T_EQ_INT(fx_hud_timer().flash, 1);
+    int nx0, ny0, nx1, ny1;
+    T_EQ_INT(fx_hud_notice_box(&nx0, &ny0, &nx1, &ny1), 1);
+    T_EQ_INT(fx_hud_busy(), 0);
     fx_hud_reset();
     art_play(b, &v);
     T_EQ_INT(fx_hud_timer().flash, 0);
     T_EQ_INT(diff_in(a, b, MX, PY, PANE_W, PANE_H), 0);
-    T_EQ_INT(diff_in(a, b, FXX, PY, PANE_W, PANE_H), 0);
     T_CHECK(diff_in(a, b, 80, 0, 64, 21) > 1000);                       /* 시간 판이 밝게 뒤집혔다 */
-    /* 마지막 10초의 커진 시간 판도 칸 안쪽을 덮지 않는다: 10초 앞의 장과 견준다 */
+    /* "마지막 10초!"는 초파리 칸 안(화면 가운데쯤)에 뜬다. 바뀐 것은 그 글의 줄뿐이고, 위 띠의 두 딱지는 쉬지 않는다 */
+    T_CHECK(nx0 >= FXX && nx1 < FXX + PANE_W && ny0 >= PY && ny1 < PY + PANE_H);
+    T_CHECK(diff_in(a, b, FXX, ny0, PANE_W, ny1 - ny0 + 1) > 300);
+    T_EQ_INT(diff_in(a, b, FXX, PY, PANE_W, ny0 - PY), 0);
+    T_EQ_INT(diff_in(a, b, FXX, ny1 + 1, PANE_W, PY + PANE_H - ny1 - 1), 0);
+    T_CHECK(abs((nx0 + nx1) / 2 - (FXX + PANE_W / 2)) <= 2);           /* 초파리 칸의 가로 가운데 */
+    /* 머무는 동안(커졌다 줄어드는 첫 틱들 포함) 언제나 초파리 칸 안: 위 띠(남은 시간, 가로지르는 큰 글자의 길)와 시프봇
+     * 열(말풍선)에 닿지 않는다. 피버가 같은 틱에 시작해 큰 글자가 위 띠를 지나가도 그렇다 */
+    fx_hud_reset();
+    fx_pane_reset();
+    view(&v, &h, 400 - 1 - 205, 10, 30, 4, 0);
+    art_play(a, &v);
+    for (int k = 0; k < FXH_NOTICE_LIFE; k++) {
+        view(&v, &h, 400 - 1 - FXH_TEN + k, 10, 30, 5, 0);
+        h.juice.fever = 1;
+        h.juice.fever_age = k;
+        art_play(a, &v);
+        T_EQ_INT(fx_hud_notice_box(&nx0, &ny0, &nx1, &ny1), 1);
+        T_CHECK(nx0 >= FXX && nx1 < FXX + PANE_W && ny0 >= PY && ny1 < PY + PANE_H);
+    }
+    view(&v, &h, 400 - 1 - FXH_TEN + FXH_NOTICE_LIFE, 10, 30, 5, 0);
+    art_play(a, &v);
+    T_EQ_INT(fx_hud_notice_box(&nx0, &ny0, &nx1, &ny1), 0);           /* 2초 뒤 사라졌다 */
+    /* 마지막 10초의 커진 시간 판도 칸 안쪽을 덮지 않는다: 알림이 사라진 뒤의 장을 10초 앞의 장과 견준다 */
+    fx_hud_reset();
+    fx_pane_reset();
+    view(&v, &h, 400 - 1 - 205, 10, 30, 0, 0);
+    art_play(a, &v);
+    view(&v, &h, 400 - 1 - FXH_TEN, 10, 30, 0, 0);
+    art_play(a, &v);
+    view(&v, &h, 400 - 1 - FXH_TEN + FXH_NOTICE_LIFE, 10, 30, 0, 0);
+    art_play(a, &v);
+    T_EQ_INT(fx_hud_timer().last10, 1);
     fx_hud_reset();
     view(&v, &h, 400 - 1 - 205, 10, 30, 0, 0);
     art_play(b, &v);
