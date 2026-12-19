@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ui/brain3d.h"
 #include "ui/brain_spots.h"
 
 static const rgb_t INK = { 0x1c, 0x16, 0x30 }, PAPER = { 0xff, 0xff, 0xff }, METAL = { 0xc4, 0xc8, 0xdc },
@@ -654,20 +655,28 @@ void brain_fx_wire(px_t *p, const brain_fx_geo_t *g)
 
 /* ---- 뇌 칸 ---- */
 /* 종류 k의 가장 센 집단의 자리(뇌 지도 칸) */
-static int group_spot(int k, int age, int *mx, int *my)
+/* 입체 뇌로 그리는 중이면 그 네모(brain_fx_picture가 채운다) */
+static struct { int on, x, y, w, h, tick; } P3;
+
+/* 종류 k의 가장 센 집단의 자리(격자 칸). 입체 뇌면 그 집단 중심이 지금 놓인 칸, 아니면 앞에서 본 뇌 지도의 칸 */
+static int group_spot(const brain_fx_geo_t *geo, int k, int age, int *mx, int *my)
 {
-    int s = slot(age), best = -1;
+    int s = slot(age), best = -1, bx = 0, by = 0;
     float bv = -1.0f;
     for (int g = 0; g < BRAIN_GROUP_COUNT; g++) {
         if (brain_fx_kind(g) != k) continue;
         float v = s < 0 ? 0.0f : S.g[s][g];
-        int any = 0;
-        for (size_t i = 0; i < sizeof BRAIN_SPOTS / sizeof BRAIN_SPOTS[0] && !any; i++) any = BRAIN_SPOTS[i].group == g;
-        if (any && v > bv) { bv = v; best = g; }
+        int any = 0, x = 0, y = 0;
+        if (P3.on) any = brain3d_spot(g, P3.x, P3.y, P3.w, P3.h, P3.tick, &x, &y);
+        else
+            for (size_t i = 0; i < sizeof BRAIN_SPOTS / sizeof BRAIN_SPOTS[0] && !any; i++)
+                if (BRAIN_SPOTS[i].group == g) { any = 1; x = geo->bx + BRAIN_SPOTS[i].x; y = geo->by + SHAPE_TOP + BRAIN_SPOTS[i].y; }
+        if (any && v > bv) { bv = v; best = g; bx = x; by = y; }
     }
-    for (size_t i = 0; i < sizeof BRAIN_SPOTS / sizeof BRAIN_SPOTS[0]; i++)
-        if (BRAIN_SPOTS[i].group == best) { *mx = BRAIN_SPOTS[i].x; *my = BRAIN_SPOTS[i].y; return 1; }
-    return 0;
+    if (best < 0) return 0;
+    *mx = bx;
+    *my = by;
+    return 1;
 }
 
 static void draw_shape(px_t *p, const brain_fx_geo_t *g, const hud_t *h)
@@ -717,11 +726,11 @@ static void draw_bus(px_t *p, const brain_fx_geo_t *g)
         int age, k = lane_burst(lane, &age);
         if (k < 0) continue;
         int gx, gy;
-        if (!group_spot(k, lane ? (age > 0 ? age - 1 : 0) : age, &gx, &gy)) continue;
+        if (!group_spot(g, k, lane ? (age > 0 ? age - 1 : 0) : age, &gx, &gy)) continue;
         static path_t pa;
         static light_t L;
         pa.n = 0;
-        int x = g->bx + gx, y = g->by + SHAPE_TOP + gy;
+        int x = gx, y = gy;
         pline(&pa, x, y, x, g->by + bus);
         pline(&pa, x, g->by + bus, g->bx, g->by + bus);
         memset(L.a, 0, sizeof(float) * (size_t)pa.n);
@@ -846,7 +855,12 @@ void brain_fx_panel(px_t *p, const brain_fx_geo_t *g, const hud_t *h)
 void brain_fx_picture(px_t *p, int x, int y, int w, int h, const hud_t *hud)
 {
     brain_fx_geo_t g = { .bx = x, .by = y, .bw = w, .bh = h };
-    draw_shape(p, &g, hud);
+    /* 입체 뇌(ui/brain3d.c)를 위 26줄에(아래 두 줄은 배선 줄). 자료가 없으면 앞에서 본 뇌 */
+    brain3d_act_t a = { hud->brain_stim, hud->brain_rate, S.n ? hud->brain_map : NULL };
+    int tick = S.n ? S.tick : 0;
+    P3.on = brain3d_draw(p, x, y, w, BUS_C, tick, &a);
+    if (P3.on) { P3.x = x; P3.y = y; P3.w = w; P3.h = BUS_C; P3.tick = tick; }
+    else draw_shape(p, &g, hud);
     draw_bus(p, &g);
 }
 
