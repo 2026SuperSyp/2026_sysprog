@@ -26,8 +26,9 @@ void scene_card(canvas_t *full, const char *title, const char *rule, const char 
  * GO 때는 그 아래에 할 일 한 마디(verb, 없으면 NULL)를 크게 쓴다 */
 void scene_count(canvas_t *full, int tick, const char *verb);
 /* 입장 화면: 파티장 앞에서 시프봇이 인사한다. 아래에 메뉴 여섯(방 만들기, 방 참가, 에어팟, 설정, 지난 랭킹, 나가기.
- * "만들기", "참가", "랭킹"으로 줄여 쓴다)이 세 개씩 두 줄로 있고 selected(0~5)가 고른 것이다. pods_live가 1이면(에어팟이
- * 연결돼 값이 오고 있다) "에어팟"을 초록으로 쓴다. name은 적어 둔 내 이름이다(없으면 "" 또는 NULL). 있으면 간판의
+ * "만들기", "참가", "랭킹"으로 줄여 쓴다)이 세 개씩 두 줄로 있고 selected(0~5)가 고른 것이다. pods_live는 ui/hd.h의
+ * ART_PODS_*다: 연결돼 값이 오고 있거나(LIVE) 블루투스를 넘겨받아 쓰는 중이면(HOLD) "에어팟"을 초록으로, 적어 둔 에어팟이
+ * 확인을 기다리면(WAIT) 하늘색으로 쓰고, HOLD와 WAIT은 시프봇의 말풍선이 그 까닭과 키를 말한다. name은 적어 둔 내 이름이다(없으면 "" 또는 NULL). 있으면 간판의
  * 오른쪽에 쓴다. tick으로 불빛과 시프봇이 움직인다. */
 void scene_title(canvas_t *full, int tick, int selected, int pods_live, const char *name);
 /* 설정: 위에 제목, 네 줄(이름, 마우스 감도, 고개로 움직이기, 고개 감도). 줄마다 이름과 값, 그 아래 한 줄 설명. 고른 줄은

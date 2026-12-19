@@ -583,9 +583,11 @@ void art_title(image_t *im, int sel, int pods_live, const char *name, double t)
         text(im, u, x + 18.0f, y, item[i], i == sel ? ink : dim, 1.0f, 1.0f);
         if (i == 2) {
             float lx = x + 18.0f + hd_text_w(item[i], 12.0f) + 10.0f;
-            if (pods_live) {
+            if (pods_live == ART_PODS_LIVE || pods_live == ART_PODS_HOLD) {
                 hd_ellipse(im, lx * u, (y + 6.0f) * u, 3.0f * u, 3.0f * u, good, 1.0f);
-                text(im, u, lx + 7.0f, y + 1.5f, "연결됨", good, 0.75f, 1.0f);
+                text(im, u, lx + 7.0f, y + 1.5f, pods_live == ART_PODS_HOLD ? "고개 인식 켜짐" : "연결됨", good, 0.75f, 1.0f);
+            } else if (pods_live == ART_PODS_WAIT) {      /* 적어 둔 에어팟이 있다. 넘겨받기는 사람이 3을 눌러 확인해야 한다 */
+                text(im, u, lx - 2.0f, y + 1.5f, "고개 인식: 3 연결", sky, 0.75f, 1.0f);
             } else {
                 text(im, u, lx - 2.0f, y + 1.5f, "(외부 컨트롤러 연결)", dim, 0.75f, 1.0f);
             }
@@ -596,7 +598,9 @@ void art_title(image_t *im, int sel, int pods_live, const char *name, double t)
     text(im, u, x + 64.0f, y, "고르기", ink, 0.8f, 1.0f);
     text(im, u, x + 114.0f, y, "SPACE", key, 0.8f, 1.0f);
     text(im, u, x + 148.0f, y, "들어가기", ink, 0.8f, 1.0f);
-    text(im, u, x, y + 34.0f, "어서 와요! 파티가 곧 시작돼요", sky, 0.85f, 1.0f);
+    /* 고개 인식 때문에 윈도우의 블루투스를 넘겨받아 쓰는 중이면 소리가 안 나는 까닭을 인사 자리에 적는다 */
+    if (pods_live == ART_PODS_HOLD) text(im, u, x, y + 34.0f, "고개 인식 켜짐 · 블루투스 소리 꺼짐", good, 0.85f, 1.0f);
+    else text(im, u, x, y + 34.0f, "어서 와요! 파티가 곧 시작돼요", sky, 0.85f, 1.0f);
 }
 
 /* 지난 랭킹: 순위를 적는다. ok가 0이면 서버에 닿지 못했다 */
@@ -654,6 +658,18 @@ void art_pods(image_t *im, const pods_view_t *v, double t)
     float u = art_scene(im, BG_AURORA, t);
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "AIRPODS");
+
+    /* 넘겨받기 전의 안내(ASK): 네 단계 대신 노란 테두리의 판 하나에 물음과 세 줄, 그리고 계속과 취소 */
+    if (v->stage == PODS_ASK) {
+        static const art_key_t k[2] = { { "ENTER", "계속" }, { "Q", "취소" } };
+        float bx = x - 12.0f, by = y - 4.0f, bw = 300.0f, bh = 104.0f;
+        hd_rrect(im, bx * u, by * u, bw * u, bh * u, 8.0f * u, hd_rgb(14, 18, 34), 0.94f);
+        hd_rrect_stroke(im, bx * u, by * u, bw * u, bh * u, 8.0f * u, 1.6f * u, key, 1.0f);
+        text(im, u, x, y + 6.0f, "에어팟 고개 인식을 켤까요?", key, 1.05f, 1.0f);
+        for (int i = 0; i < 3; i++) text(im, u, x, y + 32.0f + (float)i * 20.0f, v->say[i], i == 0 ? ink : soft, 0.9f, 1.0f);
+        art_keys(im, u, x, 372.0f, k, 2);
+        return;
+    }
 
     /* 네 단계: 왼쪽의 표시와 이름. 할 차례가 아니면 흐리게, 끝난 것은 조금 흐리게 */
     for (int i = 0; i < PODS_STEPS; i++, y += 18.0f) {

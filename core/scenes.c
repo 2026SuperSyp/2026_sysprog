@@ -1,5 +1,6 @@
 /* 게임 밖의 장면 그리기. 진행자 시프봇이 말풍선으로 안내한다. */
 #include "core/scenes.h"
+#include "ui/hd.h"                         /* ART_PODS_* */
 #include "ui/ui_internal.h"
 
 #include <math.h>
@@ -378,7 +379,9 @@ void scene_title(canvas_t *full, int tick, int selected, int pods_live, const ch
     ui_line(full, 0, ground, SCREEN_W - 1, ground, C_GRAY2);
 
     /* 시프봇과 인사말. 말풍선은 한 줄이라야 간판(y 4~24)과 시프봇의 머리(y 58) 사이에 들어간다 */
-    scene_bubble(full, 8, 32, "파티에 어서 와요!", C_TEXT, 40);
+    /* 고개 인식 때문에 블루투스를 넘겨받아 쓰는 중이면 소리가 안 나는 까닭을, 적어 둔 에어팟이 기다리면 켜는 키를 말한다 */
+    scene_bubble(full, 8, 32, pods_live == ART_PODS_HOLD ? "고개 인식 켬, 블루투스 소리 끔"
+                            : pods_live == ART_PODS_WAIT ? "고개 인식: 3 눌러 연결" : "파티에 어서 와요!", C_TEXT, 40);
     ui_sprite(full, sipbot("sipbot_idle", &idle), 30, ground - 40, (tick / 6) % 6);
 
     /* 메뉴 여섯. 한 줄(240픽셀)에 다 들어가지 않아 세 개씩 두 줄로 놓는다. 상자는 가장 긴 낱말에 맞춘 같은 너비로 하고
@@ -393,7 +396,8 @@ void scene_title(canvas_t *full, int tick, int selected, int pods_live, const ch
         int tx = bx + (bw - (UI_FONT_W + 2 + ui_text_w(menu[i]))) / 2;
         const char num[2] = { (char)('1' + i), '\0' };
         color_t col = i == selected ? C_YELLOW : C_GRAY2;
-        color_t ink = i == 2 && pods_live ? C_GOOD : (i == selected ? C_YELLOW : C_GRAY3);
+        color_t ink = i == 2 && (pods_live == ART_PODS_LIVE || pods_live == ART_PODS_HOLD) ? C_GOOD
+                    : i == 2 && pods_live == ART_PODS_WAIT ? C_CYAN : (i == selected ? C_YELLOW : C_GRAY3);
         ui_rect(full, bx, by, bw, bh, C_BLACK);
         ui_line(full, bx, by, bx + bw - 1, by, col);
         ui_line(full, bx, by + bh - 1, bx + bw - 1, by + bh - 1, col);
@@ -512,6 +516,21 @@ void scene_pods(canvas_t *full, int tick, const pods_view_t *v)
 {
     ui_clear(full, C_BG);
     center_text(full, PODS_TITLE_Y, "에어팟 연결", C_YELLOW);
+
+    /* 넘겨받기 전의 안내(ASK): 노란 테두리 판에 물음과 세 줄, 맨 아래에 계속과 취소 */
+    if (v->stage == PODS_ASK) {
+        static const key_hint_t k[2] = { { "ENTER", "계속" }, { "Q", "취소" } };
+        const int bx = 2, by = 18, bw = SCREEN_W - 4, bh = 70;
+        ui_rect(full, bx, by, bw, bh, C_BLACK);
+        ui_line(full, bx, by, bx + bw - 1, by, C_YELLOW);
+        ui_line(full, bx, by + bh - 1, bx + bw - 1, by + bh - 1, C_YELLOW);
+        ui_line(full, bx, by, bx, by + bh - 1, C_YELLOW);
+        ui_line(full, bx + bw - 1, by, bx + bw - 1, by + bh - 1, C_YELLOW);
+        center_text(full, by + 4, "에어팟 고개 인식을 켤까요?", C_YELLOW);
+        for (int i = 0; i < 3; i++) center_text(full, by + 20 + i * LINE_GAP, v->say[i], i == 0 ? C_TEXT : C_GRAY3);
+        key_hints(full, k, 2);
+        return;
+    }
 
     /* 네 단계: 할 차례가 아니면 흐리게, 하고 있으면 노란 표시가 1초에 두 번 깜빡이고, 끝났으면 초록, 안 됐으면 빨강 */
     for (int i = 0; i < PODS_STEPS; i++) {

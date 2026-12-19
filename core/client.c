@@ -1003,10 +1003,25 @@ static void pods_close(void)
     pods_fd = -1;
 }
 
-/* 윈도우에서 넘겨받은 블루투스 어댑터가 있으면 돌려준다(WSL). 끝날 때 한 번 */
+/* 윈도우에서 넘겨받은 블루투스 어댑터가 있으면 돌려준다(WSL). 끝날 때 한 번. 넘겨받지 않았으면 아무것도 하지 않는다
+ * (남이 붙여 둔 것은 떼지 않는다). 끝내는 길은 모두 여기를 지난다: 보통의 끝과 Q, 나가기는 exit의 정리로, 창 닫힘(SIGHUP)과
+ * kill(SIGTERM), Ctrl+C(SIGINT)는 stop_hook이 표시만 세우고 화면 루프가 보통의 길로 나가게 한다. 돌려준 뒤 터미널에 알린다 */
 static void pods_giveback(void)
 {
+    int held = pods_setup_holding(&pods) || pods.wsl.step == WSLBT_ATTACH;
     pods_setup_giveback(&pods);
+    if (held) {
+        printf("블루투스 어댑터를 윈도우에 돌려줬습니다. 블루투스 헤드셋을 다시 연결할 수 있어요\n");
+        fflush(stdout);
+    }
+}
+
+/* 입장 화면에 보일 에어팟의 상태(ui/hd.h의 ART_PODS_*) */
+static int title_pods(void)
+{
+    if (pods_setup_holding(&pods)) return ART_PODS_HOLD;
+    if (pods.stage == PODS_LIVE) return ART_PODS_LIVE;
+    return pods_setup_waiting(&pods) ? ART_PODS_WAIT : ART_PODS_NONE;
 }
 
 /* 통로를 열고 센서를 켠다. 터미널을 바꾸기 전에 불러서 안내가 보이게 한다. 못 열면 알리고 없는 채로 간다 */
@@ -1968,6 +1983,11 @@ static void draw_lobby_hd(void)
     for (int s = 0; s < PROTO_SEATS; s++)
         if (ph->seated[s]) seat[n++] = (art_seat_t){ ph->name[s], ph->ready[s], s == ph->host, s == ph->me };
     art_lobby(hd_img, seat, n, top, top_lines(&S.top, top, 6), (double)(now_ms() - S.phase_at) / 1000.0);
+    if (pods_setup_holding(&pods)) {                 /* 소리가 안 나는 까닭: 고개 인식 때문에 블루투스를 넘겨받아 쓰는 중이다 */
+        const char *note = "고개 인식 켜짐 · 블루투스 소리 꺼짐";
+        float k = (float)hd_img->h * 0.024f;
+        hd_text(hd_img, (float)hd_img->w - hd_text_w(note, k) - k, k * 0.8f, note, hd_rgb(85, 200, 120), k, 1.0f);
+    }
 }
 
 /* 규칙 카드(ui/card_hd.c)에 쓸 것을 채운다. 규칙 카드와 카운트다운이 같이 쓴다. 뛰는 사람이 모두 스페이스를 눌러야
@@ -2263,7 +2283,7 @@ static int run_title(const char **host, int *port)
             else if (pods_on) art_pods(hd_img, &pv, t);
             else if (room_on) art_room(hd_img, &rv, t);
             else if (prefs_on) art_prefs(hd_img, &fv, t);
-            else art_title(hd_img, sel, pods.stage == PODS_LIVE, room.name, t);
+            else art_title(hd_img, sel, title_pods(), room.name, t);
             show_hd();
         } else if (pods_on) {
             scene_pods(full, tick, &pv);
@@ -2280,7 +2300,7 @@ static int run_title(const char **host, int *port)
             else scene_bubble(full, 60, 50, "서버에 닿지 않아요\n서버가 켜져 있는지 봐 주세요", C_TEXT, -1);
             ui_text(full, (SCREEN_W - ui_text_w(foot)) / 2, 119, foot, C_CYAN);
         } else {
-            scene_title(full, tick, sel, pods.stage == PODS_LIVE, room.name);
+            scene_title(full, tick, sel, title_pods(), room.name);
         }
         if (!hd) show(full);
 
@@ -2717,6 +2737,10 @@ int main(int argc, char **argv)
         pods_setup_init(&pods, &hooks);
         pods_nod = pods.nod;
         if (hooks.handover) atexit(pods_giveback);
+        /* --airpods=주소 는 사람이 고른 것이라 묻지 않고 넘겨받는다. 그래도 같은 안내를 한 줄 남긴다 */
+        if (hooks.handover && pods_addr && !no_title)
+            printf("에어팟 고개 인식을 켭니다: 그동안 이 PC의 블루투스 소리가 끊깁니다. 소리는 PC 스피커나 유선 이어폰으로 "
+                   "들으세요. 게임을 끄면 블루투스를 돌려줍니다\n");
         /* 설정(마우스 감도, 고개로 움직이기)을 읽는다. 이름과 고개 감도는 room과 pods가 가진 것을 그대로 쓴다 */
         if (home && home[0]) snprintf(prefs_path, sizeof prefs_path, "%s/.ssp_prefs", home);
         prefs_hooks_t ph = { .path = prefs_path[0] ? prefs_path : NULL, .room = &room, .pods = &pods };
