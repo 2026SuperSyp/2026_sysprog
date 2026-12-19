@@ -89,6 +89,7 @@ enum {
     SND_WEB_STUCK,     /* 거미줄 탈출: 거미줄에 걸림(끈적) */
     SND_WEB_GOAL,      /* 거미줄 탈출: 도착 */
     SND_RUN_BITTEN,    /* 초파리 추격: 물림 */
+    SND_RUN_CHOMP,     /* 초파리 추격: 물린 뒤 초파리가 무는 콱(아삭) */
     SND_CHASE_SAFE,    /* 추격 판정: 안 물리고 빠져나감 */
     SND_CHASE_CAUGHT,  /* 추격 판정: 물렸음 */
     /* ---- 조작: 내가 누른 키에 바로 ---- */

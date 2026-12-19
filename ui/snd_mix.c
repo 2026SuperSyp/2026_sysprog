@@ -298,6 +298,9 @@ static const snd_note_t K_WEB_GOAL[] = { N(0, 280, PULSE, LINE, 2, 0, C6, C6, 0.
 static const snd_note_t K_RUN_BITTEN[] = { HISS(0, 30, PERC, 0, 2500.0f, 2500.0f, 0.60f), PING(0, 150, SQ50, 600.0f, 120.0f, 0.26f),
                                            HISS(120, 30, PERC, 0, 2500.0f, 2500.0f, 0.55f), PING(120, 160, SINE, 160.0f, 60.0f, 0.65f),
                                            THUD(120, 120, PERC, 0, 700.0f, 200.0f, 0.40f) };
+/* 초파리 추격: 무는 콱(짧게 깨무는 소리와 낮은 툭, 뒤에 작은 아삭) */
+static const snd_note_t K_RUN_CHOMP[] = { HISS(0, 22, PERC, 0, 3800.0f, 2600.0f, 0.70f), THUD(0, 70, PERC, 0, 900.0f, 250.0f, 0.55f),
+                                          PING(5, 60, SQ25, 320.0f, 95.0f, 0.30f), HISS(45, 18, PERC, 0, 5200.0f, 4200.0f, 0.35f) };
 static const snd_note_t K_CHASE_SAFE[] = { TONE(0, 50, SQ25, C6, 0.34f), TONE(60, 50, SQ25, D6, 0.34f), TONE(120, 50, SQ25, E6, 0.34f),
                                            TONE(180, 60, SQ25, G6, 0.34f), BELL(250, 520, E7, 2.0f, 1.5f, 0.30f),
                                            PING(250, 400, SQ25, C7, C7, 0.20f, .ratio2 = 0.7937f), TONE(0, 700, TRI, C4, 0.38f) };
@@ -479,6 +482,7 @@ static const struct {
     KIND(SND_WEB_STUCK, "거미줄 탈출: 걸림", K_WEB_STUCK, GAME, EVT, 1, 0.05f),
     KIND(SND_WEB_GOAL, "거미줄 탈출: 도착", K_WEB_GOAL, GAME, RES, 1, 0.0f),
     KIND(SND_RUN_BITTEN, "초파리 추격: 물림", K_RUN_BITTEN, GAME, RES, 1, 0.04f),
+    KIND(SND_RUN_CHOMP, "초파리 추격: 무는 콱", K_RUN_CHOMP, GAME, EVT, 1, 0.05f),
     KIND(SND_CHASE_SAFE, "추격 판정: 빠져나감", K_CHASE_SAFE, GAME, RES, 1, 0.0f),
     KIND(SND_CHASE_CAUGHT, "추격 판정: 물렸음", K_CHASE_CAUGHT, GAME, RES, 1, 0.0f),
 
