@@ -306,6 +306,31 @@ static void cause(void)
     T_CHECK(brain_fx_neuron(BFX_LOOM)[0] == 0 && brain_fx_act(BFX_LOOM)[0] == 0);
 }
 
+/* 발화 줄의 흐름: 가장 새 칸이 오른쪽 끝이고, 세 틱마다 한 칸씩 왼쪽으로 간다. 칸의 값은 그 세 틱 가운데 큰 반응 */
+static void strip(void)
+{
+    float v;
+    int b, cols = 30;
+    brain_fx_reset();
+    memset(stim, 0, sizeof stim); memset(rate, 0, sizeof rate);
+    T_CHECK(!brain_fx_strip_at(BFX_ESCAPE, cols - 1, cols, &v, &b));      /* 기록이 없다 */
+    for (int t = 0; t < 9; t++) { rate[BR_ESCAPE] = t == 7 ? 0.9f : (t == 4 ? 0.3f : 0.0f); tick(t, 1); }
+    /* 틱 0~8: 칸 0(0~2), 칸 1(3~5, 0.3), 칸 2(6~8, 발화 0.9). 칸 2가 오른쪽 끝 */
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 1, cols, &v, &b)); T_CHECK(fabsf(v - 0.9f) < 1e-6f); T_EQ_INT(b, 1);
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 2, cols, &v, &b)); T_CHECK(fabsf(v - 0.3f) < 1e-6f); T_EQ_INT(b, 0);
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 3, cols, &v, &b)); T_CHECK(v == 0.0f); T_EQ_INT(b, 0);
+    T_CHECK(!brain_fx_strip_at(BFX_ESCAPE, cols - 4, cols, &v, &b));      /* 그 앞은 기록 전 */
+    rate[BR_ESCAPE] = 0.0f;
+    tick(9, 1); tick(10, 1);                                 /* 칸 3이 아직 다 차지 않았다: 그대로 */
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 1, cols, &v, &b)); T_EQ_INT(b, 1);
+    tick(11, 1);                                             /* 칸 3이 찼다: 한 칸 흐른다 */
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 1, cols, &v, &b)); T_EQ_INT(b, 0); T_CHECK(v == 0.0f);
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 2, cols, &v, &b)); T_EQ_INT(b, 1);
+    for (int t = 12; t < 12 + 3 * 10; t++) tick(t, 1);      /* 열 칸 더 */
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 12, cols, &v, &b)); T_EQ_INT(b, 1);
+    T_CHECK(!brain_fx_strip_at(BFX_ESCAPE, cols, cols, &v, &b) && !brain_fx_strip_at(BFX_ESCAPE, -1, cols, &v, &b));
+}
+
 static void pick(void)
 {
     float busy[BFX_KINDS] = { 0 };
@@ -347,6 +372,7 @@ int main(void)
     bursts();
     countdown();
     cause();
+    strip();
     pick();
     T_DONE();
 }

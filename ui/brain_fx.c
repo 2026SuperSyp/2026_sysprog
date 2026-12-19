@@ -732,26 +732,27 @@ static void draw_bus(px_t *p, const brain_fx_geo_t *g)
     }
 }
 
-/* 발화 띠: (x0, y0)부터 너비 w, 줄마다 높이 rh. 심전도 모니터처럼 쓰는 자리(머리)가 왼쪽에서 오른쪽으로 가며 그리고, 끝에
- * 닿으면 왼쪽으로 돌아와 앞의 기록을 덮어 쓴다. 머리 바로 앞 두 칸은 비워 두어 어디가 지금인지 보인다. 한 칸이 STRIP_BIN틱
- * (그 틱들 가운데 큰 값)이고 그 틱이 다 지나면 그린다. 머리는 지금보다 많아야 두 틱 늦다.
- * 띠 전체를 왼쪽으로 흘리지 않고 칸을 세 틱으로 묶는 것은 보내는 양 때문이다. 터미널로는 글자 줄마다 바뀐 가로 구간을
- * 보내므로, 띠가 바뀌는 틱에 같은 줄의 명찰(점수)도 바뀌면 그 줄을 명찰부터 띠까지 다시 보낸다. 흘리면 튄 선이 있는 동안 띠
- * 전체가 틱마다 바뀐다. 이렇게 하면 세 틱에 한 번 머리 둘레의 몇 칸만 바뀐다 */
-#define STRIP_LABEL 5.0f
-#define STRIP_GAP   2
-#define STRIP_TOP   33        /* 뇌 칸 위에서부터 */
+/* 발화 줄: 병원의 심전도처럼 명령 뉴런마다 한 줄. 새 값이 오른쪽 끝에 나타나 왼쪽으로 흘러간다. 한 칸이 STRIP_BIN틱(그 틱들
+ * 가운데 큰 반응)이고 그 틱이 다 지나면 한 칸 민다. 반응이 셀수록 높이 솟고, 기준을 넘은 칸(발화)은 끝이 희다.
+ * 칸을 세 틱으로 묶는 것은 보내는 양 때문이다: 터미널로는 바뀐 가로 구간만 보내는데 흐르는 줄은 밀 때마다 띠 전체가 바뀐다.
+ * 세 틱에 한 번만 민다 */
+#define STRIP_LABEL 3.6f
 #define STRIP_BIN   3         /* 한 칸이 몇 틱인가 */
-#define STRIP_ROWS  3         /* 줄 수의 한도: 21칸에 이름표(5칸 글자)가 겹치지 않게 일곱 칸씩 */
-static float bin_val(int bin, int k, int *any)
+#define STRIP_ROWS  4         /* 줄 수의 한도 */
+#define PIC_H       28        /* 뇌 칸의 위 28줄: 뇌 그림(나중에 다른 뇌 그림이 들어올 한 덩어리의 자리). 배선 줄(26, 27)까지 */
+#define INFO_TOP    (PIC_H + 1)
+#define STRIP_TOP   (PIC_H + 10)
+static float bin_val(int bin, int k, int *any, int *burst)
 {
     float v = 0.0f;
     *any = 0;
+    if (burst) *burst = 0;
     for (int q = 0; q < STRIP_BIN; q++) {
-        int age = S.tick - (bin * STRIP_BIN + q);
-        if (age < 0 || slot(age) < 0) continue;
+        int age = S.tick - (bin * STRIP_BIN + q), s;
+        if (age < 0 || (s = slot(age)) < 0) continue;
         *any = 1;
-        if (val(age, k) > v) v = val(age, k);
+        if (S.v[s][k] > v) v = S.v[s][k];
+        if (burst && S.burst[s][k]) *burst = 1;
     }
     return v;
 }
@@ -765,57 +766,88 @@ static int bin_moved(int bin)
     return 0;
 }
 
+/* 띠의 칸 col(0이 왼쪽 끝, cols - 1이 오른쪽 끝)에 놓이는 값. 오른쪽 끝이 다 찬 마지막 칸(bin)이다 */
+int brain_fx_strip_at(int kind, int col, int cols, float *v, int *burst)
+{
+    *v = 0.0f;
+    *burst = 0;
+    if (kind < 0 || kind >= BFX_KINDS || col < 0 || col >= cols || S.n == 0) return 0;
+    int now = (S.tick + 1) / STRIP_BIN - 1, bin = now - (cols - 1 - col), any;
+    if (bin < 0) return 0;
+    *v = bin_val(bin, kind, &any, burst);
+    return any;
+}
+
 static void draw_strip(px_t *p, int x0, int y0, int w, int rh, const int *ks, int nr)
 {
     float lw = 0.0f;
-    for (int r = 0; r < nr; r++) { float t = tx_w(STRIP_LABEL, KIND[ks[r]].name); if (t > lw) lw = t; }
-    int tx0 = x0 + (int)ceilf(lw) + 2, cols = x0 + w - tx0;
-    if (cols < STRIP_GAP + 4) return;
-    int now = (S.tick + 1) / STRIP_BIN - 1, head = ((now % cols) + cols) % cols;     /* 머리는 다 찬 마지막 칸이다 */
-    /* 칸 c에 있는 것은 c에 떨어지는 가장 최근의 칸(bin)이다. 머리 앞 STRIP_GAP칸은 비운다 */
-    for (int c = 0; c < cols; c++) {
-        int back = (head - c + cols) % cols, bin = now - back;
-        if (back >= cols - STRIP_GAP) continue;
-        if (bin_moved(bin)) px_blend(p, tx0 + c, y0, 1, rh * nr, PAPER, 0.28f);     /* 초파리가 크게 움직인 칸: 흐린 세로줄 */
-    }
+    for (int r = 0; r < nr; r++) { float t = tx_w(STRIP_LABEL, brain_fx_neuron(ks[r])); if (t > lw) lw = t; }
+    int tx0 = x0 + (int)ceilf(lw) + 1, cols = x0 + w - tx0;
+    if (cols < 6) return;
+    int now = (S.tick + 1) / STRIP_BIN - 1;
+    for (int c = 0; c < cols; c++)                                       /* 초파리가 크게 움직인 칸: 흐린 세로줄 */
+        if (now - (cols - 1 - c) >= 0 && bin_moved(now - (cols - 1 - c))) px_blend(p, tx0 + c, y0, 1, rh * nr, PAPER, 0.22f);
     for (int r = 0; r < nr; r++) {
         int k = ks[r], ry = y0 + r * rh, base = ry + rh - 1;
         rgb_t col = KIND[k].col;
         tx_ink_t ink = { col, INK, 1, 0, 0 };
-        tx(p, (float)x0 + 0.5f, (float)ry + ((float)rh - STRIP_LABEL) * 0.5f - 0.3f, STRIP_LABEL, KIND[k].name, &ink);
+        tx(p, (float)x0 + 0.3f, (float)ry + ((float)rh - STRIP_LABEL) * 0.5f - 0.3f, STRIP_LABEL, brain_fx_neuron(k), &ink);
+        int py = -1;
         for (int c = 0; c < cols; c++) {
-            int back = (head - c + cols) % cols, bin = now - back, any;
-            if (back >= cols - STRIP_GAP) continue;
+            float v;
+            int burst;
             px_dot(p, tx0 + c, base, darkc(col, 0.72f));
-            float v = bin_val(bin, k, &any);
-            if (!any) continue;
-            int y = base - (int)lroundf(v * (float)(rh - 2)), py = y, pany = 0;
-            if (c > 0 && back < cols - STRIP_GAP - 1) {                 /* 바로 앞 칸과 이어 그린다(띠의 왼쪽 끝에서는 끊는다) */
-                float pv = bin_val(bin - 1, k, &pany);
-                if (pany) py = base - (int)lroundf(pv * (float)(rh - 2));
-            }
-            int a = y < py ? y : py, b = y > py ? y : py;
+            if (!brain_fx_strip_at(k, c, cols, &v, &burst)) { py = -1; continue; }
+            int y = base - (int)lroundf(v * (float)(rh - 1));
+            int a = py >= 0 && py < y ? py : y, b = py > y ? py : y;          /* 앞 칸과 이어 그린다 */
             px_rect(p, tx0 + c, a, 1, b - a + 1, col);
-            if (back == 0) px_dot(p, tx0 + c, y, v >= (k < BFX_SENSES ? SENSE_ON : CMD_ON) ? PAPER : col);
+            if (burst) { px_rect(p, tx0 + c, ry, 1, base - ry + 1, col); px_dot(p, tx0 + c, ry, PAPER); }   /* 발화: 끝까지 솟는다 */
+            py = y;
         }
     }
+}
+
+/* 뇌 칸의 둘째 부분: 뉴런 수와, 진짜 뇌일 때 받은 뇌 지도의 발화 합(칸마다 최근 발화 수, 틱마다 절반으로 준다) */
+static void draw_info(px_t *p, const brain_fx_geo_t *g, const brain_map_t *m)
+{
+    tx_ink_t lk = { (rgb_t){ 0xc8, 0xcc, 0xe0 }, INK, 1, 0, 0 }, vk = { (rgb_t){ 0xff, 0xe0, 0x70 }, INK, 1, 0, 0 };
+    float x = (float)g->bx + 1.0f, y = (float)(g->by + INFO_TOP);
+    tx(p, x, y, STRIP_LABEL, "뉴런 138,639개", &lk);
+    if (!m) return;
+    double sum = 0.0;
+    for (int i = 0; i < m->w * m->h; i++) sum += m->heat[i];
+    char b[40];
+    long n = lround(sum);
+    if (n >= 1000) snprintf(b, sizeof b, "%ld,%03ld", n / 1000, n % 1000);
+    else snprintf(b, sizeof b, "%ld", n);
+    x += tx(p, x, y + 4.4f, STRIP_LABEL, "최근 발화 ", &lk);
+    tx(p, x, y + 4.4f, STRIP_LABEL, b, &vk);
 }
 
 void brain_fx_panel(px_t *p, const brain_fx_geo_t *g, const hud_t *h)
 {
     if (!sil_done) shape_init();
     px_rect(p, g->bx, g->by, g->bw, g->bh, PANEL_BG);
-    draw_shape(p, g, h);
-    draw_bus(p, g);
-    int ks[BFX_KINDS], nr = brain_fx_pick(S.busy, S.seen, STRIP_ROWS, ks);
-    /* 띠는 뇌 칸의 아래 21칸에 둔다. 위로 더 올리면 게임 칸의 아랫줄과 같은 글자 줄에 들어가는데, 터미널로는 글자 줄마다
-     * 바뀐 가로 구간을 보내므로 띠의 머리가 바뀔 때마다 그 줄을 화면 왼쪽 끝부터 다시 보내게 된다 */
-    int y0 = g->by + STRIP_TOP, avail = g->bh - STRIP_TOP - 1;
-    if (nr > 0) {
-        int rh = avail / nr;
-        if (rh > 7) rh = 7;
-        draw_strip(p, g->bx + 1, y0, g->bw - 2, rh, ks, nr);
-    }
+    brain_fx_picture(p, g->bx, g->by, g->bw, PIC_H, h);
+    const brain_map_t *m = h->brain_map;
+    if (m && (m->w != MW || m->h != MH || S.n == 0)) m = NULL;
+    draw_info(p, g, m);
+    /* 발화 줄: 이번 판에 켜진 명령 뉴런(많이 켜진 것부터 STRIP_ROWS개). 아직 없으면 거대 섬유 뉴런(DNp01) 한 줄 */
+    int seen[BFX_KINDS], ks[BFX_KINDS];
+    for (int k = 0; k < BFX_KINDS; k++) seen[k] = k >= BFX_SENSES && S.seen[k];
+    int nr = brain_fx_pick(S.busy, seen, STRIP_ROWS, ks);
+    if (nr == 0) { ks[0] = BFX_ESCAPE; nr = 1; }
+    int y0 = g->by + STRIP_TOP, avail = g->bh - STRIP_TOP - 1, rh = avail / nr;
+    if (rh > 6) rh = 6;
+    draw_strip(p, g->bx + 1, y0, g->bw - 2, rh, ks, nr);
+}
+
+/* 뇌 그림 한 덩어리: (x, y)부터 w x h칸. 지금은 앞에서 본 뇌의 윤곽과 뇌 지도, 집단의 자리, 배선 줄이다 */
+void brain_fx_picture(px_t *p, int x, int y, int w, int h, const hud_t *hud)
+{
+    brain_fx_geo_t g = { .bx = x, .by = y, .bw = w, .bh = h };
+    draw_shape(p, &g, hud);
+    draw_bus(p, &g);
 }
 
 /* 행동의 원인 한 줄: 뇌 칸 이름표 자리(뇌 칸 위 10칸)에 "DNp01 발화 → 도약!". 판 없이 테 두른 글자로 하늘 위에 쓴다.
