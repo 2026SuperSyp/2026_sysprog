@@ -1948,6 +1948,10 @@ static void card_fill(art_card_t *c, int counting)
         .round = ph->round, .n_rounds = ph->n_rounds, .phase2 = (ph->flags & PHASE_F_CHASE) != 0, .keys_down = press.down,
         .overtime = counting && S.overtime,
     };
+    if (!counting) {                                     /* 누르지 않은 사람이 있어도 저절로 시작할 때까지 남은 초(ui/guide.c가 적는다) */
+        int64_t left = (int64_t)S.phase_len - (now - S.phase_at);
+        c->auto_secs = left > 0 ? (int)((left + 999) / 1000) : 0;
+    }
     for (int s = 0; s < PROTO_SEATS && s < (int)(sizeof c->seat / sizeof c->seat[0]); s++) {
         art_card_seat_t *st = &c->seat[s];
         st->name = ph->name[s];
