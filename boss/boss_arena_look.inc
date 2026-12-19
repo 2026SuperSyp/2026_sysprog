@@ -4,10 +4,10 @@
  *   강의실(BOSS_ARENA_CLASS): IT대학 강의실(낮). 앞 벽에 칠판(ELEC462 시스템프로그래밍 판서)과 교표, 빔 프로젝터 화면(초파리
  *      뇌의 활동), 동쪽 벽의 큰 창 밖으로 캠퍼스(돔 지붕의 본관, 유리 건물), 바닥에 창 모양의 햇빛(상자가 가린 곳은 그늘),
  *      뒤 벽에 교표와 KNU가 든 흰 현수막. 상자는 책장과 사물함
- *   광장(BOSS_ARENA_PLAZA): 일청담 광장(야외). 천장 대신 하늘과 구름, 바닥은 붉은 벽돌 보도. 북쪽은 흰 돌난간 너머의 둥근
- *      연못과 분수(둘레에서 가운데로 활처럼 솟는 물줄기), 그 너머 잔디밭의 돌 글자 KNU와 본관(회색 화강암, 기둥 여섯의 현관과
- *      삼각 지붕, 넓은 계단, 좌우 날개의 짙은 창, 지붕 가운데의 청록 돔). 동쪽은 벚나무와 벤치, 남쪽은 유리로 된 높은 건물과
- *      캠퍼스, 서쪽은 숲. 상자는 벽돌 화단 위의 화강암 기둥에 교표와 KNU가 든 흰 깃발
+ *   광장(BOSS_ARENA_PLAZA): 일청담(사진을 따랐다, 그 절의 설명). 하늘, 회색 돌판과 붉은 벽돌 보행로. 북쪽과 동쪽은 흰 난간
+ *      너머의 옥빛 연못, 북쪽 연못 가운데의 분수(짙은 회색 받침과 청동빛 조형물, 둘레의 고리에서 가운데로 휘어 떨어지는
+ *      물줄기), 나무 사이로 본관과 KNU 돌 글자, 멀리 급수탑과 유리 건물. 남쪽과 서쪽은 벤치, 가로등, 나무. 상자는 둥근 돌
+ *      벤치에 둘러싸인 벚나무와 수양버들
  *   실습실(BOSS_ARENA_LAB): 밤의 IT대학 실습실. 앞 벽의 모니터 벽에 초파리 뇌의 활동, 동쪽 창 밖의 밤 캠퍼스, 뒤 벽의
  *      화이트보드 판서와 'IT대학 실습실' 팻말, 서쪽 벽의 모니터 줄과 교표 포스터. 상자는 서버 랙
  * 교표와 KNU 워드마크는 학교의 UI 안내(en.knu.ac.kr의 Symbols)에 실린 모양과 비율을 식으로 옮겨 그린다: 다섯 꽃잎의 테두리,
@@ -359,21 +359,7 @@ static col_t ceil_class(float wx, float wy, float ppu)
     return cmix(c, rgbc(300, 296, 280), cover(sd, ppu));
 }
 
-static col_t floor_plaza(float wx, float wy, float ppu, float gpx, float detail)
-{
-    /* 붉은 벽돌 보도: 벽돌(1/3칸 x 1/6칸)이 줄마다 반 장씩 어긋난다. 가운데에 흰 돌의 고리와 둥근 판 */
-    float rf = wy * 6.0f, r = floorf(rf), fy = rf - r;
-    float cf = wx * 3.0f + (float)((int)r & 1) * 0.5f, cl = floorf(cf), fx = cf - cl;
-    float t = hash2((int)cl * 3 + 1, (int)r * 5 + 2), g = grain(wx * 5.0f, wy * 5.0f, 73, gpx / 5.0f);
-    col_t c = cmul(t < 0.4f ? rgbc(196, 112, 90) : (t < 0.8f ? rgbc(180, 100, 82) : rgbc(208, 132, 106)), 0.95f + 0.1f * g * detail);
-    float e = minf(minf(fx, 1.0f - fx) / 3.0f, minf(fy, 1.0f - fy) / 6.0f);
-    c = cmix(c, rgbc(206, 186, 170), cover(e - 0.006f, ppu) * 0.75f * detail);
-    float rr = sqrtf((wx - 9.0f) * (wx - 9.0f) + (wy - 9.0f) * (wy - 9.0f));
-    col_t stone = cmul(rgbc(226, 222, 212), 0.96f + 0.06f * g);
-    c = cmix(c, stone, cover(fabsf(rr - 3.0f) - 0.16f, ppu));
-    c = cmix(c, stone, cover(rr - 1.1f, ppu));
-    return cmix(c, rgbc(150, 150, 154), cover(fabsf(rr - 0.8f) - 0.04f, ppu));
-}
+static col_t floor_plaza(float wx, float wy, float ppu, float gpx, float detail);   /* 일청담 절 */
 
 static col_t floor_lab(float wx, float wy, float ppu, float gpx, float detail)
 {
@@ -597,30 +583,85 @@ static col_t lockers(float u, float h, float ppu, col_t metal)
 }
 
 /* ---- 일청담 광장 ---- */
-/* 분수: 둥근 돌 그릇의 둘레에서 물줄기가 가운데로 활처럼 솟아 떨어지고, 가운데에 조형물이 선다. cu는 가운데 */
-static col_t fountain(float u, float h, float cu, float ppu, float *a)
+/* 사진(경북대 일청담의 전경, 분수, 연못가, 항공 사진)에서 본 것을 따른다:
+ *   - 연못은 둥글지 않고 굽이진 꼴이다. 둘레에 흰 난간(네모난 기둥과 가로대 둘)이 돌고 그 밑은 회색 돌 축대다. 물은 옥빛이다
+ *   - 분수: 연못 가운데에 짙은 회색 받침(가는 기둥 위에 꽃잎처럼 굽이진 넓은 판)이 서고 그 위에 청동빛 조형물이 있다.
+ *     받침을 둘러싼 고리에서 물줄기 여럿이 가운데로 활처럼 솟아 떨어진다(물 위에 흰 고리가 보인다)
+ *   - 둘레: 회색 돌판과 붉은 벽돌의 보행로, 벚나무와 수양버들과 단풍, 벤치, 검은 기둥에 흰 등이 달린 가로등
+ *   - 연못 너머로 본관(bonkwan_front: 회색 화강암, 돌계단 위 기둥 여섯의 현관과 박공, 세로 줄무늬 날개, 드럼 위 녹청 돔)과
+ *     그 앞의 KNU 돌 글자, 깃대 둘, 둥근 나무. 같은 쪽 멀리 흰 급수탑과 파란 유리의 높은 건물
+ * 방의 북쪽과 동쪽 벽 자리가 연못의 난간이고, 남쪽과 서쪽은 보행로 가의 화단과 벤치, 가로등, 나무다. 상자 넷은 둥근 돌
+ * 벤치에 둘러싸인 큰 나무(벚나무 둘, 수양버들 둘)다 */
+
+/* 분수. cu는 가운데, w는 물의 높이(칸). 받침과 조형물, 받침을 둘러싼 고리에서 가운데로 휘어 떨어지는 물줄기 */
+static col_t fountain(float u, float h, float cu, float w, float ppu, float *a)
 {
     col_t c = rgbc(0, 0, 0);
     float x = u - cu, ax = fabsf(x);
     *a = 0.0f;
-    if (ax > 1.7f || h > 1.6f || h < 0.4f) return c;
-    float rim = cover(maxf(fabsf(h - 0.58f) - 0.06f, ax - 1.6f), ppu);         /* 둥근 그릇의 테(맨 앞) */
-    layer(&c, a, rgbc(230, 228, 222), rim);
-    for (int k = 0; k < 6; k++) {                                            /* 둘레의 물줄기: 바깥에서 가운데로 */
-        float xs = 1.45f * cosf(0.25f + 0.45f * (float)k), xe = xs * 0.18f, t = (x - xs) / (xe - xs);
+    if (ax > 1.75f || h > w + 0.95f || h < w - 0.06f) return c;
+    /* 물줄기: 고리 둘레의 열여섯 곳에서 가운데로. 앞쪽 것이 위에 얹힌다 */
+    for (int k = 0; k < 16; k++) {
+        float th = (float)k * 0.3927f, xs = 1.5f * cosf(th), xe = 0.22f * cosf(th), t = (x - xs) / (xe - xs);
         if (t < 0.0f || t > 1.0f) continue;
-        float hh = 0.6f + 0.62f * 4.0f * t * (1.0f - t) * (0.75f + 0.25f * fabsf(xs) / 1.45f);
-        float j = cover(fabsf(h - hh) - 0.025f - 0.02f * t, ppu);
-        if (j > 0.0f) layer(&c, a, cmix(rgbc(210, 234, 248), rgbc(255, 255, 255), noise(u * 12.0f, h * 8.0f, 97)), j * 0.9f);
+        float base = w + 0.03f * sinf(th), hh = base + 0.62f * 4.0f * t * (1.0f - t) - 0.1f * t;
+        float j = cover(fabsf(h - hh) - 0.012f - 0.012f * t, ppu);
+        if (j > 0.0f) layer(&c, a, cmix(rgbc(214, 236, 246), rgbc(255, 255, 255), noise(u * 14.0f, h * 9.0f, 97)), j * (sinf(th) < 0.0f ? 0.55f : 0.8f));
     }
-    float mist = smooth(0.45f, 0.1f, fabsf(h - 0.66f)) * smooth(1.6f, 0.6f, ax) * 0.45f;
-    layer(&c, a, rgbc(236, 246, 252), mist * noise(u * 6.0f, h * 9.0f, 98));
-    float sc = maxf(cover(box_sd(x, h, -0.12f, 0.12f, 0.45f, 1.2f), ppu), cover(sqrtf(x * x + (h - 1.22f) * (h - 1.22f)) - 0.16f, ppu));
-    if (sc > 0.0f) {                                                         /* 가운데 조형물(물줄기 뒤) */
+    float ring = cover(maxf(fabsf(sqrtf(x * x / 2.25f + (h - w) * (h - w) / 0.0016f) - 1.0f) * 0.04f - 0.006f, -1.0f), ppu);   /* 물 위의 흰 고리 */
+    layer(&c, a, rgbc(236, 246, 250), ring * 0.8f);
+    float splash = smooth(0.12f, 0.0f, fabsf(h - w - 0.02f)) * smooth(0.5f, 0.15f, ax) * 0.6f;   /* 가운데에 떨어지는 물보라 */
+    layer(&c, a, rgbc(240, 248, 252), splash * noise(u * 10.0f, h * 14.0f, 98));
+    /* 받침: 물에서 솟는 가는 기둥(아래가 조금 넓다), 꽃잎처럼 굽이진 넓은 판, 그 위의 낮은 둔덕 */
+    float stem = maxf(ax - (0.07f + 0.06f * clamp01((w + 0.3f - h) / 0.3f)), maxf(w - 0.02f - h, h - (w + 0.32f)));
+    float lobe = 0.43f - 0.03f * (0.5f + 0.5f * cosf(x * 22.0f));
+    float plate = maxf(ax - lobe, fabsf(h - (w + 0.36f)) - 0.045f);
+    float mound = maxf(sqrtf(x * x / 0.0625f + (h - w - 0.4f) * (h - w - 0.4f) / 0.0036f) - 1.0f, w + 0.4f - h) * 0.06f;
+    float ped = minf(minf(stem, plate), mound), pa = cover(ped, ppu);
+    if (pa > 0.0f) {
+        col_t pc = cmul(rgbc(98, 102, 104), 0.85f + 0.3f * clamp01(0.5f - x * 1.5f));
+        if (plate <= ped + 1e-4f && h < w + 0.35f) pc = cmul(pc, 0.7f);                      /* 판의 아랫면은 그늘 */
         float fa = *a;
-        c = over2(c, fa, cmul(rgbc(176, 172, 164), 0.9f + 0.25f * clamp01(-x * 4.0f + 0.5f)), sc, a);
+        c = over2(c, fa, pc, pa, a);
+    }
+    /* 청동빛 조형물: 판 위에서 바깥으로 휘어 오르는 팔 셋과 가운데 줄기 */
+    float sd = 9.0f;
+    for (int k = -1; k <= 1; k++) {
+        float y0 = w + 0.42f, y1 = w + (k == 0 ? 0.82f : 0.7f), tt = clamp01((h - y0) / (y1 - y0));
+        float cxk = (float)k * (0.03f + 0.17f * tt * tt);
+        sd = minf(sd, maxf(fabsf(x - cxk) - (0.03f - 0.012f * tt), maxf(y0 - h, h - y1)));
+    }
+    sd = minf(sd, sqrtf(x * x + (h - w - 0.84f) * (h - w - 0.84f)) - 0.045f);
+    float sa = cover(sd, ppu);
+    if (sa > 0.0f) {
+        float fa = *a;
+        c = over2(c, fa, cmul(rgbc(92, 136, 116), 0.8f + 0.4f * clamp01(0.5f - x * 4.0f)), sa, a);
     }
     return c;
+}
+
+/* 흰 난간: 네모난 기둥(pitch칸마다)과 위아래 가로대. 기둥 높이 top. 덮는 정도를 돌려주고 색을 *c에 */
+static float white_rail(float u, float h, float base, float top, float pitch, float ppu, col_t *c)
+{
+    float t = top - base;
+    float post = maxf(fabsf(u - pitch * roundf(u / pitch)) - 0.055f * t, maxf(base - h, h - top));
+    float r1 = maxf(fabsf(h - (top - 0.06f * t)) - 0.05f * t, -1.0f), r2 = maxf(fabsf(h - (base + 0.45f * t)) - 0.03f * t, -1.0f);
+    float sd = minf(post, minf(r1, r2)), a = cover(sd, ppu);
+    *c = cmul(rgbc(242, 242, 238), post < minf(r1, r2) ? 0.92f + 0.12f * clamp01(0.5f - fract(u / pitch) * 4.0f) : 1.0f - 0.12f * (float)(fabsf(h - (top - 0.06f * t)) > 0.02f * t));
+    return a;
+}
+
+/* 가로등: 검은 기둥 위의 흰 등. cu는 자리, base는 땅의 높이 */
+static float lamp_post(float u, float h, float cu, float base, float s, float ppu, col_t *c)
+{
+    float x = u - cu, z = h - base;
+    float pole = maxf(fabsf(x) - 0.03f * s, maxf(-z, z - 1.55f * s));
+    float foot = maxf(fabsf(x) - 0.06f * s, maxf(-z, z - 0.12f * s));
+    float globe = sqrtf(x * x + (z - 1.66f * s) * (z - 1.66f * s)) - 0.1f * s;
+    float cap = maxf(fabsf(x) - 0.07f * s, fabsf(z - 1.77f * s) - 0.02f * s);
+    float metal = minf(minf(pole, foot), cap), sd = minf(metal, globe);
+    *c = globe < metal ? cmix(rgbc(255, 252, 236), rgbc(220, 222, 214), clamp01(x / (0.1f * s) + 0.5f)) : rgbc(34, 36, 40);
+    return cover(sd, ppu);
 }
 
 /* 벤치: 나무 등받이와 앉는 판, 쇠 다리. h는 벤치가 놓인 땅에서 잰 높이 */
@@ -633,67 +674,297 @@ static float bench(float u, float h, float cu, float ppu, col_t *c)
     return cover(minf(minf(seat, back), legs), ppu);
 }
 
-/* 낮은 벽돌 화단의 벽 */
-static col_t brick_wall(float u, float h, float seed, float ppu)
+/* 회색 돌 축대: 큰 돌을 줄지어 쌓았다 */
+static col_t stone_curb(float u, float h, float ppu)
 {
-    float rf = h * 8.0f, fx = fract(u * 4.0f + (float)((int)floorf(rf) & 1) * 0.5f);
-    col_t c = cmul(rgbc(184, 98, 80), 0.9f + 0.15f * hash2((int)floorf(u * 4.0f) + (int)seed, (int)floorf(rf)));
-    return cmix(c, rgbc(214, 196, 180), cover(minf(minf(fx, 1.0f - fx) * 0.25f, minf(fract(rf), 1.0f - fract(rf)) * 0.125f) - 0.006f, ppu));
+    float rf = h * 10.0f, fx = fract(u * 1.6f + (float)((int)floorf(rf) & 1) * 0.5f);
+    col_t c = cmul(rgbc(150, 150, 146), 0.86f + 0.2f * hash2((int)floorf(u * 1.6f), (int)floorf(rf)));
+    return cmix(c, rgbc(96, 96, 94), cover(minf(minf(fx, 1.0f - fx) / 1.6f, minf(fract(rf), 1.0f - fract(rf)) * 0.1f) - 0.006f, ppu));
 }
 
-static col_t plaza_far(int wid, float u, float h, float ppu, float *a)
+/* 나무의 잎. kind 0 벚나무(분홍에 흰 꽃), 1 수양버들(연두, 늘어진 가지), 2 단풍(주황과 빨강), 3 소나무 */
+static col_t leaves(int kind, float u, float h, float ppu)
 {
-    col_t c, t;
+    float n = noise(u * 5.0f, h * 5.0f, 131 + kind), m = noise(u * 13.0f, h * 13.0f, 137 + kind);
+    if (kind == 0) return cmix(cmul(rgbc(244, 176, 200), 0.8f + 0.35f * n), rgbc(255, 238, 244), smooth(0.6f, 0.82f, m) * 0.7f);
+    if (kind == 1) {
+        float strand = fabsf(fract(u * 11.0f + 0.6f * noise(u * 3.0f, h * 1.5f, 139)) - 0.5f);
+        return cmul(rgbc(150, 196, 96), 0.72f + 0.3f * n + 0.25f * smooth(0.25f, 0.05f, strand) * (ppu > 30.0f ? 1.0f : ppu / 30.0f));
+    }
+    if (kind == 2) return cmix(cmul(rgbc(222, 112, 52), 0.8f + 0.3f * n), rgbc(196, 46, 40), smooth(0.45f, 0.75f, m));
+    return cmul(rgbc(58, 104, 64), 0.75f + 0.4f * n);
+}
+
+/* 나무 줄: 꼭대기가 구불구불하다. 자리마다 나무의 종류가 바뀐다(kinds의 둘 사이) */
+static col_t tree_row(float u, float h, float top, float amp, int k0, int k1, float ppu, float *a)
+{
+    float t = top + amp * noise(u * 1.1f, 7.0f, 92) + 0.1f * noise(u * 6.0f, h * 2.0f, 93);
+    *a = cover(h - t, ppu);
+    int kind = noise(u * 0.45f, 3.0f, 94) > 0.5f ? k1 : k0;
+    return cmul(leaves(kind, u, h, ppu), 0.82f + 0.25f * clamp01((h - t + 0.5f) * 1.5f));
+}
+
+/* 흰 급수탑: 가는 원통 위에 둥근 버섯 머리 */
+static col_t water_tower(float u, float y, float cu, float s, float ppu, float *a)
+{
+    float x = (u - cu) / s, z = y / s;
+    float sd = minf(maxf(fabsf(x) - 0.12f, maxf(-z, z - 2.0f)), (sqrtf(x * x / 0.16f + (z - 2.15f) * (z - 2.15f) / 0.04f) - 1.0f) * 0.2f);
+    *a = cover(sd, ppu * s);
+    return cmul(rgbc(236, 238, 240), 0.82f + 0.2f * clamp01(0.5f - x * 2.0f));
+}
+
+/* 본관 정면(일청담에서 보이는 모습, 사진을 따랐다). 회색~베이지의 거친 화강암.
+ *   가운데 현관: 넓은 돌계단(높이 0.35) 위에 가늘고 높은 네모 돌기둥 여섯(간격 0.5, 너비 0.17, 높이 1.65)이 서고, 기둥
+ *     사이는 어두운 유리. 그 위에 두꺼운 들보(0.25)와 낮고 넓은 박공(높이 0.42), 박공 가운데에 교표 부조. 현관이 가장 높다
+ *   양 날개: 너비 각 4.15, 높이 1.6(4층). 돌 기둥 띠(간격 0.32) 사이에 짙은 남색 유리창이 층마다 끼어 세로 줄무늬가 강하다.
+ *     옥상선은 평평하다
+ *   돔: 현관 뒤의 원통(세로 창이 촘촘한 드럼, 너비 2.1) 위에 낮고 넓은 녹청색 돔(너비 2.3), 꼭대기에 작은 꼭지
+ * 단위: s = 1이면 현관 너비 2.9칸, 전체 너비 11.2칸, 돔 꼭대기 3.3칸. cu는 가운데, y는 땅에서 잰 높이 */
+static col_t bonkwan_front(float u, float y, float cu, float s, float ppu, float *a)
+{
+    float x = (u - cu) / s, z = y / s, pp = ppu * s, ax = fabsf(x);
+    col_t c = rgbc(0, 0, 0);
+    *a = 0.0f;
+    if (ax > 5.7f || z < 0.0f || z > 3.35f) return c;
+    float gn = noise(x * 6.0f, z * 6.0f, 161), gr = 0.9f + 0.16f * gn;                 /* 거친 화강암의 얼룩 */
+    col_t granite = cmul(rgbc(178, 172, 160), gr), glass = rgbc(38, 48, 68), shade = rgbc(70, 72, 76);
+    /* 계단(맨 앞): 아래가 넓다 */
+    float st = box_sd(x, z, -1.9f + z * 1.0f, 1.9f - z * 1.0f, 0.0f, 0.35f);
+    float sa = cover(st, pp);
+    if (sa > 0.0f) {
+        float cheek = cover(fabsf(ax - (1.9f - z * 1.0f)) - 0.06f, pp);                  /* 계단 양옆의 돌 난간벽 */
+        col_t sc = cmul(rgbc(196, 190, 178), fract(z / 0.035f) < 0.3f ? 0.78f : 1.0f);
+        layer(&c, a, cmix(sc, cmul(granite, 0.95f), cheek), sa);
+    }
+    /* 현관: 기둥 여섯, 기둥 사이의 어두운 유리, 들보, 박공과 교표 */
+    float porch = maxf(box_sd(x, z, -1.45f, 1.45f, 0.35f, 2.25f), -1.0f);
+    float ped = maxf(ax - 1.5f * (1.0f - (z - 2.25f) / 0.42f), maxf(2.25f - z, z - 2.67f));
+    float pa = cover(minf(porch, ped), pp);
+    if (pa > 0.0f && *a < 1.0f) {
+        col_t pc;
+        if (z < 2.0f) {
+            float cx = ax - 0.25f - 0.5f * roundf((ax - 0.25f) / 0.5f), colw = 0.085f;
+            int outer = ax > 1.36f;
+            if (fabsf(cx) < colw || outer) {                                             /* 기둥: 빛을 받는 앞면과 그늘진 옆 */
+                pc = cmul(granite, 1.06f - 0.3f * smooth(-colw, colw, cx) * (x > 0.0f ? 1.0f : 0.4f));
+                pc = cmix(pc, cmul(granite, 0.8f), cover(fabsf(fabsf(cx) - colw) - 0.008f, pp) * 0.6f);
+            } else {                                                                     /* 기둥 사이: 유리와 층마다 창살 */
+                pc = cmul(glass, 0.8f + 0.4f * clamp01((z - 0.35f) / 1.6f));
+                pc = cmix(pc, rgbc(90, 96, 104), cover(fabsf(fract((z - 0.35f) / 0.41f) - 0.5f) * 0.41f - 0.19f, pp));
+                pc = cmix(pc, shade, smooth(1.7f, 2.0f, z) * 0.8f);                      /* 들보 밑의 그늘 */
+            }
+        } else if (z < 2.25f) {
+            pc = cmul(granite, 1.08f);
+            pc = cmix(pc, cmul(granite, 0.75f), cover(fabsf(z - 2.02f) - 0.012f, pp));
+        } else {
+            pc = cmul(granite, 1.0f + 0.05f * (1.0f - clamp01((z - 2.25f) / 0.42f)));
+            pc = cmix(pc, cmul(granite, 0.7f), cover(fabsf(ped + 0.0f) - 0.02f, pp) * (float)(z > 2.27f));   /* 박공의 처마선 */
+            float es = 0.2f / 196.0f;                                                    /* 박공 가운데의 교표 부조 */
+            float e = knu_emblem(98.5f + x / es, 99.5f + (2.43f - z) / es, 1.0f / (pp * es));
+            pc = cmix(pc, rgbc(96, 92, 86), e);
+        }
+        float fa = *a;
+        c = over2(c, fa, pc, pa, a);
+    }
+    /* 날개: 돌 기둥 띠 사이의 짙은 남색 유리 */
+    float wa = cover(box_sd(x, z, -5.6f, 5.6f, 0.0f, 1.6f), pp);
+    if (wa > 0.0f && *a < 1.0f) {
+        col_t wc;
+        float bay = fract((ax - 1.45f) / 0.32f), pier = minf(bay, 1.0f - bay) * 0.32f;
+        if (z > 1.48f || z < 0.12f || ax > 5.42f) wc = cmul(granite, z > 1.48f ? 1.08f : 0.95f);
+        else if (pier < 0.045f) wc = cmul(granite, 1.02f - 0.25f * (float)(bay > 0.5f));
+        else {
+            float fl = fract((z - 0.12f) / 0.34f) * 0.34f;
+            wc = fl < 0.05f ? cmul(granite, 0.9f) : cmul(glass, 0.9f + 0.25f * clamp01((z - 0.12f) / 1.4f));
+            wc = cmix(wc, rgbc(84, 92, 104), cover(fabsf(fract((ax - 1.45f) / 0.16f) - 0.5f) * 0.16f - 0.074f, pp) * (float)(fl >= 0.05f) * 0.6f);
+        }
+        float fa = *a;
+        c = over2(c, fa, wc, wa, a);
+    }
+    /* 드럼과 돔(맨 뒤) */
+    float drum = box_sd(x, z, -1.05f, 1.05f, 1.6f, 2.5f);
+    float dome = maxf((sqrtf(x * x / (1.15f * 1.15f) + (z - 2.5f) * (z - 2.5f) / (0.72f * 0.72f)) - 1.0f) * 0.72f, 2.5f - z);
+    float tip = box_sd(x, z, -0.05f, 0.05f, 3.18f, 3.32f);
+    float da = cover(minf(minf(drum, dome), tip), pp);
+    if (da > 0.0f && *a < 1.0f) {
+        col_t dc;
+        if (z < 2.5f) {
+            dc = cmul(rgbc(196, 192, 182), gr);
+            if (fabsf(fract(x / 0.13f) - 0.5f) < 0.28f && z > 1.7f && z < 2.4f) dc = cmul(glass, 1.2f);
+        } else if (tip < dome) dc = rgbc(70, 100, 90);
+        else {
+            float rib = fabsf(fract(asinf(clamp01(fabsf(x) / 1.15f)) * 4.0f) - 0.5f);
+            dc = cmul(rgbc(112, 156, 134), 0.78f + 0.4f * clamp01(0.4f - x * 0.45f + (z - 2.5f) * 0.5f));
+            dc = cmix(dc, cmul(dc, 0.82f), smooth(0.08f, 0.0f, rib - 0.4f));
+        }
+        float fa = *a;
+        c = over2(c, fa, dc, da, a);
+    }
+    return c;
+}
+
+/* 본관 앞의 것들: 잿빛의 큰 입체 KNU 돌 글자(돌 받침 위), 깃대 둘(태극기, 교기), 둥글게 다듬은 나무 */
+static col_t bonkwan_yard(float u, float y, float cu, float s, float ppu, float *a)
+{
+    float x = (u - cu) / s, z = y / s, pp = ppu * s;
+    col_t c = rgbc(0, 0, 0), t;
+    *a = 0.0f;
+    /* KNU 글자: 오른쪽 앞. 옆면(짙게)을 조금 비껴 그려 입체로 */
+    float hh = 0.62f, sw = hh / 57.0f, kx0 = 2.15f, kz0 = 0.95f;
+    float front = knu_word(8.5f + (x - kx0) / sw, 22.0f + (kz0 - z) / sw, 1.0f / (pp * sw));
+    float side = knu_word(8.5f + (x - kx0 - 0.05f) / sw, 22.0f + (kz0 + 0.03f - z) / sw, 1.0f / (pp * sw));
+    layer(&c, a, cmul(rgbc(178, 182, 188), 0.92f + 0.12f * clamp01(0.5f - fract((x - kx0) * 3.0f))), front);
+    if (*a < 1.0f) { float fa = *a; c = over2(c, fa, rgbc(104, 108, 114), side, a); }
+    float base = box_sd(x, z, kx0 - 0.15f, kx0 + 2.2f, 0.0f, 0.3f);                  /* 거친 돌 받침 */
+    if (*a < 1.0f) {
+        float ba = cover(base, pp);
+        col_t bc = cmul(rgbc(200, 188, 166), 0.85f + 0.25f * noise(x * 9.0f, z * 9.0f, 162));
+        bc = cmix(bc, rgbc(140, 130, 116), cover(minf(fabsf(fract(x * 3.0f + floorf(z * 8.0f) * 0.5f) - 0.5f), fabsf(fract(z * 8.0f) - 0.5f)) / 8.0f - 0.004f, pp) * 0.5f);
+        float fa = *a;
+        c = over2(c, fa, bc, ba, a);
+    }
+    /* 깃대 둘과 깃발 */
+    for (int k = 0; k < 2; k++) {
+        float fx = k ? 2.05f : -2.05f, pole = maxf(fabsf(x - fx) - 0.022f, maxf(-z, z - 2.45f));
+        float flag = box_sd(x, z, fx + 0.03f, fx + 0.55f, 2.02f, 2.38f);
+        float pa = cover(minf(pole, flag), pp);
+        if (pa <= 0.0f || *a >= 1.0f) continue;
+        col_t fc = rgbc(220, 222, 226);
+        if (flag < pole) {
+            if (k == 0) {                                                                /* 태극기: 흰 바탕에 빨강과 파랑 */
+                float dx = x - fx - 0.29f, dz = z - 2.2f, r = sqrtf(dx * dx + dz * dz);
+                fc = rgbc(248, 248, 246);
+                if (r < 0.075f) fc = dz + 0.02f * sinf(dx * 40.0f) > 0.0f ? rgbc(205, 46, 58) : rgbc(0, 71, 160);
+                else if (fabsf(fabsf(dx) - 0.17f) < 0.035f && fabsf(fabsf(dz) - 0.1f) < 0.05f) fc = rgbc(30, 30, 30);
+            } else fc = KNU_RED;                                                         /* 교기 */
+        }
+        float fa = *a;
+        c = over2(c, fa, fc, pa, a);
+    }
+    /* 둥글게 다듬은 나무: 본관 앞을 따라 */
+    if (*a < 1.0f && z < 0.5f) {
+        float bx = x - 0.62f * roundf(x / 0.62f), sd = sqrtf(bx * bx / 0.09f + (z - 0.12f) * (z - 0.12f) / 0.04f) - 1.0f;
+        float ta = cover(sd * 0.2f, pp) * (float)(fabsf(x) > 2.1f && (x < 2.0f || x > 4.6f));
+        t = cmul(rgbc(66, 118, 60), 0.75f + 0.4f * clamp01(0.5f - bx * 2.0f + (z - 0.12f) * 3.0f));
+        float fa = *a;
+        c = over2(c, fa, t, ta, a);
+    }
+    return c;
+}
+
+static col_t floor_plaza(float wx, float wy, float ppu, float gpx, float detail)
+{
+    /* 회색 화강암 판(반 칸)이 깔리고, 연못 쪽(북, 동)을 따라 붉은 벽돌 보행로, 가운데에 돌판을 고리로 돌려 깐 둥근 마당 */
+    float g = grain(wx * 5.0f, wy * 5.0f, 73, gpx / 5.0f), rr = sqrtf((wx - 9.0f) * (wx - 9.0f) + (wy - 9.0f) * (wy - 9.0f));
+    col_t c;
+    float walk = minf(wy - 1.0f, 17.0f - wx);                              /* 연못 난간에서 떨어진 거리 */
+    if (walk < 1.6f) {                                                     /* 벽돌 보행로(헤링본) */
+        float bu = (wx + wy) * 4.0f, bv = (wx - wy) * 4.0f, cu = floorf(bu), cv = floorf(bv * 0.5f);
+        int flip = ((int)cu + (int)cv) & 1;
+        float f1 = fract(flip ? bu : bv * 0.5f), f2 = fract(flip ? bv * 0.5f : bu);
+        c = cmul(hash2((int)cu, (int)cv) > 0.5f ? rgbc(176, 98, 80) : rgbc(192, 112, 90), 0.95f + 0.1f * g);
+        c = cmix(c, rgbc(204, 188, 176), cover(minf(minf(f1, 1.0f - f1), minf(f2, 1.0f - f2)) * 0.125f - 0.006f, ppu) * 0.7f * detail);
+        c = cmix(c, rgbc(170, 168, 162), cover(fabsf(walk - 1.6f) - 0.06f, ppu));
+    } else if (rr < 3.2f) {                                                /* 둥근 마당: 고리마다 돌판 */
+        float ring = rr / 0.4f, ri = floorf(ring), ang = atan2f(wy - 9.0f, wx - 9.0f) * rr / 0.5f, ai = floorf(ang);
+        c = cmul(((int)ri & 1) ? rgbc(206, 202, 196) : rgbc(176, 172, 166), (0.92f + 0.1f * hash2((int)ri, (int)ai)) * (0.96f + 0.08f * g));
+        float e = minf(minf(fract(ring), 1.0f - fract(ring)) * 0.4f, minf(fract(ang), 1.0f - fract(ang)) * 0.5f);
+        c = cmix(c, rgbc(130, 128, 124), cover(e - 0.008f, ppu) * detail);
+        c = cmix(c, rgbc(176, 98, 80), cover(fabsf(rr - 3.05f) - 0.15f, ppu));
+    } else {                                                               /* 화강암 판 */
+        float tx = wx * 2.0f + 0.5f, ty = wy * 2.0f + 0.5f, gx = floorf(tx), gy = floorf(ty), fx = tx - gx, fy = ty - gy;
+        float t = hash2((int)gx * 7 + 3, (int)gy * 13 + 1);
+        c = cmul(t < 0.33f ? rgbc(200, 196, 190) : (t < 0.66f ? rgbc(186, 182, 176) : rgbc(212, 208, 202)), 0.95f + 0.1f * g * detail);
+        float e = minf(minf(fx, 1.0f - fx), minf(fy, 1.0f - fy)) * 0.5f;
+        c = cmix(c, rgbc(140, 138, 134), cover(e - 0.006f, ppu) * (0.25f + 0.75f * detail));
+    }
+    return c;
+}
+
+/* 연못 너머(북: 분수와 본관, 동: 벚나무와 버들). 난간 밑 축대와 난간은 wall_plaza가 얹는다 */
+static col_t pond_side(int wid, float u, float h, float ppu, float *a)
+{
+    col_t c = rgbc(0, 0, 0), t;
     float ta, sa;
     *a = 0.0f;
-    if (wid == 0) {                                                          /* 북: 연못, 분수, 잔디의 KNU, 본관 */
-        if (h < 0.46f) {
-            *a = 1.0f;
-            c = cmix(rgbc(64, 132, 150), rgbc(150, 200, 214), smooth(0.08f, 0.46f, h) * 0.6f);
-            return cmix(c, rgbc(236, 246, 250), smooth(0.62f, 0.8f, noise(u * 2.0f, h * 26.0f, 95)) * 0.6f);
-        }
-        c = fountain(u, h, 9.0f, ppu, a);
-        if (*a > 0.99f) return c;
-        col_t back = rgbc(0, 0, 0);
-        float ba = 0.0f, s = 0.42f / 57.0f;
-        float knu = knu_word(8.5f + (u - 5.0f) / s, 22.0f + (0.98f - h) / s, 1.0f / (ppu * s));
-        layer(&back, &ba, cmul(rgbc(224, 222, 214), 0.95f + 0.1f * noise(u * 9.0f, h * 9.0f, 122)), knu);   /* 잔디의 돌 글자 */
-        if (h < 0.6f) back = over2(back, ba, cmul(rgbc(104, 168, 86), 0.9f + 0.2f * noise(u * 6.0f, h * 9.0f, 96)), 1.0f, &ba);
-        if (ba < 1.0f) { t = bonkwan(u, h - 0.6f, 9.0f, 1.0f, 0, ppu, &sa); back = over2(back, ba, t, sa, &ba); }
-        if (ba < 1.0f && fabsf(u - 9.0f) > 5.2f) { t = trees(u, h, 1.9f, rgbc(80, 150, 76), ppu, &ta); back = over2(back, ba, t, ta, &ba); }
-        float fa = *a;
-        return over2(c, fa, back, ba, a);
+    const float W = 0.45f;                                                 /* 건너편 물가가 보이는 높이 */
+    if (h < W) {                                                           /* 옥빛 물: 건너편 쪽이 밝고 잔물결이 반짝인다 */
+        *a = 1.0f;
+        c = cmix(rgbc(70, 140, 128), rgbc(128, 186, 172), smooth(0.14f, W, h) * 0.8f);
+        c = cmix(c, rgbc(56, 104, 80), smooth(0.5f, 0.75f, noise(u * 1.3f, h * 3.0f, 141)) * 0.35f * smooth(0.3f, W, h));   /* 나무 그림자 */
+        c = cmix(c, rgbc(232, 246, 244), smooth(0.64f, 0.82f, noise(u * 2.5f, h * 30.0f, 95)) * 0.5f);
+        if (wid == 0) { t = fountain(u, h, 6.8f, W - 0.04f, ppu, &ta); c = cmix(c, t, ta); }
+        return c;
     }
-    if (h < 0.5f) { *a = 1.0f; return brick_wall(u, h, (float)wid * 13.0f, ppu); }   /* 낮은 벽돌 화단 */
-    col_t front = rgbc(0, 0, 0), back = rgbc(0, 0, 0);
-    float fa = 0.0f, ba = 0.0f;
-    t = trees(u, h, 0.66f, rgbc(70, 140, 70), ppu, &ta);                    /* 화단 위의 생울타리 */
-    layer(&front, &fa, t, ta);
-    if (wid == 1) {                                                          /* 동: 벤치와 벚나무 */
-        col_t bc;
-        float bca = bench(u, h - 0.5f, 3.0f + 3.2f * roundf((u - 3.0f) / 3.2f), ppu, &bc);
-        if (fa < 1.0f) front = over2(front, fa, bc, bca, &fa);
-        t = trees(u, h, 2.2f + 0.3f * noise(u * 0.5f, 1.0f, 99), rgbc(248, 184, 206), ppu, &ta);
-        float blossom = noise(u * 12.0f, h * 12.0f, 100);
-        t = cmix(t, rgbc(255, 240, 246), smooth(0.6f, 0.8f, blossom) * 0.7f);
-        if (h < 1.25f && ta > 0.0f)
-            t = cmix(cmul(rgbc(108, 160, 92), 0.9f + 0.2f * blossom), rgbc(96, 66, 52), cover(fabsf(fract(u / 2.3f) * 2.3f - 1.15f) - 0.08f, ppu));
-        layer(&back, &ba, t, ta);
-    } else if (wid == 2) {                                                   /* 남: 유리로 된 높은 건물과 캠퍼스 */
-        t = trees(u, h, 1.05f, rgbc(84, 150, 80), ppu, &ta);
-        layer(&back, &ba, t, ta);
-        if (ba < 1.0f) { t = glass_tower(u, h - 0.6f, 11.6f, 1.0f, 0, ppu, &sa); back = over2(back, ba, t, sa, &ba); }
+    if (wid == 0) { t = fountain(u, h, 6.8f, W - 0.04f, ppu, &ta); layer(&c, a, t, ta); }
+    if (*a > 0.99f) return c;
+    col_t back = rgbc(0, 0, 0);
+    float ba = 0.0f;
+    /* 건너편: 돌 축대와 작은 흰 난간, 보행로와 잔디 */
+    if (h < W + 0.03f) layer(&back, &ba, stone_curb(u * 3.0f, (h - W) * 3.0f, ppu / 3.0f), 1.0f);
+    else {
+        col_t rc;
+        float ra = white_rail(u, h, W + 0.03f, W + 0.1f, 0.3f, ppu, &rc);
+        layer(&back, &ba, rc, ra);
+        if (ba < 1.0f && h < W + 0.08f) back = over2(back, ba, cmul(rgbc(190, 120, 100), 0.9f + 0.15f * noise(u * 8.0f, 1.0f, 142)), 1.0f, &ba);
+        else if (ba < 1.0f && h < W + 0.13f) back = over2(back, ba, cmul(rgbc(110, 160, 88), 0.9f + 0.2f * noise(u * 6.0f, h * 9.0f, 96)), 1.0f, &ba);
+    }
+    if (ba < 1.0f) {
+        if (wid == 0) {                                                    /* 북: 연못 너머의 본관과 그 앞, 멀리 급수탑과 유리 건물 */
+            /* 항공 사진에서 일청담 너머로 본관(녹청 돔)이 보이고, 같은 쪽 멀리 왼편에 흰 급수탑, 오른편에 파란 유리 건물이
+             * 선다. 본관은 알아볼 수 있게 크게(현관 기둥, 박공, 날개의 세로 줄무늬, 돔) 그리고 그 앞은 나무를 낮춘다 */
+            float gap = smooth(5.5f, 6.4f, fabsf(u - 10.4f));
+            t = tree_row(u, h, W + 0.25f + 1.45f * gap, 0.08f + 0.35f * gap, 1, 0, ppu, &ta);
+            back = over2(back, ba, t, ta, &ba);
+            if (ba < 1.0f) { t = bonkwan_yard(u, h - W - 0.14f, 10.4f, 1.0f, ppu, &sa); back = over2(back, ba, t, sa, &ba); }
+            if (ba < 1.0f) { t = bonkwan_front(u, h - W - 0.14f, 10.4f, 1.0f, ppu, &sa); back = over2(back, ba, t, sa, &ba); }
+            if (ba < 1.0f) { t = water_tower(u, h - W - 0.1f, 3.0f, 1.0f, ppu, &sa); back = over2(back, ba, t, sa, &ba); }
+            if (ba < 1.0f) { t = glass_tower(u, h - W - 0.1f, 16.7f, 0.85f, 0, ppu, &sa); back = over2(back, ba, t, sa, &ba); }
+        } else {                                                           /* 동: 건너편의 가로등, 벚나무와 버들 */
+            col_t lc;
+            float la = lamp_post(u, h, 2.6f + 3.4f * roundf((u - 2.6f) / 3.4f), W + 0.1f, 0.55f, ppu, &lc);
+            back = over2(back, ba, lc, la, &ba);
+            t = tree_row(u, h, W + 1.5f, 0.45f, 0, 1, ppu, &ta);
+            back = over2(back, ba, t, ta, &ba);
+        }
+    }
+    float fa = *a;
+    return over2(c, fa, back, ba, a);
+}
+
+/* 보행로 가(남, 서): 낮은 돌 화단과 생울타리, 그 앞의 벤치와 가로등, 뒤로 나무와 캠퍼스 */
+static col_t walk_side(int wid, float u, float h, float ppu, float *a)
+{
+    col_t c = rgbc(0, 0, 0), t;
+    float ta, sa;
+    *a = 0.0f;
+    col_t lc, bc;
+    float la = lamp_post(u, h, 3.0f + 4.0f * roundf((u - 3.0f) / 4.0f), 0.0f, 1.0f, ppu, &lc);
+    layer(&c, a, lc, la);
+    float bca = bench(u, h, 5.0f + 4.0f * roundf((u - 5.0f) / 4.0f), ppu, &bc);
+    if (*a < 1.0f) c = over2(c, *a, bc, bca, a);
+    if (*a > 0.99f) return c;
+    col_t back = rgbc(0, 0, 0);
+    float ba = 0.0f;
+    if (h < 0.3f) layer(&back, &ba, stone_curb(u, h, ppu), 1.0f);
+    else {
+        t = tree_row(u, h, 0.62f, 0.06f, 3, 3, ppu * 2.0f, &ta);             /* 생울타리 */
+        layer(&back, &ba, cmul(rgbc(64, 120, 64), 0.8f + 0.3f * noise(u * 9.0f, h * 9.0f, 143)), ta);
         if (ba < 1.0f) {
-            float seg = floorf(u / 2.6f), fu = u / 2.6f - seg, bh = 1.3f + 0.9f * hash2((int)seg, 67);
-            col_t w = hash2((int)seg, 69) > 0.45f ? rgbc(184, 102, 82) : rgbc(214, 210, 200);
-            if (fract(u * 3.2f) > 0.3f && fract(u * 3.2f) < 0.7f && fract(h * 4.0f) > 0.3f) w = rgbc(120, 150, 180);
-            back = over2(back, ba, w, cover(maxf(h - 0.6f - bh, fabsf(fu - 0.5f) - 0.44f), ppu), &ba);
+            t = wid == 2 ? tree_row(u, h, 1.6f, 0.4f, 0, 2, ppu, &ta) : tree_row(u, h, 2.0f, 0.5f, 1, 2, ppu, &ta);
+            back = over2(back, ba, t, ta, &ba);
         }
-    } else {                                                                 /* 서: 짙은 숲 */
-        t = trees(u, h, 2.0f + 0.5f * noise(u * 0.4f, 2.0f, 101), rgbc(62, 128, 72), ppu, &ta);
-        layer(&back, &ba, t, ta);
+        if (ba < 1.0f && wid == 2) {                                       /* 남: 붉은 벽돌 건물과 파란 유리 건물 */
+            t = glass_tower(u, h - 0.5f, 6.0f, 0.9f, 0, ppu, &sa);
+            back = over2(back, ba, t, sa, &ba);
+            float seg = floorf(u / 2.6f), fu = u / 2.6f - seg, bh = 1.5f + 0.7f * hash2((int)seg, 67);
+            col_t w = hash2((int)seg, 69) > 0.4f ? rgbc(184, 102, 82) : rgbc(214, 210, 200);
+            if (fract(u * 3.2f) > 0.3f && fract(u * 3.2f) < 0.7f && fract(h * 4.0f) > 0.3f) w = rgbc(110, 140, 176);
+            back = over2(back, ba, w, cover(maxf(h - 0.5f - bh, fabsf(fu - 0.5f) - 0.44f), ppu) * (float)(fabsf(u - 6.0f) > 1.0f), &ba);
+        }
     }
-    return over2(front, fa, back, ba, a);
+    float fa = *a;
+    return over2(c, fa, back, ba, a);
 }
 
 static col_t wall_plaza(const face_t *f, float *alpha)
@@ -701,48 +972,57 @@ static col_t wall_plaza(const face_t *f, float *alpha)
     float u = f->u, h = f->h, ppu = f->ppu, a = 1.0f;
     col_t c;
     if (f->wid < 4) {
-        c = plaza_far(f->wid, u, h, ppu, &a);
-        if (f->wid == 0) {                                                   /* 연못가의 흰 돌난간: 기둥, 난간대, 동자 */
-            if (h < 0.14f) { c = cmul(rgbc(226, 224, 218), 0.95f + 0.08f * noise(u * 4.0f, 1.0f, 102)); a = 1.0f; }
-            float post = maxf(fabsf(u - roundf(u)) - 0.07f, h - 1.08f);
-            float rail = fabsf(h - 1.0f) - 0.06f, low = fabsf(h - 0.2f) - 0.05f;
-            float bal = maxf(fabsf(fract(u * 6.0f) - 0.5f) / 6.0f - 0.022f - 0.012f * sinf(clamp01((h - 0.25f) / 0.7f) * 3.14159f),
-                             maxf(0.25f - h, h - 0.94f));
-            float r = cover(minf(minf(post, rail), minf(low, bal)), ppu);
-            if (r > 0.0f) {
-                float ba = a;
-                c = over2(cmul(rgbc(236, 234, 228), 0.88f + 0.16f * clamp01((h - 0.2f) * 1.2f)), r, c, ba, &a);
-            }
+        if (f->wid == 0 || f->wid == 1) {                                  /* 연못가: 회색 돌 축대 위의 흰 난간 */
+            if (h < 0.16f) { *alpha = 1.0f; return stone_curb(u, h, ppu); }
+            c = pond_side(f->wid, u, h, ppu, &a);
+            col_t rc;
+            float ra = white_rail(u, h, 0.16f, 0.95f, 0.9f, ppu, &rc);
+            if (ra > 0.0f) { float ba = a; c = over2(rc, ra, c, ba, &a); }
+        } else {
+            c = walk_side(f->wid, u, h, ppu, &a);
         }
         *alpha = a;
         return c;
     }
-    /* 상자: 벽돌 화단 위의 화강암 기둥에 흰 깃발(교표와 KNU, 그 밑에 경북대학교나 일청담) */
-    int pid = f->wid - 4;
+    /* 상자: 둥근 돌 벤치에 둘러싸인 큰 나무(0, 3 벚나무, 1, 2 수양버들). 줄기와 둥근 잎 덩이 사이, 잎의 꼭대기 위로는 그 뒤
+     * (연못가의 난간, 나무, 하늘)가 비친다(arena_walls가 상자 뒤의 바깥 벽을 먼저 칠한다) */
+    int pid = f->wid - 4, kind = (pid == 0 || pid == 3) ? 0 : 1;
     *alpha = 1.0f;
-    if (h < 0.55f) return brick_wall(u, h, (float)pid * 9.0f, ppu);
-    if (h < 0.85f) {
-        float fl = hash2((int)(u * 9.0f), (int)(h * 9.0f) + pid * 31);
-        float fu = fract(u * 9.0f) - 0.5f, fv = fract(h * 9.0f) - 0.5f, dot = sqrtf(fu * fu + fv * fv);
-        static const col_t fc[4] = { { 250, 90, 110 }, { 255, 210, 70 }, { 250, 250, 250 }, { 170, 120, 230 } };
-        col_t g = cmul(rgbc(70, 140, 66), 0.8f + 0.4f * noise(u * 8.0f, h * 8.0f, 104));
-        return fl > 0.45f ? cmix(g, fc[(int)(fl * 7.0f) & 3], cover(dot - 0.32f, ppu / 9.0f)) : g;
+    if (h < 0.42f) {                                                       /* 돌 벤치: 흰 돌 둘레에 나무 앉음판 */
+        c = cmul(rgbc(222, 220, 214), 0.9f + 0.1f * noise(u * 4.0f, h * 4.0f, 144));
+        c = cmix(c, cmul(rgbc(170, 120, 80), 0.9f + 0.15f * (float)(fract(u * 10.0f) > 0.5f)), cover(fabsf(h - 0.38f) - 0.04f, ppu));
+        return cmix(c, rgbc(150, 148, 144), cover(fabsf(h - 0.33f) - 0.008f, ppu));
     }
-    float course = fract((h - 0.85f) / 0.6f) * 0.6f;
-    c = cmul(rgbc(176, 174, 170), 0.94f + 0.08f * noise(u * 3.0f, h * 3.0f, 105) + 0.04f * hash2((int)floorf((h - 0.85f) / 0.6f), pid));
-    c = cmix(c, rgbc(132, 130, 128), cover(minf(course, 0.6f - course) - 0.008f, ppu));
-    c = cmul(c, 1.0f + 0.12f * cover(u - 0.05f, ppu) - 0.15f * cover(2.0f - u - 0.05f, ppu));
-    if (h > 5.6f) return cmix(c, rgbc(214, 212, 206), cover(5.62f - h, ppu));
-    c = cmix(c, rgbc(60, 60, 66), cover(maxf(fabsf(h - 5.38f) - 0.03f, fabsf(u - 1.0f) - 0.75f), ppu));      /* 깃대 */
-    white_board(&c, u, h, 0.38f, 1.62f, 2.3f, 5.32f, ppu);
-    if (box_sd(u, h, 0.38f, 1.62f, 2.3f, 5.32f) < 0.0f) {
-        float hh = 0.33f, w = knu_sig_w(hh, 1);
-        c = cmix(c, KNU_RED, knu_sig_wall(u, h, 1.0f - w * 0.5f, 5.08f, hh, 1, ppu));
-        int t = pid == 1 || pid == 2 ? TX_ILCHEONG : TX_UNIV;
-        c = cmix(c, KNU_INK, clamp01(tx_mid(t, u, h, 1.0f, 3.5f, t == TX_ILCHEONG ? 0.26f : 0.19f)));
-        c = cmix(c, KNU_RED, cover(fabsf(h - 2.42f) - 0.025f, ppu));
+    float x = u - 1.0f;
+    /* 잎 덩이: 둥근 덩이 일곱이 모여 둥근 머리를 이룬다. 덩이마다 왼쪽 위가 밝다 */
+    float best = 9.0f, nx = 0.0f, ny = 0.0f;
+    for (int k = 0; k < 7; k++) {
+        float bx = (hash2(pid * 11 + k, 151) - 0.5f) * 1.0f, by = 2.55f + 2.0f * hash2(pid * 11 + k, 152) - (kind ? 0.25f : 0.0f);
+        float br = 0.5f + 0.28f * hash2(pid * 11 + k, 153) - 0.18f * fabsf(bx);
+        float dx = x - bx, dy = h - by, d = sqrtf(dx * dx + dy * dy) - br;
+        if (d < best) { best = d; nx = dx / br; ny = dy / br; }
     }
-    return c;
+    float crown = best + 0.07f * (noise(u * 7.0f, h * 7.0f, 154 + pid) - 0.5f);
+    float strands = 9.0f;
+    if (kind == 1) {                                                       /* 수양버들: 잎 덩이 밑으로 가는 가지가 늘어진다 */
+        float sf = u * 17.0f + 0.8f * noise(u * 3.0f, h * 1.6f, 155), id = floorf(sf), fs = fabsf(fract(sf) - 0.5f) / 17.0f;
+        float on = (float)(hash2((int)id + pid * 50, 156) > 0.3f);
+        float end = 0.95f + 1.1f * hash2((int)id + pid * 50, 158), width = 0.9f - 0.2f * clamp01((2.4f - h) / 1.4f);
+        strands = on > 0.0f ? maxf(fs - 0.012f - 0.006f * hash2((int)id, 159), maxf(end - h, maxf(fabsf(x) - width, h - 3.4f))) : 9.0f;
+    }
+    float tw = 0.12f + 0.06f * clamp01((1.1f - h) / 0.7f), bend = 0.06f * sinf(h * 1.4f + (float)pid);
+    float trunk = maxf(fabsf(x - bend) - tw, h - 3.0f);
+    trunk = minf(trunk, maxf(fabsf(x - bend - 0.18f * (h - 2.2f)) - 0.05f, maxf(2.2f - h, h - 3.0f)));   /* 갈라진 가지 */
+    float sd = minf(minf(crown, strands), trunk);
+    *alpha = cover(sd, ppu);
+    if (*alpha <= 0.0f) return rgbc(0, 0, 0);
+    if (trunk <= minf(crown, strands)) return cmul(rgbc(96, 74, 60), 0.8f + 0.35f * clamp01(0.5f - (x - bend) / (2.0f * tw)));
+    c = leaves(kind, u, h, ppu);
+    if (strands < crown) {
+        float sf = u * 17.0f + 0.8f * noise(u * 3.0f, h * 1.6f, 155);
+        return cmul(c, (0.72f + 0.3f * clamp01((h - 1.0f) / 2.0f)) * (0.85f + 0.3f * hash2((int)floorf(sf) + pid * 50, 160)));
+    }
+    return cmul(c, 0.72f + 0.38f * clamp01(0.5f + ny * 0.45f - nx * 0.3f));
 }
 
 /* ---- 밤의 실습실 ---- */
@@ -836,6 +1116,40 @@ static float arena_cast(float px, float py, float rx, float ry, int *omx, int *o
     return d < 0.05f ? 0.05f : d;
 }
 
+/* 바깥 벽까지만 가는 선(상자를 지나친다). 일청담의 나무 사이로 보이는 뒤를 칠하는 데 쓴다 */
+static float arena_cast_outer(float px, float py, float rx, float ry, int *omx, int *omy, int *oside, int *osx, int *osy)
+{
+    int mx = (int)px, my = (int)py, sx, sy, side = 0;
+    float ddx = fabsf(rx) < 1e-6f ? 1e6f : fabsf(1.0f / rx), ddy = fabsf(ry) < 1e-6f ? 1e6f : fabsf(1.0f / ry), sdx, sdy;
+    if (rx < 0) { sx = -1; sdx = (px - (float)mx) * ddx; } else { sx = 1; sdx = ((float)mx + 1.0f - px) * ddx; }
+    if (ry < 0) { sy = -1; sdy = (py - (float)my) * ddy; } else { sy = 1; sdy = ((float)my + 1.0f - py) * ddy; }
+    for (int k = 0; k < 2 * BOSS_MAP; k++) {
+        if (sdx < sdy) { sdx += ddx; mx += sx; side = 0; }
+        else           { sdy += ddy; my += sy; side = 1; }
+        if (mx <= 0 || my <= 0 || mx >= BOSS_MAP - 1 || my >= BOSS_MAP - 1) break;
+    }
+    float d = side == 0 ? sdx - ddx : sdy - ddy;
+    *omx = mx; *omy = my; *oside = side; *osx = sx; *osy = sy;
+    return d < 0.05f ? 0.05f : d;
+}
+
+/* 선이 닿은 벽면의 번호와 가로 자리 */
+static void face_of(float px, float py, float rx, float ry, float d, int mx, int my, int side, int sx, int sy, face_t *f)
+{
+    float hx = px + d * rx, hy = py + d * ry;
+    float nx = side == 0 ? (float)-sx : 0.0f, ny = side == 1 ? (float)-sy : 0.0f, uq = ny * hx - nx * hy;
+    f->ppu = UNIT / d;
+    if (mx > 0 && my > 0 && mx < BOSS_MAP - 1 && my < BOSS_MAP - 1) {
+        int x0 = mx < BOSS_MAP / 2 ? 5 : 11, y0 = my < BOSS_MAP / 2 ? 5 : 11;
+        f->wid = 4 + (mx >= BOSS_MAP / 2) + 2 * (my >= BOSS_MAP / 2);
+        float k = side == 0 ? -nx : ny, base = side == 0 ? (float)y0 : (float)x0;
+        f->u = uq - (k > 0.0f ? k * base : k * (base + 2.0f));
+    } else {
+        f->wid = side == 1 ? (my == 0 ? 0 : 2) : (mx == BOSS_MAP - 1 ? 1 : 3);
+        f->u = uq + (f->wid >= 2 ? (float)BOSS_MAP : 0.0f);
+    }
+}
+
 /* 벽의 세로줄들. 벽까지의 거리를 zbuf에 적는다(모형이 벽 뒤에 숨는 데 쓴다) */
 static void arena_walls(int from, int to, void *arg)
 {
@@ -847,18 +1161,17 @@ static void arena_walls(int from, int to, void *arg)
         int mx, my, side, sx, sy;
         float d = arena_cast(px, py, rx, ry, &mx, &my, &side, &sx, &sy);
         zbuf[x] = d;
-        float hx = px + d * rx, hy = py + d * ry;
-        float nx = side == 0 ? (float)-sx : 0.0f, ny = side == 1 ? (float)-sy : 0.0f, uq = ny * hx - nx * hy;
-        face_t f;
-        f.ppu = UNIT / d;
-        if (mx > 0 && my > 0 && mx < BOSS_MAP - 1 && my < BOSS_MAP - 1) {
-            int x0 = mx < BOSS_MAP / 2 ? 5 : 11, y0 = my < BOSS_MAP / 2 ? 5 : 11;
-            f.wid = 4 + (mx >= BOSS_MAP / 2) + 2 * (my >= BOSS_MAP / 2);
-            float k = side == 0 ? -nx : ny, base = side == 0 ? (float)y0 : (float)x0;
-            f.u = uq - (k > 0.0f ? k * base : k * (base + 2.0f));
-        } else {
-            f.wid = side == 1 ? (my == 0 ? 0 : 2) : (mx == BOSS_MAP - 1 ? 1 : 3);
-            f.u = uq + (f.wid >= 2 ? (float)BOSS_MAP : 0.0f);
+        face_t f, fb;
+        face_of(px, py, rx, ry, d, mx, my, side, sx, sy, &f);
+        /* 일청담의 나무(상자) 뒤: 바깥 벽까지 한 번 더 그어 둔다. 모형은 여전히 나무에서 가린다(zbuf) */
+        int back = arena == BOSS_ARENA_PLAZA && f.wid >= 4, sideb = 0;
+        float db = 0.0f, ytb = 0.0f, ybb = 0.0f, visb = 1.0f, shadeb = 1.0f;
+        if (back) {
+            int mx2, my2, sx2, sy2;
+            db = arena_cast_outer(px, py, rx, ry, &mx2, &my2, &sideb, &sx2, &sy2);
+            face_of(px, py, rx, ry, db, mx2, my2, sideb, sx2, sy2, &fb);
+            ytb = MID - (WALL_H - EZ) * UNIT / db; ybb = MID + EZ * UNIT / db;
+            visb = expf(-db * FOG_K); shadeb = (sideb ? 0.86f : 1.0f) * lamp(x);
         }
         float yt = MID - (WALL_H - EZ) * UNIT / d, yb = MID + EZ * UNIT / d;
         int y0 = (int)floorf(yt), y1 = (int)ceilf(yb);
@@ -875,6 +1188,12 @@ static void arena_walls(int from, int to, void *arg)
                                                   : lockers(f.u, f.h, f.ppu, f.wid == 5 ? rgbc(198, 204, 212) : rgbc(230, 218, 184)));
             else if (arena == BOSS_ARENA_PLAZA) c = wall_plaza(&f, &a);
             else c = wall_lab(&f);
+            if (back && a < 1.0f && (float)y + 1.0f > ytb && (float)y < ybb) {
+                float ab = 1.0f, covb = minf(minf((float)(y + 1) - ytb, ybb - (float)y), 1.0f);
+                fb.h = (1.0f - clamp01(((float)y + 0.5f - ytb) / (ybb - ytb))) * WALL_H;
+                col_t cb = wall_plaza(&fb, &ab);
+                if (ab > 0.0f) px_mix(im, x, y, cmix(FOG, cmul(cb, shadeb), visb), covb * ab);
+            }
             if (a > 0.0f) px_mix(im, x, y, cmix(FOG, cmul(c, shade), vis), cov * a);
         }
     }
