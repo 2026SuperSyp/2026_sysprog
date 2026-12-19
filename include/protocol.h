@@ -211,6 +211,9 @@ typedef struct {
 } boss_brain_msg_t;
 
 #define INFO_SCORE_AT_END 1            /* info_msg_t의 flags: 점수가 판 끝에만 정해진다(stage_info_t의 score_at_end) */
+#define INFO_SCORE_BY_TIME 2           /* info_msg_t의 flags: 판 도중의 점수가 시간에 따라 저절로 오른다(stage_info_t의
+                                          score_by_time). 서버와 진행 화면이 콤보를 세지 않는다. 이 비트를 모르는 쪽은
+                                          보지 않을 뿐이라 규격 번호는 그대로다 */
 #define PHASE_F_NO_BOSS   0x80         /* phase_msg_t의 flags 맨 위 비트: 이 판은 보스전을 건너뛴다(server --boss=0). 판정 화면의
                                           시프봇이 마지막 라운드 뒤에 "보스전 가요!"라고 하지 않는다. 이 비트를 모르는 쪽은 보지 않을
                                           뿐이라 규격 번호는 그대로다 */

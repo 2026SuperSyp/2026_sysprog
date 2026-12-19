@@ -86,6 +86,7 @@ static const stage_info_t info = {
     .controls = "A D 젓기 W 물튀김 F 열매",
     .verb     = "저어!",
     .score_at_end = 1,      /* 판 도중의 점수는 지난 시간과 초파리와의 거리일 뿐이다(stage_result) */
+    .score_by_time = 1,     /* 그래서 판 도중의 점수 오름은 콤보가 아니다(코어가 콤보와 그 보너스를 세지 않는다) */
 };
 
 const stage_info_t *stage_info(void) { return &info; }

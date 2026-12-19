@@ -1153,7 +1153,8 @@ static void award_bonus(int s)
     seat_t *p = &seats[s];
     p->streak = p->passed ? p->streak + 1 : 0;
     if (!p->connected) return;
-    combo_bonus_t b = combo_bonus(&p->combo, p->passed, p->streak);
+    combo_bonus_t b = (st.info.flags & INFO_SCORE_BY_TIME) ? combo_bonus_by_time(p->combo.have, p->passed, p->streak)
+                                                          : combo_bonus(&p->combo, p->passed, p->streak);
     if (b.amount <= 0) return;
     p->bonus = b.amount;
     p->bonus_flags = b.flags;
@@ -1430,6 +1431,7 @@ static void skip_check(const frame_head_t *fh)
 }
 
 /* 콤보: 스테이지가 보낸 화면마다 참가자의 점수, 초파리 점수, 상태를 센다. 보너스는 판정 때 준다(award_bonus).
+ * 판 도중의 점수가 시간에 따라 저절로 오르는 스테이지(INFO_SCORE_BY_TIME, 보트 탈출)는 세지 않는다(보너스는 연승뿐).
  * 스테이지가 터무니없는 점수를 보내도 넘치지 않게 판정과 같은 한도로 자른다 */
 static int clamp_score(int32_t v) { return v > SCORE_MAX ? SCORE_MAX : (v < -SCORE_MAX ? -SCORE_MAX : v); }
 
@@ -1439,6 +1441,10 @@ static void combo_track(const frame_head_t *fh)
     for (int s = 0; s < PROTO_SEATS; s++) {
         int p = seats[s].pane;
         if (!seats[s].used || p < 0 || p >= fh->n_panes || p >= PROTO_PANES) continue;
+        if (st.info.flags & INFO_SCORE_BY_TIME) {    /* 점수가 시간에 따라 저절로 오르는 판: 화면을 받았다는 것만 적는다 */
+            seats[s].combo.have = 1;
+            continue;
+        }
         combo_step(&seats[s].combo, fh->tick, clamp_score(fh->score[p]), clamp_score(fh->fly_score),
                    fh->state[p] & FRAME_STATE_MASK);
     }

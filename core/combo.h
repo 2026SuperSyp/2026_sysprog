@@ -176,4 +176,16 @@ static inline combo_bonus_t combo_bonus(const combo_t *c, int passed, int streak
     return b;
 }
 
+/* 판 도중의 점수가 시간에 따라 저절로 오르는 판(stage_info_t의 score_by_time, 보트 탈출)의 보너스. 그 오름은 사람이 한
+ * 일이 아니라서 콤보로 세지 않는다(피버 없음). 모두 같은 점수인 협동 판이고 화면의 초파리 점수는 거리라서 처음부터 팀보다
+ * 높게 보이고(역전승이 늘 켜진다), 팀 점수는 시간만큼 오를 뿐이라 이기면 늘 퍼펙트다. 그래서 둘도 주지 않고 연승만 센다.
+ * seen은 그 판에 그 참가자의 프레임을 하나라도 보았는가다(combo_bonus의 have와 같다) */
+static inline combo_bonus_t combo_bonus_by_time(int seen, int passed, int streak)
+{
+    combo_bonus_t b = { 0 };
+    if (seen && passed && (b.streak = combo_streak_bonus(streak)) > 0) b.flags |= BONUS_F_STREAK;
+    b.amount = b.streak;
+    return b;
+}
+
 #endif

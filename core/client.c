@@ -1349,7 +1349,9 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
     note_update(&S.head, hud->my_score, hud->fly_score);
     /* 콤보와 손맛 효과: 지금 보는 칸의 점수와 상태로 센다(새 틱일 때만 일한다). 관전 중이면 보고 있는 칸의 것이다.
      * 그리는 스레드가 그린 화면만 세므로 화면을 건너뛰면 서버가 센 콤보(보너스는 이것으로 준다)와 조금 다를 수 있다 */
-    juice_step(S.head.tick, hud->my_score, hud->fly_score, S.head.state[view] & FRAME_STATE_MASK);
+    /* 점수가 시간에 따라 저절로 오르는 판(INFO_SCORE_BY_TIME, 보트 탈출)은 세지 않는다. 라운드마다 지웠으므로 아무것도 없다 */
+    if (!(ph->flags & INFO_SCORE_BY_TIME))
+        juice_step(S.head.tick, hud->my_score, hud->fly_score, S.head.state[view] & FRAME_STATE_MASK);
     hud->juice = juice_view();
     if (S.head.tick - note.flip_tick < FLIP_TICKS) hud->flip = note.flip;
     if (note.say >= 0 && S.head.tick - note.say_tick < SAY_TICKS) hud->fly_say = say_text[note.say];
