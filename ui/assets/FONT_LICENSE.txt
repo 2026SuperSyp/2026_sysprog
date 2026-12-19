@@ -7,7 +7,8 @@ hangul12.fnt 는 Freesentation(프리젠테이션체) 2.001의 "Freesentation 4 
 원본 글꼴 파일과 바꾸는 데 쓴 개발 도구는 이 저장소에 넣지 않았다.
 
 font_outline.fnt 는 같은 글꼴의 "Freesentation 5 Medium"(한글)과 "Freesentation 7 Bold"(영문, 숫자, 기호)에서
-글자의 윤곽선을 꺼내 담은 것이다(역시 Modified Version).
+글자의 윤곽선을 꺼내 담은 것이다(역시 Modified Version). 영문 소문자(a-z)는 같은 글꼴의 가변 글꼴(FreesentationVF)을
+"7 Bold" 굵기(wght 680)로 놓고 꺼내 더했다(대문자와 숫자의 폭과 범위가 같은 것을 맞춰 보았다).
 아래에서 hangul12.fnt 에 대해 적은 것은 font_outline.fnt 에도 똑같이 해당한다.
 
   원본을 받은 곳  https://freesentation.blog/freesentation

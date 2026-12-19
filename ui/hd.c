@@ -509,7 +509,8 @@ static void put_small_glyph(image_t *im, int cp, float x, float y, float dw, flo
                 hd_rrect(im, x + (float)gx * dw / (float)w, y + (float)gy * dh / (float)h, dw / (float)w, dh / (float)h, 0.0f, c, a);
 }
 
-void hd_text(image_t *im, float x, float y, const char *s, rgb_t c, float cell, float a)
+/* keep: 영문 소문자를 소문자 꼴로 그린다(hd_text_keep). 아니면 대문자 꼴로(ui_text와 같다) */
+static void text_draw(image_t *im, float x, float y, const char *s, rgb_t c, float cell, float a, int keep)
 {
     if (!im || !s || cell < 1.0f || a <= 0.0f) return;
     pthread_once(&hf_once, hf_load);
@@ -520,9 +521,9 @@ void hd_text(image_t *im, float x, float y, const char *s, rgb_t c, float cell, 
     float ly = y + (wide ? cell * (float)UI_KFONT_LATIN_DY / (float)UI_KFONT_H : 0.0f);
     while ((cp = utf8_next(&s)) != 0) {
         int narrow = cp < 128;
-        if (narrow && cp >= 'a' && cp <= 'z') cp -= 'a' - 'A';
+        if (!keep && narrow && cp >= 'a' && cp <= 'z') cp -= 'a' - 'A';
         float gy = narrow ? ly : y, adv = narrow ? lw : cell;
-        const slot_t *g = hf.ok && cp != ' ' ? glyph_bitmap((uint32_t)cp, cell) : NULL;
+        const slot_t *g = hf.ok && cp != ' ' ? glyph_bitmap((uint32_t)cp, cell) : NULL;   /* 소문자가 없는 글꼴이면 대문자 꼴로 */
         if (g) {
             int bx = (int)floorf(x + 0.5f) + g->ox, by = (int)floorf(gy + 0.5f) + g->oy;
             for (int py = 0; py < g->h; py++) {
@@ -536,6 +537,9 @@ void hd_text(image_t *im, float x, float y, const char *s, rgb_t c, float cell, 
         x += adv;
     }
 }
+
+void hd_text(image_t *im, float x, float y, const char *s, rgb_t c, float cell, float a) { text_draw(im, x, y, s, c, cell, a, 0); }
+void hd_text_keep(image_t *im, float x, float y, const char *s, rgb_t c, float cell, float a) { text_draw(im, x, y, s, c, cell, a, 1); }
 
 float hd_text_w(const char *s, float cell)
 {
