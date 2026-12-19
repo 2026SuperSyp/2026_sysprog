@@ -873,6 +873,29 @@ static void halo(px_t *p, const int (*f)[4], int n, rgb_t c)
     }
 }
 
+void fxb_chase_backdrop(px_t *p, float danger, int tick, const int (*frames)[4], int n)
+{
+    int x0, y0, w, h;
+    px_bounds(p, &x0, &y0, &w, &h);
+    if (danger < 0.0f) danger = 0.0f;
+    if (danger > 1.0f) danger = 1.0f;
+    static const rgb_t TOP = { 0x16, 0x0c, 0x2c }, BOT = { 0x30, 0x0a, 0x1e }, HOT_TOP = { 0x3a, 0x06, 0x1a }, HOT_BOT = { 0x6a, 0x08, 0x14 };
+    rgb_t band[8];
+    for (int i = 0; i < 8; i++) {                            /* 위에서 아래로 남보라에서 검붉게, 위험할수록 붉게 */
+        float u = (float)i / 7.0f;
+        band[i] = hd_mix(hd_mix(TOP, BOT, u), hd_mix(HOT_TOP, HOT_BOT, u), danger * 0.8f);
+    }
+    px_bands(p, x0, y0, w, h, band, 8);
+    /* 경고 빗금: 오른쪽 아래로 기운 옅은 줄이 3틱에 한 칸씩 흐른다. 바탕보다 조금 밝은 같은 빛이라 글자와 다투지 않는다 */
+    int shift = (tick / 3) % 18;
+    for (int y = y0; y < y0 + h; y++) {
+        int bi = (y - y0) * 8 / (h > 0 ? h : 1);
+        rgb_t c = hd_mix(band[bi < 0 ? 0 : (bi > 7 ? 7 : bi)], (rgb_t){ 0x9a, 0x2a, 0x4a }, 0.10f + 0.06f * danger);
+        for (int x = x0 + ((y + shift) % 18); x < x0 + w; x += 18) px_rect(p, x, y, 4, 1, c);
+    }
+    if (frames) halo(p, frames, n, hd_mix((rgb_t){ 0x8c, 0x6a, 0xb4 }, (rgb_t){ 0xff, 0x6a, 0x6a }, danger));
+}
+
 int fxb_combo_sky_base(px_t *p, int kind, const int (*frames)[4], int n)
 {
     int x0, y0, w, h;

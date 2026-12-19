@@ -1846,9 +1846,11 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
             outline_text(me, (PANE_W - w) / 2, PANE_H - UI_KFONT_H - 1, line, col);
         }
     }
-    /* 박자 소리: 내 칸에 내 알림의 단계(3, 2, 1, 지금)를 적어 두면 클라이언트가 읽어 삑 소리를 낸다(ui_beat_mark) */
+    /* 박자 소리와 바깥 바탕: 내 칸에 내 알림의 단계(3, 2, 1, 지금)와 초파리가 가까운 정도(0~7)를 적어 두면 클라이언트가 읽어
+     * 삑 소리를 내고 진행 화면의 바깥 바탕을 붉게 한다(ui_beat_mark) */
     cue_t q;
-    ui_beat_mark(me, view == player ? cue_phase(self, &q) : 0);
+    int near7 = r->alive ? (int)lroundf(nearness(r) * 7.0f) : 7;
+    ui_beat_mark(me, (view == player ? cue_phase(self, &q) : 0) | (near7 << 3));
 }
 
 /* 물린 사람은 더 할 일이 없다(되살아나지 않는다). 사람 참가자가 모두 물리면 코어가 남은 시간을 빨리 돌린다 */

@@ -291,6 +291,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     }
 
     if (jk > 0) jackpot_bg(p, jm);
+    else if (chase) fxb_chase_backdrop(p, 0.0f, (int)(te * 20.0), NULL, 0);   /* 추격 판정: 추격과 같은 바탕 */
     else switch (bg & 3) {
     case 0: bg_sky(p, lit, party, at); break;
     case 1: bg_stripes(p, lit, party); break;
