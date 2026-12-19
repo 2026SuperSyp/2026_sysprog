@@ -44,6 +44,9 @@ typedef struct {
     int score_at_end;       /* 1이면 점수가 판이 끝날 때 정해진다(판 도중의 점수는 보여 주기용이다. 예: 보트 탈출).
                                코어는 이런 스테이지에 마지막 10초 배율을 붙이지 않고, 연장전의 승패도 끝 점수로만 정한다
                                (core/late.h). 보통의 스테이지는 쓰지 않는다(0) */
+    int score_by_time;      /* 1이면 판 도중의 점수가 사람이 한 일이 아니라 시간이 지나면서 저절로 오른다(예: 보트 탈출).
+                               코어는 그 오름을 콤보로 세지 않는다: 진행 화면의 콤보가 없고, 판정의 보너스는 연승뿐이다
+                               (core/combo.h의 combo_bonus_by_time). score_at_end와 같이 쓴다. 보통의 스테이지는 0 */
 } stage_info_t;
 
 typedef struct {

@@ -84,6 +84,7 @@ int host_pipe_main(const host_opts_t *o, int rfd, int wfd)
     memset(&info, 0, sizeof info);
     info.n_ticks = (uint16_t)o->n_ticks;
     info.flags = si->score_at_end ? INFO_SCORE_AT_END : 0;       /* 서버가 연장전의 승패를 끝 점수로만 정한다 */
+    if (si->score_by_time) info.flags |= INFO_SCORE_BY_TIME;      /* 서버와 진행 화면이 콤보를 세지 않는다 */
     utf8_copy(info.title, sizeof info.title, si->title);          /* 넘치면 글자 경계에서 자른다 */
     utf8_copy(info.rule, sizeof info.rule, si->rule);
     utf8_copy(info.controls, sizeof info.controls, si->controls);

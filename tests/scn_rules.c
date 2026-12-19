@@ -1,4 +1,4 @@
-/* 점수 규칙 가운데 서버가 하는 두 가지를 서버와 봇 2명으로 끝까지 돌려 본다(규칙 자체는 tests/test_late.c, test_awards.c).
+/* 점수 규칙 가운데 서버가 하는 세 가지를 서버와 봇 2명으로 끝까지 돌려 본다(규칙 자체는 tests/test_late.c, test_awards.c).
  *   build/dev/tests/scn_rules [포트]      (기본 4697)
  *  1. 연장전(core/late.h): 가짜 스테이지 t_tie(tests/fail_peer.c)는 본 라운드에서 두 사람 모두 초파리와 50점으로 비긴다.
  *     연장전에서는 칸 0(먼저 들어온 BOT1)이 5틱째에 먼저 1점을 얻고, 초파리가 8틱째에 1점을 얻는다(칸 1은 0점).
@@ -8,6 +8,9 @@
  *     봇의 total=과 award=(상을 더한 누적 점수), 서버 로그의 연장전과 아까워상 줄을 본다. 봇의 기록은 랭킹 파일에 적지
  *     않으므로 파일에 봇의 줄이 없어야 한다.
  *     봇과 서버는 0으로 끝나야 한다(60초 한도)
+ *  3. 판 도중의 점수가 시간에 따라 저절로 오르는 판(보트 탈출, stage_info_t의 score_by_time)은 콤보를 세지 않는다.
+ *     같은 포트로 서버를 한 번 더 띄워 보트 탈출 한 판을 봇 2명과 돈다. 서버 로그에 콤보에 기대는 보너스(피버, 역전승,
+ *     퍼펙트)의 줄과 숨은 보너스 콤보왕이 없어야 한다(한 판이라 연승도 없다)
  * 가짜 스테이지는 검사용 접속자를 build/<빌드>/stage_t_tie 로 복사해 쓰고 끝나면 지운다 */
 #include "scn.h"
 
@@ -92,12 +95,34 @@ int main(int argc, char **argv)
         free(s);
     }
 
+    /* 3. 보트 탈출: 화면용 점수의 오름을 콤보로 세지 않는다 */
+    unlink(rank);
+    const char *bt_cmd[] = { server, p, "--fast", "--once", "--seed=1", "--order=boat", "--rounds=1", "--boss=0", rank_opt, NULL };
+    pid_t bs = scn_spawn(bt_cmd, L "/rules_boat_server.log", SCN_SAME, 60);
+    for (int i = 0; !scn_has(L "/rules_boat_server.log", "기다립니다") && scn_alive(bs) && i < 100; i++) scn_sleep_ms(50);
+    const char *c1_cmd[] = { client, "--bot", p, "--name=BOT1", "--wait=2", NULL };
+    pid_t c1 = scn_spawn(c1_cmd, L "/rules_boat_bot1.log", SCN_SAME, 60);
+    scn_sleep_ms(200);
+    const char *c2_cmd[] = { client, "--bot", p, "--name=BOT2", "--wait=2", NULL };
+    pid_t c2 = scn_spawn(c2_cmd, L "/rules_boat_bot2.log", SCN_SAME, 60);
+    int q1 = scn_wait(c1), q2 = scn_wait(c2), qs = scn_wait(bs);
+    const char *blog = L "/rules_boat_server.log";
+    if (!(q1 == 0 && q2 == 0 && qs == 0)) add(" 보트: 봇=%d,%d 서버=%d", q1, q2, qs);
+    if (!scn_has(L "/rules_boat_bot1.log", "BOT rounds=1 frames=")) add(" 보트: 한 판을 끝까지 돌지 않음");
+    if (!scn_has(L "/rules_boat_bot1.log", " bonus=0 award=0 ")) {
+        char *s = scn_read(L "/rules_boat_bot1.log");
+        add(" 보트: BOT1이 보너스나 숨은 보너스를 받음(%s)", s);
+        free(s);
+    }
+    if (scn_count(blog, "님 보너스 +") > 0) add(" 보트: 화면용 점수로 센 보너스가 붙음");
+    if (scn_has(blog, "콤보왕")) add(" 보트: 화면용 점수로 센 콤보왕이 붙음");
+
     if (!why[0]) {
-        printf("통과 rules (연장전: BOT1 51 승, BOT2 50 패. 숨은 보너스: BOT2 아까워상 +20으로 70, 퍼펙트 보너스를 받은 BOT1의 61을 앞섬)\n");
+        printf("통과 rules (연장전: BOT1 51 승, BOT2 50 패. 숨은 보너스: BOT2 아까워상 +20으로 70, 퍼펙트 보너스를 받은 BOT1의 61을 앞섬. 보트 탈출: 콤보 보너스와 콤보왕 없음)\n");
         return 0;
     }
     printf("실패 rules:%s\n", why);
-    const char *logs[] = { log, NULL };
+    const char *logs[] = { log, L "/rules_boat_server.log", NULL };
     scn_tail(12, logs);
     return 1;
 }

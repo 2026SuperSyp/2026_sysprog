@@ -177,9 +177,11 @@ static void local_frame(host_frontend_t *fe, int tick, const canvas_t *fly,
         .fast = L->fast,
         .auto_secs = auto_secs,
     };
-    juice_step(tick, hud.my_score, hud.fly_score, mine);         /* 콤보와 손맛 효과 */
+    /* 점수가 시간에 따라 저절로 오르는 판(score_by_time, 보트 탈출)은 콤보를 세지 않는다(서버와 같다) */
+    int by_time = L->info->score_by_time;
+    if (!by_time) juice_step(tick, hud.my_score, hud.fly_score, mine);         /* 콤보와 손맛 효과 */
     hud.juice = juice_view();
-    for (int p = 0; p < L->o->n_players && p < 8; p++)          /* 판정의 보너스를 세는 콤보(모든 참가자) */
+    for (int p = 0; p < L->o->n_players && p < 8 && !by_time; p++)          /* 판정의 보너스를 세는 콤보(모든 참가자) */
         combo_step(&L->combo[p], tick, (int)(res->score[p] + 0.5f), hud.fly_score, state[p] & HOST_STATE_MASK);
     compose_stage_frame(L->full, fly, panes, L->o->n_players, 0, &hud);
     show(L);
@@ -249,7 +251,8 @@ int host_local_main(const host_opts_t *o, int argc, char **argv)
         rr.next[p] = NEXT_ROUND;
         rr.streak[p] = rr.passed[p];
         rr.max_combo[p] = L.combo[p].max_combo;
-        combo_bonus_t b = combo_bonus(&L.combo[p], rr.passed[p], rr.streak[p]);
+        combo_bonus_t b = L.info->score_by_time ? combo_bonus_by_time(1, rr.passed[p], rr.streak[p])
+                                                : combo_bonus(&L.combo[p], rr.passed[p], rr.streak[p]);
         rr.bonus_comeback[p] = b.comeback;
         rr.bonus_perfect[p] = b.perfect;
         rr.bonus_fever[p] = b.fever;
