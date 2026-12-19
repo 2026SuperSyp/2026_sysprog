@@ -38,7 +38,7 @@
 #define VIEW_FAR  44.0f
 
 enum { OB_PILLAR, OB_BAR, OB_BEAM, OB_GOO };
-enum { MSG_NONE, MSG_HIT, MSG_GOO, MSG_TOUCH };
+enum { MSG_NONE, MSG_HIT, MSG_GOO, MSG_TOUCH, MSG_AWAY };
 
 typedef struct {
     float z, x;                  /* 달려온 거리, 옆 자리(-1 왼쪽 차선, 0 가운데, 1 오른쪽) */
@@ -49,6 +49,8 @@ typedef struct {
     int   alive, out_tick;
     int   msg, msg_until;
     int   buf_key, buf_at;       /* 조금 일찍 누른 키와 그것을 실행할 틱(없으면 buf_key가 0) */
+    int   streak, away_at;       /* 연달아 깨끗이 넘긴 수, "멀어졌다!"를 띄운 틱 */
+    float boost;                 /* 깨끗이 넘겨 앞으로 더 갈 거리(gain_ticks에 걸쳐 고르게 준다) */
 } runner_t;
 
 static runner_t pl[STAGE_MAX_PLAYERS];
@@ -67,11 +69,13 @@ static float speed_up, warn_gap;     /* 끝날 때 빠르기가 처음의 (1 + s
 static int   look;                   /* 이 판의 배경: 1 낮의 캠퍼스 길, 2 IT대학 복도, 3 해 질 녘에서 밤. 씨앗에서 뽑는다 */
 static float front_warn;             /* 할 일 알림을 누를 때보다 몇 틱 앞서 띄우는가 */
 static float seg_len;                /* 풍경 한 구간의 길이: 판 전체에서 달릴 거리의 1/3 */
+static float pass_gain, streak_gain, gap_cap;   /* 깨끗이 넘기면 멀어지기(config.ini) */
+static int   streak_n, gain_ticks;
 static float hint_dist;              /* 장애물이 이 거리 안으로 오면 무엇을 할지 화면에 적는다. 0이면 적지 않는다 */
 
 static const stage_info_t info = {
     .title    = "초파리 추격",
-    .rule     = "+ 장애물 피해 [달리기]\n- [물리면] 3D 싸움 체력 -1\n! 모두 3D 싸움으로",
+    .rule     = "+ 장애물 넘으면 [멀어진다]\n- [물리면] 3D 싸움 체력 -1\n! 모두 3D 싸움으로",
     .controls = "A D 차선 W 점프 S 슬라이드",
     .verb     = "달려!",
     .score_at_end = 1,      /* 판 도중의 점수는 지난 시간과 초파리와의 거리일 뿐이다(stage_result) */
@@ -112,6 +116,11 @@ void stage_start(const stage_ctx_t *ctx)
     eat_ticks     = (int)cfg_get("eat_ticks", 24.0f);
     side_hold_ticks = (int)cfg_get("side_hold_ticks", 12.0f);
     hint_dist     = cfg_get("hint_dist", 8.0f);
+    pass_gain     = cfg_get("pass_gain", 0.0f);
+    streak_n      = (int)cfg_get("streak_n", 3.0f);
+    streak_gain   = cfg_get("streak_gain", 0.0f);
+    gain_ticks    = (int)cfg_get("gain_ticks", 10.0f);
+    gap_cap       = cfg_get("gap_cap", 12.0f);
     speed_up      = cfg_get("speed_up", 0.0f);
     warn_gap      = cfg_get("warn_gap", 3.0f);
     float first   = cfg_get("first_obstacle", 14.0f);
@@ -283,6 +292,19 @@ static void run_one(runner_t *r, int pane)
     float v = run_speed * pace();
     if (tick_no <= r->stumble_until) v *= stumble_keep;
     else if (tick_no <= r->goo_until) v *= goo_keep;
+    /* 깨끗이 넘겨 번 거리를 gain_ticks에 걸쳐 조금씩 더 간다. 초파리와 gap_cap 넘게 떨어졌으면 더 벌리지 않는다(따돌리지 못한다) */
+    if (r->boost > 0.0f) {
+        if (passed(r) || r->z - fz >= gap_cap) r->boost = 0.0f;
+        else {
+            float rate = (pass_gain + streak_gain) / (float)(gain_ticks > 0 ? gain_ticks : 1);
+            float step = r->boost < rate ? r->boost : rate;
+            if (r->z + step - fz > gap_cap) step = gap_cap - (r->z - fz);
+            if (step < 0.0f) step = 0.0f;
+            v += step;
+            r->boost -= step;
+            if (step <= 0.0f) r->boost = 0.0f;
+        }
+    }
     float z0 = r->z;
     r->z += v;
 
@@ -310,6 +332,17 @@ static void run_one(runner_t *r, int pane)
             say(r, MSG_HIT);
             fx_shake(pane, 2, 150);
             fx_flash(pane, C_BAD, 50);
+        }
+        /* 깨끗이 넘겼다(부딪히지 않았고 끈끈이를 밟지 않았다): 조금 멀어지고, streak_n번 연달아 넘기면 크게 멀어진다 */
+        if (hit || tick_no <= r->goo_until) r->streak = 0;
+        else {
+            r->streak++;
+            r->boost += pass_gain;
+            if (streak_n > 0 && r->streak % streak_n == 0) {
+                r->boost += streak_gain;
+                say(r, MSG_AWAY);
+                r->away_at = tick_no;
+            }
         }
     }
 }
@@ -1844,9 +1877,9 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
         color_t col = C_BAD;
         const char *line = tick_no < r->msg_until - 6 ? NULL : hint_for(r, &col);
         if (!line && tick_no < r->msg_until) {
-            static const char *const text[] = { "", "쿵!", "끈적!", "붙었다!" };
+            static const char *const text[] = { "", "쿵!", "끈적!", "붙었다!", "멀어졌다!" };
             line = text[r->msg];
-            col = r->msg == MSG_GOO ? C_GREEN : C_BAD;
+            col = r->msg == MSG_GOO ? C_GREEN : (r->msg == MSG_AWAY ? C_GOOD : C_BAD);
         }
         if (line) {
             int w = ui_text_w(line);                         /* 칸의 맨 아래(초파리의 얼굴과 바닥 표시를 가리지 않는다) */
@@ -1857,7 +1890,8 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
      * 삑 소리를 내고 진행 화면의 바깥 바탕을 붉게 한다(ui_beat_mark) */
     cue_t q;
     int near7 = r->alive ? (int)lroundf(nearness(r) * 7.0f) : 7;
-    ui_beat_mark(me, (view == player ? cue_phase(self, &q) : 0) | (near7 << 3));
+    int beat = view == player ? (self->alive && tick_no - self->away_at < 3 && self->away_at > 0 ? 5 : cue_phase(self, &q)) : 0;
+    ui_beat_mark(me, beat | (near7 << 3));                   /* 5는 "멀어졌다!"(띵 한 번) */
 }
 
 /* 물린 사람은 더 할 일이 없다(되살아나지 않는다). 사람 참가자가 모두 물리면 코어가 남은 시간을 빨리 돌린다 */

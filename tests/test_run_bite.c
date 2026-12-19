@@ -134,5 +134,33 @@ int main(void)
         if (hit != early) printf("  %s 누른 점프: %s\n", early ? "\"2\"에서" : "\"1\"에서", hit ? "걸림" : "넘음");
         T_EQ_INT(hit, early);
     }
+
+    /* 깨끗이 넘기면 멀어진다: 가로대 셋을 제때 넘으면 그냥 달린 것보다 pass_gain x 3 + streak_gain만큼 더 간다.
+     * 초파리와 이미 gap_cap 넘게 떨어져 있으면 더 멀어지지 않는다 */
+    pass_gain = 0.5f; streak_n = 3; streak_gain = 1.0f; gain_ticks = 10; gap_cap = 12.0f;
+    for (int capped = 0; capped <= 1; capped++) {
+        n_players = 1;
+        n_ob = 3;
+        for (int k = 0; k < 3; k++) { ob[k].z = 56.0f + 9.0f * (float)k; ob[k].kind = OB_BAR; ob[k].lanes = 7; }
+        pl[0] = (runner_t){ .z = 50.0f, .alive = 1, .lane_at = -1000, .jump_at = -1000, .slide_at = -1000, .stumble_until = -1, .goo_until = -1 };
+        fz = capped ? 30.0f : 45.0f;                         /* 떨어진 거리 20(상한 밖) 또는 5 */
+        tick_no = 500;
+        int t0 = tick_no;
+        while (pl[0].next_ob < 3 || tick_no - t0 < 80) {
+            cue_t q = cue_for(&pl[0]);
+            if (q.act == ACT_JUMP && q.t - (float)q.now_t <= 0.0f && !in_air(&pl[0])) stage_input(0, SK_UP, 0.0);
+            take_buffered(&pl[0]);
+            run_one(&pl[0], 0);
+            fz += run_speed;                                 /* 초파리는 같은 빠르기로 따라온다(거리는 번 것만큼만 벌어진다) */
+            tick_no++;
+            if (tick_no - t0 > 400) break;
+        }
+        float plain = 50.0f + run_speed * (float)(tick_no - t0), extra = pl[0].z - plain;
+        int hit = pl[0].stumble_until >= 0;
+        float want = capped ? 0.0f : 3.0f * pass_gain + streak_gain;
+        if (hit || fabsf(extra - want) > 0.05f) printf("  %s: 더 간 거리 %.2f(바란 것 %.2f), 걸림 %d\n", capped ? "상한 밖" : "상한 안", (double)extra, (double)want, hit);
+        T_CHECK(!hit);
+        T_CHECK(fabsf(extra - want) <= 0.05f);
+    }
     T_DONE();
 }
