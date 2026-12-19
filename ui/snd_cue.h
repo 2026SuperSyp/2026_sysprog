@@ -8,7 +8,11 @@
  * 소리를 켜지 않았으면(snd_init을 부르지 않은 스테이지 실행기, 봇, 검사) 아무것도 하지 않는다.
  *
  * 게임마다 다른 소리(팔레트): 같은 "점수 얻음, 실점, 탈락"이라도 스테이지 이름으로 고른 묶음의 음색으로 낸다.
- * 클라이언트는 미니게임의 세부 사건을 받지 않으므로 점수가 바뀐 양으로 사건을 가린다(stages/이름/config.ini의 점수). */
+ * 클라이언트는 미니게임의 세부 사건을 받지 않으므로 점수가 바뀐 양으로 사건을 가린다(stages/이름/config.ini의 점수).
+ *
+ * 목소리(snd_say): READY, GO!(카운트다운), FEVER!, COMBO!(10, 20, 30콤보), PERFECT!(도장), TIME UP!/FINISH!(판정의 첫 장),
+ * BONUS!(첫 보너스 줄), 이겼어요!/아쉬워요(승자 공개), 안 물렸어요!/물렸어요(추격 판정), 보스전 진출!(갈림길), WARNING!(등장 컷),
+ * 격파!/졌어요(보스전), 최종 일등!(1등 발표의 쾅 직후). 같은 사건의 효과음은 그대로 두고 말하는 동안 소리 스레드가 낮춘다. */
 #ifndef SSP_SND_CUE_H
 #define SSP_SND_CUE_H
 
@@ -56,6 +60,8 @@ void snd_cue_gate(int64_t at, int fail);
 void snd_cue_warning(int64_t at, int age_ms);
 /* 랭킹 표: t는 표의 시간(초), n은 줄 수, record면 내 이름이 새 기록에 있다 */
 void snd_cue_rank(int64_t at, double t, int n, int record);
+/* 판정의 첫 장: "TIME UP!"(finish 0) 또는 "FINISH!"(1)를 목소리로. at은 판정 단계를 받은 때, t는 그 뒤 흐른 초 */
+void snd_cue_endword(int64_t at, double t, int finish);
 /* 접속이 끊김(lost 1)과 다시 붙음(0). 수신 스레드 */
 void snd_cue_net(int lost);
 /* 미니게임의 마지막 10초: 초가 바뀔 때마다 째깍(3초부터는 센 째깍). fast면(남은 시간을 빨리 감는 중) 내지 않는다 */

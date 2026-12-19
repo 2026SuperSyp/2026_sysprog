@@ -34,6 +34,9 @@ static int64_t mono_ms(void)
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+/* 목소리 한 마디(관전 중이어도 같은 크기. 효과음은 말하는 동안 소리 스레드가 낮춘다) */
+static void say(int v, float pitch, int delay_ms) { snd_say(v, 0.0f, 1.0f, pitch, delay_ms); }
+
 /* 모든 소리는 여기로: 관전 중이면 작게 */
 static void cue(int kind, float pan, float gain, int step, int lvl)
 {
@@ -129,14 +132,16 @@ void snd_cue_juice(const snd_juice_t *j)
     /* 콤보 마디와 피버 */
     if (j->fever) {
         cue(SND_FEVER, 0.0f, 0.9f, 0, 0);
+        say(SND_V_FEVER, 1.0f, 0);
     } else if (j->ev & COMBO_EV_STEP) {
         int mark = fxh_mark(j->combo - 1, j->combo);
         int kind = mark == 30 ? SND_COMBO30 : mark == 20 ? SND_COMBO20 : mark == 10 ? SND_COMBO10 : mark == 5 ? SND_COMBO5
                  : mark == 3 ? SND_COMBO3 : -1;
         if (kind >= 0) cue(kind, 0.0f, 0.85f, 0, 0);
+        if (mark >= 10) say(SND_V_COMBO, mark >= 30 ? 1.12f : mark >= 20 ? 1.06f : 1.0f, 0);   /* 큰 글자가 지나갈 때 */
     }
     /* 판정 도장(좋아!, 아슬!, PERFECT) */
-    if (j->judge == JUDGE_PERFECT) cue(SND_STAMP_PERFECT, 0.0f, 0.7f, 0, 0);
+    if (j->judge == JUDGE_PERFECT) { cue(SND_STAMP_PERFECT, 0.0f, 0.7f, 0, 0); if (!j->fever) say(SND_V_PERFECT, 1.0f, 0); }
     else if (j->judge == JUDGE_CLOSE) cue(SND_STAMP_CLOSE, 0.0f, 0.55f, 0, 0);
     else if (j->judge == JUDGE_GOOD) cue(SND_STAMP_GOOD, 0.0f, 0.4f, 0, 0);
 
@@ -192,10 +197,10 @@ void snd_cue_phase(int phase, int64_t at, double t, int ready)
     if (!snd_on()) return;
     if (at != cur_at || phase != cur) {              /* 새 단계 */
         if (phase == PH_VERDICT && cur == PH_PLAY) snd_play(SND_TIMEUP, 0.0f, 0.9f);
-        if (phase == PH_PLAY && cur == PH_READY && !go_done) snd_play(SND_GO, 0.0f, 1.0f);
+        if (phase == PH_PLAY && cur == PH_READY && !go_done) { snd_play(SND_GO, 0.0f, 1.0f); say(SND_V_GO, 1.0f, 0); }
         if (phase == PH_READY && cur == PH_CARD) snd_play(SND_CARD_OUT, 0.0f, 0.7f);      /* 규칙 카드가 넘어간다 */
         if ((phase == PH_VERDICT || phase == PH_RANK) && cur >= 0) snd_play(SND_WIPE, 0.0f, 0.55f);   /* 화면 쓸림 */
-        if (phase == PH_READY) { beat = -1; go_done = 0; }
+        if (phase == PH_READY) { beat = -1; go_done = 0; if (t < 0.3) say(SND_V_READY, 1.0f, 0); }
         cur = phase;
         cur_at = at;
         last_ready = ready;
@@ -205,7 +210,7 @@ void snd_cue_phase(int phase, int64_t at, double t, int ready)
         card_count_t c = card_count_at(t);
         int k = c.go ? 3 : 3 - c.digit;
         if (k > beat) {
-            if (k == 3) { snd_play(SND_GO, 0.0f, 1.0f); go_done = 1; }
+            if (k == 3) { snd_play(SND_GO, 0.0f, 1.0f); go_done = 1; say(SND_V_GO, 1.0f, 0); }
             else snd_play(SND_COUNT, 0.0f, 0.9f);
             beat = k;
         }
@@ -257,6 +262,7 @@ void snd_cue_gate(int64_t at, int fail)
     if (!snd_on() || at == done) return;
     done = at;
     cue(fail ? SND_GATE_FAIL : SND_GATE_GO, 0.0f, 1.0f, 0, 0);
+    if (!fail) say(SND_V_GATE, 1.0f, 200);
 }
 
 void snd_cue_warning(int64_t at, int age_ms)
@@ -264,7 +270,7 @@ void snd_cue_warning(int64_t at, int age_ms)
     static int64_t done = -1;
     if (!snd_on() || at == done || age_ms < 250) return;      /* WARNING 글자가 박히는 때(boss/boss_intro_hd.c) */
     done = at;
-    if (age_ms < 1500) cue(SND_WARNING, 0.0f, 1.0f, 0, 0);
+    if (age_ms < 1500) { cue(SND_WARNING, 0.0f, 1.0f, 0, 0); say(SND_V_WARNING, 1.0f, 0); }
 }
 
 /* 랭킹 표: 글자 칸 화면(core/default_screens.c의 screen_ranking)은 아래 줄부터 RANK_START 뒤 gap 간격으로 들어와
@@ -295,6 +301,14 @@ void snd_cue_rank(int64_t at, double t, int n, int record)
         cue(SND_RECORD, 0.0f, 0.9f, 0, 0);
         rec_done = 1;
     }
+}
+
+void snd_cue_endword(int64_t at, double t, int finish)
+{
+    static int64_t done = -1;
+    if (!snd_on() || at == done) return;
+    done = at;
+    if (t < 0.4) say(finish ? SND_V_FINISH : SND_V_TIMEUP, 1.0f, 0);
 }
 
 void snd_cue_net(int lost)
@@ -332,13 +346,16 @@ void snd_cue_verdict(const round_result_t *r)
     }
     if (any && c0 < 1.0 && c1 >= 1.0) cue(SND_TALLY_END, 0.0f, 0.8f, 0, 0);
     int shown0 = fx_end_bonus_shown(last_te, nb), shown1 = fx_end_bonus_shown(te, nb);
-    if (shown1 > shown0) cue(SND_BONUS, 0.0f, 0.8f, (shown1 - 1) * 2, 0);      /* 줄마다 한 음씩 높게 */
+    if (shown1 > shown0) {
+        cue(SND_BONUS, 0.0f, 0.8f, (shown1 - 1) * 2, 0);        /* 줄마다 한 음씩 높게 */
+        if (shown0 == 0) say(SND_V_BONUS, 1.0f, 0);              /* 첫 줄에 한 번 */
+    }
     int me = r->me >= 0 && r->me < r->n ? r->me : -1, chase = fx_end_chase(r);
     if (last_te < FX_END_REVEAL && te >= FX_END_REVEAL) {
         if (me < 0) snd_play(SND_PASS, 0.0f, 0.5f);                /* 관전 */
-        else if (chase) snd_play(r->passed[me] ? SND_CHASE_SAFE : SND_CHASE_CAUGHT, 0.0f, 1.0f);
-        else if (fxb_win_on(r)) snd_play(SND_WIN, 0.0f, 1.0f);
-        else if (!r->passed[me]) snd_play(SND_LOSE, 0.0f, 0.9f);
+        else if (chase) { snd_play(r->passed[me] ? SND_CHASE_SAFE : SND_CHASE_CAUGHT, 0.0f, 1.0f); say(r->passed[me] ? SND_V_SAFE : SND_V_CAUGHT, 1.0f, 0); }
+        else if (fxb_win_on(r)) { snd_play(SND_WIN, 0.0f, 1.0f); say(SND_V_WIN, 1.0f, 0); }
+        else if (!r->passed[me]) { snd_play(SND_LOSE, 0.0f, 0.9f); say(SND_V_LOSE, 1.0f, 0); }
         else snd_play(SND_PASS, 0.0f, 0.9f);                       /* 비겨서 통과 */
     }
     /* 이유 한 줄의 때: 부활, 연승, 아슬하게 이김, 기회를 잃음 가운데 하나 */
@@ -378,6 +395,7 @@ void snd_cue_champ(int c)
         if (h == 1 || h == 3) snd_play(SND_DRUM, -0.35f, h == 3 ? 1.0f : 0.8f);
         if (h == 2 || h == 3) snd_play(SND_DRUM, 0.35f, h == 3 ? 1.0f : 0.8f);
         if (i == FXB_CHAMP_HIT) snd_play(SND_CRASH, 0.0f, 1.0f);          /* 한 틱 하얀 화면 */
+        if (i == FXB_CHAMP_HIT + 1) say(SND_V_CHAMP, 1.0f, 0);            /* 쾅 직후 "최종 일등!" */
         if (i == FXB_CHAMP_HIT + 2) snd_play(SND_CHAMP, 0.0f, 1.0f);
     }
     last = c;
@@ -522,8 +540,8 @@ void snd_cue_boss(const boss_snap_t *b, int me, uint16_t look, float wave_r)
         my_sneak = b->p[me].sneak;
     }
     if (b->outcome != last_outcome) {
-        if (b->outcome == BOSS_PLAYERS_WIN) snd_play(SND_KO, 0.0f, 1.0f);     /* 결정타 정지 뒤 쾅, 이어서 팡파르 */
-        else if (b->outcome == BOSS_FLY_WINS) snd_play(SND_DEFEAT, 0.0f, 1.0f);
+        if (b->outcome == BOSS_PLAYERS_WIN) { snd_play(SND_KO, 0.0f, 1.0f); say(SND_V_KO, 1.0f, BOSS_FINISH_MS); }   /* 결정타 정지 뒤 쾅 */
+        else if (b->outcome == BOSS_FLY_WINS) { snd_play(SND_DEFEAT, 0.0f, 1.0f); say(SND_V_DEFEAT, 1.0f, BOSS_LOSE_WAIT); }
         last_outcome = b->outcome;
     }
 }

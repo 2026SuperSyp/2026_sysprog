@@ -14,7 +14,11 @@
  * (고정 크기 고리에 넣기만 한다. 고리가 차 있거나 다른 스레드가 넣는 중이면 그 소리를 버린다). 소리 장치가 없거나 연결이
  * 끊겨도 게임은 그대로 돈다: 소리만 꺼진다.
  *
- * 끄기: 클라이언트의 --no-sound, 환경 변수 SSP_SOUND=0, 게임 중 M 키(켜고 끄기). */
+ * 끄기: 클라이언트의 --no-sound, 환경 변수 SSP_SOUND=0, 게임 중 M 키(켜고 끄기).
+ *
+ * 목소리: "READY", "GO!", "이겼어요!" 같은 말은 미리 만든 조각(ui/assets/voice/이름.raw, 윈도우 TTS로 만듦)을 읽어 두었다가
+ * 다른 소리와 섞어 낸다(snd_say). 한 번에 한 말만 나고 나중 말이 앞의 말을 끊는다. 말하는 동안 효과음은 0.7배로 낮아진다.
+ * 목소리만 끄기: 클라이언트의 --no-voice, 환경 변수 SSP_VOICE=0. 조각 파일이 없거나 깨졌으면 그 말만 조용히 빠진다. */
 #ifndef SSP_SND_H
 #define SSP_SND_H
 
@@ -145,6 +149,17 @@ void snd_play(int kind, float pan, float gain);
 /* snd_play에 더해: step은 음 높이를 반음 단위로 올리고 내림(-24~24. 연속 득점이 음계를 타고 오를 때),
  * lvl은 세기(0~3. 클수록 화려한 음이 더 붙는다) */
 void snd_play_ex(int kind, float pan, float gain, int step, int lvl);
+
+/* 목소리의 말 */
+enum { SND_V_READY, SND_V_GO, SND_V_FEVER, SND_V_TIMEUP, SND_V_FINISH, SND_V_PERFECT, SND_V_WARNING, SND_V_COMBO, SND_V_BONUS,
+       SND_V_WIN, SND_V_LOSE, SND_V_GATE, SND_V_KO, SND_V_DEFEAT, SND_V_SAFE, SND_V_CAUGHT, SND_V_CHAMP, SND_V_N };
+const char *snd_voice_file(int v);   /* 조각 파일의 이름("ready") */
+const char *snd_voice_text(int v);   /* 하는 말("Ready") */
+/* 목소리를 쓸지(snd_init 전에 부른다. --no-voice). 환경 변수 SSP_VOICE=0이어도 쓰지 않는다 */
+void snd_voice_enable(int on);
+/* 말 하나를 낸다. pitch는 높이의 배율(1이 그대로. 높이면 빨라지고 짧아진다), delay_ms 뒤에(2550까지). 막히지 않는다 */
+void snd_say(int v, float pan, float gain, float pitch, int delay_ms);
+int  snd_voice_ms(int v);            /* 읽어 둔 조각의 길이(ms). 없으면 0 */
 /* 보스전 초파리의 날갯소리. 그리는 장마다 부른다: pan은 내 시선에서 본 초파리의 좌우(-1~1), gain은 크기(0이면 끔),
  * pitch는 음 높이의 배율(1이 보통, 날아오르면 높다). 0.2초 넘게 부르지 않으면 저절로 잦아든다 */
 void snd_buzz(float pan, float gain, float pitch);
@@ -228,6 +243,12 @@ typedef struct {
     uint64_t clock;                  /* 섞은 표본 수 */
     uint16_t cnt[SND_N];             /* 종류마다 낸 수(변형을 번갈아 고른다) */
     uint64_t last[SND_N];            /* 종류마다 마지막으로 낸 때(clock) */
+    /* 목소리: 한 말만 난다. 새 말이 오면 앞의 말은 5ms에 걸쳐 사라진다 */
+    const int16_t *vo_pcm, *vo_old;
+    int vo_n, vo_wait, vo_old_n, vo_fade;
+    double vo_pos, vo_step, vo_old_pos, vo_old_step;
+    float vo_gl, vo_gr, vo_old_gl, vo_old_gr;
+    float duck;                      /* 효과음에 곱하는 값(말하는 동안 0.7로 부드럽게 내려간다) */
     /* 날갯소리 */
     float bz_pan, bz_gain, bz_pitch;         /* 목표 */
     float bz_cl, bz_cr, bz_p;                /* 지금(부드럽게 따라간다) */
@@ -255,9 +276,22 @@ int  snd_kind_vars(int kind);                                       /* 변형의
 int  snd_kind_ms(int kind);                                         /* 가장 긴 변형의 길이(메아리 포함, ms) */
 float snd_cat_gain(int cat);                                        /* 갈래의 음량 */
 
+/* 목소리 조각. 파일 꼴: "SSPV"(4바이트) + 표본율(u32) + 표본 수(u32, 둘 다 작은 끝) + 16비트 모노 표본(작은 끝) */
+typedef struct { int16_t *pcm; int n, rate; } snd_vclip_t;
+#define SND_VCLIP_MAX (16000 * 3)    /* 조각 하나의 가장 긴 길이(표본) */
+int  snd_vclip_parse(const uint8_t *b, size_t n, snd_vclip_t *out);   /* 0이면 됐다(out->pcm은 새로 잡는다). 꼴이 틀리면 -1 */
+int  snd_vclip_load(const char *path, snd_vclip_t *out);              /* 0이면 됐다. 없거나 깨졌으면 -1 */
+void snd_vclip_free(snd_vclip_t *c);
+#define SND_VOICE_LEVEL 0.5f         /* 목소리의 크기(효과음과 달리 SND_MASTER를 곱하지 않는다) */
+/* 말을 낸다: 앞의 말을 끊고 delay_ms 뒤에 c를 pitch배 빠르기로. c가 비었으면 아무것도 하지 않는다 */
+void snd_mix_say(snd_mix_t *m, const snd_vclip_t *c, float pan, float gain, float pitch, int delay_ms);
+int  snd_mix_saying(const snd_mix_t *m);                            /* 말이 나오는(또는 나올) 중인가 */
+
 /* 게임 쪽 스레드들이 넣고 소리 스레드가 꺼내는 고리. 넣는 쪽이 여럿이어도 된다(넣는 동안 다른 쪽은 버리고 돌아간다) */
 #define SND_RING 64
 typedef struct { uint8_t kind; int8_t pan; uint8_t gain; int8_t step; uint8_t lvl, pad[3]; } snd_req_t;   /* pan: -100~100, gain: 0~255 */
+/* 목소리의 요청은 kind가 SND_REQ_VOICE + 말이고, step은 높이(백분율로 100에서 더한 값), pad[0]은 늦출 시간(10ms 단위) */
+#define SND_REQ_VOICE 200
 /* 한 번에 꺼낸 요청들을 낸다: 같은 종류는 가장 큰 것 하나만, 중요한 차례로 SND_BATCH_FULL개는 제 크기로,
  * SND_BATCH_MAX개까지는 0.6배로, 나머지는 버린다. 낸 수를 돌려준다(q의 차례는 바뀐다) */
 int  snd_mix_batch(snd_mix_t *m, snd_req_t *q, int n);

@@ -48,6 +48,9 @@ static struct {
     atomic_uint thinned;             /* 같은 때에 몰려 줄이거나 버린 소리 */
     atomic_llong mute_at;            /* 음소거가 실제로 걸리는 때(켬 소리를 마저 낸 뒤) */
     atomic_uint kinds_seen[(SND_N + 31) / 32];   /* 이번에 낸 소리의 종류(로그에 몇 종류인지 적는다) */
+    int voice_off;                   /* --no-voice */
+    snd_vclip_t vclip[SND_V_N];      /* 목소리 조각. snd_init이 소리 스레드를 띄우기 전에 읽고 snd_shutdown이 놓는다 */
+    atomic_uint said;                /* 낸 말의 수 */
 } G = { .log_fd = -1, .out_mu = PTHREAD_MUTEX_INITIALIZER };
 static int kinds_count(void);
 
@@ -145,8 +148,16 @@ static void pump(snd_mix_t *m)
     int muted = atomic_load(&G.muted) && now_ms() >= atomic_load(&G.mute_at);
     while (n < SND_RING && snd_ring_pop(&G.ring, &q[n])) {
         if (muted) continue;
+        if (q[n].kind >= SND_REQ_VOICE) {            /* 목소리: 나중 말이 앞의 말을 끊는다 */
+            int v = q[n].kind - SND_REQ_VOICE;
+            if (v < SND_V_N)
+                snd_mix_say(m, &G.vclip[v], (float)q[n].pan / 100.0f, (float)q[n].gain / 255.0f,
+                            1.0f + (float)q[n].step / 100.0f, q[n].pad[0] * 10);
+            continue;
+        }
         n++;
     }
+    if (muted) { m->vo_pcm = NULL; m->vo_old = NULL; }
     if (n > 0) {
         int started = snd_mix_batch(m, q, n);        /* 한꺼번에 몰린 것은 중요한 차례로 줄인다 */
         atomic_fetch_add(&G.played, (unsigned)started);
@@ -345,6 +356,61 @@ static void *snd_main(void *arg)
 }
 
 /* ---- 게임 쪽 ---- */
+/* ---- 목소리 조각 ---- */
+static const char *const VFILE[SND_V_N] = { "ready", "go", "fever", "timeup", "finish", "perfect", "warning", "combo", "bonus",
+                                            "win", "lose", "gate", "ko", "defeat", "safe", "caught", "champ" };
+static const char *const VTEXT[SND_V_N] = { "Ready", "Go!", "Fever!", "Time up!", "Finish!", "Perfect!", "Warning!", "Combo!",
+                                            "Bonus!", "이겼어요!", "아쉬워요", "보스전 진출!", "격파!", "졌어요", "안 물렸어요!",
+                                            "물렸어요", "최종 일등!" };
+const char *snd_voice_file(int v) { return v >= 0 && v < SND_V_N ? VFILE[v] : "?"; }
+const char *snd_voice_text(int v) { return v >= 0 && v < SND_V_N ? VTEXT[v] : "?"; }
+void snd_voice_enable(int on) { G.voice_off = !on; }
+
+/* 조각을 읽는다. 자리는 다른 자료(글꼴 등)처럼 저장소 맨 위에서 본 ui/assets/voice/, 없으면 실행 파일(build/방식/)에서
+ * 두 층 올라간 곳의 ui/assets/voice/. 없거나 깨진 조각은 빠진다 */
+static void voice_load(void)
+{
+    char exe[1024], base[1100], path[1200];
+    ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    base[0] = '\0';
+    if (k > 0) {
+        exe[k] = '\0';
+        char *slash = strrchr(exe, '/');
+        if (slash) { *slash = '\0'; snprintf(base, sizeof base, "%s/../../", exe); }
+    }
+    int got = 0;
+    for (int v = 0; v < SND_V_N; v++) {
+        snprintf(path, sizeof path, "ui/assets/voice/%s.raw", VFILE[v]);
+        if (snd_vclip_load(path, &G.vclip[v]) != 0 && base[0]) {
+            snprintf(path, sizeof path, "%sui/assets/voice/%s.raw", base, VFILE[v]);
+            snd_vclip_load(path, &G.vclip[v]);
+        }
+        if (G.vclip[v].pcm) got++;
+        else slog("목소리 조각이 없거나 깨짐: ui/assets/voice/%s.raw (그 말은 빠집니다)", VFILE[v]);
+    }
+    slog("목소리 조각 %d/%d개를 읽음", got, SND_V_N);
+}
+
+int snd_voice_ms(int v)
+{
+    if (v < 0 || v >= SND_V_N || !G.vclip[v].pcm || G.vclip[v].rate <= 0) return 0;
+    return (int)((long)G.vclip[v].n * 1000 / G.vclip[v].rate);
+}
+
+void snd_say(int v, float pan, float gain, float pitch, int delay_ms)
+{
+    if (v < 0 || v >= SND_V_N || !G.vclip[v].pcm || !snd_on() || atomic_load(&G.muted)) return;
+    if (!(pan >= -1.0f)) pan = -1.0f;
+    if (pan > 1.0f) pan = 1.0f;
+    if (!(gain >= 0.0f)) gain = 0.0f;
+    if (gain > 1.0f) gain = 1.0f;
+    int step = (int)lrintf((pitch - 1.0f) * 100.0f), d = delay_ms / 10;
+    snd_req_t r = { .kind = (uint8_t)(SND_REQ_VOICE + v), .pan = (int8_t)lrintf(pan * 100.0f), .gain = (uint8_t)lrintf(gain * 255.0f),
+                    .step = (int8_t)(step < -50 ? -50 : step > 50 ? 50 : step), .pad = { (uint8_t)(d < 0 ? 0 : d > 255 ? 255 : d) } };
+    if (!snd_ring_push(&G.ring, r)) { atomic_fetch_add(&G.dropped, 1); return; }
+    atomic_fetch_add(&G.said, 1);
+}
+
 void snd_init(int on)
 {
     const char *env = getenv("SSP_SOUND");
@@ -370,6 +436,10 @@ void snd_init(int on)
     G.pid = getpid();
     G.t0 = now_ms();
     log_open();
+    atomic_store(&G.said, 0);
+    const char *venv = getenv("SSP_VOICE");
+    if (G.voice_off || (venv && (strcmp(venv, "0") == 0 || strcmp(venv, "off") == 0))) slog("목소리 끔");
+    else voice_load();                               /* 소리 스레드를 띄우기 전에 읽는다(그 스레드는 읽기만 한다) */
     sigset_t all, old;                               /* 소리 스레드는 신호를 받지 않는다 */
     sigfillset(&all);
     pthread_sigmask(SIG_BLOCK, &all, &old);
@@ -395,8 +465,10 @@ void snd_shutdown(void)
     for (int k = 0; k < SND_N && at + 64 < sizeof names; k++)
         if (atomic_load(&G.kinds_seen[k / 32]) & (1u << (k % 32)))
             at += (size_t)snprintf(names + at, sizeof names - at, "%s%s", at ? ", " : "", snd_kind_name(k));
-    slog("낸 소리 %u개, 종류 %d가지 (%s). 몰려서 줄이거나 버린 것 %u개, 고리가 차서 버린 것 %u개",
-         (unsigned)atomic_load(&G.played), kinds_count(), names, (unsigned)atomic_load(&G.thinned), (unsigned)atomic_load(&G.dropped));
+    slog("낸 소리 %u개, 종류 %d가지 (%s). 몰려서 줄이거나 버린 것 %u개, 고리가 차서 버린 것 %u개, 낸 말 %u개",
+         (unsigned)atomic_load(&G.played), kinds_count(), names, (unsigned)atomic_load(&G.thinned), (unsigned)atomic_load(&G.dropped),
+         (unsigned)atomic_load(&G.said));
+    for (int v = 0; v < SND_V_N; v++) snd_vclip_free(&G.vclip[v]);
     slog("---- 소리 끔 ----");
     if (G.log_fd >= 0) close(G.log_fd);
     G.log_fd = -1;

@@ -7,7 +7,8 @@
  *       --scale=N(1~6)이면 화면을 N배로 키워 그린다. 터미널이 240N칸 67N줄 이상이어야 한다(글자를 더 줄인다).
  *       --scale=auto이면 시작할 때의 터미널 크기에 들어가는 가장 큰 배율을 고른다.
  *       보스전의 3D 화면은 그 크기에 맞춰 촘촘하게 그리고, 나머지 화면은 같은 그림을 크게만 보여 준다
- *       --no-sound이면 효과음을 내지 않는다(환경 변수 SSP_SOUND=0도 같다). 게임 중에는 M으로 켜고 끈다(ui/snd.h)
+ *       --no-sound이면 효과음을 내지 않는다(환경 변수 SSP_SOUND=0도 같다). 게임 중에는 M으로 켜고 끈다(ui/snd.h).
+ *       --no-voice이면 목소리("READY", "GO!", "이겼어요!" 등)만 내지 않는다(환경 변수 SSP_VOICE=0도 같다)
  *       --gfx=auto|sixel|cell: 화면을 픽셀 그림(Sixel)으로 보낼지 글자 칸으로 보낼지. auto(기본값)는 터미널에 물어서
  *       그림을 받으면 그림으로 보낸다. 그림은 창에 들어가는 가장 큰 배율로 그린다(10배 = 2400x1340까지).
  *       그때 --scale=N은 그 상한을 낮춘다
@@ -1483,6 +1484,9 @@ static void sound_cues(void)
     }
     snd_cue_phase(ph->phase, S.phase_at, t, me >= 0 ? ph->ready[me] != 0 : -1);
     if (ph->phase == PH_VERDICT) {
+        /* 끝의 한마디(draw_result의 fx_end_word와 같은 규칙): 빨리 감았거나 시간이 남았는데 끝났으면 FINISH!, 아니면 TIME UP! */
+        int early = S.have_frame && S.head.n_ticks - 1 - S.head.tick > 1;
+        snd_cue_endword(S.phase_at, t, fx_end_word(S.frame_fast || early) == FX_END_FINISH);
         round_result_t rr;
         result_fill(&rr, t);
         snd_cue_verdict(&rr);
@@ -2501,6 +2505,7 @@ int main(int argc, char **argv)
         else if (strcmp(a, "--airpods-test") == 0) pods_try = 1;
         else if (strcmp(a, "--no-title") == 0)    no_title = 1;
         else if (strcmp(a, "--no-sound") == 0)    no_sound = 1;
+        else if (strcmp(a, "--no-voice") == 0)    snd_voice_enable(0);
         else if (strcmp(a, "--scale=auto") == 0)  auto_scale = 1;
         else if (strncmp(a, "--scale=", 8) == 0)  { view_scale = atoi(a + 8); scale_given = 1; }
         else if (strcmp(a, "--gfx=auto") == 0 || strcmp(a, "--gfx=cell") == 0 || strcmp(a, "--gfx=sixel") == 0) gfx = a + 6;

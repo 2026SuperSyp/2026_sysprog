@@ -24,6 +24,8 @@
 #include "ui/snd.h"
 
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define TWO_PI 6.283185307179586
@@ -562,6 +564,7 @@ void snd_mix_init(snd_mix_t *m)
 {
     memset(m, 0, sizeof *m);
     m->master = SND_MASTER;
+    m->duck = 1.0f;
     m->bz_pitch = m->bz_p = 1.0f;
     m->seed = 0x6d2b79f5u;
 }
@@ -839,6 +842,100 @@ static void buzz_sample(snd_mix_t *m, float *L, float *R)
     *R += s * m->bz_cr;
 }
 
+/* ---- 목소리 조각 ---- */
+static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+int snd_vclip_parse(const uint8_t *b, size_t n, snd_vclip_t *out)
+{
+    memset(out, 0, sizeof *out);
+    if (!b || n < 12 || memcmp(b, "SSPV", 4) != 0) return -1;
+    uint32_t rate = rd32(b + 4), cnt = rd32(b + 8);
+    if (rate < 8000 || rate > 48000 || cnt < 2 || cnt > SND_VCLIP_MAX || n != 12 + (size_t)cnt * 2) return -1;
+    out->pcm = malloc((size_t)cnt * sizeof(int16_t));
+    if (!out->pcm) return -1;
+    for (uint32_t i = 0; i < cnt; i++) out->pcm[i] = (int16_t)(b[12 + i * 2] | b[13 + i * 2] << 8);
+    out->n = (int)cnt;
+    out->rate = (int)rate;
+    return 0;
+}
+
+int snd_vclip_load(const char *path, snd_vclip_t *out)
+{
+    memset(out, 0, sizeof *out);
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    size_t cap = 12 + (size_t)SND_VCLIP_MAX * 2 + 1;
+    uint8_t *b = malloc(cap);
+    size_t n = b ? fread(b, 1, cap, f) : 0;
+    fclose(f);
+    int r = b ? snd_vclip_parse(b, n, out) : -1;
+    free(b);
+    return r;
+}
+
+void snd_vclip_free(snd_vclip_t *c)
+{
+    free(c->pcm);
+    memset(c, 0, sizeof *c);
+}
+
+void snd_mix_say(snd_mix_t *m, const snd_vclip_t *c, float pan, float gain, float pitch, int delay_ms)
+{
+    if (!c || !c->pcm || c->n < 2) return;
+    if (m->vo_pcm && m->vo_wait == 0) {              /* 나던 말은 5ms에 걸쳐 사라진다(뚝 끊기는 소리가 나지 않게) */
+        m->vo_old = m->vo_pcm;
+        m->vo_old_n = m->vo_n;
+        m->vo_old_pos = m->vo_pos;
+        m->vo_old_step = m->vo_step;
+        m->vo_old_gl = m->vo_gl;
+        m->vo_old_gr = m->vo_gr;
+        m->vo_fade = SND_RATE / 200;
+    }
+    if (!(pitch >= 0.5f && pitch <= 2.0f)) pitch = 1.0f;
+    if (gain < 0.0f) gain = 0.0f;
+    if (gain > 1.0f) gain = 1.0f;
+    float l, r;
+    snd_pan_gains(pan, &l, &r);
+    m->vo_pcm = c->pcm;
+    m->vo_n = c->n;
+    m->vo_pos = 0.0;
+    m->vo_step = (double)c->rate / SND_RATE * pitch;
+    m->vo_wait = delay_ms > 0 ? (int)((long)delay_ms * SND_RATE / 1000) : 0;
+    m->vo_gl = l * gain * SND_VOICE_LEVEL;
+    m->vo_gr = r * gain * SND_VOICE_LEVEL;
+}
+
+int snd_mix_saying(const snd_mix_t *m) { return m->vo_pcm != NULL; }
+
+/* 조각의 pos 자리 표본(사이는 곧게 잇는다). 끝을 지났으면 *done */
+static float vo_at(const int16_t *pcm, int n, double pos, int *done)
+{
+    int i = (int)pos;
+    if (i + 1 >= n) { *done = 1; return 0.0f; }
+    double fr = pos - i;
+    return (float)((pcm[i] * (1.0 - fr) + pcm[i + 1] * fr) / 32768.0);
+}
+
+static void speech_sample(snd_mix_t *m, float *L, float *R)
+{
+    if (m->vo_fade > 0 && m->vo_old) {
+        int done = 0;
+        float g = (float)m->vo_fade / (SND_RATE / 200), s = vo_at(m->vo_old, m->vo_old_n, m->vo_old_pos, &done) * g;
+        *L += s * m->vo_old_gl;
+        *R += s * m->vo_old_gr;
+        m->vo_old_pos += m->vo_old_step;
+        if (--m->vo_fade == 0 || done) { m->vo_fade = 0; m->vo_old = NULL; }
+    }
+    if (!m->vo_pcm) return;
+    if (m->vo_wait > 0) { m->vo_wait--; return; }
+    int done = 0;
+    float s = vo_at(m->vo_pcm, m->vo_n, m->vo_pos, &done);
+    if (done) { m->vo_pcm = NULL; return; }
+    *L += s * m->vo_gl;
+    *R += s * m->vo_gr;
+    m->vo_pos += m->vo_step;
+}
+
 /* 여러 소리가 겹쳐 커지면 0.7부터 부드럽게 눌러 1을 넘지 않게 한다(잘려서 찌그러지지 않게) */
 static float soft_limit(float x)
 {
@@ -862,8 +959,13 @@ void snd_mix_render(snd_mix_t *m, int16_t *out, int frames)
             if (++v->i >= v->len) v->on = 0;
         }
         buzz_sample(m, &L, &R);
-        out[f * 2] = snd_clip(soft_limit(L * m->master));
-        out[f * 2 + 1] = snd_clip(soft_limit(R * m->master));
+        /* 말하는 동안 효과음을 0.7배로(20ms에 걸쳐 내려가고 올라온다). 말은 그 위에 얹는다 */
+        float target = m->vo_pcm && m->vo_wait == 0 ? 0.7f : 1.0f;
+        m->duck += (target - m->duck) * (1.0f / (0.02f * SND_RATE));
+        float vl = 0.0f, vr = 0.0f;
+        speech_sample(m, &vl, &vr);
+        out[f * 2] = snd_clip(soft_limit(L * m->master * m->duck + vl));
+        out[f * 2 + 1] = snd_clip(soft_limit(R * m->master * m->duck + vr));
         m->clock++;
     }
 }

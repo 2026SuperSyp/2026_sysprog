@@ -620,6 +620,118 @@ static void test_kinds(void)
     }
 }
 
+/* ---- 목소리 조각 ---- */
+static size_t make_clip(uint8_t *b, uint32_t rate, int n, int16_t v)     /* 머리와 같은 값 n개 */
+{
+    memcpy(b, "SSPV", 4);
+    uint32_t h[2] = { rate, (uint32_t)n };
+    memcpy(b + 4, h, 8);
+    for (int i = 0; i < n; i++) { b[12 + i * 2] = (uint8_t)(v & 0xff); b[13 + i * 2] = (uint8_t)((uint16_t)v >> 8); }
+    return 12 + (size_t)n * 2;
+}
+
+static int sound_frames(const int16_t *s, int frames)     /* 0이 아닌 마지막 표본 쌍의 자리 + 1 */
+{
+    int last = 0;
+    for (int i = 0; i < frames; i++) if (s[i * 2] || s[i * 2 + 1]) last = i + 1;
+    return last;
+}
+
+static void test_voice(void)
+{
+    static uint8_t b[12 + SND_VCLIP_MAX * 2 + 16];
+    snd_vclip_t c;
+    /* 머리와 길이 */
+    size_t n = make_clip(b, 16000, 1600, 1000);
+    T_EQ_INT(snd_vclip_parse(b, n, &c), 0);
+    T_EQ_INT(c.n, 1600);
+    T_EQ_INT(c.rate, 16000);
+    T_EQ_INT(c.pcm[5], 1000);
+    snd_vclip_free(&c);
+    T_CHECK(c.pcm == NULL);
+    T_EQ_INT(snd_vclip_parse(b, n - 2, &c), -1);       /* 길이가 머리와 다르다 */
+    b[0] = 'X';
+    T_EQ_INT(snd_vclip_parse(b, n, &c), -1);           /* 표시가 다르다 */
+    T_EQ_INT(snd_vclip_parse(b, 4, &c), -1);
+    T_EQ_INT(snd_vclip_load("build/없는/목소리.raw", &c), -1);      /* 없으면 조용히 빠진다 */
+    T_CHECK(c.pcm == NULL);
+    snd_mix_t m;
+    snd_mix_init(&m);
+    snd_mix_say(&m, &c, 0.0f, 1.0f, 1.0f, 0);          /* 빈 조각: 아무것도 하지 않는다 */
+    T_EQ_INT(snd_mix_saying(&m), 0);
+
+    /* 저장소의 조각: 모두 읽히고 1.5초 안이며 너무 작지 않다 */
+    for (int v = 0; v < SND_V_N; v++) {
+        char path[128];
+        snprintf(path, sizeof path, "ui/assets/voice/%s.raw", snd_voice_file(v));
+        int ok = snd_vclip_load(path, &c) == 0;
+        if (!ok) printf("  %s를 읽지 못함\n", path);
+        T_CHECK(ok);
+        if (!ok) continue;
+        int pk = 0;
+        for (int i = 0; i < c.n; i++) if (abs(c.pcm[i]) > pk) pk = abs(c.pcm[i]);
+        T_EQ_INT(c.rate, 16000);
+        T_CHECK(c.n <= c.rate * 3 / 2 && c.n >= c.rate / 5);
+        T_CHECK(pk > 15000 && pk <= 32767);
+        T_CHECK(strcmp(snd_voice_text(v), "?") != 0);
+        /* 섞으면 길이가 표본율만큼 늘고(16000 -> 44100), 범위 안이고, 효과음과 같은 정도의 크기다 */
+        snd_mix_init(&m);
+        snd_mix_say(&m, &c, 0.0f, 1.0f, 1.0f, 0);
+        static int16_t out[SND_RATE * 2 * 2];
+        snd_mix_render(&m, out, SND_RATE * 2);
+        int len = sound_frames(out, SND_RATE * 2), want = (int)((long)c.n * SND_RATE / c.rate);
+        T_CHECK(abs(len - want) < SND_RATE / 50);
+        int opk = peak(out, 0, SND_RATE * 2, 0);
+        T_CHECK(opk > 4000 && opk < 32767);
+        T_EQ_INT(snd_mix_saying(&m), 0);
+        /* 높이를 1.25배로 하면 길이가 1/1.25 */
+        snd_mix_init(&m);
+        snd_mix_say(&m, &c, 0.0f, 1.0f, 1.25f, 0);
+        snd_mix_render(&m, out, SND_RATE * 2);
+        int len2 = sound_frames(out, SND_RATE * 2);
+        T_CHECK(abs(len2 - (int)(want / 1.25)) < SND_RATE / 50);
+        snd_vclip_free(&c);
+    }
+
+    /* 나중 말이 앞의 말을 끊는다: 앞의 말(+)은 5ms에 사라지고 그 뒤로는 새 말(-)만 난다. 늦춘 말은 그만큼 뒤에 난다 */
+    snd_vclip_t a, z;
+    n = make_clip(b, 16000, 16000, 12000);
+    T_EQ_INT(snd_vclip_parse(b, n, &a), 0);
+    n = make_clip(b, 16000, 8000, -12000);
+    T_EQ_INT(snd_vclip_parse(b, n, &z), 0);
+    snd_mix_init(&m);
+    snd_mix_say(&m, &a, 0.0f, 1.0f, 1.0f, 0);
+    snd_mix_render(&m, buf, SND_RATE / 10);
+    T_CHECK(buf[(SND_RATE / 10 - 1) * 2] > 1000);
+    snd_mix_say(&m, &z, 0.0f, 1.0f, 1.0f, 0);
+    snd_mix_render(&m, buf, SND_RATE / 10);
+    int pos = 0;
+    for (int i = SND_RATE / 100; i < SND_RATE / 10; i++) pos += buf[i * 2] > 0;
+    T_EQ_INT(pos, 0);
+    T_CHECK(buf[(SND_RATE / 20) * 2] < -1000);
+    snd_mix_init(&m);
+    snd_mix_say(&m, &a, 0.0f, 1.0f, 1.0f, 200);
+    snd_mix_render(&m, buf, SND_RATE / 2);
+    T_EQ_INT(peak(buf, 0, SND_RATE * 19 / 100, 0), 0);
+    T_CHECK(peak(buf, SND_RATE * 21 / 100, SND_RATE / 2, 0) > 1000);
+    /* 말하는 동안 효과음은 낮아진다(0.7배) */
+    snd_note_t sq = { .dur_ms = 400, .wave = SND_W_SQ50, .env = SND_E_FLAT, .f0 = 441.0f, .f1 = 441.0f, .vol = 0.5f };
+    snd_vclip_t q;
+    n = make_clip(b, 16000, 16000, 0);
+    T_EQ_INT(snd_vclip_parse(b, n, &q), 0);
+    snd_mix_init(&m);
+    snd_mix_note(&m, &sq, 0.0f, 1.0f);
+    snd_mix_render(&m, buf, SND_RATE / 10);
+    int loud = peak(buf, SND_RATE / 20, SND_RATE / 10, 0);
+    snd_mix_say(&m, &q, 0.0f, 1.0f, 1.0f, 0);
+    snd_mix_render(&m, buf, SND_RATE / 5);
+    int ducked = peak(buf, SND_RATE / 10, SND_RATE / 5, 0);
+    T_CHECK(ducked < loud * 75 / 100 && ducked > loud * 65 / 100);
+    snd_vclip_free(&a);
+    snd_vclip_free(&z);
+    snd_vclip_free(&q);
+}
+
 int main(void)
 {
     /* make test는 검사가 띄우는 게임이 소리를 내지 않게 SSP_SOUND=0을 준다. 이 검사는 소리 모듈 자체를 보므로 그 값을
@@ -632,6 +744,7 @@ int main(void)
     test_stereo();
     test_balance();
     test_kinds();
+    test_voice();
     test_pan_toward();
     test_ring();
     test_packets();

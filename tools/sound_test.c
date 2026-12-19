@@ -4,6 +4,7 @@
  *                                   연속 득점처럼 음계를 오르는 소리는 한 단계씩 올려 낸다.
  *                                   마지막에 초파리 날갯소리를 왼쪽에서 오른쪽으로 옮긴다
  *   build/dev/sound_test 이름...    이름의 일부가 맞는 소리만(예: build/dev/sound_test 음식 우승 북), 묶음 이름이면 그 묶음 전부
+ *   build/dev/sound_test voice      목소리 조각(ui/assets/voice/)을 말마다 이름과 길이를 찍으며 차례로 낸다
  * 끝에 내보낸 양(PulseAudio면 서버가 달라고 한 바이트와 보낸 바이트, 바닥남 수)을 찍는다. 자세한 것은 build/logs/sound.log */
 #include "ui/snd.h"
 
@@ -39,8 +40,17 @@ int main(int argc, char **argv)
         return 1;
     }
     nap_ms(300);
+    int voice = 0;
+    for (int a = 1; a < argc; a++) voice |= strcmp(argv[a], "voice") == 0;
+    for (int v = 0; voice && v < SND_V_N; v++) {
+        int ms = snd_voice_ms(v);
+        if (!ms) { printf("%3d. %s \"%s\": 조각 없음 (build/logs/sound.log)\n", v + 1, snd_voice_file(v), snd_voice_text(v)); continue; }
+        printf("%3d. %s \"%s\" (%dms)\n", v + 1, snd_voice_file(v), snd_voice_text(v), ms);
+        snd_say(v, 0.0f, 1.0f, 1.0f, 0);
+        nap_ms(ms + 400);
+    }
     int no = 0;
-    for (int g = 0; g < SND_G_N; g++) {
+    for (int g = 0; g < SND_G_N && !voice; g++) {
         int head = 0;
         for (int k = 0; k < SND_N; k++) {
             if (snd_kind_group(k) != g) continue;
@@ -57,7 +67,7 @@ int main(int argc, char **argv)
             nap_ms(snd_kind_ms(k) + 300);
         }
     }
-    if (argc < 2 || strstr("날갯소리", argv[1])) {
+    if (!voice && (argc < 2 || strstr("날갯소리", argv[1]))) {
         printf("초파리 날갯소리: 왼쪽에서 오른쪽으로 (4초)\n");
         for (int i = 0; i <= 200; i++) {
             float pan = -1.0f + 2.0f * (float)i / 200.0f;
