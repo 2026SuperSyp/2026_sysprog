@@ -8,6 +8,7 @@
  *   c. 추격 도중에 스테이지를 죽인다(kill -9): 판정 없이, 체력을 깎지 않고(3,3) 3D 싸움으로 간다
  *   d. 칸 0만 물리는 가짜 추격(tests/fail_peer.c의 t_bite): 먼저 들어온 P2A는 체력 2, P2B는 3으로 3D 싸움을 한다
  *   e. 모두 물리는 가짜 추격(t_biteall): 모두 체력 2로 3D 싸움을 한다(물려도 탈락하지 않는다)
+ *   d, e 모두: 추격의 점수는 누적 점수에 들어가지 않는다(봇이 추격 판정에서 받은 누적이 마지막 미니게임 판정 때와 같다)
  *   f. 추격 도중에 한 명(P2B)이 나가 돌아오지 않는다: 남은 한 명으로 3D 싸움을 하고 끝까지 간다
  *   모든 경우에 서버가 0으로 끝나고 서버 로그에 메모리 검사 오류가 없고 "보스전 끝"이 있어야 한다
  * 가짜 추격은 검사용 접속자를 build/<빌드>/stage_t_bite, stage_t_biteall 로 복사해 쓰고 끝나면 지운다 */
@@ -121,6 +122,18 @@ static void bot_hp(const char *name, const char *who, int want)
     }
 }
 
+/* 추격 판정에서 봇의 누적 점수가 마지막 미니게임 판정 때와 같아야 한다(chase_gain=0) */
+static void bot_gain0(const char *name, const char *who)
+{
+    char log[256];
+    path_of(log, sizeof log, name, who);
+    if (!scn_has(log, " chase_gain=0 ")) {
+        char *s = scn_lines(log, "^BOT rounds", 0);
+        add(" 봇 %s의 누적 점수에 추격 점수가 들어감(%s)", who, s);
+        free(s);
+    }
+}
+
 static void result(const char *name, const char *desc)
 {
     if (!why[0]) {
@@ -220,7 +233,11 @@ static void case_bite(const char *name, int port, const char *stage_opt, int all
     before(name, "보스전 1페이즈 P2B 님", "보스전 2페이즈(3D 싸움) 시작");
     bot_hp(name, "a", 2);
     bot_hp(name, "b", all ? 2 : 3);
-    result(name, all ? "(모두 물려도 탈락 없이 체력 2로 3D 싸움)" : "(물린 사람만 체력 -1로 3D 싸움)");
+    /* 추격의 점수(가짜 추격: 물리면 50, 안 물리면 100)는 누적 점수에 들어가지 않는다. 결과는 3D 싸움의 체력에만 쓴다 */
+    bot_gain0(name, "a");
+    bot_gain0(name, "b");
+    result(name, all ? "(모두 물려도 탈락 없이 체력 2로 3D 싸움, 추격 점수는 누적에 안 들어감)"
+                     : "(물린 사람만 체력 -1로 3D 싸움, 추격 점수는 누적에 안 들어감)");
 }
 
 /* f. 추격이 시작되자 P2B가 나간다(기다려 주는 시간 0.2초). 판정에서 물린 것으로 치고, 3D 싸움에는 P2A만 들어간다 */

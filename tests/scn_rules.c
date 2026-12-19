@@ -5,7 +5,8 @@
  *     그래서 BOT1은 연장전을 이겨 51점 승, BOT2는 50점 패다
  *  2. 숨은 보너스(core/awards.h): BOT1은 판정 때 퍼펙트 보너스(+10, core/combo.h)를 받아 61점이다. BOT2는 0점 차로 진 판이
  *     하나라 아까워상(+20)을 받아 70점이 되고 BOT1을 앞선다.
- *     봇의 total=과 award=, 랭킹 파일(상을 더한 점수가 들어간다), 서버 로그의 연장전과 아까워상 줄을 본다.
+ *     봇의 total=과 award=(상을 더한 누적 점수), 서버 로그의 연장전과 아까워상 줄을 본다. 봇의 기록은 랭킹 파일에 적지
+ *     않으므로 파일에 봇의 줄이 없어야 한다.
  *     봇과 서버는 0으로 끝나야 한다(60초 한도)
  * 가짜 스테이지는 검사용 접속자를 build/<빌드>/stage_t_tie 로 복사해 쓰고 끝나면 지운다 */
 #include "scn.h"
@@ -85,9 +86,9 @@ int main(int argc, char **argv)
         free(s);
     }
     if (!scn_has(log, "숨은 보너스 아까워상(1) BOT2 +20")) add(" 서버가 아까워상을 BOT2에게 주지 않음");
-    if (!(scn_has(rank, "^BOT2 70 ") && scn_has(rank, "^BOT1 61 "))) {
+    if (scn_count(rank, "^BOT") > 0) {                  /* 봇의 기록은 역대 랭킹 파일에 적지 않는다 */
         char *s = scn_read(rank);
-        add(" 랭킹 파일의 점수가 다름(%s)", s);
+        add(" 랭킹 파일에 봇의 기록이 있음(%s)", s);
         free(s);
     }
 

@@ -3,8 +3,8 @@
  * 다른 빌드를 보려면 SSP_BUILD=build/release 처럼 폴더를 준다(기본 build/dev).
  * 서버는 --fast(기다리지 않고 진행)와 --once(한 판 뒤 종료)로 띄운다. 라운드 뒤에 보스전(1페이즈 추격, 2페이즈 짧은
  * 3D 싸움 --boss=5)도 한다.
- * 보는 것: 봇 둘과 서버가 0으로 끝났는가(셋 다 90초 한도), 랭킹 파일에 BOT1과 BOT2의 줄이 하나씩 있는가,
- *          봇마다 그 둘이 든 역대 순위(top=2)를 받고, 추격 판정에서 3D 싸움의 체력(2나 3)을 받고 3D 싸움을 했는가
+ * 보는 것: 봇 둘과 서버가 0으로 끝났는가(셋 다 90초 한도), 랭킹 파일에 봇(BOT1, BOT2)의 줄이 없는가,
+ *          봇마다 빈 역대 순위(top=0)를 받고, 추격 판정에서 3D 싸움의 체력(2나 3)을 받고 3D 싸움을 했는가
  *          (chase_hp=, boss=1), 서버 로그에 추격 시작, 3D 싸움 시작, "보스전 끝"이 이 차례로 있는가 */
 #include "scn.h"
 
@@ -37,11 +37,11 @@ int main(int argc, char **argv)
 
     int r1 = scn_wait(b1), r2 = scn_wait(b2), rs = scn_wait(sv);
 
-    /* 랭킹 파일에 봇 두 명의 기록이 한 줄씩 있어야 하고, 봇은 그 둘이 든 역대 순위를 받았어야 한다 */
+    /* 봇의 기록은 역대 랭킹 파일에 적지 않는다: 파일에 봇의 줄이 없고, 봇이 받은 역대 순위는 비어 있다(top=0) */
     int rk = 1;
-    if (scn_count(rank, "^BOT1 ") == 1 && scn_count(rank, "^BOT2 ") == 1 &&
-        scn_has(SCN_LOGS "/e2e_bot1.log", " chase_hp=[23] top=2 boss=1$") &&
-        scn_has(SCN_LOGS "/e2e_bot2.log", " chase_hp=[23] top=2 boss=1$"))
+    if (scn_count(rank, "^BOT1 ") <= 0 && scn_count(rank, "^BOT2 ") <= 0 &&      /* 파일이 없으면 -1 */
+        scn_has(SCN_LOGS "/e2e_bot1.log", " chase_hp=[23] top=0 boss=1$") &&
+        scn_has(SCN_LOGS "/e2e_bot2.log", " chase_hp=[23] top=0 boss=1$"))
         rk = 0;
     /* 2라운드 뒤에 보스전을 했어야 한다: 1페이즈 추격, 2페이즈 3D 싸움(5초 길이), 끝의 차례로 */
     int l_chase = scn_line_no(SCN_LOGS "/e2e_server.log", "보스전 1페이즈(초파리 추격) 시작");

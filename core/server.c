@@ -815,14 +815,15 @@ static void send_top(int to)
         if (members[i].in && (to < 0 || i == to)) conn_post(i, members[i].gen, MSG_TOP, 0, &top_now, sizeof top_now, 0);
 }
 
-/* 한 판이 끝났다. 자리에 앉았던 사람의 누적 점수를 파일에 붙이고 새 순위를 모두에게 보낸다. */
+/* 한 판이 끝났다. 자리에 앉았던 사람의 누적 점수를 파일에 붙이고 새 순위를 모두에게 보낸다.
+ * 봇(client --bot)의 기록은 역대 랭킹에 적지 않는다. 데모를 여러 번 하면 역대 순위가 봇으로 찬다 */
 static void save_ranking(void)
 {
     rank_rec_t recs[PROTO_SEATS];
     int n = 0;
     int64_t when = (int64_t)time(NULL);
     for (int s = 0; s < PROTO_SEATS; s++) {
-        if (!seats[s].used) continue;
+        if (!seats[s].used || seats[s].bot) continue;
         memcpy(recs[n].name, seats[s].name, PROTO_NAME_LEN);
         recs[n].score = seats[s].total;
         recs[n].when = when;
@@ -1108,7 +1109,10 @@ static void enter_verdict(void)
             if (seats[s].revived) seats[s].lives = 1;
             else if (!seats[s].passed && seats[s].lives > 0) seats[s].lives--;
         }
-        seats[s].total += seats[s].score;
+        /* 추격의 점수는 누적에 더하지 않는다. 추격의 결과는 3D 싸움의 체력(물렸는가)에만 쓴다. 판정 화면에는 그 판의 점수로
+         * 그대로 보낸다. 도중에 나간 사람(판정 때 접속해 있지 않음)은 진 것이고, 나간 뒤에도 스테이지가 그 칸을 돌려 쌓인
+         * 점수도 누적에 더하지 않는다 */
+        if (!chase_on && seats[s].connected) seats[s].total += seats[s].score;
         if (!chase_on) {
             award_bonus(s);
             award_snap(&seats[s].aw, before, seats[s].total);

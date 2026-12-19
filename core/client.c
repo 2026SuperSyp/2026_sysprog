@@ -2259,6 +2259,7 @@ static int run_bot(int wait_players, int drop_at)
     static const uint16_t boss_keys[] = { 'w', IN_K_LEFT, 'e', 'w', '2', 'e', IN_K_RIGHT, 'W', '3', 'e', '1', ' ', 's', 'r' };
     int frames = 0, sent_ready = 0, sent_start = 0, rounds = 0, last_phase = -1, top_n = -1, boss_seen = 0, boss_n = 0, chase_hp = 0;
     int bonus = 0;                                   /* 판정마다 받은 보너스의 합(누적 점수에 이미 들어 있다) */
+    int last_total = 0, chase_gain = 0;              /* 마지막 미니게임 판정의 누적 점수와, 추격 판정에서 누적이 그보다 는 만큼 */
     awards_msg_t aw = { .n = 0 };                    /* 판 끝의 숨은 보너스(누적 점수에 이미 들어 있다) */
     int64_t verdict_at = 0;                          /* 판정 화면이 뜬 때. 가장 짧았던 판정을 적어 둔다(검사가 본다) */
     int verdict_min = -1;
@@ -2303,10 +2304,16 @@ static int run_bot(int wait_players, int drop_at)
             if (ph.phase == PH_LOBBY) sent_ready = sent_start = 0;
             if (ph.phase == PH_CARD) send_key(' ');          /* 봇은 규칙 설명을 기다리지 않는다(모두 누르면 건너뛴다) */
             if (ph.phase == PH_VERDICT && (ph.flags & PHASE_F_CHASE)) {     /* 보스전 1페이즈의 판정: 3D 싸움에 들고 갈 체력 */
-                if (ph.me >= 0 && ph.me < PROTO_SEATS) chase_hp = ph.lives[ph.me];
+                if (ph.me >= 0 && ph.me < PROTO_SEATS) {
+                    chase_hp = ph.lives[ph.me];
+                    chase_gain = ph.total[ph.me] - last_total;      /* 추격의 점수는 누적에 들어가지 않는다: 0이어야 한다 */
+                }
             } else if (ph.phase == PH_VERDICT) {
                 rounds++;
-                if (ph.me >= 0 && ph.me < PROTO_SEATS) bonus += ph.bonus[ph.me];
+                if (ph.me >= 0 && ph.me < PROTO_SEATS) {
+                    bonus += ph.bonus[ph.me];
+                    last_total = ph.total[ph.me];
+                }
             }
             if (ph.phase == PH_BOSS) boss_seen = 1;
             last_phase = ph.phase;
@@ -2322,8 +2329,9 @@ static int run_bot(int wait_players, int drop_at)
                 if (ph.me >= 0 && ph.me < PROTO_SEATS && ((aw.award[k].winners >> ph.me) & 1)) award += aw.award[k].points;
             /* rounds는 미니게임 판정 수다(보스전 1페이즈의 판정은 세지 않는다). chase_hp는 1페이즈의 판정에서 받은 3D 싸움의
              * 체력(1페이즈를 하지 않았으면 0) */
-            printf("BOT rounds=%d frames=%d verdict=%d me=%d total=%d bonus=%d award=%d chase_hp=%d top=%d boss=%d\n", rounds,
-                   frames, verdict_min, ph.me, ph.me >= 0 ? ph.total[ph.me] : 0, bonus, award, chase_hp, top_n, boss_seen);
+            printf("BOT rounds=%d frames=%d verdict=%d me=%d total=%d bonus=%d award=%d chase_gain=%d chase_hp=%d top=%d boss=%d\n",
+                   rounds, frames, verdict_min, ph.me, ph.me >= 0 ? ph.total[ph.me] : 0, bonus, award, chase_gain, chase_hp, top_n,
+                   boss_seen);
             return (rounds > 0 && frames > 0) ? 0 : 1;
         }
     }
