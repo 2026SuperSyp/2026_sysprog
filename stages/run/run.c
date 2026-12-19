@@ -190,7 +190,8 @@ static int in_air(const runner_t *r)  { int t = tick_no - r->jump_at;  return t 
 static void say(runner_t *r, int m) { r->msg = m; r->msg_until = tick_no + 12; }
 
 /* 지금의 빠르기 배율. 처음 1에서 끝날 때 1 + speed_up까지 고르게 오른다. 참가자와 초파리에 똑같이 곱한다 */
-static float pace(void) { return 1.0f + speed_up * clampf((float)tick_no / (float)(n_ticks > 0 ? n_ticks : 1), 0.0f, 1.0f); }
+static float pace_at(int tk) { return 1.0f + speed_up * clampf((float)tk / (float)(n_ticks > 0 ? n_ticks : 1), 0.0f, 1.0f); }
+static float pace(void) { return pace_at(tick_no); }
 
 /* 초파리가 이 참가자를 앞질러 갔는가. 그러면 초파리는 이 사람을 쫓지 않는다(fly_think가 고르는 기준과 같다) */
 static int passed(const runner_t *r) { return r->z < fz - contact_z; }
@@ -211,7 +212,24 @@ enum { ACT_NONE, ACT_JUMP, ACT_SLIDE, ACT_SIDE };
 typedef struct { int k, act, left, right; float t; int now_t; } cue_t;   /* t: 닿기까지 남은 틱, now_t: 누를 때(닿기 몇 틱 전) */
 
 /* 지금 달리는 빠르기로 닿기까지 남은 틱 */
-static float ticks_to(const runner_t *r, float z) { return (z - r->z) / (run_speed * pace()); }
+/* z에 닿는 틱이 지금부터 몇 틱 뒤인가. run_one이 달리는 그대로(빨라짐, 비틀거림과 끈끈이의 느려짐, 깨끗이 넘겨 번 거리) 한 틱씩 셈한다.
+ * 닿는 틱은 그 틱의 달리기로 z를 넘는 틱이고, 0이면 다음 stage_tick에서 닿는다. 이미 지났으면 음수 */
+static float ticks_to(const runner_t *r, float z)
+{
+    float d = z - r->z, boost = r->z - fz >= gap_cap ? 0.0f : r->boost, run = 0.0f;
+    if (d <= 0.0f) return d / (run_speed * pace());
+    float rate = (pass_gain + streak_gain) / (float)(gain_ticks > 0 ? gain_ticks : 1);
+    for (int t = 0; t < 200; t++) {
+        int tk = tick_no + t;
+        float v = run_speed * pace_at(tk);
+        if (tk <= r->stumble_until) v *= stumble_keep;
+        else if (tk <= r->goo_until) v *= goo_keep;
+        if (boost > 0.0f) { float st = boost < rate ? boost : rate; v += st; boost -= st; }
+        run += v;
+        if (run >= d) return (float)t;
+    }
+    return 200.0f;
+}
 
 /* 내 차선을 막는 가장 가까운 장애물(앞의 둘 가운데). 없으면 act가 ACT_NONE */
 static cue_t cue_for(const runner_t *r)
@@ -222,10 +240,21 @@ static cue_t cue_for(const runner_t *r)
         q.k = k;
         q.t = ticks_to(r, ob[k].z);
         if (ob[k].kind == OB_PILLAR) {
+            /* 옆으로: 열린 차선 가운데 가장 가까운 것(몇 칸 옮기는가). 같으면 그다음 장애물이 막지 않는 쪽만, 둘 다 같으면 양쪽.
+             * 두 칸이면 한 번 옮긴 뒤 차선 옮기기가 끝나야 다시 누를 수 있으므로 그만큼 일찍 "지금"이 된다 */
+            int best = 9, side[2] = { 0, 0 };
+            for (int o = -1; o <= 1; o++) {
+                if (ob[k].lanes & (1 << (o + 1))) continue;
+                int steps = o > r->lane ? o - r->lane : r->lane - o;
+                int next_blocks = k + 1 < n_ob && ob[k + 1].kind == OB_PILLAR && (ob[k + 1].lanes & (1 << (o + 1)));
+                int cost = steps * 2 + next_blocks;
+                if (cost < best) { best = cost; side[0] = side[1] = 0; }
+                if (cost == best) side[o > r->lane] = 1;
+            }
             q.act = ACT_SIDE;
-            q.now_t = 4;
-            for (int o = -1; o <= 1; o++)
-                if (!(ob[k].lanes & (1 << (o + 1)))) { if (o < r->lane) q.left = 1; else if (o > r->lane) q.right = 1; }
+            q.left = side[0];
+            q.right = side[1];
+            q.now_t = 4 + (best / 2 - 1) * lane_ticks;
         } else {
             q.act = ob[k].kind == OB_BEAM ? ACT_SLIDE : ACT_JUMP;
             q.now_t = ob[k].kind == OB_BEAM ? 5 : (jump_ticks + 1) / 2;
