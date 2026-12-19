@@ -32,7 +32,8 @@ typedef struct {
     float z;
     int help;                            /* 1이면 시프봇의 키 안내를 띄운다(H로 켜고 끈다). 시작하기 전에는 이것과 무관하게 띄운다 */
     keycap_press_t keys;                 /* 키 안내가 떠 있는 동안 누른 키. 안내의 자판 그림이 빛난다 */
-    int age_ms;                          /* 보스전 단계에 들어온 뒤 지난 시간(ms). 시프봇이 움직이는 데 쓴다 */
+    int age_ms;                          /* 맵 뽑기(BOSS_SLOT_MS)가 끝난 뒤 지난 시간(ms). 맵 뽑기 동안은 음수다(-BOSS_SLOT_MS부터).
+                                          * 등장 컷과 시프봇이 움직이는 데 쓴다 */
     int phase2;                          /* 1페이즈(초파리 추격)를 거쳐 온 3D 싸움이다. 등장 컷에 "보스전 2페이즈"라고 적는다 */
     int end_ms;                          /* 승패가 난 뒤 지난 시간(ms). 아직이면 음수. 결정타 정지(BOSS_FINISH_MS)와 끝 연출
                                           * (폭죽, 진 화면)에 쓴다 */
@@ -153,5 +154,18 @@ void boss_view_draw_hd(struct image *im, const boss_snap_t *b, const boss_view_t
  * 체력이다. phase2가 1이면(1페이즈 추격을 거쳐 왔다) WARNING 밑의 한 줄을 "보스전 2페이즈"로 쓴다.
  * 글자 칸으로 보낼 때는 boss_view_draw가 따로 만든 컷(draw_warning)을 240x134에 그린다 */
 void boss_view_warning_hd(struct image *im, int age_ms, int hp, int phase2);
+
+/* ---- 맵 뽑기(boss.h의 BOSS_SLOT_MS). 등장 컷 앞에 "결전 장소는?" ----
+ * 세 맵의 카드가 돌림판처럼 세로로 돌다가 점점 느려져 서버가 정한 맵(boss_snap_t의 arena)에 "팡" 하고 멈추고, 맵 이름이
+ * 크게 뜬다. boss_view_slot은 연출이 시작된 뒤 ms에서 돌림판의 자리(카드 단위. 정수이면 그 카드가 가운데에 섰다)다.
+ * 처음엔 빠르고(초당 약 20장) 점점 느려져 BOSS_VIEW_SLOT_STOP_MS에 arena에 멈춘 뒤로는 그대로다(순수 함수).
+ * 가운데의 카드가 바뀔 때마다 북, 멈출 때 쾅(클라이언트). 글자 칸으로 보낼 때는 boss_view_draw가 age_ms < 0일 때 그린다 */
+#define BOSS_VIEW_SLOT_STOP_MS 1900
+#define BOSS_VIEW_SLOT_TURNS   4         /* 멈추기 전에 세 맵을 도는 바퀴 수 */
+float boss_view_slot(int ms, int arena);
+int   boss_view_slot_card(float pos);    /* 가운데에 가장 가까운 카드의 맵(0..BOSS_ARENAS-1) */
+const char *boss_view_arena_name(int arena);
+/* 픽셀 그림에 그린다(boss_view_hd.c). 카드마다 그 맵을 그리는 함수로 작게 그린 한 장을 처음 한 번 만들어 둔다 */
+void boss_view_slot_hd(struct image *im, int ms, int arena);
 
 #endif

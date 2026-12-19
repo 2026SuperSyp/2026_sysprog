@@ -94,8 +94,8 @@
 #define BOSS_WIN_BONUS 100       /* 보스전에서 이기고 살아남은 사람에게 더하는 점수 */
 #define BOSS_END_MS    3000      /* 보스전이 끝난 뒤 결과(이겼다, 졌다)를 보여 주는 시간. 그 뒤에 랭킹으로 간다.
                                     결정타 정지(boss.h의 BOSS_FINISH_MS)는 따로 더한다 */
-#define BOSS_INTRO_MS  7000      /* 보스전을 시작하기 전에 등장 컷(2초, boss_view.h의 BOSS_VIEW_WARN_MS)과 키 안내(5초)를
-                                    보여 주는 시간. 그동안 초파리는 움직이지 않는다 */
+#define BOSS_INTRO_MS  (BOSS_SLOT_MS + 7000)   /* 보스전을 시작하기 전에 맵 뽑기(boss.h의 BOSS_SLOT_MS), 등장 컷(2초,
+                                    boss_view.h의 BOSS_VIEW_WARN_MS), 키 안내(5초)를 보여 주는 시간. 그동안 초파리는 움직이지 않는다 */
 #define BOSS_START_HP  3         /* 보스전에 들어간 사람의 체력. 미니게임에서 남은 기회와 무관하게 모두 같다 */
 
 /* ---- 옵션 ------------------------------------------------------------------ */
@@ -1311,11 +1311,12 @@ static void start_fight(void)
     memset(&st.info, 0, sizeof st.info);
     snprintf(st.info.title, sizeof st.info.title, "보스전");
     fly_score = boss.fly.hp;
-    fprintf(stderr, "서버: 보스전 2페이즈(3D 싸움) 시작 (참가자 %d명, %d틱, 초파리 체력 %d, 참가자 체력 %s)\n",
-            n, boss_cfg.ticks, boss.fly.hp, hp_txt);
+    static const char *const arena_name[BOSS_ARENAS] = { "IT대학 강의실", "일청담 광장", "밤의 실습실" };
+    fprintf(stderr, "서버: 보스전 2페이즈(3D 싸움) 시작 (참가자 %d명, %d틱, 초파리 체력 %d, 맵 %d %s, 참가자 체력 %s)\n",
+            n, boss_cfg.ticks, boss.fly.hp, boss.arena, arena_name[boss.arena], hp_txt);
     phase = PH_BOSS;
-    /* 첫 틱을 BOSS_INTRO_MS 뒤로 미룬다. 그 전에 처음 상태(tick 0)를 보내 두면 클라이언트가 등장 컷과 키 안내를 차례로
-     * 띄운다. 1페이즈의 규칙 설명을 띄우지 않았으면(추격이 없거나 띄우지 못했다) 갈림길("보스전 진출!", GATE_MS)이 그 앞에 온다 */
+    /* 첫 틱을 BOSS_INTRO_MS 뒤로 미룬다. 그 전에 처음 상태(tick 0, 맵 번호가 들었다)를 보내 두면 클라이언트가 맵 뽑기,
+     * 등장 컷, 키 안내를 차례로 띄운다. 1페이즈의 규칙 설명을 띄우지 않았으면(추격이 없거나 띄우지 못했다) 갈림길("보스전 진출!", GATE_MS)이 그 앞에 온다 */
     deadline = now_ms() + (opt.fast ? 100 : (chase_shown ? 0 : GATE_MS) + BOSS_INTRO_MS);
     send_phase();
     boss_send(NULL, NULL);

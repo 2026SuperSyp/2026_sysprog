@@ -419,6 +419,44 @@ static void die(void)
     T_EQ_INT(boss_view_die_ms(&b, 900), -1);
 }
 
+/* 맵 뽑기: 씨앗마다 셋이 고르게 나오고, 같은 씨앗이면 같은 맵이며, 한 판(boss_init 뒤 상태) 안에서 그대로다.
+ * 돌림판은 처음엔 빠르고 점점 느려져 BOSS_VIEW_SLOT_STOP_MS에 서버가 정한 맵에 멈추고, 그 뒤로는 움직이지 않는다 */
+static void slot(void)
+{
+    int n[BOSS_ARENAS] = { 0 };
+    for (uint32_t s = 0; s < 3000; s++) {
+        int a = boss_arena_pick(s);
+        T_CHECK(a >= 0 && a < BOSS_ARENAS);
+        if (a >= 0 && a < BOSS_ARENAS) n[a]++;
+        T_EQ_INT(boss_arena_pick(s), a);
+    }
+    for (int a = 0; a < BOSS_ARENAS; a++) T_CHECK(n[a] > 900 && n[a] < 1100);
+    static boss_state_t st;
+    boss_cfg_t c;
+    boss_snap_t b;
+    boss_cfg_default(&c);
+    boss_init(&st, &c, 1234u ^ 0xB055u, 2, NULL);
+    T_EQ_INT(st.arena, boss_arena_pick(1234u ^ 0xB055u));
+    static const float zr[BRAIN_GROUP_COUNT];
+    for (int t = 0; t < 40; t++) boss_tick(&st, zr);
+    boss_snapshot(&st, &b);
+    T_EQ_INT(b.arena, st.arena);
+    for (int a = 0; a < BOSS_ARENAS; a++) {
+        float last = -1.0f, first_step = boss_view_slot(50, a) - boss_view_slot(0, a);
+        for (int ms = 0; ms <= BOSS_SLOT_MS; ms += 50) {
+            float p = boss_view_slot(ms, a);
+            T_CHECK(p >= last);                                      /* 거꾸로 돌지 않는다 */
+            if (ms > 50 && ms <= BOSS_VIEW_SLOT_STOP_MS) T_CHECK(p - last <= first_step + 1e-4f);   /* 점점 느려진다 */
+            last = p;
+        }
+        T_EQ_INT(boss_view_slot_card(boss_view_slot(BOSS_VIEW_SLOT_STOP_MS, a)), a);
+        T_EQ_INT(boss_view_slot_card(boss_view_slot(BOSS_SLOT_MS, a)), a);
+        T_CHECK(boss_view_slot(BOSS_SLOT_MS, a) == boss_view_slot(BOSS_VIEW_SLOT_STOP_MS, a));
+        T_CHECK(first_step > 0.6f);                                    /* 처음엔 50ms에 한 장 가깝게 넘어간다 */
+    }
+    T_CHECK(BOSS_VIEW_SLOT_STOP_MS < BOSS_SLOT_MS);
+}
+
 int main(void)
 {
     charge();
@@ -430,5 +468,6 @@ int main(void)
     shrink();
     swing();
     die();
+    slot();
     T_DONE();
 }

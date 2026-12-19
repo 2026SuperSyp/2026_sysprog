@@ -7,7 +7,8 @@
  *      끝까지 간다. 서버가 자리를 돌려주었다고 알린다
  *   c. 서버가 기다려 주지 않으면(--rejoin-ms=0) 다시 들어와도 관전자다(me=-1). 남은 사람은 끝까지 간다
  *   d. 보스전 2페이즈(3D 싸움) 도중에 끊겼다가 다시 붙는다(미니게임 60장 + 추격 60장 + 3D 싸움 40장째): 쓰러진 것으로 치지
- *      않고 같은 자리로 끝까지 간다. 다시 붙은 것은 3D 싸움이 시작된 뒤다(서버 로그의 차례)
+ *      않고 같은 자리로 끝까지 간다. 다시 붙은 것은 3D 싸움이 시작된 뒤다(서버 로그의 차례). 다시 붙은 사람도 서버가
+ *      정한 같은 맵을 받는다
  * 경우마다: 남은 봇이 0으로 끝나고 보스전까지 했는가(boss=1), 끊겼던 봇이 0으로 끝나고 "다시 접속했습니다"를 남겼는가,
  * 그 봇의 자리(me=)가 기대한 것인가, 서버가 0으로 끝났는가. 서버와 봇은 60초 한도 */
 #include "scn.h"
@@ -130,6 +131,15 @@ int main(int argc, char **argv)
     int back_at = scn_line_no(L "/rejoin_d_server.log", "DROP 님이 다시 접속했습니다");
     if (!(fight_at && back_at && fight_at < back_at)) {
         printf("실패 rejoin d: 3D 싸움 도중에 다시 붙지 않음(3D 싸움 %d번째 줄, 다시 붙음 %d번째 줄)\n", fight_at, back_at);
+        fail = 1;
+    }
+    /* 다시 붙은 사람도 같은 맵: 서버가 정한 맵 번호를 두 봇이 받았고, 그 밖의 번호는 받지 않았다 */
+    char *fl = scn_lines(L "/rejoin_d_server.log", "3D 싸움) 시작", 1), want_arena[48];
+    const char *mp = fl ? strstr(fl, "맵 ") : NULL;
+    snprintf(want_arena, sizeof want_arena, "^BOT arena=%d arenas=1$", mp ? atoi(mp + strlen("맵 ")) : -1);
+    free(fl);
+    if (!mp || !scn_has(L "/rejoin_d_DROP.log", want_arena) || !scn_has(L "/rejoin_d_STAY.log", want_arena)) {
+        printf("실패 rejoin d: 다시 붙은 사람이 다른 맵을 받음(기대 %s)\n", want_arena);
         fail = 1;
     }
 

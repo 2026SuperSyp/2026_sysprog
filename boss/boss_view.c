@@ -311,11 +311,35 @@ static int shade_of(float d, int n)
     return k < 0 ? 0 : (k >= n ? n - 1 : k);
 }
 
+/* 맵마다의 색(가까운 것부터 먼 것까지). 강의실은 밝은 벽과 나무 책장과 마루, 일청담 광장은 숲과 흰 기둥과 붉은 벽돌과
+ * 하늘, 밤의 실습실은 푸른 벽과 짙은 서버 랙과 밝은 바닥 */
+static const color_t T_WALL[BOSS_ARENAS][CX_SHADES] = {
+    { CX_WALL0, CX_WALL0 + 1, CX_WALL0 + 2, CX_WALL0 + 3, CX_WALL0 + 4, CX_WALL0 + 5, CX_WALL0 + 6 },
+    { C_GREEN, C_GREEN, CX_TEAL, CX_TEAL, C_GRAY2, C_GRAY1, C_GRAY1 },
+    { CX_FLOOR0, CX_FLOOR0 + 1, CX_FLOOR0 + 2, CX_FLOOR0 + 3, CX_FLOOR0 + 4, CX_CEIL0, CX_CEIL0 + 1 },
+};
+static const color_t T_PILL[BOSS_ARENAS][CX_SHADES] = {
+    { CX_PILL0, CX_PILL0 + 1, CX_PILL0 + 2, CX_PILL0 + 3, CX_PILL0 + 4, CX_PILL0 + 5, CX_PILL0 + 6 },
+    { C_WHITE, C_GRAY3, C_GRAY3, C_GRAY2, C_GRAY2, C_GRAY1, C_GRAY1 },
+    { C_GRAY2, C_GRAY2, C_GRAY1, C_GRAY1, CX_SLATE, CX_SLATE, CX_CEIL0 + 1 },
+};
+static const color_t T_FLOOR[BOSS_ARENAS][CX_FLOORS] = {
+    { CX_PILL0 + 1, CX_PILL0 + 2, CX_PILL0 + 3, CX_PILL0 + 4, CX_PILL0 + 5 },
+    { CX_TAN, CX_CLAY, CX_CLAY, C_BROWN, C_BROWN },
+    { CX_WALL0 + 2, CX_WALL0 + 3, CX_WALL0 + 4, CX_WALL0 + 5, CX_WALL0 + 6 },
+};
+static const color_t T_CEIL[BOSS_ARENAS][CX_CEILS] = {
+    { CX_WALL0, CX_WALL0 + 1, CX_WALL0 + 2, CX_WALL0 + 3 },
+    { C_BLUE, C_BLUE, C_CYAN, C_CYAN },
+    { CX_CEIL0, CX_CEIL0 + 1, CX_CEIL0 + 2, CX_CEIL0 + 3 },
+};
+static int arena_now;                                /* 지금 그리는 맵(boss_snap_t의 arena) */
+
 static color_t wall_color(int pillar, int side, float d, int seam)
 {
     int k = shade_of(d, CX_SHADES) + side + (seam ? 1 : 0);      /* 옆면과 칸의 이음매는 한 단계 어둡게 */
     if (k >= CX_SHADES) k = CX_SHADES - 1;
-    return (color_t)((pillar ? CX_PILL0 : CX_WALL0) + k);
+    return pillar ? T_PILL[arena_now][k] : T_WALL[arena_now][k];
 }
 
 static void draw_walls(canvas_t *c, float px, float py, float dx, float dy)
@@ -326,8 +350,8 @@ static void draw_walls(canvas_t *c, float px, float py, float dx, float dy)
     int mid = VY + VH / 2;
     for (int y = VY; y < VY + VH; y++) {
         float d = UNIT * (y < mid ? (BOSS_VIEW_WALL_H - EZ) / (float)(mid - y) : EZ / (float)(y - mid + 1));
-        if (y < mid) ui_rect(c, 0, y, VW, 1, (color_t)(CX_CEIL0 + shade_of(d * 1.3f, CX_CEILS)));
-        else         ui_rect(c, 0, y, VW, 1, (color_t)(CX_FLOOR0 + shade_of(d, CX_FLOORS)));
+        if (y < mid) ui_rect(c, 0, y, VW, 1, T_CEIL[arena_now][shade_of(d * 1.3f, CX_CEILS)]);
+        else         ui_rect(c, 0, y, VW, 1, T_FLOOR[arena_now][shade_of(d, CX_FLOORS)]);
     }
     for (int x = 0; x < VW; x++) {
         float cam = 2.0f * (float)x / (float)VW - 1.0f;
@@ -1044,6 +1068,54 @@ static void draw_warning(canvas_t *c, int age_ms, int hp, int phase2)
     ui_text(c, 184, SCREEN_H - 28, line, C_TEXT);
 }
 
+/* ---- 맵 뽑기 ---- */
+float boss_view_slot(int ms, int arena)
+{
+    float total = (float)(BOSS_VIEW_SLOT_TURNS * BOSS_ARENAS + ((arena % BOSS_ARENAS) + BOSS_ARENAS) % BOSS_ARENAS);
+    float u = ms <= 0 ? 0.0f : (ms >= BOSS_VIEW_SLOT_STOP_MS ? 1.0f : (float)ms / (float)BOSS_VIEW_SLOT_STOP_MS);
+    float k = 1.0f - u;
+    return total * (1.0f - k * k * k);               /* 처음 빠르기가 끝까지의 세 배인 셈이다(점점 느려진다) */
+}
+
+int boss_view_slot_card(float pos)
+{
+    int i = (int)floorf(pos + 0.5f) % BOSS_ARENAS;
+    return i < 0 ? i + BOSS_ARENAS : i;
+}
+
+const char *boss_view_arena_name(int arena)
+{
+    static const char *const name[BOSS_ARENAS] = { "IT대학 강의실", "일청담 광장", "밤의 실습실" };
+    return name[((arena % BOSS_ARENAS) + BOSS_ARENAS) % BOSS_ARENAS];
+}
+
+/* 글자 칸의 맵 뽑기(240x134): 가운데 칸에 맵 이름이 돌다가 멈춘다. 칸의 색은 그 맵의 대표 색 */
+static void draw_slot(canvas_t *c, int ms, int arena)
+{
+    static const color_t card_col[BOSS_ARENAS] = { CX_CLAY, C_GREEN, C_BLUE };
+    float pos = boss_view_slot(ms, arena);
+    int stop = ms >= BOSS_VIEW_SLOT_STOP_MS, ch = 30, cy = SCREEN_H / 2 - ch / 2 + 6;
+    ui_rect(c, 0, 0, SCREEN_W, SCREEN_H, C_BG);
+    const char *title = "결전 장소는?";
+    ui_text(c, (SCREEN_W - ui_text_w(title)) / 2, 14, title, C_YELLOW);
+    for (int k = -1; k <= 1; k++) {                  /* 가운데 카드와 위아래 이웃 */
+        int i = (int)floorf(pos) + k, card = ((i % BOSS_ARENAS) + BOSS_ARENAS) % BOSS_ARENAS;
+        int y = cy + (int)lroundf(((float)i - pos) * (float)(ch + 6));
+        if (y + ch < cy - ch / 2 || y > cy + ch + ch / 2) continue;
+        ui_rect(c, 50, y, SCREEN_W - 100, ch, card_col[card]);
+        const char *nm = boss_view_arena_name(card);
+        ui_text(c, (SCREEN_W - ui_text_w(nm)) / 2, y + ch / 2 - 6, nm, C_WHITE);
+    }
+    ui_rect(c, 0, 0, SCREEN_W, cy - ch / 2 - 4, C_BG);   /* 돌림판의 창 밖은 가린다 */
+    ui_rect(c, 0, cy + ch + ch / 2 + 4, SCREEN_W, SCREEN_H - (cy + ch + ch / 2 + 4), C_BG);
+    ui_text(c, (SCREEN_W - ui_text_w(title)) / 2, 14, title, C_YELLOW);
+    for (int k = 0; k < 2; k++) ui_rect(c, 44, cy - 2 + k * (ch + 2), SCREEN_W - 88, 2, stop ? C_YELLOW : C_GRAY3);
+    if (stop) {
+        const char *nm = boss_view_arena_name(arena);
+        ui_text(c, (SCREEN_W - ui_text_w(nm)) / 2, SCREEN_H - 30, nm, C_YELLOW);
+    }
+}
+
 void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v)
 {
     static canvas_t *card;                           /* 시프봇의 키 안내를 그리는 240x134 */
@@ -1054,18 +1126,22 @@ void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v)
     int hud = scale >= 3 ? 2 : 1;
     if (!have_map) load_map();
     fly_die_ms = boss_view_die_ms(b, v->end_ms);
+    arena_now = b->arena % BOSS_ARENAS;
 
     /* 시프봇의 키 안내는 다른 장면들처럼 240x134 한 장을 화면 크기로 키워 보여 준다. tick 0: 아직 시작하지 않았다 */
     if (b->outcome == BOSS_GOING && (v->help || b->tick == 0)) {
         int warn = b->tick == 0 && !v->help && v->age_ms < BOSS_VIEW_WARN_MS;     /* 처음 2초는 등장 컷 */
+        int slot = warn && v->age_ms < 0;                                           /* 그 앞은 맵 뽑기 */
         if (scale == 1) {
-            if (warn) draw_warning(full, v->age_ms, b->fly.hp, v->phase2);
+            if (slot) draw_slot(full, v->age_ms + BOSS_SLOT_MS, b->arena);
+            else if (warn) draw_warning(full, v->age_ms, b->fly.hp, v->phase2);
             else draw_guide(full, b->tick == 0, v->age_ms, &v->keys);
             return;
         }
         if (!card) card = canvas_new(SCREEN_W, SCREEN_H);
         if (!card) return;
-        if (warn) draw_warning(card, v->age_ms, b->fly.hp, v->phase2);
+        if (slot) draw_slot(card, v->age_ms + BOSS_SLOT_MS, b->arena);
+        else if (warn) draw_warning(card, v->age_ms, b->fly.hp, v->phase2);
         else draw_guide(card, b->tick == 0, v->age_ms, &v->keys);
         canvas_blit_scaled(full, 0, 0, card, scale);
         return;

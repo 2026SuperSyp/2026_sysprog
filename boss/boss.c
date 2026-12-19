@@ -237,12 +237,23 @@ static void event(boss_state_t *s, int kind, int who, float x, float y)
 }
 
 /* ---- 시작과 입력 ----------------------------------------------------------------- */
+/* 씨앗을 고르게 섞어 셋 중 하나를 고른다. 싸움의 난수(rng)와 따로 계산해서 싸움의 흐름은 맵과 무관하다 */
+int boss_arena_pick(uint32_t seed)
+{
+    uint32_t h = seed ^ 0x9E3779B9u;
+    h = (h ^ (h >> 16)) * 0x85EBCA6Bu;
+    h = (h ^ (h >> 13)) * 0xC2B2AE35u;
+    h ^= h >> 16;
+    return (int)(h % BOSS_ARENAS);
+}
+
 void boss_init(boss_state_t *s, const boss_cfg_t *c, uint32_t seed, int n_players, const int lives[])
 {
     static const float start_x[BOSS_PLAYERS] = { 7.5f, 9.0f, 10.5f };
     memset(s, 0, sizeof *s);
     s->cfg = *c;
     stage_rng_seed(&s->rng, seed);
+    s->arena = boss_arena_pick(seed);
     build_map(s);
     if (n_players < 1) n_players = 1;
     if (n_players > BOSS_PLAYERS) n_players = BOSS_PLAYERS;
@@ -979,6 +990,7 @@ void boss_snapshot(const boss_state_t *s, boss_snap_t *o)
     o->ticks_left = (uint16_t)(s->cfg.ticks > s->tick ? s->cfg.ticks - s->tick : 0);
     o->outcome = (uint8_t)s->outcome;
     o->n_players = (uint8_t)s->n_players;
+    o->arena = (uint8_t)s->arena;
     for (int i = 0; i < s->n_players; i++) {
         const boss_player_t *p = &s->p[i];
         o->p[i].x = (int16_t)(p->x * BOSS_FIX);

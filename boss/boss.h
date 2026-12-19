@@ -195,6 +195,7 @@ typedef struct {
     boss_cfg_t    cfg;
     stage_rng_t   rng;
     uint8_t       wall[BOSS_MAP][BOSS_MAP];
+    int           arena;           /* 맵(BOSS_ARENA_*). 모습만 다르고 벽과 상자의 자리는 같다 */
     int           n_players, tick, outcome;
     boss_player_t p[BOSS_PLAYERS];
     boss_fly_t    fly;
@@ -236,9 +237,8 @@ typedef struct {
     struct { int16_t x, y; } proj[BOSS_PROJ];
     struct { int16_t x, y; uint8_t left, pad; } bait[BOSS_BAITS];      /* 놓인 먹이. left: 남은 양(255가 처음) */
     uint8_t n_bait;
-    uint8_t hold;                /* 서버가 싸움을 멈춰 둔 동안의 표시. 0이면 멈추지 않았다. 계산부는 늘 0으로 채운다.
-                                  * 지금 서버는 싸움 도중에 멈추는 일이 없어(보스전 2페이즈가 3D 싸움이다) 늘 0이다.
-                                  * 클라이언트는 0이 아니면 키를 미리 그리지 않는다 */
+    uint8_t arena;               /* 3D 싸움의 맵(BOSS_ARENA_*). boss_init이 판의 씨앗으로 정하고 한 판 내내 그대로다.
+                                  * 예전에는 쓰지 않던 자리(늘 0)라 옛 서버가 보낸 0은 IT대학 강의실이 된다 */
     boss_event_t ev[BOSS_EVENTS];
 } boss_snap_t;
 
@@ -246,6 +246,13 @@ typedef struct {
  * 보내지 않는다. 클라이언트가 그 장면을 BOSS_FINISH_MS 동안 멈춰 보여 준 뒤 결과를 띄우고, 서버는 결과를 보여 주는
  * 시간에 그만큼을 더한다. 시간이 다 되어 끝난 것은 결정타가 아니다 */
 #define BOSS_FINISH_MS    400        /* 결정타 정지(8틱) */
+
+/* 3D 싸움의 맵. 셋 모두 경북대이고 방의 구조(벽과 상자의 자리, 크기)는 같다. 그리는 쪽이 모습만 다르게 칠한다.
+ * 서버가 3D 싸움을 시작할 때 판의 씨앗으로 하나를 정하고(boss_arena_pick), 클라이언트는 등장 컷 앞에 BOSS_SLOT_MS 동안
+ * 돌림판을 돌려 그 맵에 멈춘다. 서버는 그만큼 첫 틱을 늦춘다 */
+enum { BOSS_ARENA_CLASS, BOSS_ARENA_PLAZA, BOSS_ARENA_LAB, BOSS_ARENAS };   /* IT대학 강의실, 일청담 광장, 밤의 실습실 */
+#define BOSS_SLOT_MS      2500
+int boss_arena_pick(uint32_t seed);                       /* 0..BOSS_ARENAS-1. 같은 씨앗이면 늘 같다 */
 
 void boss_cfg_default(boss_cfg_t *c);
 void boss_cfg_load(boss_cfg_t *c, const char *path);    /* 기본값에서 시작해 파일에 있는 것만 바꾼다 */
