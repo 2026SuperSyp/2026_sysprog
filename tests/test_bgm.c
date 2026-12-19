@@ -362,9 +362,68 @@ static void test_threads(void)
     bgm_play(BGM_NONE, 0, 0, 1.0f);
 }
 
+/* 받은 곡(ui/assets/bgm/): 다섯 곡을 읽고, 크기가 합성 곡과 같은 범위이며, 끝에서 되풀이 시작으로 넘어갈 때 튀지 않는다.
+ * 세기를 올리면 조금 커지고, 파일을 쓰지 않으면 합성 곡으로 돌아간다 */
+static void test_files(void)
+{
+    static const int tracks[] = { BGM_TITLE, BGM_FOOD, BGM_WEB, BGM_RUN, BGM_FIGHT };
+    static bgm_t b;
+    static float win[SND_RATE * 2 * 4];
+    bgm_files_use(1);
+    T_EQ_INT(bgm_files_load(), 5);
+    for (size_t k = 0; k < sizeof tracks / sizeof tracks[0]; k++) {
+        int t = tracks[k];
+        T_CHECK(bgm_has_file(t));
+        T_CHECK(bgm_file_title(t) != NULL);
+        uint32_t rate = 0, n = 0, loop = 0;
+        T_CHECK(bgm_file_loop(t, &rate, &n, &loop));
+        T_CHECK(loop > rate * 5 && n > loop + rate * 20);              /* 앞부분 5초 넘게, 되풀이 20초 넘게 */
+        bgm_init(&b);
+        bgm_set(&b, t, BGM_V_FULL, 0, 1.0f);
+        T_CHECK(b.file == 1);
+        render(&b, SEC(6));
+        float pk = peak_of(0, SEC(6)), rm = rms_of(SEC(0.5), SEC(6));
+        if (pk > 0.125f || rm < 0.004f || rm > 0.0325f) printf("  %s: 꼭대기 %.3f, 평균 %.4f\n", bgm_file_title(t), pk, rm);
+        T_CHECK(pk <= 0.125f && rm >= 0.004f && rm <= 0.0325f);
+        /* 끝까지 틀어 되풀이 시작으로 넘어가는 앞뒤 0.1초의 이웃 차가 그 둘레(앞 1.9초, 뒤 0.9초)의 이웃 차보다 크지 않다 */
+        long until = (long)((double)n / rate * SND_RATE);              /* 넘어가는 때(출력 표본) */
+        long done = SEC(6);
+        while (done < until - SEC(2)) {
+            int c = until - SEC(2) - done > SND_RATE ? SND_RATE : (int)(until - SEC(2) - done);
+            render(&b, c);
+            done += c;
+        }
+        memset(win, 0, sizeof win);
+        bgm_render(&b, win, SEC(3));
+        float before = 0.0f, seam = 0.0f;
+        for (int i = 1; i < SEC(3); i++) {
+            float d = fmaxf(fabsf(win[i * 2] - win[i * 2 - 2]), fabsf(win[i * 2 + 1] - win[i * 2 - 1]));
+            if (i < SEC(1.9) || i >= SEC(2.1)) before = fmaxf(before, d);
+            else if (i < SEC(2.1)) seam = fmaxf(seam, d);
+        }
+        T_CHECK(b.fpos > loop && b.fpos < loop + rate * 2);             /* 되풀이 시작으로 넘어갔다 */
+        if (seam > before * 1.05f) printf("  %s: 이음매 %.4f, 그 앞 %.4f\n", bgm_file_title(t), seam, before);
+        T_CHECK(seam <= before * 1.05f);
+        /* 세기: 조금 커진다. 규칙 카드는 작아진다 */
+        bgm_set(&b, t, BGM_V_FULL, 2, 1.0f);
+        T_CHECK(b.fvol_to > 1.0f && b.track == t);
+        bgm_set(&b, t, BGM_V_SOFT, 0, 1.0f);
+        T_CHECK(b.fvol_to < 1.0f && b.track == t);
+    }
+    bgm_files_use(0);
+    T_CHECK(!bgm_has_file(BGM_FIGHT));
+    bgm_init(&b);
+    bgm_set(&b, BGM_FIGHT, BGM_V_FULL, 0, 1.0f);
+    T_CHECK(b.file == 0);
+    render(&b, SEC(1));
+    T_CHECK(rms_of(SEC(0.3), SEC(1)) > 0.004f);                         /* 합성 곡이 난다 */
+    bgm_files_use(1);
+}
+
 int main(void)
 {
     printf("배경 음악\n");
+    bgm_files_use(0);                                /* 아래 합성 곡의 검사는 받은 곡 없이 */
     test_table();
     test_play();
     test_switch();
@@ -372,5 +431,6 @@ int main(void)
     test_off();
     test_pick();
     test_threads();
+    test_files();
     T_DONE();
 }

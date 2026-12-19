@@ -54,14 +54,17 @@ static int play_bgm(int n, char **names)
     for (int t = 1; t < BGM_N; t++) {
         bgm_info_t in = bgm_info(t);
         int pick = n == 0;
-        for (int a = 0; a < n; a++) if (strstr(in.name, names[a]) || strstr(in.where, names[a])) pick = 1;
+        const char *ft = bgm_file_title(t);
+        for (int a = 0; a < n; a++)
+            if (strstr(in.name, names[a]) || strstr(in.where, names[a]) || (ft && strstr(ft, names[a]))) pick = 1;
         if (!pick) continue;
         any = 1;
         char meter[16];
         if (in.spb == 3) snprintf(meter, sizeof meter, "%d/8", in.beats * 3);   /* 한 박을 셋으로: 6/8, 12/8(셔플) */
         else snprintf(meter, sizeof meter, "%d/4", in.beats);
-        printf("%2d. %s  [%s]  %s박자, 한 박 %d BPM, %s, %d마디\n    %s\n", t, in.name, in.where, meter, in.bpm,
-               bgm_key_name(in.key), in.bars, in.mood);
+        if (ft) printf("%2d. 받은 곡 %s  [%s]\n", t, ft, in.where);
+        else printf("%2d. %s  [%s]  %s박자, 한 박 %d BPM, %s, %d마디\n    %s\n", t, in.name, in.where, meter, in.bpm,
+                    bgm_key_name(in.key), in.bars, in.mood);
         bgm_play(t, BGM_V_FULL, 0, 1.0f);
         if (n == 0) { nap_ms(8000); continue; }
         nap_ms(12000);
@@ -85,9 +88,11 @@ static void put16(FILE *f, uint16_t v) { fputc(v & 255, f); fputc(v >> 8, f); }
 static int write_wav(const char *path, const char *name, double sec)
 {
     int track = 0;
+    bgm_setup(1);                                    /* 받은 곡(ui/assets/bgm/)을 읽는다 */
     for (int t = 1; t < BGM_N && !track; t++) {
         bgm_info_t in = bgm_info(t);
-        if (strstr(in.name, name) || strstr(in.where, name)) track = t;
+        const char *ft = bgm_file_title(t);
+        if (strstr(in.name, name) || strstr(in.where, name) || (ft && strstr(ft, name))) track = t;
     }
     if (!track) { printf("그런 곡이 없습니다: %s\n", name); return 1; }
     FILE *f = fopen(path, "wb");
@@ -117,7 +122,8 @@ static int write_wav(const char *path, const char *name, double sec)
     clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t1);
     fclose(f);
     double cpu = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
-    printf("%s: %s %.0f초 (CPU %.3f초, 곡 길이의 %.2f%%)\n", path, bgm_info(track).name, sec, cpu, cpu / sec * 100.0);
+    const char *ft = bgm_file_title(track);
+    printf("%s: %s %.0f초 (CPU %.3f초, 곡 길이의 %.2f%%)\n", path, ft ? ft : bgm_info(track).name, sec, cpu, cpu / sec * 100.0);
     return 0;
 }
 

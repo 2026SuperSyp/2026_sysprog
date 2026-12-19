@@ -26,7 +26,11 @@
  * 흔들리게 한다. 음마다 짧게 올라오고 줄어들어 머물다가 뗄 때 0으로 내려가며, 다음 음은 지금 음량에서 이어 올라가므로
  * 뚝 끊기는 튐이 없다.
  * 상태는 bgm_t 하나에 다 있다. 소리 스레드가 하나를 쓰고(bgm_add), 검사는 따로 만들어 본다. 게임 쪽에서 오는 것은 원자 값
- * 하나(요청)뿐이다. */
+ * 하나(요청)뿐이다.
+ *
+ * 받은 곡: 로비, 음식 골라 먹기, 거미줄 탈출, 추격, 3D 싸움은 OpenGameArt에서 받은 곡(ui/assets/bgm/, 출처와 라이선스는 그
+ * 폴더의 SOURCE.txt)을 튼다. 시작할 때 한 번 읽어 4비트 ADPCM 그대로 메모리에 두고, 틀 때는 표본마다 하나씩 풀어 44100으로
+ * 곧게 이어 늘린다(디스크를 읽지 않는다). 파일이 없으면 그 장면은 아래 합성 곡으로 돌아간다. */
 #include "ui/bgm.h"
 #include "ui/snd.h"
 
@@ -36,6 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define TWO_PI   6.283185307179586
 #define MAXSTEPS 256                 /* 한 곡의 칸 수 상한(16마디 x 16칸) */
@@ -540,8 +545,156 @@ const char *bgm_key_name(int key)
     return key < 12 ? maj[key] : min[key - 12];
 }
 
+/* ---- 받은 곡 ---- */
+#define FILE_XF   0.3                /* 되풀이 이음매에서 겹쳐 잇는 길이(초) */
+#define FILE_GAIN 0.13f              /* 받은 곡의 음량(파일은 실효 크기 0.12로 맞춰 두었다). 합성 곡과 비슷한 크기 */
+
+static const struct { int track; const char *file, *title; } FILE_MAP[] = {
+    { BGM_TITLE, "lobby", "Summer Sunday - celestialghost8 (CC0)" },
+    { BGM_FOOD,  "food",  "Jump and Run (8-bit) - bart (CC-BY 3.0)" },
+    { BGM_WEB,   "web",   "Backup Plan - Zane Little Music (CC0)" },
+    { BGM_RUN,   "chase", "Space Dimensions (8bit/Retro Version) - Matthew Pablo (CC-BY 3.0)" },
+    { BGM_FIGHT, "fight", "Space Boss Battle Theme - Matthew Pablo (CC-BY 3.0)" },
+};
+typedef struct {
+    uint8_t *data;                   /* ADPCM 바이트(머리 다음부터) */
+    uint32_t rate, n, loop, xf;      /* 표본율, 표본 수, 되풀이 시작, 겹쳐 잇는 표본 수 */
+    int pred0, idx0, predl, idxl;    /* 처음과 되풀이 시작의 풀기 상태 */
+    int16_t *tail;                   /* 끝의 xf표본: 끝과 되풀이 시작 바로 앞을 겹쳐 이은 것 */
+    const char *title;
+} file_t;
+static file_t FILES[BGM_N];
+static atomic_int FILES_READY, FILES_USE = 1;
+static const int ADPCM_STEP[89] = { 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80,
+    88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060,
+    1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630,
+    9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767 };
+static const int ADPCM_IDX[16] = { -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
+
+/* 표본 i 하나를 푼다(pred, idx를 옮긴다) */
+static int adpcm_next(const uint8_t *d, uint32_t i, int *pred, int *idx)
+{
+    int code = (d[i >> 1] >> ((i & 1) * 4)) & 15, step = ADPCM_STEP[*idx], dq = step >> 3;
+    if (code & 4) dq += step;
+    if (code & 2) dq += step >> 1;
+    if (code & 1) dq += step >> 2;
+    int p = *pred + ((code & 8) ? -dq : dq);
+    *pred = p > 32767 ? 32767 : p < -32768 ? -32768 : p;
+    int k = *idx + ADPCM_IDX[code];
+    *idx = k < 0 ? 0 : k > 88 ? 88 : k;
+    return *pred;
+}
+
+static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+/* 파일 하나를 읽어 f를 채운다. 0이면 됐다 */
+static int file_read(const char *path, file_t *f)
+{
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return -1;
+    uint8_t h[20];
+    if (fread(h, 1, sizeof h, fp) != sizeof h || memcmp(h, "SSPM", 4) != 0) { fclose(fp); return -1; }
+    uint32_t rate = le32(h + 4), n = le32(h + 8), loop = le32(h + 12), xf = (uint32_t)(FILE_XF * rate);
+    if (rate < 8000 || rate > 48000 || n < rate * 4 || n > rate * 600u || loop < xf || loop + xf * 2 > n) { fclose(fp); return -1; }
+    size_t bytes = (n + 1) / 2;
+    uint8_t *d = malloc(bytes);
+    int16_t *pcm = malloc((size_t)n * sizeof(int16_t));
+    int16_t *tail = malloc((size_t)xf * sizeof(int16_t));
+    if (!d || !pcm || !tail || fread(d, 1, bytes, fp) != bytes) { fclose(fp); free(d); free(pcm); free(tail); return -1; }
+    fclose(fp);
+    /* 한 번 끝까지 풀어 되풀이 시작의 상태를 알아 두고, 끝의 xf표본을 되풀이 시작 바로 앞과 겹쳐 잇는다 */
+    int pred = (int16_t)(h[16] | h[17] << 8), idx = h[18] > 88 ? 88 : h[18];
+    f->pred0 = pred;
+    f->idx0 = idx;
+    for (uint32_t i = 0; i < n; i++) {
+        if (i == loop) { f->predl = pred; f->idxl = idx; }
+        pcm[i] = (int16_t)adpcm_next(d, i, &pred, &idx);
+    }
+    for (uint32_t i = 0; i < xf; i++) {
+        double t = (i + 0.5) / xf;
+        double v = pcm[n - xf + i] * (1.0 - t) + pcm[loop - xf + i] * t;   /* 고른 구간은 서로 닮아서 곧은 넘김이 크기를 지킨다 */
+        tail[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : lrint(v));
+    }
+    free(pcm);
+    f->data = d;
+    f->tail = tail;
+    f->rate = rate;
+    f->n = n;
+    f->loop = loop;
+    f->xf = xf;
+    return 0;
+}
+
+int bgm_files_load(void)
+{
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    int got = 0;
+    if (atomic_load(&FILES_READY)) {
+        for (int t = 0; t < BGM_N; t++) got += FILES[t].data != NULL;
+        pthread_mutex_unlock(&mu);
+        return got;
+    }
+    char exe[1024], base[1100] = "", path[1200];
+    ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (k > 0) {
+        exe[k] = '\0';
+        char *slash = strrchr(exe, '/');
+        if (slash) { *slash = '\0'; snprintf(base, sizeof base, "%s/../../", exe); }
+    }
+    for (size_t i = 0; i < sizeof FILE_MAP / sizeof FILE_MAP[0]; i++) {
+        file_t *f = &FILES[FILE_MAP[i].track];
+        snprintf(path, sizeof path, "ui/assets/bgm/%s.bgm", FILE_MAP[i].file);
+        int r = file_read(path, f);
+        if (r != 0 && base[0]) {
+            snprintf(path, sizeof path, "%sui/assets/bgm/%s.bgm", base, FILE_MAP[i].file);
+            r = file_read(path, f);
+        }
+        if (r == 0) { f->title = FILE_MAP[i].title; got++; }
+    }
+    atomic_store_explicit(&FILES_READY, 1, memory_order_release);   /* 소리 스레드는 이 뒤로만 FILES를 본다 */
+    pthread_mutex_unlock(&mu);
+    return got;
+}
+
+void bgm_files_use(int on)
+{
+    atomic_store(&FILES_USE, on ? 1 : 0);
+}
+
+int bgm_has_file(int track)
+{
+    return track > BGM_NONE && track < BGM_N && atomic_load_explicit(&FILES_READY, memory_order_acquire) &&
+           atomic_load(&FILES_USE) && FILES[track].data != NULL;
+}
+
+const char *bgm_file_title(int track)
+{
+    return bgm_has_file(track) ? FILES[track].title : NULL;
+}
+
+int bgm_file_loop(int track, uint32_t *rate, uint32_t *n, uint32_t *loop)
+{
+    if (!bgm_has_file(track)) return 0;
+    if (rate) *rate = FILES[track].rate;
+    if (n) *n = FILES[track].n;
+    if (loop) *loop = FILES[track].loop;
+    return 1;
+}
+
+/* 받은 곡의 다음 표본(-1~1). 끝의 겹쳐 이은 곳은 미리 만든 것을, 끝에 닿으면 되풀이 시작으로 */
+static float file_next(bgm_t *b, const file_t *f)
+{
+    if (b->fpos >= f->n) { b->fpos = f->loop; b->fpred = f->predl; b->fidx = f->idxl; }
+    int v;
+    if (b->fpos >= f->n - f->xf) v = f->tail[b->fpos - (f->n - f->xf)];
+    else v = adpcm_next(f->data, b->fpos, &b->fpred, &b->fidx);
+    b->fpos++;
+    return (float)v / 32768.0f;
+}
+
 /* ---- 연주기 ---- */
-#define REL_S    (1.0f / (0.040f * SND_RATE))       /* 떼기: 40ms에 1에서 0으로 */
+#define REL_S   (1.0f / (0.040f * SND_RATE))       /* 떼기: 40ms에 1에서 0으로 */
 #define FADE_OUT (1.0f / (0.12f * SND_RATE))
 #define FADE_IN  (1.0f / (0.15f * SND_RATE))
 #define MIX_K    (1.0f / (0.06f * SND_RATE))        /* 갈래 음량을 옮기는 빠르기(약 60ms) */
@@ -568,6 +721,8 @@ static void targets(bgm_t *b)
     m[BGM_MIX_OCT] = extra ? 1.0f : 0.0f;
     m[BGM_MIX_HATS] = extra ? 1.0f : 0.0f;
     if (b->var == BGM_V_FULL && b->level >= 2) b->tempo_to *= BGM_FAST;
+    /* 받은 곡: 조가 맞지 않는 합성 겹은 얹지 않고 음량만. 규칙 카드와 카운트다운은 낮게, 고조(세기 1, 2)는 조금 크게 */
+    b->fvol_to = b->var == BGM_V_SOFT ? 0.6f : b->var == BGM_V_PULSE ? 0.45f : b->level >= 2 ? 1.15f : b->level == 1 ? 1.1f : 1.0f;
 }
 
 void bgm_init(bgm_t *b)
@@ -597,6 +752,15 @@ static void silence(bgm_t *b)
     b->echo_i = 0;
     b->pos = 0.0;
     b->step = -1;
+    b->file = bgm_has_file(b->track);                /* 받은 곡은 처음부터 */
+    if (b->file) {
+        b->fpos = 0;
+        b->fpred = FILES[b->track].pred0;
+        b->fidx = FILES[b->track].idx0;
+        b->fph = 0.0;
+        b->fprev = b->fcur = 0.0f;
+        b->fvol = b->fvol_to;
+    }
     if (b->track > BGM_NONE && b->track < BGM_N) {
         const song_t *sg = &SONGS[b->track];
         double d = step_samples(sg) / (b->tempo_to > 0.1f ? b->tempo_to : 1.0f) * (sg->spb == 3 ? 2.0 : 3.0);
@@ -872,6 +1036,21 @@ void bgm_render(bgm_t *b, float *out, int frames)
         float dg = b->gain_to - b->gain;
         b->gain += dg > GAIN_K ? GAIN_K : dg < -GAIN_K ? -GAIN_K : dg;
         b->tempo += (b->tempo_to - b->tempo) * TEMPO_K;
+        if (b->file) {                               /* 받은 곡: 풀어서 44100으로 곧게 이어 늘린다 */
+            const file_t *fl = &FILES[b->track];
+            float dv = b->fvol_to - b->fvol;
+            b->fvol += dv > MIX_K ? MIX_K : dv < -MIX_K ? -MIX_K : dv;
+            b->fph += (double)fl->rate / SND_RATE;
+            while (b->fph >= 1.0) { b->fph -= 1.0; b->fprev = b->fcur; b->fcur = file_next(b, fl); }
+            float s = (b->fprev + (b->fcur - b->fprev) * (float)b->fph) * FILE_GAIN * b->fvol * b->gain * b->fade;
+            out[f * 2] += s;
+            out[f * 2 + 1] += s;
+            b->pos += b->tempo / step_samples(sg);   /* 칸 자리도 센다(검사가 본다. 합성 곡으로 돌아가도 어긋나지 않게) */
+            if (b->pos >= n) b->pos -= n;
+            b->step = (int)b->pos;
+            b->frames++;
+            continue;
+        }
         int st = (int)b->pos;
         if (st != b->step) { b->step = st; trigger(b, st); }
         b->pos += b->tempo / step_samples(sg);
@@ -911,6 +1090,7 @@ void bgm_setup(int on)
 {
     const char *e = getenv("SSP_MUSIC");
     if (e && (strcmp(e, "0") == 0 || strcmp(e, "off") == 0)) on = 0;
+    if (on) bgm_files_load();                        /* 받은 곡은 여기서 한 번 읽는다(트는 동안 디스크를 읽지 않는다) */
     atomic_store(&ENABLED, on ? 1 : 0);
 }
 
