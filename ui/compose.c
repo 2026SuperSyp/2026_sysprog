@@ -242,25 +242,43 @@ static int pane_note(canvas_t *c, int y, const char *s, color_t col)
 #define JUDGE_TICKS 12        /* 판정 한 마디가 떠 있는 틱(0.6초) */
 #define JUDGE_Y     34        /* 판정 한 마디가 처음 뜨는 높이(내 칸의 위에서부터). 위쪽의 안내 줄들 아래다 */
 
+static color_t combo_color(int combo);
+
+/* 검은 테두리를 두른 글 한 줄(가로 가운데 cx, 위 y) */
+static void outlined(canvas_t *c, int cx, int y, const char *s, color_t ink)
+{
+    int x = cx - ui_text_w(s) / 2;
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+            if (dx || dy) ui_text(c, x + dx, y + dy, s, C_BLACK);
+    ui_text(c, x, y, s, ink);
+}
+
 /* 판정 한 마디: 내 칸의 위쪽 가운데에 튀어나왔다가 떠오르며 사라진다. 처음 2틱은 두 배로 크게, 그 뒤는 보통 크기로
- * 검은 테두리를 둘러 쓴다(게임 그림 위에서도 읽힌다). 칸 안을 잠깐 가리므로 짧게만 띄운다 */
+ * 검은 테두리를 둘러 쓴다(게임 그림 위에서도 읽힌다). 칸 안을 잠깐 가리므로 짧게만 띄운다.
+ * 콤보가 2 이상이면 그 바로 밑에 "콤보 xN"을 같이 띄우고 같이 거둔다(픽셀 그림 화면의 도장 곁 콤보와 같은 뜻. 숫자는 아래 띠의
+ * 딱지와 같은 그 틱의 콤보) */
 static void draw_judge(canvas_t *c, const juice_view_t *j)
 {
     static const char *const word[] = { "", "PERFECT", "좋아!", "아슬!" };     /* PERFECT는 두 배로 키워도 칸에 들어가게 느낌표를 뺀다 */
     static const color_t col[] = { C_TEXT, C_YELLOW, C_GOOD, C_ORANGE };
     if (j->judge <= JUDGE_NONE || j->judge > JUDGE_CLOSE || j->judge_age >= JUDGE_TICKS) return;
     const char *s = word[j->judge];
-    int cx = ME_X + PANE_W / 2, a = j->judge_age;
+    int cx = ME_X + PANE_W / 2, a = j->judge_age, below;
     color_t ink = a >= JUDGE_TICKS - 3 ? C_GRAY3 : col[j->judge];          /* 사라지기 직전에는 흐리게 */
     if (a < 2 && compose_shout(NULL, 0, 0, PANE_W - 4, s, ink) <= 2 * UI_KFONT_H + 4) {
         compose_shout(c, cx, TOP_H + JUDGE_Y - 6, PANE_W - 4, s, ink);
-        return;
+        below = TOP_H + JUDGE_Y - 6 + 2 * UI_KFONT_H + 6;
+    } else {
+        int y = TOP_H + JUDGE_Y - (a - 2) / 2;
+        outlined(c, cx, y, s, ink);
+        below = y + UI_KFONT_H + 2;
     }
-    int w = ui_text_w(s), x = cx - w / 2, y = TOP_H + JUDGE_Y - (a - 2) / 2;
-    for (int dy = -1; dy <= 1; dy++)
-        for (int dx = -1; dx <= 1; dx++)
-            if (dx || dy) ui_text(c, x + dx, y + dy, s, C_BLACK);
-    ui_text(c, x, y, s, ink);
+    if (j->combo >= 2) {
+        char buf[24];
+        snprintf(buf, sizeof buf, "콤보 x%d", j->combo);
+        outlined(c, cx, below, buf, a >= JUDGE_TICKS - 3 ? C_GRAY3 : (a < 2 ? C_WHITE : combo_color(j->combo)));
+    }
 }
 
 static const color_t rainbow[] = { C_RED, C_ORANGE, C_YELLOW, C_GREEN, C_CYAN, C_BLUE, C_PURPLE, C_PINK };

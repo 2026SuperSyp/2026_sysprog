@@ -22,8 +22,10 @@
 #include "ui/brain_fx.h"
 #include "brain.h"
 #include "stage.h"
+#include "core/combo.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -476,6 +478,9 @@ static struct {
     int judge_tick;                      /* 마지막으로 본 판정 한 마디의 틱 */
     int band[FXP_SUBJECTS];              /* 지금 도장의 띠(칸의 위에서부터). 찍힐 때 정한다 */
     int no_stamp[FXP_SUBJECTS];          /* 지금 연출은 도장 없이(스테이지가 맞은 몸 옆에 제 글을 쓴다) */
+    int place[FXP_SUBJECTS];             /* 도장 곁 콤보 줄의 자리(FXP_COMBO_*). 찍힐 때 정한다 */
+    int combo, combo_bump;               /* 이 틱의 내 콤보(위 띠의 딱지와 같은 값)와 숫자가 막 올랐는지 */
+    int notice_y0, notice_y1, notice_tick;   /* 판 전체의 알림이 초파리 칸에 쓴 줄과 그 틱 */
     int wing;                            /* 이 판의 내 칸에서 날개 단 사람(플래핑 플라이)을 보았다 */
     uint32_t hist[FXP_SUBJECTS][PANE_H]; /* 줄마다 최근 32틱에 바빴는지(fxp_rows_note) */
 } S;
@@ -496,7 +501,8 @@ static void reset_subject(int s)
 
 void fx_pane_reset(void)
 {
-    for (int s = 0; s < FXP_SUBJECTS; s++) { reset_subject(s); S.has_prev[s] = 0; S.no_stamp[s] = 0; }
+    for (int s = 0; s < FXP_SUBJECTS; s++) { reset_subject(s); S.has_prev[s] = 0; S.no_stamp[s] = 0; S.place[s] = FXP_COMBO_OFF; }
+    S.notice_tick = NEVER;
     S.wing = 0;
     memset(S.hist, 0, sizeof S.hist);
     fxp_sym_reset(&S.sym);
@@ -574,6 +580,101 @@ int fxp_band_pick(const uint32_t hist[], int subject, int good, int lo)
     return best >= 0 ? best : (lo > cand[0] ? lo : cand[0]);
 }
 
+/* ---- 도장 곁의 콤보 ---- */
+void fxp_band_rows_combo(int band, int good, int place, int *y0, int *y1)
+{
+    fxp_band_rows(band, good, y0, y1);
+    if (good && place == FXP_COMBO_BELOW) *y1 += FXP_COMBO_H;
+}
+
+/* 줄 [y0, y1]과 그 둘레의 바쁜 줄 수. 둘레는 BAND_MARGIN보다 두 줄 넓다: 글자의 맨 위와 맨 아래 몇 줄은 색이 덜 바뀌어
+ * 바쁜 줄로 잡히지 않는다(콤보 줄은 스테이지의 글에 붙지 않아야 한다) */
+#define COMBO_MARGIN (BAND_MARGIN + 2)
+static int rows_busy(const uint32_t hist[], int y0, int y1)
+{
+    int n = 0;
+    for (int y = y0 - COMBO_MARGIN; y <= y1 + COMBO_MARGIN; y++)
+        if (y >= 0 && y < PANE_H) n += row_taken(hist[y]);
+    return n;
+}
+
+int fxp_band_pick_combo(const uint32_t hist[], int good, int lo, int side_ok, int *place)
+{
+    *place = FXP_COMBO_OFF;
+    if (!good) return fxp_band_pick(hist, FXP_ME, good, lo);
+    int n = (int)(sizeof CAND_ME / sizeof CAND_ME[0]), best = -1, best_cost = 1 << 30, best_place = FXP_COMBO_OFF;
+    for (int i = 0; i < n; i++) {
+        if (CAND_ME[i] < lo) continue;
+        for (int pl = FXP_COMBO_BELOW; pl <= FXP_COMBO_SIDE; pl++) {
+            int y0, y1;
+            if (pl == FXP_COMBO_SIDE && !side_ok) continue;
+            fxp_band_rows_combo(CAND_ME[i], 1, pl, &y0, &y1);
+            if (y0 < 0 || y1 >= PANE_H) continue;
+            /* fxp_band_pick과 같은 값(바쁜 줄 하나는 후보 세 칸). 옆은 두 칸 뒤로 가는 값: 밑을 먼저 */
+            int cost = rows_busy(hist, y0, y1) * 3 + i + (pl == FXP_COMBO_SIDE ? 2 : 0);
+            if (cost >= best_cost) continue;
+            best = CAND_ME[i];
+            best_cost = cost;
+            best_place = pl;
+        }
+    }
+    if (best < 0) return fxp_band_pick(hist, FXP_ME, good, lo);
+    *place = best_place;
+    return best;
+}
+
+int fxp_combo_side_ok(int tw, int cw) { return tw + FXP_COMBO_GAP + cw <= PANE_W - 6; }   /* 양쪽 반짝임 세 칸씩 */
+
+int fxp_stamp_left(int tw, int cw, int place)
+{
+    if (place == FXP_COMBO_SIDE) {
+        int l = (PANE_W - (tw + FXP_COMBO_GAP + cw)) / 2;
+        return l < 3 ? 3 : l;
+    }
+    int l = PANE_W / 2 - tw / 2;
+    if (l + tw > PANE_W - 1) l = PANE_W - 1 - tw;
+    return l < 1 ? 1 : l;
+}
+
+void fxp_combo_xy(int tx0, int sy, int tw, int cw, int place, int *x, int *y)
+{
+    int th = pf_cap() + 2;
+    if (place == FXP_COMBO_SIDE) {
+        *x = tx0 + tw + FXP_COMBO_GAP;
+        *y = sy + (th - FXP_COMBO_H) / 2 + 1;
+    } else {                                             /* 밑: 도장의 그림자(PERFECT는 두 칸) 바로 밑 가운데 */
+        *x = tx0 + (tw - cw) / 2;
+        *y = sy + th + 2;
+    }
+}
+
+/* ---- 판 전체의 알림의 줄(초파리 칸) ---- */
+static const int CAND_NOTE[] = { FXP_NOTICE_Y, 46, 22, 58, 70, 82, 16 };
+
+int fxp_notice_pick(const uint32_t hist[], int h, const int ban[][2], int nb)
+{
+    int n = (int)(sizeof CAND_NOTE / sizeof CAND_NOTE[0]), best = -1, best_cost = 1 << 30;
+    for (int i = 0; i < n; i++) {
+        int y = CAND_NOTE[i], busy = 0, hit = 0;
+        if (y < 0 || y + h > PANE_H) continue;
+        for (int r = y - 1; r <= y + h; r++)
+            if (r >= 0 && r < PANE_H) busy += row_taken(hist[r]);
+        for (int k = 0; k < nb; k++) hit += y <= ban[k][1] + 1 && ban[k][0] <= y + h;
+        int cost = (busy + 40 * hit) * 3 + i;            /* 피할 것(초파리)에 걸치는 것이 바쁜 줄보다 훨씬 나쁘다 */
+        if (cost < best_cost) { best = y; best_cost = cost; }
+    }
+    return best >= 0 ? best : FXP_NOTICE_Y;
+}
+
+/* 도장 글자(윤곽선까지)의 너비와 콤보 줄의 너비(두 자리 숫자까지 잡은 것: 숫자가 늘어도 도장이 옆으로 뛰지 않는다) */
+static int word_w(int word)
+{
+    pf_ink_t k = { PAPER, PAPER, INK, SHADE, 1, 1 };
+    return px_text(NULL, 0, 0, fxp_word_text(word), &k);
+}
+
+static int combo_w_max(void) { return (int)ceilf(tx_w(FXP_COMBO_SIZE, "콤보 x88")); }
+
 /* 사건에 맞춰 알갱이, 의성어, 자국을 낸다. t는 대상(못 찾았으면 found가 0이고 도장 자리에서 터뜨린다) */
 static void start_parts(int s, const fxp_event_t *e, const fxp_target_t *t, int tick, const hud_t *h, const canvas_t *clean)
 {
@@ -609,7 +710,7 @@ static void start_parts(int s, const fxp_event_t *e, const fxp_target_t *t, int 
         /* 도장과 다른 줄에: 도장의 띠와 (내 칸이면) 탈락 뒤에 뜨는 부활 안내를 피해 그 아래로(없으면 위로) */
         fxq_rows_t ban[2];
         int nb = 0;
-        if (S.dir[s].active && !S.no_stamp[s]) { fxp_band_rows(S.band[s], e->good, &ban[0].y0, &ban[0].y1); nb++; }
+        if (S.dir[s].active && !S.no_stamp[s]) { fxp_band_rows_combo(S.band[s], e->good, S.place[s], &ban[0].y0, &ban[0].y1); nb++; }
         if (s == FXP_ME) { ban[nb].y0 = NOTE_Y0; ban[nb].y1 = NOTE_Y1; nb++; }
         fxq_word(s, t->x - 2, fxq_word_fit(t->y + t->h / 2 + 8, fxq_word_h(w), ban, nb), w, tick);
     }
@@ -644,6 +745,8 @@ void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const can
      * 마지막 틱에 떠 있던 연출(도장, 알갱이, 멈춘 그림, 기호)이 카운트다운 내내 남지 않게 지운다 */
     if (h->n_ticks <= 0 || h->time_hidden) { fx_pane_reset(); return; }
     if (!mine || mine->w != PANE_W || mine->h != PANE_H) return;
+    S.combo = h->juice.on ? h->juice.combo : 0;          /* 도장 곁의 콤보 줄은 위 띠의 딱지와 같은 값을 쓴다 */
+    S.combo_bump = h->juice.on && h->juice.gain_age < 2;
     int tick = h->n_ticks - 1 - h->ticks_left;
     if (tick < 0) tick = 0;
     if (S.on && tick == S.tick && h->round == S.round && me == S.me) return;
@@ -699,7 +802,21 @@ void fx_pane_step(const hud_t *h, const canvas_t *mine, int me, int n, const can
     }
     for (int s = 0; s < FXP_SUBJECTS && !h->fast; s++) {
         if (!live[s] || !fxp_direct(&S.dir[s], tick, &e[s], n)) continue;
-        S.band[s] = fxp_band_pick(S.hist[s], s, e[s].good, band_lo(s, h));   /* 높이는 지금 정해 사라질 때까지 둔다 */
+        /* 높이는 지금 정해 사라질 때까지 둔다. 내 칸의 좋은 도장은 곁의 콤보 줄 자리까지, 초파리 칸의 도장은 판 전체의 알림이
+         * 쓰는 줄을 피해 고른다 */
+        S.place[s] = FXP_COMBO_OFF;
+        if (s == FXP_ME && e[s].good && h->juice.on) {
+            int side = fxp_combo_side_ok(word_w(e[s].word), combo_w_max());
+            S.band[s] = fxp_band_pick_combo(S.hist[s], 1, band_lo(s, h), side, &S.place[s]);
+        } else if (s == FXP_FLY && S.notice_tick >= tick - 1) {
+            uint32_t hs[PANE_H];
+            memcpy(hs, S.hist[s], sizeof hs);
+            for (int y = S.notice_y0; y <= S.notice_y1; y++)
+                if (y >= 0 && y < PANE_H) hs[y] |= 1u;
+            S.band[s] = fxp_band_pick(hs, s, e[s].good, band_lo(s, h));
+        } else {
+            S.band[s] = fxp_band_pick(S.hist[s], s, e[s].good, band_lo(s, h));
+        }
         clean_copy(S.hold[s], live[s], &fl[s], s);       /* 사건 틱의 그림을 잡아 둔다 */
         fxp_target_t t = { 0 };
         int skip = fl[s].on ? fl[s].par : -1;
@@ -735,6 +852,51 @@ int fx_pane_stamp_y(int subject)
     const fxp_dir_t *d = &S.dir[subject];
     fxp_look_t l = fxp_stamp_look(d->ev.tier, d->ev.good, S.tick - d->start);
     return l.visible ? S.band[subject] + l.dy : -1;
+}
+
+/* 지금 보이는 콤보 줄의 글과 왼쪽 위(칸 기준, 튀는 칸까지). 도장 글자의 왼쪽은 tx0에 */
+static int combo_line(char *buf, size_t cap, int *x, int *y, int *tx0)
+{
+    int sy = fx_pane_stamp_y(FXP_ME);
+    const fxp_dir_t *d = &S.dir[FXP_ME];
+    if (sy < 0 || !d->ev.good || S.place[FXP_ME] == FXP_COMBO_OFF || S.combo < 2) return 0;
+    snprintf(buf, cap, "콤보 x%d", S.combo);
+    int tw = word_w(d->ev.word), cw = (int)ceilf(tx_w(FXP_COMBO_SIZE, buf));
+    *tx0 = fxp_stamp_left(tw, combo_w_max(), S.place[FXP_ME]);
+    fxp_combo_xy(*tx0, sy, tw, cw, S.place[FXP_ME], x, y);
+    *y -= S.combo_bump;                                  /* 숫자가 막 올랐다: 한 칸 튄다 */
+    return 1;
+}
+
+int fx_pane_combo_at(int *x, int *y, int *n)
+{
+    char buf[32];
+    int tx0;
+    if (!S.on || !combo_line(buf, sizeof buf, x, y, &tx0)) return 0;
+    *n = S.combo;
+    return 1;
+}
+
+int fx_pane_notice_pick(int h)
+{
+    int ban[2][2], nb = 0;
+    if (S.on && S.fly_now.found) {                       /* 초파리와 그 머리 위 기호(느낌표는 머리 위 10칸까지) */
+        ban[nb][0] = S.fly_now.y - 12;
+        ban[nb][1] = S.fly_now.y + S.fly_now.h + 2;
+        nb++;
+    }
+    if (fx_pane_stamp_y(FXP_FLY) >= 0) {                 /* 떠 있는 초파리 도장 */
+        fxp_band_rows(S.band[FXP_FLY], S.dir[FXP_FLY].ev.good, &ban[nb][0], &ban[nb][1]);
+        nb++;
+    }
+    return fxp_notice_pick(S.hist[FXP_FLY], h, (const int (*)[2])ban, nb);
+}
+
+void fx_pane_notice_rows(int y0, int y1)
+{
+    S.notice_y0 = y0;
+    S.notice_y1 = y1;
+    S.notice_tick = S.tick;
 }
 
 /* 사건 틱의 그림을 보여 주는 동안인가(사건 틱 포함) */
@@ -871,8 +1033,8 @@ static void drip(px_t *p, int x, int y, rgb_t c)
     px_dot(p, x + 1, y + 1, c);
 }
 
-/* 판정 한 마디를 가운데 cx, 위 y에 찍는다. x0은 칸의 왼쪽(글자가 칸 밖으로 나가지 않게) */
-static void stamp(px_t *p, int cx, int y, int x0, const fxp_event_t *e, int age)
+/* 판정 한 마디를 칸(왼쪽 x0)의 위 y에 찍는다. 가로는 칸 가운데(콤보 줄을 옆에 두면 둘이 함께 가운데에, fxp_stamp_left) */
+static void stamp(px_t *p, int x0, int y, const fxp_event_t *e, int age, int place)
 {
     fxp_look_t l = fxp_stamp_look(e->tier, e->good, age);
     if (!l.visible) return;
@@ -883,9 +1045,7 @@ static void stamp(px_t *p, int cx, int y, int x0, const fxp_event_t *e, int age)
     pf_ink_t pk = { k.top, k.bot, INK, SHADE, 1, e->tier >= 3 ? 2 : 1 };
     if (l.pop) { pk.fill = pk.fill2 = PAPER; pk.sdy = 2; }   /* 막 찍힌 틱: 흰 글자에 깊은 그림자 */
     int tw = px_text(NULL, 0, 0, s, &pk), th = pf_cap() + 2;   /* 너비와 높이는 윤곽선까지 */
-    int tx0 = cx - tw / 2;
-    if (tx0 + tw > x0 + PANE_W - 1) tx0 = x0 + PANE_W - 1 - tw;
-    if (tx0 < x0 + 1) tx0 = x0 + 1;
+    int tx0 = x0 + fxp_stamp_left(tw, combo_w_max(), place);
     px_text(p, tx0, y, s, &pk);
     int x1 = tx0 + tw - 1, y1 = y + th - 1;              /* 윤곽선의 오른쪽 끝과 아래 끝 */
     if (e->good) {                                       /* 좋은 일: 글자 모서리의 반짝임(1단계 하나, 2단계 둘, 3단계 넷) */
@@ -896,6 +1056,27 @@ static void stamp(px_t *p, int cx, int y, int x0, const fxp_event_t *e, int age)
         drip(p, x1 - 5, y1 + 1, k.accent);
         if (e->tier >= 3) drip(p, tx0 + 3, y1 + 1, k.accent);
     }
+}
+
+/* 도장 곁의 콤보 줄: 매끈한 글자에 어두운 윤곽선과 그림자(판 없이). 색은 위 띠의 콤보 딱지와 같은 차례(2 흰색, 3~4 노랑,
+ * 피버 주황)이고, 도장이 막 찍힌 틱에는 흰색, 도장이 사라지는 틱들에는 도장과 같이 어두워진다. (x, y)는 줄의 왼쪽 위 */
+static void combo_draw(px_t *p, int x, int y, const char *s, const fxp_event_t *e, int age)
+{
+    fxp_look_t l = fxp_stamp_look(e->tier, e->good, age);
+    rgb_t c = S.combo >= FEVER_AT ? (rgb_t){ 0xff, 0x9c, 0x3c } : (S.combo >= 3 ? (rgb_t){ 0xff, 0xd8, 0x2a } : PAPER);
+    if (l.pop) c = PAPER;
+    if (l.fade) c = dim(c);
+    tx_ink_t k = { c, INK, 1, 1, 1 };
+    tx(p, (float)x, (float)y + 1.0f, FXP_COMBO_SIZE, s, &k);
+}
+
+/* 초파리 칸의 도장이 이 장의 판 전체 알림("마지막 10초!")과 같은 줄에 걸치나(걸치면 도장은 쉰다) */
+static int notice_over(int s)
+{
+    if (s != FXP_FLY || S.notice_tick != S.tick) return 0;
+    int y0, y1;
+    fxp_band_rows(S.band[s], S.dir[s].ev.good, &y0, &y1);
+    return y0 <= S.notice_y1 && S.notice_y0 <= y1;
 }
 
 /* ---- 초파리의 기호(격자 칸 그림). '#'은 바탕색, 'o'는 밝은 점, 둘레 한 칸은 어두운 테 ---- */
@@ -967,7 +1148,12 @@ void fx_pane_overlay(px_t *p, const hud_t *h, int mx, int fx, int py)
     int x0[FXP_SUBJECTS] = { mx, fx };
     for (int s = 0; s < FXP_SUBJECTS; s++) {
         const fxp_dir_t *d = &S.dir[s];
-        if (d->active && !S.no_stamp[s] && !(s == FXP_ME && h->verb_big)) stamp(p, x0[s] + PANE_W / 2, py + S.band[s], x0[s], &d->ev, S.tick - d->start);
+        if (d->active && !S.no_stamp[s] && !(s == FXP_ME && h->verb_big) && !notice_over(s)) {
+            char cb[32];
+            int cx, cy, ctx0, with = s == FXP_ME && combo_line(cb, sizeof cb, &cx, &cy, &ctx0);
+            stamp(p, x0[s], py + S.band[s], &d->ev, S.tick - d->start, with ? S.place[s] : FXP_COMBO_OFF);
+            if (with) combo_draw(p, x0[s] + cx, py + cy, cb, &d->ev, S.tick - d->start);
+        }
         fxq_draw(p, s, x0[s], py, S.tick);
         fxq_word_draw(p, s, x0[s], py, S.tick);
     }

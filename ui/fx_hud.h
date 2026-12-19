@@ -5,10 +5,13 @@
  *   층 1  득점        점수가 오른 사람(또는 초파리)의 점수 옆(오른쪽 열의 작은 명찰은 위)에서 작은 "+N"이 떠올랐다가
  *                     사라진다(매 득점, 작게)
  *   층 2  콤보 마디    내 콤보가 3, 5, 10, 20, 30에 닿을 때만 위 띠의 알림 자리에 큰 픽셀 글자 "5콤보!"와 둘레 고리
- *   층 3  판세 변화    내가 초파리를 앞지른 순간 "역전!"(같은 표시는 FXH_FLIP_GAP틱 안에 다시 띄우지 않는다),
- *                     남은 시간이 10초에 들어선 순간 "마지막 10초!"와 시간 판이 한 번 밝게 뒤집힘.
- *                     그 뒤로는 시간 판이 커지고 따뜻한 색이 된다. 도화선에는 10초 자리에 눈금이 있다
- * 알림 자리(위 띠, 시간 판 오른쪽)에는 큰 글자가 한 번에 하나만 뜬다. 높은 층이 낮은 층을 밀어낸다.
+ *   층 3  판세 변화    내가 초파리를 앞지른 순간 "역전!"(같은 표시는 FXH_FLIP_GAP틱 안에 다시 띄우지 않는다)
+ *   판 전체의 알림     남은 시간이 10초에 들어선 순간 "마지막 10초!"를 화면 가운데쯤인 초파리 칸 위에 크게(나타날 때
+ *                     한 번 커졌다 제 크기로, FXH_NOTICE_LIFE틱 머문다. 줄은 ui/fx_pane.h의 fx_pane_notice_pick)와
+ *                     시간 판이 한 번 밝게 뒤집힘. 그 뒤로는 시간 판이 커지고 따뜻한 색이 된다. 도화선에는 10초 자리에
+ *                     눈금이 있다. 모두에게 같은 알림이라 위 띠의 알림 자리와 따로 뜬다
+ * 알림 자리(위 띠, 시간 판 오른쪽)에는 내 일에 대한 큰 글자(콤보 마디, 역전)가 한 번에 하나만 뜬다. 높은 층이 낮은 층을
+ * 밀어낸다.
  * 깜빡임: 같은 자리의 밝기가 1초에 세 번 넘게 뒤집히지 않는다(한 상태를 4틱 이상 둔다). 화면 전체를 번쩍이지 않는다.
  *
  * 계산(fxh_*)은 상태를 인자로 받아 검사에서 부른다. 그리는 쪽(fx_hud_*)은 상태 하나를 쓰고 그리는 스레드에서만 부른다. */
@@ -30,7 +33,9 @@
 #define FXH_PULSE      4             /* 마지막 10초에 시간 판 테두리 색이 바뀌는 간격(틱). 4틱 이상이어야 1초에 세 번을 넘지 않는다 */
 #define FXH_RING_LIFE  6             /* 콤보 마디 고리 하나가 퍼지는 틱 */
 
-/* 알림 자리의 큰 글자. 번호가 클수록 높은 층이다 */
+#define FXH_NOTICE_LIFE 40           /* "마지막 10초!"가 초파리 칸 위에 머무는 틱(2초) */
+
+/* 알림 자리의 큰 글자. 번호가 클수록 높은 층이다. FXH_STAMP_TEN은 알림 자리가 아니라 초파리 칸 위의 알림(fxh_notice_now) */
 enum { FXH_STAMP_NONE, FXH_STAMP_MARK, FXH_STAMP_TEN, FXH_STAMP_FLIP };
 /* fxh_step이 돌려주는 사건(여러 개가 함께 올 수 있다) */
 enum { FXH_EV_RESET = 1, FXH_EV_GAIN = 2, FXH_EV_MARK = 4, FXH_EV_FLIP = 8, FXH_EV_TEN = 16, FXH_EV_BANNER = 32 };
@@ -85,6 +90,9 @@ int  fxh_pop_at(const fxh_state_t *s, int slot, int *age);
 /* 알림 자리의 큰 글자가 떠 있는 틱 수와 지금 떠 있는 것(없으면 FXH_STAMP_NONE). age에 뜬 뒤 지난 틱 */
 int  fxh_stamp_life(int stamp, int val);
 int  fxh_stamp_now(const fxh_state_t *s, int *age);
+/* 초파리 칸 위의 판 전체 알림: 지금 떠 있으면 FXH_STAMP_TEN과 뜬 뒤 지난 틱. 없으면 FXH_STAMP_NONE */
+int   fxh_notice_now(const fxh_state_t *s, int *age);
+float fxh_notice_scale(int age);              /* 뜬 뒤 age틱의 크기(첫 틱이 가장 크고 몇 틱 안에 1배) */
 /* 콤보 마디 고리: 마디가 뜬 뒤 age틱에 k번째 고리(0부터)가 퍼진 정도(1부터, 없으면 0). 마디가 클수록 고리가 많다 */
 int  fxh_ring(int val, int k, int age);
 
@@ -134,6 +142,12 @@ fxh_timer_t fx_hud_timer(void);              /* 지금 장의 시간 판 모양 
 void fx_hud_fuse_mark(px_t *p, int x, int y, int w);
 /* 다른 것을 다 그린 뒤 맨 위에: "+N"들과 알림 자리의 큰 글자. 알림 자리는 (x, y)부터 너비 w */
 void fx_hud_draw(px_t *p, int x, int y, int w);
+/* 초파리 칸(왼쪽 fx, 위 py)을 그린 뒤에: 판 전체의 알림("마지막 10초!"). 칸의 가로 가운데, 줄은 뜰 때 한 번 고른다
+ * (ui/fx_pane.h의 fx_pane_notice_pick: 스테이지의 글, 초파리, 초파리 도장을 피한다). 언제나 칸 안쪽이라 위 띠(남은 시간,
+ * 가로지르는 큰 글자의 길)와 시프봇 열(말풍선)에 닿지 않는다 */
+void fx_hud_notice(px_t *p, int fx, int py);
+/* 이 장에 그린 판 전체 알림이 덮은 네모(격자 칸, 윤곽선과 그림자까지). 없으면 0 */
+int  fx_hud_notice_box(int *x0, int *y0, int *x1, int *y1);
 /* 지금 장의 하늘(fxh_sky_now) */
 int  fx_hud_sky(int *from, float *fill);
 int  fx_hud_sky_age(void);                   /* 지금 하늘로 바뀐 뒤 지난 틱(바뀌는 걸음을 보지 못했으면 지금 틱) */

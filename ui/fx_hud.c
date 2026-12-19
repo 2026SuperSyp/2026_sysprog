@@ -7,6 +7,7 @@
  * 무늬는 동심 고리만 쓴다(한 점에서 사방으로 뻗는 햇살 무늬는 쓰지 않는다). */
 #include "ui/fx_hud.h"
 #include "ui/fx_big.h"
+#include "ui/fx_pane.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -57,7 +58,7 @@ int fxh_stamp_life(int stamp, int val)
 {
     switch (stamp) {
     case FXH_STAMP_MARK: return val >= 20 ? 16 : (val >= 10 ? 14 : (val >= 5 ? 12 : 10));
-    case FXH_STAMP_TEN:  return 20;
+    case FXH_STAMP_TEN:  return FXH_NOTICE_LIFE;
     case FXH_STAMP_FLIP: return 16;
     default:             return 0;
     }
@@ -74,6 +75,18 @@ static int stamp_at(const fxh_state_t *s, int tick, int *age)
 }
 
 int fxh_stamp_now(const fxh_state_t *s, int *age) { return stamp_at(s, s->tick, age); }
+
+int fxh_notice_now(const fxh_state_t *s, int *age)
+{
+    *age = 0;
+    if (s->ten_tick <= FXH_NEVER) return FXH_STAMP_NONE;
+    int a = s->tick - s->ten_tick;
+    if (a < 0 || a >= FXH_NOTICE_LIFE) return FXH_STAMP_NONE;
+    *age = a;
+    return FXH_STAMP_TEN;
+}
+
+float fxh_notice_scale(int age) { return age <= 0 ? 1.25f : (age == 1 ? 1.12f : 1.0f); }
 
 /* 큰 글자를 띄운다. 떠 있는 것보다 낮은 층이면 띄우지 않는다(같은 층이면 새것이 밀어낸다) */
 static void stamp(fxh_state_t *s, int kind, int val, int tick)
@@ -243,8 +256,7 @@ int fxh_step(fxh_state_t *s, const fxh_in_t *in)
     if (!in->quiet && in->n_ticks > FXH_TEN && s->first_left > FXH_TEN && s->left > FXH_TEN && in->ticks_left <= FXH_TEN &&
         in->ticks_left > 0) {
         ev |= FXH_EV_TEN;
-        s->ten_tick = tick;
-        stamp(s, FXH_STAMP_TEN, 0, tick);
+        s->ten_tick = tick;                              /* 알림 자리가 아니라 초파리 칸 위의 알림(fxh_notice_now) */
     }
     s->left = in->ticks_left;
     s->tick = tick;
@@ -262,10 +274,15 @@ static fxh_state_t S;
 static struct { int on, x0, x1, y, small; } A[FXH_SLOTS];      /* 이번 장에 알린 점수 자리 */
 static rgb_t slot_col[FXH_SLOTS];
 
+static int notice_for = FXH_NEVER, notice_y;   /* 판 전체 알림의 줄을 고른 10초 진입 틱과 고른 줄(초파리 칸 기준) */
+static struct { int on, x0, y0, x1, y1; } NB;  /* 이 장에 그린 판 전체 알림의 네모 */
+
 void fx_hud_reset(void)
 {
     fxh_reset(&S);
     memset(A, 0, sizeof A);
+    notice_for = FXH_NEVER;
+    NB.on = 0;
 }
 
 void fx_hud_step(const art_play_t *v)
@@ -421,12 +438,9 @@ static void stamp_draw(px_t *p, int x, int y, int w)
         snprintf(buf, sizeof buf, "%d콤보!", val);
         if (val >= 10) { bot = PINK; rc = PINK; }
         else if (val >= 5) { top = ACC; bot = ACC2; rc = ACC2; }
-    } else if (kind == FXH_STAMP_FLIP) {
+    } else {
         snprintf(buf, sizeof buf, "역전!");
         bot = LEAF;
-    } else {
-        snprintf(buf, sizeof buf, "마지막 10초!");
-        bot = ACC2;
     }
     int life = fxh_stamp_life(kind, val);
     if (age == 0) top = bot = PAPER;                         /* 막 떴을 때: 흰 글자로 한 번 */
@@ -445,6 +459,40 @@ static void stamp_draw(px_t *p, int x, int y, int w)
         }
     }
     px_text(p, x0, y0, buf, &k);
+}
+
+/* ---- 판 전체의 알림: 초파리 칸 위의 "마지막 10초!" ----
+ * 큰 픽셀 글자(위는 흰색, 아래는 주황)에 어두운 윤곽선과 두 칸 그림자, 판 없이. 첫 틱은 흰 글자로 1.25배, 다음 틱 1.12배,
+ * 그 뒤 제 크기로 머물고 끝 네 틱은 어두워진다. 줄은 뜰 때 한 번 고르고 사라질 때까지 둔다 */
+#define NOTICE_H 18                  /* 글이 쓰는 줄 수(커진 첫 틱의 윤곽선과 그림자까지) */
+
+void fx_hud_notice(px_t *p, int fx, int py)
+{
+    int age;
+    NB.on = 0;
+    if (!S.have || fxh_notice_now(&S, &age) == FXH_STAMP_NONE) return;
+    if (notice_for != S.ten_tick) { notice_y = fx_pane_notice_pick(NOTICE_H); notice_for = S.ten_tick; }
+    rgb_t top = PAPER, bot = ACC2;
+    if (age == 0) bot = PAPER;
+    else if (age >= FXH_NOTICE_LIFE - 4) { top = hd_mix(top, INK, 0.35f); bot = hd_mix(bot, INK, 0.35f); }
+    pf_ink_t k = { top, bot, INK, SHADE, 1, 2 };
+    float sc = fxh_notice_scale(age);
+    int th = (int)lroundf((float)pf_cap() * sc), rows = th + 2 + k.sdy;      /* 윤곽선 위아래와 그림자까지 */
+    int cx = fx + PANE_W / 2, y = py + notice_y + (NOTICE_H - rows) / 2 + 1;  /* 줄 안에서 가운데: 커졌다 줄어도 제자리 */
+    int w = px_text_scaled(p, cx, y, "마지막 10초!", sc, &k);
+    NB.on = 1;
+    NB.x0 = cx - w / 2;
+    NB.x1 = NB.x0 + w - 1;
+    NB.y0 = y - 1;
+    NB.y1 = y + th + k.sdy;
+    fx_pane_notice_rows(notice_y, notice_y + NOTICE_H - 1);   /* 그동안 초파리 도장은 이 줄을 피한다 */
+}
+
+int fx_hud_notice_box(int *x0, int *y0, int *x1, int *y1)
+{
+    if (!NB.on) return 0;
+    *x0 = NB.x0; *y0 = NB.y0; *x1 = NB.x1; *y1 = NB.y1;
+    return 1;
 }
 
 void fx_hud_draw(px_t *p, int x, int y, int w)

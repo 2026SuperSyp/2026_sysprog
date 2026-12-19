@@ -909,8 +909,196 @@ static void word_fit(void)
     T_CHECK(y - 13 >= 0);
 }
 
+/* 바쁜 줄 [y0, y1]을 적은 기록(이번 틱에 바빴다) */
+static void busy_rows(uint32_t hist[], int y0, int y1)
+{
+    for (int y = y0; y <= y1; y++)
+        if (y >= 0 && y < PANE_H) hist[y] |= 1u;
+}
+
+/* 줄 [a0, a1] 가운데 바쁜 줄이 있나 */
+static int any_busy(const uint32_t hist[], int a0, int a1)
+{
+    for (int y = a0; y <= a1; y++)
+        if (y >= 0 && y < PANE_H && (hist[y] & 1u)) return 1;
+    return 0;
+}
+
+/* 도장 곁의 콤보 줄: 기본은 도장 바로 밑, 밑이 바쁘면 바로 옆, 둘 다 안 되면 띄우지 않는다. 어느 쪽이든 스테이지의 글과
+ * 겹치지 않는다 */
+static void combo_band(void)
+{
+    uint32_t hist[PANE_H];
+    int place, y0, y1, s0, s1;
+    /* 빈 칸: 지금까지의 자리(38째 줄)에 도장, 그 밑에 콤보 줄 */
+    memset(hist, 0, sizeof hist);
+    T_EQ_INT(fxp_band_pick_combo(hist, 1, 0, 1, &place), 38);
+    T_EQ_INT(place, FXP_COMBO_BELOW);
+    fxp_band_rows(38, 1, &s0, &s1);
+    fxp_band_rows_combo(38, 1, FXP_COMBO_BELOW, &y0, &y1);
+    T_EQ_INT(y0, s0);
+    T_EQ_INT(y1, s1 + FXP_COMBO_H);                      /* 도장의 줄 바로 밑에 콤보 줄의 높이만큼 */
+    fxp_band_rows_combo(38, 1, FXP_COMBO_SIDE, &y0, &y1);
+    T_EQ_INT(y0, s0);
+    T_EQ_INT(y1, s1);                                    /* 옆이면 도장의 줄 그대로 */
+    fxp_band_rows_combo(38, 1, FXP_COMBO_OFF, &y0, &y1);
+    T_EQ_INT(y1, s1);
+    /* 도장 밑에 스테이지의 글: 기본 자리에서 밑은 막히고 옆은 비어 있다. 밑을 비우려면 칸 위쪽 끝(30째 줄)까지 올라가야
+     * 하므로 기본 자리의 옆을 고른다 */
+    memset(hist, 0, sizeof hist);
+    busy_rows(hist, 0, 8);
+    busy_rows(hist, 62, PANE_H - 1);
+    int b = fxp_band_pick_combo(hist, 1, 0, 1, &place);
+    T_EQ_INT(b, 38);
+    T_EQ_INT(place, FXP_COMBO_SIDE);
+    fxp_band_rows_combo(b, 1, place, &y0, &y1);
+    T_CHECK(!any_busy(hist, y0, y1));
+    /* 옆에 나란히 들어가지 않는 도장(PERFECT)이면 밑이 비는 자리로 옮긴다 */
+    b = fxp_band_pick_combo(hist, 1, 0, 0, &place);
+    T_EQ_INT(place, FXP_COMBO_BELOW);
+    fxp_band_rows_combo(b, 1, place, &y0, &y1);
+    T_CHECK(!any_busy(hist, y0, y1));
+    /* 음식 골라 먹기: 기본 자리 밑에 "콤보!"(52째 줄부터). 콤보 줄도 그 글과 겹치지 않는다 */
+    canvas_t *c = canvas_new(PANE_W, PANE_H);
+    T_CHECK(c != NULL);
+    if (c) {
+        ui_clear(c, C_BG);
+        ui_text(c, 34, 52, "콤보!", C_YELLOW);
+        memset(hist, 0, sizeof hist);
+        fxp_rows_note(hist, c);
+        for (int side_ok = 0; side_ok < 2; side_ok++) {
+            b = fxp_band_pick_combo(hist, 1, 0, side_ok, &place);
+            T_CHECK(place != FXP_COMBO_OFF);
+            fxp_band_rows_combo(b, 1, place, &y0, &y1);
+            T_CHECK(!touch(y0, y1, 52, 52 + UI_KFONT_H));
+            T_CHECK(y0 >= 0 && y1 < PANE_H);
+        }
+        canvas_free(c);
+    }
+    /* 칸이 고르게 바쁘면(빈 자리가 없다) 도장처럼 가장 덜 바쁜 자리에, 콤보 줄은 그래도 붙는다 */
+    memset(hist, 0, sizeof hist);
+    for (int y = 0; y < PANE_H; y += 9) busy_rows(hist, y, y);
+    b = fxp_band_pick_combo(hist, 1, 0, 1, &place);
+    T_CHECK(place != FXP_COMBO_OFF);
+    T_CHECK(b >= 22 && b <= 68);
+    /* 나쁜 일에는 붙이지 않는다. 아래 한계를 지킨다 */
+    memset(hist, 0, sizeof hist);
+    fxp_band_pick_combo(hist, 0, 0, 1, &place);
+    T_EQ_INT(place, FXP_COMBO_OFF);
+    T_CHECK(fxp_band_pick_combo(hist, 1, 50, 1, &place) >= 50);
+    T_EQ_INT(place, FXP_COMBO_BELOW);
+}
+
+/* 콤보 줄의 자리: 밑이면 도장 바로 밑 가운데, 옆이면 도장 바로 오른쪽. 칸 밖으로 나가지 않는다 */
+static void combo_place(void)
+{
+    int th = pf_cap() + 2, x, y, tx0;
+    int cw = (int)ceilf(tx_w(FXP_COMBO_SIZE, "콤보 x88"));
+    T_CHECK(fxp_combo_side_ok(31, cw));                  /* "좋아!" 옆에는 들어간다 */
+    T_CHECK(!fxp_combo_side_ok(56, cw));                 /* PERFECT 옆에는 칸이 모자란다 */
+    /* 밑: 도장은 칸 가운데 그대로, 콤보 줄은 도장 글자(윤곽선까지)의 바로 밑 */
+    tx0 = fxp_stamp_left(56, cw, FXP_COMBO_BELOW);
+    T_EQ_INT(tx0, fxp_stamp_left(56, cw, FXP_COMBO_OFF));
+    T_EQ_INT(tx0, PANE_W / 2 - 56 / 2);
+    fxp_combo_xy(tx0, 40, 56, cw, FXP_COMBO_BELOW, &x, &y);
+    T_EQ_INT(y, 40 + th + 2);                            /* PERFECT의 두 칸 그림자 밑 */
+    T_CHECK(abs((x + cw / 2) - (tx0 + 28)) <= 1);
+    /* 옆: 도장은 왼쪽으로 비켜 둘이 함께 칸 가운데에, 콤보 줄은 도장 오른쪽(반짝임 밖), 같은 높이 */
+    tx0 = fxp_stamp_left(31, cw, FXP_COMBO_SIDE);
+    T_CHECK(tx0 < fxp_stamp_left(31, cw, FXP_COMBO_OFF));
+    T_CHECK(tx0 >= 3);                                   /* 왼쪽 반짝임도 칸 안 */
+    fxp_combo_xy(tx0, 40, 31, cw, FXP_COMBO_SIDE, &x, &y);
+    T_CHECK(x >= tx0 + 31 + 3);
+    T_CHECK(x + cw <= PANE_W - 1);
+    T_CHECK(y >= 40 - 1 && y + FXP_COMBO_H <= 40 + th + 2);
+}
+
+/* 진행 화면의 한 틱(내 칸만, 콤보를 준다) */
+static void pane_tick_combo(hud_t *h, canvas_t *c, int ticks_left, int score, int judge, int combo)
+{
+    *h = (hud_t){ .n_ticks = 400, .ticks_left = ticks_left, .round = 1, .my_score = score, .watch = -1 };
+    h->juice.on = 1;
+    h->juice.tick = 400 - 1 - ticks_left;
+    h->juice.combo = combo;
+    h->juice.gain_age = h->juice.loss_age = h->juice.break_age = h->juice.fly_age = h->juice.fever_age = JUICE_NEVER;
+    h->juice.judge = judge;
+    h->juice.judge_age = judge ? 0 : JUICE_NEVER;
+    fx_pane_step(h, c, 0, 1, NULL);
+}
+
+/* 진행 화면에서: 콤보 줄은 내 칸의 좋은 도장과 같이 뜨고 같이 사라지며, 도장을 따라 떠오르고, 숫자는 그 틱의 콤보다.
+ * 콤보가 2 밑이거나 끊기면 띄우지 않는다 */
+static void combo_follows(void)
+{
+    canvas_t *c = canvas_new(PANE_W, PANE_H);
+    T_CHECK(c != NULL);
+    if (!c) return;
+    ui_clear(c, C_BG);
+    hud_t h;
+    int x, y, n, th = pf_cap() + 2;
+    fx_pane_reset();
+    pane_tick_combo(&h, c, 300, 0, 0, 11);
+    T_EQ_INT(fx_pane_combo_at(&x, &y, &n), 0);           /* 도장이 없으면 없다 */
+    pane_tick_combo(&h, c, 299, 3, JUDGE_PERFECT, 12);
+    T_EQ_INT(fx_pane_combo_at(&x, &y, &n), 1);
+    T_EQ_INT(n, 12);
+    T_EQ_INT(y, fx_pane_stamp_y(FXP_ME) + th + 2);       /* 도장 바로 밑 */
+    int life = fxp_stamp_life(3, 1);
+    for (int a = 1; a < life; a++) {
+        pane_tick_combo(&h, c, 299 - a, a < 4 ? 3 : 5, 0, a < 4 ? 12 : 13);   /* 도중에 콤보가 하나 오른다 */
+        T_EQ_INT(fx_pane_combo_at(&x, &y, &n), 1);
+        T_EQ_INT(n, a < 4 ? 12 : 13);                    /* 위 띠의 딱지와 같은 그 틱의 콤보 */
+        T_EQ_INT(y, fx_pane_stamp_y(FXP_ME) + th + 2);   /* 떠오르는 도장을 따라간다 */
+    }
+    pane_tick_combo(&h, c, 299 - life, 5, 0, 13);
+    T_EQ_INT(fx_pane_combo_at(&x, &y, &n), 0);           /* 도장과 같이 사라졌다 */
+    /* 콤보 1이면 없다 */
+    pane_tick_combo(&h, c, 250, 5, 0, 0);
+    pane_tick_combo(&h, c, 249, 6, JUDGE_GOOD, 1);
+    T_CHECK(fx_pane_stamp_y(FXP_ME) >= 0);
+    T_EQ_INT(fx_pane_combo_at(&x, &y, &n), 0);
+    /* 도장이 떠 있는 동안 콤보가 끊기면 바로 거둔다 */
+    pane_tick_combo(&h, c, 220, 6, 0, 4);
+    pane_tick_combo(&h, c, 219, 8, JUDGE_GOOD, 5);
+    T_EQ_INT(fx_pane_combo_at(&x, &y, &n), 1);
+    pane_tick_combo(&h, c, 218, 8, 0, 0);
+    T_EQ_INT(fx_pane_combo_at(&x, &y, &n), 0);
+    fx_pane_reset();
+    T_EQ_INT(fx_pane_combo_at(&x, &y, &n), 0);
+    canvas_free(c);
+}
+
+/* 판 전체의 알림("마지막 10초!")을 초파리 칸에 놓을 줄: 빈 칸이면 첫 후보, 스테이지의 글이 있는 줄과 피할 줄(초파리와
+ * 그 머리 위 기호, 떠 있는 초파리 도장)을 비켜 간다. 언제나 칸 안이다 */
+static void notice_band(void)
+{
+    uint32_t hist[PANE_H];
+    const int h = 18;
+    memset(hist, 0, sizeof hist);
+    int y = fxp_notice_pick(hist, h, NULL, 0);
+    T_EQ_INT(y, FXP_NOTICE_Y);
+    T_CHECK(y >= 0 && y + h <= PANE_H);
+    busy_rows(hist, 30, 50);                             /* 스테이지의 글 */
+    y = fxp_notice_pick(hist, h, NULL, 0);
+    T_CHECK(!touch(y, y + h - 1, 30, 50));
+    T_CHECK(y >= 0 && y + h <= PANE_H);
+    const int ban[1][2] = { { 55, 80 } };                /* 초파리 */
+    y = fxp_notice_pick(hist, h, ban, 1);
+    T_CHECK(!touch(y, y + h - 1, 30, 50));
+    T_CHECK(!touch(y, y + h - 1, 55, 80));
+    T_CHECK(y >= 0 && y + h <= PANE_H);
+    /* 칸이 다 바빠도 칸 안의 후보 하나를 준다 */
+    busy_rows(hist, 0, PANE_H - 1);
+    y = fxp_notice_pick(hist, h, ban, 1);
+    T_CHECK(y >= 0 && y + h <= PANE_H);
+}
+
 int main(void)
 {
+    combo_band();
+    combo_place();
+    combo_follows();
+    notice_band();
     free_band();
     flap_hit();
     word_fit();

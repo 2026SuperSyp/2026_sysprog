@@ -635,6 +635,7 @@ void art_play(image_t *im, const art_play_t *v)
 
     my_pane(p, v, seat);
     fly_pane(p, v);
+    if (!settling(h) && !h->fast) fx_hud_notice(p, FX, PY);   /* "마지막 10초!"는 화면 가운데쯤인 초파리 칸 위에(ui/fx_hud.c) */
     /* 도화선: 두 틀의 윗변에 놓인다(탄 자리는 틀이 그대로 보인다). 불꽃의 자리는 2틱마다 바뀐다 */
     float frac = h->n_ticks > 0 ? (float)(h->ticks_left > 0 ? h->ticks_left : 0) / (float)h->n_ticks : 0.0f;
     if (h->time_hidden) frac = 1.0f;                       /* 카운트다운: 아직 타기 전 */

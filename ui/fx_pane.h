@@ -96,6 +96,38 @@ int  fxp_band_pick(const uint32_t hist[], int subject, int good, int lo);
 /* 띠 band의 도장이 쓰는 줄(떠오르거나 처진 자리, 윤곽선, 그림자, 방울까지) */
 void fxp_band_rows(int band, int good, int *y0, int *y1);
 
+/* ---- 도장 곁의 콤보 ----
+ * 내 칸의 좋은 도장("좋아!", "PERFECT" 등)에는 지금 콤보(2 이상)를 "콤보 xN"으로 붙여 띄운다(눈이 위 띠의 딱지까지 가지 않게).
+ * 도장보다 조금 작은 매끈한 윤곽선 글자로, 도장 바로 밑 가운데가 기본이고 밑의 줄이 바쁘면 도장 바로 오른쪽 옆이다(그때
+ * 도장은 왼쪽으로 비켜 둘이 함께 칸 가운데에 선다). 도장의 띠를 고를 때 이 줄까지 합쳐 빈 자리를 찾는다(스테이지의 글과
+ * 겹치지 않는다).
+ * 도장과 같이 뜨고 같이 사라지고 도장을 따라 떠오른다. 숫자는 그 틱의 콤보(위 띠의 딱지와 같은 값)이고 오른 틱에는 한 칸
+ * 튄다. 콤보가 2 밑으로 내려가면(끊김) 바로 거둔다. 초파리 칸의 도장에는 붙이지 않는다 */
+#define FXP_COMBO_SIZE 8.0f      /* 매끈한 글자의 크기(격자 칸). 도장의 픽셀 글자(11칸)보다 조금 작다 */
+#define FXP_COMBO_H    11        /* 콤보 줄이 쓰는 줄 수(윤곽선, 그림자, 튀는 한 칸까지) */
+#define FXP_COMBO_GAP  5         /* 옆에 둘 때 도장 글자와의 사이(반짝임 몫 포함) */
+enum { FXP_COMBO_OFF, FXP_COMBO_BELOW, FXP_COMBO_SIDE };
+/* place에 둔 콤보 줄까지 넣은 줄(밑이면 도장의 줄 밑으로 FXP_COMBO_H줄 더, 옆이나 없으면 도장의 줄 그대로) */
+void fxp_band_rows_combo(int band, int good, int place, int *y0, int *y1);
+/* 내 칸의 도장과 콤보 줄의 자리를 함께 고른다. 후보와 값은 fxp_band_pick과 같다(옆은 두 칸 뒤로 가는 값. 콤보 줄은 둘레를
+ * 두 줄 더 넓게 본다). side_ok가 0이면(도장이 넓어 옆에 나란히 들어가지 않는다) 옆은 보지 않는다. 나쁜 일이면 place는
+ * FXP_COMBO_OFF이고 띠는 fxp_band_pick 그대로다 */
+int  fxp_band_pick_combo(const uint32_t hist[], int good, int lo, int side_ok, int *place);
+int  fxp_combo_side_ok(int tw, int cw);   /* 너비 tw의 도장과 너비 cw의 콤보 줄이 칸 안에 나란히 들어가나(반짝임까지) */
+int  fxp_stamp_left(int tw, int cw, int place);           /* 도장 글자(윤곽선까지)의 왼쪽(칸 기준) */
+/* 콤보 줄의 왼쪽 위(칸 기준). tx0, sy, tw는 도장 글자의 왼쪽, 위, 너비 */
+void fxp_combo_xy(int tx0, int sy, int tw, int cw, int place, int *x, int *y);
+
+/* ---- 판 전체의 알림을 초파리 칸에 ----
+ * "마지막 10초!"처럼 모두에게 같은 알림은 화면의 가운데쯤인 초파리 칸 위에 띄운다(ui/fx_hud.c가 그린다). 줄은 뜰 때 한 번
+ * 고른다: 후보(FXP_NOTICE_Y부터) 가운데 스테이지의 글이 있는 바쁜 줄과 ban(초파리와 그 머리 위 기호, 떠 있는 초파리 도장)을
+ * 피한 첫 자리. h는 글의 높이(커지는 첫 틱까지). 언제나 칸 안의 줄을 준다 */
+#define FXP_NOTICE_Y 34
+int  fxp_notice_pick(const uint32_t hist[], int h, const int ban[][2], int nb);
+int  fx_pane_notice_pick(int h);          /* 지금 초파리 칸으로 고른다 */
+/* 이 장에 알림이 쓴 줄(초파리 칸 기준). 그 동안 새로 찍히는 초파리 도장은 이 줄을 피하고, 떠 있는 초파리 도장은 쉰다 */
+void fx_pane_notice_rows(int y0, int y1);
+
 /* 주인 하나의 연출 차례: 사건을 받아 실루엣, 멈춤, 도장을 언제 할지 정한다 */
 typedef struct {
     fxp_event_t ev;
@@ -158,5 +190,7 @@ void fx_pane_draw(px_t *p, int subject, int x, int y, const canvas_t *live);
 void fx_pane_overlay(px_t *p, const hud_t *h, int mx, int fx, int py);
 /* 그 칸에 지금 떠 있는 도장 글자의 위(칸 기준, 떠오르거나 처진 칸까지 넣은 것). 도장이 없으면 -1 */
 int  fx_pane_stamp_y(int subject);
+/* 내 칸의 도장 곁에 지금 콤보 줄이 보이면 1과 그 왼쪽 위(칸 기준, 튀는 칸까지 넣은 것)와 숫자 */
+int  fx_pane_combo_at(int *x, int *y, int *n);
 
 #endif
