@@ -845,7 +845,7 @@ static int guide_item(canvas_t *c, int x, int y, const guide_item_t *it, color_t
     return x + 1 + put_text(c, x + 1, y + KEYCAP_H - UI_KFONT_H - 1, it->what ? it->what : "", ink);
 }
 
-static void draw_guide(canvas_t *c, int intro, int age_ms, const keycap_press_t *p)
+static void draw_guide(canvas_t *c, int intro, int age_ms, const keycap_press_t *p, int pause_can)
 {
     static sprite_id_t cat = SPR_MISSING;
     static const char *const head[3] = { "이동", "공격", "피하기" };
@@ -856,7 +856,10 @@ static void draw_guide(canvas_t *c, int intro, int age_ms, const keycap_press_t 
         { { { "클릭" }, "쓰기" }, { { "1", "2", "3", "4" }, "무기" }, { { "F" }, "다음 무기" } },
         { { { "SPACE" }, "점프" }, { { "R" }, "막기" }, { { "SHIFT" }, "살금" } },
     };
-    static const guide_item_t misc[3] = { { { "H" }, "안내" }, { { "TAB" }, "관전" }, { { "Q" }, "나가기" } };
+    /* 혼자이면(일시 정지를 할 수 있으면) 볼 다른 사람이 없으므로 TAB 관전 자리에 P 일시정지를 둔다 */
+    static const guide_item_t misc_all[2][3] = { { { { "H" }, "안내" }, { { "TAB" }, "관전" }, { { "Q" }, "나가기" } },
+                                                 { { { "H" }, "안내" }, { { "P" }, "일시정지" }, { { "Q" }, "나가기" } } };
+    const guide_item_t *misc = misc_all[pause_can ? 1 : 0];
     const int bx = 4, by = 14, bw = SCREEN_W - 8, bh = 77, row0 = by + 16, pitch = KEYCAP_H + 2;
     const char *right = intro ? "M 소리   곧 시작해요" : "M 소리   H 닫기";      /* M: 효과음을 켜고 끈다 */
     if (cat == SPR_MISSING) cat = ui_sprite_load("sipbot_guide");
@@ -1178,14 +1181,14 @@ void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v)
         if (scale == 1) {
             if (slot) draw_slot(full, v->age_ms + BOSS_SLOT_MS, b->arena);
             else if (warn) draw_warning(full, v->age_ms, b->fly.hp, v->phase2);
-            else draw_guide(full, b->tick == 0, v->age_ms, &v->keys);
+            else draw_guide(full, b->tick == 0, v->age_ms, &v->keys, v->pause_can);
             return;
         }
         if (!card) card = canvas_new(SCREEN_W, SCREEN_H);
         if (!card) return;
         if (slot) draw_slot(card, v->age_ms + BOSS_SLOT_MS, b->arena);
         else if (warn) draw_warning(card, v->age_ms, b->fly.hp, v->phase2);
-        else draw_guide(card, b->tick == 0, v->age_ms, &v->keys);
+        else draw_guide(card, b->tick == 0, v->age_ms, &v->keys, v->pause_can);
         canvas_blit_scaled(full, 0, 0, card, scale);
         return;
     }
