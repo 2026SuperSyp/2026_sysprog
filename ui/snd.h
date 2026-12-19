@@ -205,6 +205,7 @@ typedef struct {
     /* 아래는 0이면 쓰지 않는다 */
     uint8_t  var;                    /* 변형: 비트 k가 켜져 있으면 변형 k에서만 난다(0이면 늘) */
     uint8_t  lvl;                    /* 세기가 이 값 이상일 때만 난다 */
+    uint8_t  fixed;                  /* 1이면 step과 흔들림으로 높이를 옮기지 않는다(도장의 쿵처럼 늘 같은 바닥) */
     uint8_t  dec_ms, rel_ms;         /* SND_E_ADSR의 내려가는 시간과 사라지는 시간 */
     float    sus;                    /* SND_E_ADSR의 머무는 크기(0~1) */
     float    vib_hz, vib_dep;        /* 떨림: 1초에 몇 번, 높이를 몇 배 흔드는가(0.02면 2%) */

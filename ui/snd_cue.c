@@ -62,8 +62,14 @@ void snd_cue_fly_pan(float pan) { atomic_store(&g_fly_pan, (int)lrintf(pan * 100
 int snd_cue_run_step(int n)
 {
     static const int S[7] = { 0, 2, 4, 5, 7, 9, 11 };
-    int i = n < 1 ? 0 : (n - 1 > 10 ? 10 : n - 1);
+    int i = n < 1 ? 0 : (n - 1) % 11;                /* 레 미 파까지 오르면 처음 도로 돌아가 다시 오른다 */
     return S[i % 7] + 12 * (i / 7);
+}
+
+int snd_cue_judge_lvl(int n)
+{
+    if (n < 5 || n % 5) return 0;
+    return n % 10 == 0 ? 2 : 1;                      /* 5, 15, 25...는 1, 10, 20, 30...은 2 */
 }
 
 /* ---- 미니게임 ---- */
@@ -95,13 +101,15 @@ int snd_cue_loss_kind(int pal)
 void snd_cue_juice(const snd_juice_t *j)
 {
     static int last_tick = -1, last_state = STAGE_PLAYING, loss_tick = -1000, fly_tick = -1000, climb_tick = -1000;
-    static int run = 0, run_tick = -1000;
+    static int run = 0, run_tick = -1000, judges = 0, perfects = 0, last_combo = 0;
     if (!snd_on() || !j) return;
     if (j->tick < last_tick) {                       /* 새 판 */
         last_state = STAGE_PLAYING;
         loss_tick = fly_tick = climb_tick = run_tick = -1000;
-        run = 0;
+        run = judges = perfects = last_combo = 0;
     }
+    if (j->combo < last_combo || j->delta < 0) judges = perfects = 0;   /* 콤보가 끊기면 판정의 음도 처음으로 */
+    last_combo = j->combo;
     last_tick = j->tick;
     int pal = atomic_load(&g_pal);
     int revived = last_state == STAGE_DOWN && j->state == STAGE_PLAYING;
@@ -141,9 +149,21 @@ void snd_cue_juice(const snd_juice_t *j)
         if (mark >= 10) say(SND_V_COMBO, mark >= 30 ? 1.12f : mark >= 20 ? 1.06f : 1.0f, 0);   /* 큰 글자가 지나갈 때 */
     }
     /* 판정 도장(좋아!, 아슬!, PERFECT) */
-    if (j->judge == JUDGE_PERFECT) { cue(SND_STAMP_PERFECT, 0.0f, 0.7f, 0, 0); if (!j->fever) say(SND_V_PERFECT, 1.0f, 0); }
-    else if (j->judge == JUDGE_CLOSE) cue(SND_STAMP_CLOSE, 0.0f, 0.55f, 0, 0);
-    else if (j->judge == JUDGE_GOOD) cue(SND_STAMP_GOOD, 0.0f, 0.4f, 0, 0);
+    /* 연속 판정마다 음계를 한 단계씩 오르고(세 모양을 번갈아), 매번 나는 것은 짧고 작게. PERFECT가 이어서 5번째, 10번째...면
+     * 화려하고 크게, 그때만 목소리 */
+    if (j->judge != JUDGE_NONE) {
+        judges++;
+        perfects = j->judge == JUDGE_PERFECT ? perfects + 1 : 0;
+        int up = snd_cue_run_step(judges), lvl = j->judge == JUDGE_PERFECT ? snd_cue_judge_lvl(perfects) : 0;
+        if (j->judge == JUDGE_PERFECT) {
+            cue(SND_STAMP_PERFECT, 0.0f, lvl ? 0.85f : 0.42f, up, lvl);
+            if (lvl && !j->fever) say(SND_V_PERFECT, 1.0f, 0);
+        } else if (j->judge == JUDGE_CLOSE) {
+            cue(SND_STAMP_CLOSE, 0.0f, 0.45f, up, 0);
+        } else {
+            cue(SND_STAMP_GOOD, 0.0f, 0.32f, up, 0);
+        }
+    }
 
     /* 되살아남, 실점(이어지면 0.3초에 한 번만), 탈락, 물림 */
     if (revived) {

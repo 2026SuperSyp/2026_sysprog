@@ -452,6 +452,33 @@ static void test_step_and_level(void)
     T_EQ_INT(snd_cue_run_step(1), 0);
     T_EQ_INT(snd_cue_run_step(8), 12);
     T_CHECK(snd_cue_run_step(50) <= 17);             /* 끝없이 오르지 않는다 */
+    T_EQ_INT(snd_cue_run_step(12), 0);               /* 꼭대기 다음은 처음 음으로 돌아간다 */
+    T_EQ_INT(snd_cue_run_step(13), snd_cue_run_step(2));
+    /* PERFECT: 5, 10, 15...번째만 세기가 있고(목소리도 그때만), 10의 배수가 더 화려하다 */
+    int loud = 0;
+    for (int n = 1; n <= 20; n++) loud += snd_cue_judge_lvl(n) > 0;
+    T_EQ_INT(loud, 4);
+    T_EQ_INT(snd_cue_judge_lvl(4), 0);
+    T_EQ_INT(snd_cue_judge_lvl(5), 1);
+    T_EQ_INT(snd_cue_judge_lvl(10), 2);
+    /* 매번 나는 도장은 짧고(0.2초 안), 고비의 도장은 음이 더 붙고 길다. 쿵은 step으로 옮겨지지 않는다 */
+    {
+        snd_mix_t a, b2;
+        snd_mix_init(&a);
+        snd_mix_init(&b2);
+        snd_mix_play(&a, SND_STAMP_PERFECT, 0.0f, 1.0f, 0, 0);
+        snd_mix_play(&b2, SND_STAMP_PERFECT, 0.0f, 1.0f, 0, 2);
+        T_CHECK(snd_mix_busy(&b2) > snd_mix_busy(&a) + 2);
+        int la = 0;
+        for (int i = 0; i < SND_VOICES; i++)
+            if (a.v[i].on && a.v[i].n.at_ms + a.v[i].n.dur_ms > la) la = a.v[i].n.at_ms + a.v[i].n.dur_ms;
+        T_CHECK(la <= 200);
+        snd_mix_init(&a);
+        snd_mix_play(&a, SND_STAMP_PERFECT, 0.0f, 1.0f, 12, 0);
+        int fixed = 0;
+        for (int i = 0; i < SND_VOICES; i++) fixed += a.v[i].on && a.v[i].n.fixed && fabsf(a.v[i].n.f0 - 150.0f) < 0.01f;
+        T_EQ_INT(fixed, 1);
+    }
     snd_mix_t a, b;
     snd_mix_init(&a);
     snd_mix_init(&b);
