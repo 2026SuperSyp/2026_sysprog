@@ -8,6 +8,7 @@
  *   내보내기 서버가 없고 플레이어도 없으면 "없음"으로 조용히 간다. 서버가 없고 paplay가 있으면 그것을 띄워 표본을 흘리고,
  *            끝내면 자식이 남지 않는다(가짜 paplay: tests/fake_paplay.c) */
 #include "ui/snd.h"
+#include "ui/snd_cue.h"
 #include "t.h"
 
 #include <errno.h>
@@ -81,14 +82,14 @@ static void test_synth(void)
     T_CHECK(a >= 38 && a <= 52);                     /* 400~480Hz의 50ms */
     T_CHECK(b >= 140 && b <= 162);                   /* 1330~1600Hz의 50ms */
 
-    /* 넘침: 같은 사각파 여덟을 같이 내면 최대에서 잘린다. 뒤집혀 음수가 되지 않는다 */
+    /* 넘침: 같은 사각파 여덟을 같이 내면 최대 가까이에서 눌린다. 뒤집혀 음수가 되지 않는다 */
     snd_mix_init(&m);
     m.master = 1.0f;
     snd_note_t loud = sq;
     loud.vol = 1.0f;
     for (int i = 0; i < 8; i++) snd_mix_note(&m, &loud, 0.0f, 1.0f);
     snd_mix_render(&m, buf, 4410);
-    T_EQ_INT(peak(buf, 0, 4410, 0), 32767);
+    T_CHECK(peak(buf, 0, 4410, 0) >= 32000);
     int flipped = 0;
     for (int i = 0; i < 50; i++) flipped += buf[i * 2] < 0;    /* 첫 반 주기(50표본)는 모두 위 */
     T_EQ_INT(flipped, 0);
@@ -133,6 +134,7 @@ static void test_synth(void)
         T_EQ_INT(snd_mix_busy(&m), 0);
     }
     T_CHECK(snd_kind_notes(SND_N, NULL) == 0);
+    T_CHECK(SND_N >= 90);                            /* 처음 33가지에서 늘렸다 */
 
     /* 날갯소리: 오른쪽에 있으면 오른쪽이 크고, gain 0이면 잦아들어 조용해진다. 소리가 튀지 않게 천천히 따라간다 */
     snd_mix_init(&m);
@@ -398,12 +400,351 @@ static void test_output(void)
     rmdir(dir);
 }
 
+/* ---- 다양함과 균형 ---- */
+static int16_t buf2[SND_RATE * 2 * 2];
+
+static int differ(const int16_t *a, const int16_t *b, int frames)
+{
+    int n = 0;
+    for (int i = 0; i < frames * 2; i++) n += a[i] != b[i];
+    return n;
+}
+
+/* 같은 소리를 두 번 내면 표본이 다르다(변형을 번갈아 고르고, 높이를 흔든다) */
+static void test_variation(void)
+{
+    static const int kinds[] = { SND_STEP, SND_ROCK_LAND, SND_SWAT_SLAM, SND_LOSS, SND_BOSS_STEP, SND_CLOCK, SND_FOOD_YUM,
+                                 SND_OAR, SND_WEB_STEP, SND_MENU, SND_SWING };
+    for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
+        int ms = snd_kind_ms(kinds[i]) > 60 ? snd_kind_ms(kinds[i]) : 60, fr = ms * SND_RATE / 1000;   /* 그 소리의 길이만큼 견준다 */
+        snd_mix_t m;
+        snd_mix_init(&m);
+        T_EQ_INT(snd_mix_play(&m, kinds[i], 0.0f, 1.0f, 0, 0), 1);
+        snd_mix_render(&m, buf, fr);
+        T_EQ_INT(snd_mix_play(&m, kinds[i], 0.0f, 1.0f, 0, 0), 1);
+        snd_mix_render(&m, buf2, fr);
+        int d = differ(buf, buf2, fr);
+        if (d < fr / 10) printf("  %s: 두 번째가 거의 같다(%d)\n", snd_kind_name(kinds[i]), d);
+        T_CHECK(d >= fr / 10);
+    }
+    /* 변형이 둘 이상인 종류는 낼 때마다 번갈아 고른다 */
+    snd_mix_t m;
+    snd_mix_init(&m);
+    for (int k = 0; k < 4; k++) { snd_mix_play(&m, SND_STEP, 0.0f, 1.0f, 0, 0); snd_mix_render(&m, buf, SND_RATE / 10); }
+    T_EQ_INT(m.cnt[SND_STEP], 4);
+    T_CHECK(snd_kind_vars(SND_STEP) == 2 && snd_kind_vars(SND_WIN) == 1);
+}
+
+/* 높이: step을 올리면 빨라지고, 연속 득점의 음은 음계를 타고 오른다. 세기가 크면 음이 더 붙는다 */
+static void test_step_and_level(void)
+{
+    int c[3], steps[3] = { 0, 7, 12 };
+    for (int k = 0; k < 3; k++) {
+        snd_mix_t m;
+        snd_mix_init(&m);
+        snd_mix_play(&m, SND_GAIN, 0.0f, 1.0f, steps[k], 0);
+        snd_mix_render(&m, buf, SND_RATE / 25);      /* 40ms */
+        c[k] = crossings(buf, 0, SND_RATE / 25, 0);
+    }
+    T_CHECK(c[1] > c[0] && c[2] > c[1]);
+    T_CHECK(c[2] > c[0] * 17 / 10 && c[2] < c[0] * 23 / 10);   /* 한 옥타브: 두 배쯤 */
+    for (int n = 1; n < 11; n++) T_CHECK(snd_cue_run_step(n + 1) > snd_cue_run_step(n));
+    T_EQ_INT(snd_cue_run_step(1), 0);
+    T_EQ_INT(snd_cue_run_step(8), 12);
+    T_CHECK(snd_cue_run_step(50) <= 17);             /* 끝없이 오르지 않는다 */
+    snd_mix_t a, b;
+    snd_mix_init(&a);
+    snd_mix_init(&b);
+    snd_mix_play(&a, SND_GAIN, 0.0f, 1.0f, 0, 0);
+    snd_mix_play(&b, SND_GAIN, 0.0f, 1.0f, 0, 2);
+    T_CHECK(snd_mix_busy(&b) > snd_mix_busy(&a));   /* 큰 점수는 반짝임과 분산 화음이 더 붙는다 */
+}
+
+/* 게임마다 같은 사건의 소리가 다르다 */
+static void test_palette(void)
+{
+    static const struct { const char *title; int pal; } T[] = {
+        { "돌 피하기", SND_PAL_ROCK }, { "파리채 피하기", SND_PAL_SWAT }, { "음식 골라 먹기", SND_PAL_FOOD },
+        { "플래핑 플라이", SND_PAL_FLAP }, { "거미줄 탈출", SND_PAL_WEB }, { "보트 탈출", SND_PAL_BOAT },
+        { "초파리 추격", SND_PAL_RUN }, { "연장전", SND_PAL_NONE }, { "", SND_PAL_NONE },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) T_EQ_INT(snd_pal_of(T[i].title), T[i].pal);
+    T_EQ_INT(snd_pal_of(NULL), SND_PAL_NONE);
+    /* 점수를 얻음(8점)과 잃음: 소리가 있는 묶음끼리 모두 다른 종류다 */
+    int gains[SND_PAL_N], losses[SND_PAL_N], ng = 0, nl = 0;
+    for (int p = 0; p < SND_PAL_N; p++) {
+        int g = snd_cue_gain_kind(p, 8), l = snd_cue_loss_kind(p);
+        if (g >= 0) gains[ng++] = g;
+        if (p != SND_PAL_ROCK && p != SND_PAL_BOAT && p != SND_PAL_RUN) losses[nl++] = l;
+    }
+    T_CHECK(ng >= 6 && nl >= 5);
+    for (int i = 0; i < ng; i++) for (int j = i + 1; j < ng; j++) T_CHECK(gains[i] != gains[j]);
+    for (int i = 0; i < nl; i++) for (int j = i + 1; j < nl; j++) T_CHECK(losses[i] != losses[j]);
+    /* 점수의 크기로 사건을 가린다: 돌 +2 쿵, +4 스침, 파리채 +6.5 탁, +8.5 휙, 음식 +4 피함, +8 냠 */
+    T_EQ_INT(snd_cue_gain_kind(SND_PAL_ROCK, 2), SND_ROCK_LAND);
+    T_EQ_INT(snd_cue_gain_kind(SND_PAL_ROCK, 4), SND_ROCK_GRAZE);
+    T_EQ_INT(snd_cue_gain_kind(SND_PAL_SWAT, 7), SND_SWAT_SLAM);
+    T_EQ_INT(snd_cue_gain_kind(SND_PAL_SWAT, 9), SND_SWAT_NEAR);
+    T_EQ_INT(snd_cue_gain_kind(SND_PAL_FOOD, 4), SND_FOOD_SKIP);
+    T_EQ_INT(snd_cue_gain_kind(SND_PAL_FOOD, 8), SND_FOOD_YUM);
+    T_EQ_INT(snd_cue_gain_kind(SND_PAL_BOAT, 1), -1);      /* 시간에 따라 오르는 점수에는 소리가 없다 */
+    /* 그리고 실제 표본도 다르다 */
+    snd_mix_t a, b;
+    snd_mix_init(&a);
+    snd_mix_init(&b);
+    snd_mix_play(&a, snd_cue_gain_kind(SND_PAL_FOOD, 8), 0.0f, 1.0f, 0, 0);
+    snd_mix_play(&b, snd_cue_gain_kind(SND_PAL_FLAP, 8), 0.0f, 1.0f, 0, 0);
+    snd_mix_render(&a, buf, SND_RATE / 4);
+    snd_mix_render(&b, buf2, SND_RATE / 4);
+    T_CHECK(differ(buf, buf2, SND_RATE / 4) > SND_RATE / 8);
+}
+
+/* 좌우: 소리의 자리와 음마다의 자리(휙은 오른쪽에서 왼쪽으로 지나간다) */
+static void test_stereo(void)
+{
+    snd_mix_t m;
+    snd_mix_init(&m);
+    snd_mix_play(&m, SND_OAR, -0.7f, 1.0f, 0, 0);    /* 왼쪽 노 */
+    snd_mix_render(&m, buf, SND_RATE / 5);
+    T_CHECK(peak(buf, 0, SND_RATE / 5, 0) > peak(buf, 0, SND_RATE / 5, 1) * 2);
+    snd_mix_init(&m);
+    snd_mix_play(&m, SND_OAR, 0.7f, 1.0f, 0, 0);     /* 오른쪽 노 */
+    snd_mix_render(&m, buf, SND_RATE / 5);
+    T_CHECK(peak(buf, 0, SND_RATE / 5, 1) > peak(buf, 0, SND_RATE / 5, 0) * 2);
+    snd_mix_init(&m);
+    snd_mix_play(&m, SND_SWING, 0.0f, 1.0f, 0, 0);
+    snd_mix_render(&m, buf, SND_RATE / 5);
+    int a0 = SND_RATE * 20 / 1000, a1 = SND_RATE * 40 / 1000, b0 = SND_RATE * 150 / 1000, b1 = SND_RATE * 185 / 1000;
+    T_CHECK(peak(buf, a0, a1, 1) > peak(buf, a0, a1, 0));       /* 처음은 오른쪽 */
+    T_CHECK(peak(buf, b0, b1, 0) > peak(buf, b0, b1, 1));       /* 끝은 왼쪽 */
+}
+
+/* 균형: 동시에 나는 소리의 한도, 중요한 소리가 앞선다, 한꺼번에 몰리면 줄인다, 섞은 값이 범위를 넘지 않는다 */
+static void test_balance(void)
+{
+    snd_mix_t m;
+    snd_mix_init(&m);
+    for (int k = 0; k < SND_N; k++) {
+        snd_mix_play(&m, k, (float)(k % 5 - 2) * 0.4f, 1.0f, 0, 3);
+        T_CHECK(snd_mix_sounds(&m) <= SND_MAX_SOUNDS);
+    }
+    T_CHECK(snd_mix_busy(&m) <= SND_VOICES);
+    static int16_t big[SND_RATE * 3 * 2];
+    snd_mix_render(&m, big, SND_RATE * 3);
+    int hard = 0;
+    for (int i = 0; i < SND_RATE * 3 * 2; i++) hard += big[i] == 32767 || big[i] == -32767;
+    if (hard > SND_RATE / 100) printf("  최대에 닿은 표본 %d개\n", hard);
+    T_CHECK(hard <= SND_RATE / 100);                 /* 눌러서 찌그러지지 않는다 */
+    T_EQ_INT(snd_mix_busy(&m), 0);
+
+    /* 조작음으로 가득 차면 다른 조작음은 버리고, 경고는 덜 중요한 것을 끊고 난다 */
+    static const int fill[] = { SND_STEP, SND_WING, SND_OAR, SND_OAR_MISS, SND_SPLASH, SND_FRUIT, SND_JUMP, SND_SLIDE, SND_LANE,
+                                SND_WEB_STEP };
+    snd_mix_init(&m);
+    for (size_t i = 0; i < sizeof fill / sizeof fill[0]; i++) T_EQ_INT(snd_mix_play(&m, fill[i], 0.0f, 1.0f, 0, 0), 1);
+    T_EQ_INT(snd_mix_sounds(&m), SND_MAX_SOUNDS);
+    T_EQ_INT(snd_mix_play(&m, SND_BOSS_STEP, 0.0f, 1.0f, 0, 0), 0);
+    T_EQ_INT(snd_mix_play(&m, SND_WARNING, 0.0f, 1.0f, 0, 0), 1);
+    T_EQ_INT(snd_mix_sounds(&m), SND_MAX_SOUNDS);
+    /* 같은 종류를 40ms 안에 또 내지 않는다 */
+    snd_mix_init(&m);
+    T_EQ_INT(snd_mix_play(&m, SND_GAIN, 0.0f, 1.0f, 0, 0), 1);
+    T_EQ_INT(snd_mix_play(&m, SND_GAIN, 0.0f, 1.0f, 0, 0), 0);
+    snd_mix_render(&m, buf, SND_RATE / 20);
+    T_EQ_INT(snd_mix_play(&m, SND_GAIN, 0.0f, 1.0f, 0, 0), 1);
+    /* 같은 때에 몰린 일곱: 같은 종류는 하나로, 중요한 차례로 넷까지 */
+    snd_mix_init(&m);
+    snd_req_t q[7] = { { .kind = SND_GAIN, .gain = 200 }, { .kind = SND_GAIN, .gain = 255 }, { .kind = SND_LOSS, .gain = 255 },
+                       { .kind = SND_STEP, .gain = 255 }, { .kind = SND_WIN, .gain = 255 }, { .kind = SND_CLOCK, .gain = 255 },
+                       { .kind = SND_MENU, .gain = 255 } };
+    T_EQ_INT(snd_mix_batch(&m, q, 7), SND_BATCH_MAX);
+    T_EQ_INT(m.cnt[SND_WIN], 1);
+    T_EQ_INT(m.cnt[SND_GAIN], 1);
+    T_EQ_INT(m.cnt[SND_STEP], 0);                    /* 조작음이 가장 덜 중요하다 */
+    /* 갈래의 음량: 조작음이 가장 작다 */
+    T_CHECK(snd_cat_gain(SND_CAT_ACT) < snd_cat_gain(SND_CAT_UI) && snd_cat_gain(SND_CAT_UI) < snd_cat_gain(SND_CAT_EVT) &&
+            snd_cat_gain(SND_CAT_EVT) < snd_cat_gain(SND_CAT_RES));
+}
+
+/* 소리 종류마다 길이가 갈래의 한도 안이고, 이름이 있고, 효과음을 거는 곳에서 한 번 이상 쓰인다 */
+static char *slurp(const char *path, size_t *n)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    static char data[600000];
+    *n = fread(data, 1, sizeof data - 1, f);
+    data[*n] = '\0';
+    fclose(f);
+    return data;
+}
+
+static int used_in(const char *text, const char *id)
+{
+    size_t k = strlen(id);
+    for (const char *p = strstr(text, id); p; p = strstr(p + 1, id)) {
+        char c = p[k];
+        if (!(c == '_' || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return 1;
+    }
+    return 0;
+}
+
+static void test_kinds(void)
+{
+    static const int limit[SND_CAT_N] = { [SND_CAT_ACT] = 150, [SND_CAT_UI] = 600, [SND_CAT_EVT] = 1300,
+                                          [SND_CAT_RES] = 2000, [SND_CAT_ALERT] = 1200 };
+    int groups[SND_G_N] = { 0 };
+    for (int k = 0; k < SND_N; k++) {
+        int ms = snd_kind_ms(k), cat = snd_kind_cat(k);
+        if (ms > limit[cat]) printf("  %s: %dms (한도 %d)\n", snd_kind_name(k), ms, limit[cat]);
+        T_CHECK(ms > 0 && ms <= limit[cat]);
+        T_CHECK(strcmp(snd_kind_name(k), "?") != 0 && strncmp(snd_kind_id(k), "SND_", 4) == 0);
+        groups[snd_kind_group(k)]++;
+    }
+    for (int g = 0; g < SND_G_N; g++) T_CHECK(groups[g] >= 10);
+    static const char *const files[] = { "ui/snd_cue.c", "ui/snd.c", "core/client.c" };
+    static char all[1800000];
+    size_t at = 0;
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        size_t n = 0;
+        char *t = slurp(files[i], &n);
+        T_CHECK(t != NULL);
+        if (!t || at + n + 1 >= sizeof all) continue;
+        memcpy(all + at, t, n);
+        at += n;
+        all[at++] = '\n';
+    }
+    all[at] = '\0';
+    for (int k = 0; k < SND_N; k++) {
+        if (!used_in(all, snd_kind_id(k))) printf("  %s(%s)를 내는 곳이 없다\n", snd_kind_id(k), snd_kind_name(k));
+        T_CHECK(used_in(all, snd_kind_id(k)));
+    }
+}
+
+/* ---- 목소리 조각 ---- */
+static size_t make_clip(uint8_t *b, uint32_t rate, int n, int16_t v)     /* 머리와 같은 값 n개 */
+{
+    memcpy(b, "SSPV", 4);
+    uint32_t h[2] = { rate, (uint32_t)n };
+    memcpy(b + 4, h, 8);
+    for (int i = 0; i < n; i++) { b[12 + i * 2] = (uint8_t)(v & 0xff); b[13 + i * 2] = (uint8_t)((uint16_t)v >> 8); }
+    return 12 + (size_t)n * 2;
+}
+
+static int sound_frames(const int16_t *s, int frames)     /* 0이 아닌 마지막 표본 쌍의 자리 + 1 */
+{
+    int last = 0;
+    for (int i = 0; i < frames; i++) if (s[i * 2] || s[i * 2 + 1]) last = i + 1;
+    return last;
+}
+
+static void test_voice(void)
+{
+    static uint8_t b[12 + SND_VCLIP_MAX * 2 + 16];
+    snd_vclip_t c;
+    /* 머리와 길이 */
+    size_t n = make_clip(b, 16000, 1600, 1000);
+    T_EQ_INT(snd_vclip_parse(b, n, &c), 0);
+    T_EQ_INT(c.n, 1600);
+    T_EQ_INT(c.rate, 16000);
+    T_EQ_INT(c.pcm[5], 1000);
+    snd_vclip_free(&c);
+    T_CHECK(c.pcm == NULL);
+    T_EQ_INT(snd_vclip_parse(b, n - 2, &c), -1);       /* 길이가 머리와 다르다 */
+    b[0] = 'X';
+    T_EQ_INT(snd_vclip_parse(b, n, &c), -1);           /* 표시가 다르다 */
+    T_EQ_INT(snd_vclip_parse(b, 4, &c), -1);
+    T_EQ_INT(snd_vclip_load("build/없는/목소리.raw", &c), -1);      /* 없으면 조용히 빠진다 */
+    T_CHECK(c.pcm == NULL);
+    snd_mix_t m;
+    snd_mix_init(&m);
+    snd_mix_say(&m, &c, 0.0f, 1.0f, 1.0f, 0);          /* 빈 조각: 아무것도 하지 않는다 */
+    T_EQ_INT(snd_mix_saying(&m), 0);
+
+    /* 저장소의 조각: 모두 읽히고 1.5초 안이며 너무 작지 않다 */
+    for (int v = 0; v < SND_V_N; v++) {
+        char path[128];
+        snprintf(path, sizeof path, "ui/assets/voice/%s.raw", snd_voice_file(v));
+        int ok = snd_vclip_load(path, &c) == 0;
+        if (!ok) printf("  %s를 읽지 못함\n", path);
+        T_CHECK(ok);
+        if (!ok) continue;
+        int pk = 0;
+        for (int i = 0; i < c.n; i++) if (abs(c.pcm[i]) > pk) pk = abs(c.pcm[i]);
+        T_EQ_INT(c.rate, 16000);
+        T_CHECK(c.n <= c.rate * 3 / 2 && c.n >= c.rate / 5);
+        T_CHECK(pk > 15000 && pk <= 32767);
+        T_CHECK(strcmp(snd_voice_text(v), "?") != 0);
+        /* 섞으면 길이가 표본율만큼 늘고(16000 -> 44100), 범위 안이고, 효과음과 같은 정도의 크기다 */
+        snd_mix_init(&m);
+        snd_mix_say(&m, &c, 0.0f, 1.0f, 1.0f, 0);
+        static int16_t out[SND_RATE * 2 * 2];
+        snd_mix_render(&m, out, SND_RATE * 2);
+        int len = sound_frames(out, SND_RATE * 2), want = (int)((long)c.n * SND_RATE / c.rate);
+        T_CHECK(abs(len - want) < SND_RATE / 50);
+        int opk = peak(out, 0, SND_RATE * 2, 0);
+        T_CHECK(opk > 4000 && opk < 32767);
+        T_EQ_INT(snd_mix_saying(&m), 0);
+        /* 높이를 1.25배로 하면 길이가 1/1.25 */
+        snd_mix_init(&m);
+        snd_mix_say(&m, &c, 0.0f, 1.0f, 1.25f, 0);
+        snd_mix_render(&m, out, SND_RATE * 2);
+        int len2 = sound_frames(out, SND_RATE * 2);
+        T_CHECK(abs(len2 - (int)(want / 1.25)) < SND_RATE / 50);
+        snd_vclip_free(&c);
+    }
+
+    /* 나중 말이 앞의 말을 끊는다: 앞의 말(+)은 5ms에 사라지고 그 뒤로는 새 말(-)만 난다. 늦춘 말은 그만큼 뒤에 난다 */
+    snd_vclip_t a, z;
+    n = make_clip(b, 16000, 16000, 12000);
+    T_EQ_INT(snd_vclip_parse(b, n, &a), 0);
+    n = make_clip(b, 16000, 8000, -12000);
+    T_EQ_INT(snd_vclip_parse(b, n, &z), 0);
+    snd_mix_init(&m);
+    snd_mix_say(&m, &a, 0.0f, 1.0f, 1.0f, 0);
+    snd_mix_render(&m, buf, SND_RATE / 10);
+    T_CHECK(buf[(SND_RATE / 10 - 1) * 2] > 1000);
+    snd_mix_say(&m, &z, 0.0f, 1.0f, 1.0f, 0);
+    snd_mix_render(&m, buf, SND_RATE / 10);
+    int pos = 0;
+    for (int i = SND_RATE / 100; i < SND_RATE / 10; i++) pos += buf[i * 2] > 0;
+    T_EQ_INT(pos, 0);
+    T_CHECK(buf[(SND_RATE / 20) * 2] < -1000);
+    snd_mix_init(&m);
+    snd_mix_say(&m, &a, 0.0f, 1.0f, 1.0f, 200);
+    snd_mix_render(&m, buf, SND_RATE / 2);
+    T_EQ_INT(peak(buf, 0, SND_RATE * 19 / 100, 0), 0);
+    T_CHECK(peak(buf, SND_RATE * 21 / 100, SND_RATE / 2, 0) > 1000);
+    /* 말하는 동안 효과음은 낮아진다(0.7배) */
+    snd_note_t sq = { .dur_ms = 400, .wave = SND_W_SQ50, .env = SND_E_FLAT, .f0 = 441.0f, .f1 = 441.0f, .vol = 0.5f };
+    snd_vclip_t q;
+    n = make_clip(b, 16000, 16000, 0);
+    T_EQ_INT(snd_vclip_parse(b, n, &q), 0);
+    snd_mix_init(&m);
+    snd_mix_note(&m, &sq, 0.0f, 1.0f);
+    snd_mix_render(&m, buf, SND_RATE / 10);
+    int loud = peak(buf, SND_RATE / 20, SND_RATE / 10, 0);
+    snd_mix_say(&m, &q, 0.0f, 1.0f, 1.0f, 0);
+    snd_mix_render(&m, buf, SND_RATE / 5);
+    int ducked = peak(buf, SND_RATE / 10, SND_RATE / 5, 0);
+    T_CHECK(ducked < loud * 75 / 100 && ducked > loud * 65 / 100);
+    snd_vclip_free(&a);
+    snd_vclip_free(&z);
+    snd_vclip_free(&q);
+}
+
 int main(void)
 {
     /* make test는 검사가 띄우는 게임이 소리를 내지 않게 SSP_SOUND=0을 준다. 이 검사는 소리 모듈 자체를 보므로 그 값을
      * 지우고 돈다(진짜 소리 서버에는 붙지 않는다: 없는 주소와 가짜 재생 프로그램만 쓴다) */
     unsetenv("SSP_SOUND");
     test_synth();
+    test_variation();
+    test_step_and_level();
+    test_palette();
+    test_stereo();
+    test_balance();
+    test_kinds();
+    test_voice();
     test_pan_toward();
     test_ring();
     test_packets();

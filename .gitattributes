@@ -3,3 +3,5 @@
 *.fnt binary
 # 뇌의 모양(뉴런 위치를 칸마다 센 것. 형식은 ui/brain_art.c). 바이트를 그대로 둔다: 줄 끝을 바꾸면 칸의 수가 틀어진다
 ui/assets/*.bin binary
+# 목소리 조각(ui/snd_mix.c의 snd_vclip_*가 읽는다). 바이트를 그대로 둔다
+ui/assets/voice/*.raw binary
