@@ -672,21 +672,18 @@ static void draw_swatter(canvas_t *c)
             (lift_t + 1);
     }
 
-    /* Handle */
+    /* 자루: 3D 싸움의 파리채처럼 초록. 왼쪽 한 줄은 밝게, 양옆은 검은 테(배경이나 초록 옷과 갈라 보이게) */
     if (y > 0) {
-        ui_rect(
-            c, sx - 1, 0,
-            3, y, C_BROWN
-        );
+        ui_rect(c, sx - 2, 0, 5, y, C_BLACK);
+        ui_rect(c, sx - 1, 0, 3, y, C_GREEN);
+        ui_rect(c, sx - 1, 0, 1, y, C_GOOD);
     }
 
-    /* Swatter head */
-    ui_rect(
-        c,
-        sx - hw / 2,
-        y, hw, HEAD_H,
-        C_GRAY3
-    );
+    /* 머리: 3D 싸움의 파리채처럼 빨강. 검은 테 안에 밝은 빨강 테를 두르고 구멍을 뚫는다
+     * (바닥의 붉은 예고 띠, 빨간 옷과 갈라 보이게) */
+    ui_rect(c, sx - hw / 2 - 1, y - 1, hw + 2, HEAD_H + 2, C_BLACK);
+    ui_rect(c, sx - hw / 2, y, hw, HEAD_H, C_BAD);
+    ui_rect(c, sx - hw / 2 + 1, y + 1, hw - 2, HEAD_H - 2, C_RED);
 
     /* Mesh holes */
     for (int gy = y + 2;
