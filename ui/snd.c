@@ -11,6 +11,7 @@
  * SIGKILL). 이 프로세스가 SIGKILL로 죽어도 플레이어는 표준 입력이 닫혀 스스로 끝난다. fork한 자식이 exit하면 그 자식의
  * atexit은 아무것도 하지 않는다(스레드는 부모에만 있다). */
 #include "ui/snd.h"
+#include "ui/bgm.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -152,6 +153,7 @@ static void render(snd_mix_t *m, int16_t *pcm, int frames)
 {
     pump(m);
     snd_mix_render(m, pcm, frames);
+    bgm_add(pcm, frames, atomic_load(&G.muted));     /* 배경 음악을 더한다(ui/bgm.h). 음소거이면 만들지 않는다 */
 }
 
 /* ---- 1. PulseAudio 직접 ---- */

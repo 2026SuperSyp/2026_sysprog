@@ -8,6 +8,7 @@
  *       --scale=auto이면 시작할 때의 터미널 크기에 들어가는 가장 큰 배율을 고른다.
  *       보스전의 3D 화면은 그 크기에 맞춰 촘촘하게 그리고, 나머지 화면은 같은 그림을 크게만 보여 준다
  *       --no-sound이면 효과음을 내지 않는다(환경 변수 SSP_SOUND=0도 같다). 게임 중에는 M으로 켜고 끈다(ui/snd.h)
+ *       화면마다 배경 음악이 난다(ui/bgm.h). 효과음과 함께 꺼지고 M을 따른다. 음악만 끄려면 --no-music(SSP_MUSIC=0도 같다)
  *       --gfx=auto|sixel|cell: 화면을 픽셀 그림(Sixel)으로 보낼지 글자 칸으로 보낼지. auto(기본값)는 터미널에 물어서
  *       그림을 받으면 그림으로 보낸다. 그림은 창에 들어가는 가장 큰 배율로 그린다(10배 = 2400x1340까지).
  *       그때 --scale=N은 그 상한을 낮춘다
@@ -62,6 +63,8 @@
 #include "ui/prefs.h"
 #include "ui/room.h"
 #include "ui/snd.h"
+#include "ui/bgm.h"
+#include "ui/fx_hud.h"
 #include "ui/snd_cue.h"
 #include "ui/ui_internal.h"
 
@@ -1434,6 +1437,63 @@ static int champ_hd, aw_fx_on;
 static award_view_t aw_fx;
 static double aw_fx_t;
 
+/* 배경 음악(ui/bgm.h): 지금 화면에 맞는 곡을 골라 알린다. 그리는 장마다 부른다(같은 곡이면 연주기가 그대로 잇는다).
+ * 화면을 가르는 조건은 그리는 쪽(draw, run_screen)과 같다: 갈림길, 숨은 보너스 공개, 1등 발표, 등장 컷.
+ * 판정의 점수 세기, 1등 발표의 북과 쾅, 보스 격파의 순간에는 끄지 않고 낮춘다(bgm_pick). S.mu를 잡은 채로 부른다 */
+static void music_cues(void)
+{
+    if (!snd_on() || !bgm_enabled() || !S.have_phase || S.rejoining) return;
+    const phase_msg_t *ph = &S.ph;
+    int64_t now = now_ms();
+    double t = (double)(now - S.phase_at) / 1000.0;
+    char title[sizeof ph->title + 1];
+    snprintf(title, sizeof title, "%.*s", (int)sizeof ph->title, ph->title);
+    bgm_scene_t sc = { .screen = BGM_S_LOBBY, .title = title, .chase = (ph->flags & PHASE_F_CHASE) != 0, .fly_hp = 1.0f };
+    if (gate_on()) {
+        sc.screen = S.gate == 2 ? BGM_S_GATE_FAIL : BGM_S_GATE_GO;
+    } else if (ph->phase == PH_CARD) {
+        sc.screen = BGM_S_CARD;
+    } else if (ph->phase == PH_READY) {
+        sc.screen = BGM_S_READY;
+    } else if (ph->phase == PH_PLAY) {
+        sc.screen = BGM_S_PLAY;
+        sc.last10 = S.have_frame && S.head.n_ticks > FXH_TEN && S.head.n_ticks - S.head.tick <= FXH_TEN;
+        sc.fever = S.have_frame && juice_view().fever;
+    } else if (ph->phase == PH_VERDICT) {
+        round_result_t rr;
+        result_fill(&rr, t);
+        double te = fx_end_time(rr.t, rr.dur);
+        sc.screen = BGM_S_VERDICT;
+        if (te >= FX_END_REVEAL) {                   /* 승자 공개(이김, 짐 효과음) 뒤 */
+            int me = rr.me >= 0 && rr.me < rr.n ? rr.me : -1;
+            sc.result = me < 0 ? 3 : (fxb_win_on(&rr) || rr.passed[me]) ? 1 : 2;
+            sc.since = te - FX_END_REVEAL;
+        }
+    } else if (ph->phase == PH_RANK) {
+        double rt = t - (S.gate == 2 ? GATE_MS / 1000.0 : 0.0);
+        double reveal = S.have_aw ? awards_reveal_ms(S.aw.n) / 1000.0 : 0.0;
+        int c = champ_hd && rt >= reveal ? fxb_champ_tick(rt - reveal) : -1;
+        sc.screen = rt < reveal ? BGM_S_AWARD : c >= 0 ? BGM_S_CHAMP : BGM_S_RANK;
+        sc.since = (c - FXB_CHAMP_HIT) * 0.05;       /* 1등 발표: 쾅까지 남은(음수) 또는 지난 초 */
+    } else if (ph->phase == PH_BOSS) {
+        int warn_age = (int)(now - S.phase_at) - gate_shift();
+        if (S.have_boss && S.boss.outcome != BOSS_GOING) {
+            sc.screen = BGM_S_FIGHT;
+            sc.outcome = S.boss.outcome == BOSS_PLAYERS_WIN ? 1 : 2;
+            sc.since = S.boss_end_at ? (double)(now - S.boss_end_at) / 1000.0 : 0.0;
+        } else if (!S.have_boss || (S.boss.tick == 0 && warn_age < BOSS_VIEW_WARN_MS)) {
+            sc.screen = BGM_S_WARN;
+        } else if (S.boss.tick == 0) {
+            sc.screen = BGM_S_BOSS_HELP;             /* 싸움이 시작하기 전의 키 안내 */
+        } else {
+            sc.screen = BGM_S_FIGHT;
+            sc.fly_hp = S.boss.fly.hp_max > 0 ? (float)S.boss.fly.hp / (float)S.boss.fly.hp_max : 1.0f;
+        }
+    }
+    bgm_cmd_t c = bgm_pick(&sc);
+    bgm_play(c.track, c.var, c.level, c.gain);
+}
+
 /* 지금 상태를 전체 화면에 그린다. S.mu를 잡은 채로 부른다. */
 static void draw(canvas_t *full)
 {
@@ -2023,6 +2083,7 @@ static int run_title(const char **host, int *port)
     size_t len = 0;
     int sel = MENU_HOST, past = 0, past_ok = 0, pods_on = 0, room_on = 0, prefs_on = 0;
     int64_t began = now_ms();
+    bgm_play(BGM_TITLE, BGM_V_FULL, 0, 1.0f);       /* 배경 음악(ui/bgm.h): 입장 화면과 로비의 곡 */
 
     for (int tick = 0; ; tick++) {
         if (stop_asked) return 0;                    /* 창이 닫혔다: 나가기를 고른 것과 같은 길로 끝낸다 */
@@ -2147,6 +2208,7 @@ static int run_screen(void)
         if (S.quit) { pthread_mutex_unlock(&S.mu); break; }
         S.dirty = 0;
         sound_cues();
+        music_cues();
         canvas_t *shown = full;
         const ui_text_item_t *items = NULL;
         int hd = gfx_sixel && hd_prepare(), n_items = 0, boss = S.have_phase && S.ph.phase == PH_BOSS && S.have_boss;
@@ -2417,7 +2479,7 @@ int main(int argc, char **argv)
     const char *host = "127.0.0.1", *name = "PLAYER";
     int port = PROTO_PORT, bot = 0, wait_players = 1, no_title = 0, auto_scale = 0, scale_given = 0, drop_at = 0;
     const char *gfx = "auto", *mouse_dev = NULL, *pods_addr = NULL;
-    int pods_try = 0, gain_given = 0, turn_given = 0, no_sound = 0;
+    int pods_try = 0, gain_given = 0, turn_given = 0, no_sound = 0, no_music = 0;
     setvbuf(stdout, NULL, _IOLBF, 0);
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -2435,6 +2497,7 @@ int main(int argc, char **argv)
         else if (strcmp(a, "--airpods-test") == 0) pods_try = 1;
         else if (strcmp(a, "--no-title") == 0)    no_title = 1;
         else if (strcmp(a, "--no-sound") == 0)    no_sound = 1;
+        else if (strcmp(a, "--no-music") == 0)    no_music = 1;
         else if (strcmp(a, "--scale=auto") == 0)  auto_scale = 1;
         else if (strncmp(a, "--scale=", 8) == 0)  { view_scale = atoi(a + 8); scale_given = 1; }
         else if (strcmp(a, "--gfx=auto") == 0 || strcmp(a, "--gfx=cell") == 0 || strcmp(a, "--gfx=sixel") == 0) gfx = a + 6;
@@ -2477,6 +2540,7 @@ int main(int argc, char **argv)
         stop_hook();                                 /* term_enter가 건 "터미널만 되돌리고 죽기"를 "정리하고 끝내기"로 바꾼다 */
         /* 효과음(ui/snd.h): 소리 스레드가 따로 붙고 섞는다. 끝낼 때 그 스레드와 띄운 플레이어를 거둔다 */
         snd_init(!no_sound);
+        bgm_setup(!no_music);                        /* 배경 음악(ui/bgm.h). 효과음을 끄면 음악도 나지 않는다 */
         atexit(snd_shutdown);
         /* 터미널이 그림을 받아 주면 화면을 픽셀 그림으로 보낸다. 그때 --scale은 그림 배율의 상한이다 */
         gfx_sixel = strcmp(gfx, "sixel") == 0 || (strcmp(gfx, "auto") == 0 && term_caps()->sixel);
