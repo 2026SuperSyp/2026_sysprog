@@ -704,7 +704,7 @@ static void solid_f(canvas_t *cv, const cam_t *c, float x0, float x1, float y0, 
 /* 본관(사진으로 맞춤): 회색~베이지의 거친 화강암. 가운데 현관이 가장 높고 앞으로 나와 있다: 넓은 돌계단 위에 3~4층 높이의 가늘고
  * 높은 네모 돌기둥 여섯(칸 다섯, 사이는 어두운 유리), 그 위에 낮고 넓은 삼각 지붕과 가운데 둥근 교표 자리. 현관 뒤에는 세로 창이
  * 촘촘한 둥근 원통 위에 낮고 넓은 녹청색 돔과 작은 꼭지. 양 날개는 3~4층, 짙은 남색 유리창이 세로 돌 띠 사이에 촘촘해 세로 줄무늬가
- * 강하고 옥상선이 평평하다. 앞에는 잿빛의 큰 입체 글자 KNU, 둥글게 다듬은 나무, 깃대 둘. 통로의 왼쪽에 앞면이 카메라를 보게 놓는다 */
+ * 강하고 옥상선이 평평하다. 앞에는 잿빛의 큰 입체 글자 KNU, 둥글게 다듬은 나무, 깃대 둘(양쪽 다 태극기). 통로의 왼쪽에 앞면이 카메라를 보게 놓는다 */
 #define BONGWAN_Z (2.0f * seg_len + 4.0f)   /* 가: 정문 구간에 들어서자마자 왼쪽에 */
 static void bongwan(canvas_t *cv, const cam_t *c, float z, int night)
 {
@@ -758,8 +758,15 @@ static void bongwan(canvas_t *cv, const cam_t *c, float z, int night)
         for (int s = -1; s <= 1; s += 2) {
             float fxp = cxm + (float)s * (pw + 1.0f);
             box(cv, c, fxp - 0.04f, fxp + 0.04f, 0.0f, 3.8f, df, C_WHITE);
-            box(cv, c, fxp + 0.04f, fxp + 0.75f, 3.3f, 3.75f, df, s < 0 ? C_WHITE : C_RED);
-            if (s < 0) blob(cv, c, fxp + 0.4f, 3.52f, df - 0.01f, 0.12f, 0.12f, C_RED, C_NONE, C_BLUE, 1);
+            /* 양쪽 다 태극기: 흰 바탕, 가운데 태극(위 빨강, 아래 파랑), 네 귀의 괘 */
+            float fl = fxp + 0.04f, fr = fxp + 0.79f, fb = 3.25f, ft = 3.75f, mx = (fl + fr) * 0.5f, my = (fb + ft) * 0.5f;
+            box(cv, c, fl, fr, fb, ft, df, C_WHITE);
+            box(cv, c, mx - 0.11f, mx + 0.11f, my, my + 0.11f, df - 0.01f, C_RED);
+            box(cv, c, mx - 0.11f, mx + 0.11f, my - 0.11f, my, df - 0.01f, C_BLUE);
+            for (int q = 0; q < 4; q++) {
+                float gx = q & 1 ? fr - 0.17f : fl + 0.07f, gy = q & 2 ? ft - 0.15f : fb + 0.05f;
+                box(cv, c, gx, gx + 0.1f, gy, gy + 0.1f, df - 0.01f, C_BLACK);
+            }
         }
     for (int t = 0; t < 4; t++) {
         float tz = zp + toward * (1.6f + 0.9f * (float)(t & 1)), tx = cxm + (t < 2 ? -pw - 2.2f : pw + 2.0f) + (float)(t & 1) * 0.8f, td = dep(c, tz);
