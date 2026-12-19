@@ -594,14 +594,23 @@ void art_play(image_t *im, const art_play_t *v)
 {
     if (!im || !v || !v->hud || v->n < 1 || v->me < 0 || v->me >= v->n) return;
     fx_hud_step(v);                                        /* 득점, 콤보 마디, 역전, 마지막 10초, 피버의 하늘(ui/fx_hud.c) */
-    background(im);
-    px_t P = px_begin(im), *p = &P;
     const hud_t *h = v->hud;
+    if (v->phase2) {                                       /* 보스전 1페이즈(추격): 하늘 대신 긴장되는 바탕(ui/fx_big.c) */
+        static float danger;
+        float want = (float)((ui_beat_read(v->panes[v->me]) >> 3) & 7) / 7.0f;
+        danger += (want - danger) * 0.12f;                  /* 거리가 바뀌어도 부드럽게 */
+        brain_fx_geo_t g = fx_geo();
+        const int fr[3][4] = { { MX - T, PY - T, PANE_W + 2 * T, PANE_H + 2 * T }, { FX - T, PY - T, PANE_W + 2 * T, PANE_H + 2 * T },
+                               { g.bx - 2, BRAIN_Y - 2, BRAIN_PANEL_W + 4, BRAIN_PANEL_H + 4 } };
+        px_t B = px_begin(im);
+        fxb_chase_backdrop(&B, danger, h->n_ticks - h->ticks_left, fr, 3);
+    } else background(im);
+    px_t P = px_begin(im), *p = &P;
     {                                                      /* 콤보 단계 하늘의 움직이는 것(다 바뀐 뒤, 칸들 아래) */
         int from;
         float fill;
         int sky = fx_hud_sky(&from, &fill);
-        if (tier_sky(sky) && fill >= 1.0f && !settling(h)) {   /* 판의 마지막 두 틱은 멈춘다 */
+        if (!v->phase2 && tier_sky(sky) && fill >= 1.0f && !settling(h)) {   /* 판의 마지막 두 틱은 멈춘다 */
             static const int fr[2][4] = { { MX - T, PY - T, PANE_W + 2 * T, PANE_H + 2 * T }, { FX - T, PY - T, PANE_W + 2 * T, PANE_H + 2 * T } };
             fxb_combo_sky_fx(p, tier_sky(sky), fx_hud_sky_age() - 3 * FXH_SKY_STEP, fr);
         }

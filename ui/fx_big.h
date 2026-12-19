@@ -128,6 +128,10 @@ int  fxb_twinkle(int i, int k);      /* i번째 큰 별이 하늘이 바뀐 뒤 
 int  fxb_bulb(int i, int k);         /* i번째 전구가 k틱에 켜졌는가: 셋에 하나, FXB_CHASE틱마다 한 칸씩 돈다 */
 /* 바탕(그림 크기가 바뀔 때만 그린다). frames는 밝은 테를 두를 틀의 바깥(x, y, w, h) n개(어두운 하늘에만). 모르는 하늘이면 0 */
 int  fxb_combo_sky_base(px_t *p, int kind, const int (*frames)[4], int n);
+/* 보스전 1페이즈(초파리 추격)의 바깥 바탕. 진행 화면, 규칙 카드와 카운트다운, 추격 판정이 같이 쓴다.
+ * 위는 어두운 남보라, 아래는 검붉은 띠 위에 옅은 경고 빗금이 천천히 흐른다(tick마다, 깜빡임 없음).
+ * danger(0~1)가 클수록(초파리가 내게 가까울수록) 붉고 짙어진다. frames가 있으면 그 틀들에 옅은 테를 두른다 */
+void fxb_chase_backdrop(px_t *p, float danger, int tick, const int (*frames)[4], int n);
 /* 바탕 위, 칸들 아래에 장마다. k는 하늘이 다 바뀐 뒤 지난 틱, panes는 두 칸 틀의 바깥(x, y, w, h) */
 void fxb_combo_sky_fx(px_t *p, int kind, int k, const int panes[2][4]);
 

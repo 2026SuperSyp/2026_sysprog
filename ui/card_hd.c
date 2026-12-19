@@ -21,6 +21,7 @@
  * Sixel로 보내는 양: 바탕(하늘과 원)은 그림 크기가 바뀔 때만 그리고, 장마다 바뀌는 곳은 미리보기 칸, 말풍선의 한 줄, 시프봇의
  * 얼굴, 깜빡이는 자판, 내 칸 밑의 준비 안내 한 줄뿐이다(sixel.c는 바뀐 가로 구간만 보낸다). */
 #include "ui/arcade.h"
+#include "ui/fx_big.h"
 #include "ui/guide.h"
 #include "ui/preview.h"
 
@@ -583,7 +584,8 @@ typedef struct {
 
 static void draw_card(image_t *im, const art_card_t *c, const card_opt_t *o)
 {
-    background(im);
+    if (c->phase2) { px_t B = px_begin(im); fxb_chase_backdrop(&B, 0.0f, (int)(o->t * 20.0), NULL, 0); }   /* 추격: 진행 화면과 같은 바탕 */
+    else background(im);
     px_t P = px_begin(im), *p = &P;
     const pv_t *pv = pv_find(c->title);
     double t = o->t;
