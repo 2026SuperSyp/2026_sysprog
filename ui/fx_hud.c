@@ -159,6 +159,13 @@ float fxh_banner_cx_in(int age, int w, int lo, int hi)
 
 float fxh_banner_cx(int age, int w) { return fxh_banner_cx_in(age, w, 0, PX_GW); }
 
+const char *fxh_banner_text(const char *s, int left, int lo)
+{
+    if (!s || left >= lo - 2) return s;                      /* 두 칸까지는 반올림과 테두리(머무는 동안에도 생긴다) */
+    while (*s >= '0' && *s <= '9') s++;
+    return s;
+}
+
 int fxh_step(fxh_state_t *s, const fxh_in_t *in)
 {
     int tick = in->n_ticks - 1 - in->ticks_left, n = clampi(in->n, 0, FXH_PANES);
@@ -341,8 +348,17 @@ int fx_hud_banner(px_t *p, int lo, int hi)
         px_rect(p, x1 + (i == 1 ? 0 : 4), y - 1, l, 3, INK);
         px_rect(p, x1 + (i == 1 ? 0 : 4), y, l, 1, tail[(i + age / FXB_CYCLE) % 3]);
     }
-    fxb_word_rainbow(p, (int)cx, 0, s, 2, -1, age / FXB_CYCLE);   /* 그림자까지 두 칸의 틀 위에서 끝난다(칸 안은 가리지 않는다) */
-    return (int)cx - w / 2;
+    /* 나가면서 시간 판 뒤로 들어가기 시작하면 앞의 숫자를 통째로 뺀다("0콤보!"로 읽히지 않게). 남은 글자는 제자리와 제 색 */
+    const char *t = fxh_banner_text(s, (int)cx - w / 2, lo);
+    int cut = (int)(t - s), left = (int)cx - w / 2;
+    if (cut > 0) {
+        int tw = fxb_word_rainbow(NULL, 0, 0, t, 2, -1, 0);
+        left = (int)cx - w / 2 + w - tw;
+        fxb_word_rainbow(p, left + tw / 2, 0, t, 2, -1, age / FXB_CYCLE + cut);
+    } else {
+        fxb_word_rainbow(p, (int)cx, 0, s, 2, -1, age / FXB_CYCLE);   /* 그림자까지 두 칸의 틀 위에서 끝난다(칸 안은 가리지 않는다) */
+    }
+    return left;
 }
 
 fxh_timer_t fx_hud_timer(void)
