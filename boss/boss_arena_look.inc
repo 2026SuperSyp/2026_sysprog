@@ -589,7 +589,7 @@ static col_t lockers(float u, float h, float ppu, col_t metal)
  *     받침을 둘러싼 고리에서 물줄기 여럿이 가운데로 활처럼 솟아 떨어진다(물 위에 흰 고리가 보인다)
  *   - 둘레: 회색 돌판과 붉은 벽돌의 보행로, 벚나무와 수양버들과 단풍, 벤치, 검은 기둥에 흰 등이 달린 가로등
  *   - 연못 너머로 본관(bonkwan_front: 회색 화강암, 돌계단 위 기둥 여섯의 현관과 박공, 세로 줄무늬 날개, 드럼 위 녹청 돔)과
- *     그 앞의 KNU 돌 글자, 깃대 둘, 둥근 나무. 같은 쪽 멀리 흰 급수탑과 파란 유리의 높은 건물
+ *     그 앞의 KNU 돌 글자, 태극기 둘, 둥근 나무. 같은 쪽 멀리 흰 급수탑과 파란 유리의 높은 건물
  * 방의 북쪽과 동쪽 벽 자리가 연못의 난간이고, 남쪽과 서쪽은 보행로 가의 화단과 벤치, 가로등, 나무다. 상자 넷은 둥근 돌
  * 벤치에 둘러싸인 큰 나무(벚나무 둘, 수양버들 둘)다 */
 
@@ -803,7 +803,42 @@ static col_t bonkwan_front(float u, float y, float cu, float s, float ppu, float
     return c;
 }
 
-/* 본관 앞의 것들: 잿빛의 큰 입체 KNU 돌 글자(돌 받침 위), 깃대 둘(태극기, 교기), 둥글게 다듬은 나무 */
+/* 태극기의 한 점(대한민국국기법 시행령의 그리는 법). (fx, fy)는 깃면의 왼쪽 위(깃대 쪽)에서 잰 자리로 세로가 1, 가로가
+ * 1.5이고 y는 아래로 늘어난다. 흰 바탕의 한가운데에 지름 0.5의 태극: 왼쪽 위에서 오른쪽 아래로 가는 대각선을 지름으로
+ * 반씩 나눈 위가 빨강, 아래가 파랑이고, 그 대각선 위 양쪽에 지름 0.25의 반원으로 경계를 굽혀 깃대 쪽(왼쪽 위)은 빨강이,
+ * 반대쪽(오른쪽 아래)은 파랑이 머리가 된다. 네 모서리의 대각선 위에 검은 괘(태극에서 지름의 1/4 떨어져, 길이는 지름의 1/2,
+ * 너비는 1/3, 막대 셋과 틈 둘이 2:1): 왼쪽 위 건(모두 이어짐), 오른쪽 아래 곤(모두 끊김), 오른쪽 위 감(끊김, 이어짐, 끊김),
+ * 왼쪽 아래 리(이어짐, 끊김, 이어짐). px는 픽셀 하나의 크기(같은 단위) */
+static col_t taegeukgi(float fx, float fy, float px)
+{
+    const float D = 0.5f, R = 0.25f, d = 0.70710678f;
+    col_t c = rgbc(248, 248, 246), red = rgbc(205, 46, 58), blue = rgbc(0, 71, 160), ink = rgbc(24, 24, 26);
+    float cx = fx - 0.75f, cy = fy - 0.5f, r = sqrtf(cx * cx + cy * cy);
+    if (r < R + px) {
+        float h = R * 0.5f;
+        float r1 = sqrtf((cx + h * d) * (cx + h * d) + (cy + h * d) * (cy + h * d)), r2 = sqrtf((cx - h * d) * (cx - h * d) + (cy - h * d) * (cy - h * d));
+        float sd_red = r1 < h ? -1.0f : (r2 < h ? 1.0f : (cy - cx) * d);          /* 음수가 빨강 */
+        if (r1 < h + px) sd_red = minf(sd_red, r1 - h);
+        if (r2 < h + px) sd_red = maxf(sd_red, h - r2);
+        col_t t = cmix(blue, red, clamp01(0.5f - sd_red / px));
+        return cmix(c, t, clamp01(0.5f - (r - R) / px));
+    }
+    static const float DIRX[4] = { -1, 1, 1, -1 }, DIRY[4] = { -1, 1, -1, 1 };   /* 건, 곤, 감, 리 */
+    static const int BROKEN[4][3] = { { 0, 0, 0 }, { 1, 1, 1 }, { 1, 0, 1 }, { 0, 1, 0 } };
+    for (int k = 0; k < 4; k++) {
+        float along = (cx * DIRX[k] + cy * DIRY[k]) * d - (R + D * 0.25f), across = (cx * DIRY[k] - cy * DIRX[k]) * d;
+        if (along < -px || along > D / 3.0f + px || fabsf(across) > D * 0.25f + px) continue;
+        float bw = D / 12.0f, step = bw * 1.5f;
+        for (int b = 0; b < 3; b++) {
+            float sd = maxf(fabsf(along - (bw * 0.5f + step * (float)b)) - bw * 0.5f, fabsf(across) - D * 0.25f);
+            if (BROKEN[k][b]) sd = maxf(sd, D / 48.0f - fabsf(across));
+            c = cmix(c, ink, clamp01(0.5f - sd / px));
+        }
+    }
+    return c;
+}
+
+/* 본관 앞의 것들: 잿빛의 큰 입체 KNU 돌 글자(돌 받침 위), 깃대 둘(둘 다 태극기), 둥근 나무 */
 static col_t bonkwan_yard(float u, float y, float cu, float s, float ppu, float *a)
 {
     float x = (u - cu) / s, z = y / s, pp = ppu * s;
@@ -823,21 +858,13 @@ static col_t bonkwan_yard(float u, float y, float cu, float s, float ppu, float 
         float fa = *a;
         c = over2(c, fa, bc, ba, a);
     }
-    /* 깃대 둘과 깃발 */
+    /* 깃대 둘에 모두 태극기(깃대가 왼쪽, 깃면 가로 0.54 x 세로 0.36 = 3:2) */
     for (int k = 0; k < 2; k++) {
         float fx = k ? 2.05f : -2.05f, pole = maxf(fabsf(x - fx) - 0.022f, maxf(-z, z - 2.45f));
-        float flag = box_sd(x, z, fx + 0.03f, fx + 0.55f, 2.02f, 2.38f);
+        float flag = box_sd(x, z, fx + 0.03f, fx + 0.57f, 2.02f, 2.38f);
         float pa = cover(minf(pole, flag), pp);
         if (pa <= 0.0f || *a >= 1.0f) continue;
-        col_t fc = rgbc(220, 222, 226);
-        if (flag < pole) {
-            if (k == 0) {                                                                /* 태극기: 흰 바탕에 빨강과 파랑 */
-                float dx = x - fx - 0.29f, dz = z - 2.2f, r = sqrtf(dx * dx + dz * dz);
-                fc = rgbc(248, 248, 246);
-                if (r < 0.075f) fc = dz + 0.02f * sinf(dx * 40.0f) > 0.0f ? rgbc(205, 46, 58) : rgbc(0, 71, 160);
-                else if (fabsf(fabsf(dx) - 0.17f) < 0.035f && fabsf(fabsf(dz) - 0.1f) < 0.05f) fc = rgbc(30, 30, 30);
-            } else fc = KNU_RED;                                                         /* 교기 */
-        }
+        col_t fc = flag < pole ? taegeukgi((x - fx - 0.03f) / 0.36f, (2.38f - z) / 0.36f, 1.0f / (pp * 0.36f)) : rgbc(220, 222, 226);
         float fa = *a;
         c = over2(c, fa, fc, pa, a);
     }
