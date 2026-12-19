@@ -1,7 +1,7 @@
 /* 초파리 추격(stages/run)에서 물리는 장면을 본다. 그리기만 보고 판정과 점수는 보지 않는다.
  *   - 덮치는 초파리는 물린 화면부터 조금씩 다가가 BITE_TICKS째 화면에 올라탈 자리에 닿고, 그때 뛰어오른 높이는 0이다
  *   - 물린 사람의 칸은 WATCH_TICKS 동안 자기 자리를 보여 주고, 그 뒤에 살아 있는 사람을 따라간다(아무도 없으면 자기)
- *   - 물린 뒤에도 내 칸에 내 캐릭터(옷 색)와 초파리의 몸이 보인다(캐릭터가 사라지지 않는다). 예전 모습과 정면 구도 둘 다
+ *   - 물린 뒤에도 내 칸에 내 캐릭터(옷 색)와 초파리의 몸이 보인다(캐릭터가 사라지지 않는다). 배경 셋 모두
  *   - 정면 구도의 좌우는 화면 기준이다: 왼쪽 차선(A로 가는 쪽)의 장애물 표시는 화면 왼쪽에 칠해진다 */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"     /* 스테이지 약속의 함수는 쓰지 않는 인자를 받는다 */
@@ -61,13 +61,13 @@ int main(void)
     ui_set_stage_dir("stages/run");
     T_CHECK(load_art());
     int ticks[] = { 101, 102, 104, 106, 111, 121, 160 };
-    for (look = 0; look <= 1; look++)                    /* 0 예전(뒤에서 봄), 1 정면 구도 */
+    for (look = 1; look <= 3; look++)                    /* 배경 셋 모두 */
         for (size_t i = 0; i < sizeof ticks / sizeof ticks[0]; i++) {
             tick_no = ticks[i];
             stage_draw(0, eye, me);
-            color_t cloth = look ? seat_col[0][1] : BODY[0];
-            int body = count(me, cloth, C_BAD), fly = count(me, C_FLY_BODY, C_FLY_BODY);
-            if (body < 20 || fly < 60) printf("  모습 %d 화면 %d: 캐릭터 %d칸, 초파리 몸 %d칸\n", look, tick_no - 101, body, fly);
+            color_t cloth = seat_col[0][1];
+            int body = count(me, cloth, C_WHITE), fly = count(me, C_FLY_BODY, C_FLY_BODY);
+            if (body < 20 || fly < 60) printf("  배경 %d 화면 %d: 캐릭터 %d칸, 초파리 몸 %d칸\n", look, tick_no - 101, body, fly);
             T_CHECK(body >= 20);
             T_CHECK(fly >= 60);
             T_CHECK(count(eye, cloth, cloth) >= 20);         /* 초파리의 눈에도 먹고 있는 사람이 보인다 */
@@ -85,7 +85,7 @@ int main(void)
     tick_no = 200;
     stage_draw(0, eye, me);
     int left = 0, right = 0;
-    for (int y = PANE_H / 2; y < PANE_H - MIR_H; y++)
+    for (int y = PANE_H / 2; y < PANE_H; y++)
         for (int x = 0; x < PANE_W; x++)
             if (me->px[y * PANE_W + x] == C_RED) { if (x < PANE_W / 2) left++; else right++; }
     if (left <= right * 4) printf("  왼쪽 차선 표시: 왼쪽 %d칸, 오른쪽 %d칸\n", left, right);
