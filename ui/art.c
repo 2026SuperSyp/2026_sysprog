@@ -599,7 +599,10 @@ void art_title(image_t *im, int sel, int pods_live, const char *name, double t)
     text(im, u, x + 114.0f, y, "SPACE", key, 0.8f, 1.0f);
     text(im, u, x + 148.0f, y, "들어가기", ink, 0.8f, 1.0f);
     /* 고개 인식 때문에 윈도우의 블루투스를 넘겨받아 쓰는 중이면 소리가 안 나는 까닭을 인사 자리에 적는다 */
-    if (pods_live == ART_PODS_HOLD) text(im, u, x, y + 34.0f, "고개 인식 켜짐 · 블루투스 소리 꺼짐", good, 0.85f, 1.0f);
+    if (pods_live == ART_PODS_HOLD) {                /* 한 단계 크게, 초록 점과 함께 */
+        hd_ellipse(im, (x + 4.0f) * u, (y + 41.0f) * u, 4.0f * u, 4.0f * u, good, 1.0f);
+        text(im, u, x + 14.0f, y + 33.0f, "고개 인식 켜짐 · 블루투스 소리 꺼짐", good, 1.1f, 1.0f);
+    }
     else text(im, u, x, y + 34.0f, "어서 와요! 파티가 곧 시작돼요", sky, 0.85f, 1.0f);
 }
 
@@ -659,15 +662,35 @@ void art_pods(image_t *im, const pods_view_t *v, double t)
     if (u <= 0.0f) return;
     float x = PANEL_X, y = art_head(im, u, "AIRPODS");
 
-    /* 넘겨받기 전의 안내(ASK): 네 단계 대신 노란 테두리의 판 하나에 물음과 세 줄, 그리고 계속과 취소 */
+    /* 넘겨받기 전의 안내(ASK): 블루투스 소리가 끊긴다는 중요한 안내라 화면 가운데의 넓은 판에 크게 쓴다(메뉴와 그림은
+     * 가린다). 물음과 가장 중요한 줄(소리가 끊긴다)은 크게, 그 줄은 주황으로 강조하고(깜빡이지 않는다), 나머지 두 줄은
+     * 한 단계 크게. 판 안 아래쪽에 자판 모양의 ENTER 계속, Q 취소. 자리는 화면을 960 x 536으로 본 단위이고 가장 작은
+     * 높이(536)에도 들어간다 */
     if (v->stage == PODS_ASK) {
-        static const art_key_t k[2] = { { "ENTER", "계속" }, { "Q", "취소" } };
-        float bx = x - 12.0f, by = y - 4.0f, bw = 300.0f, bh = 104.0f;
-        hd_rrect(im, bx * u, by * u, bw * u, bh * u, 8.0f * u, hd_rgb(14, 18, 34), 0.94f);
-        hd_rrect_stroke(im, bx * u, by * u, bw * u, bh * u, 8.0f * u, 1.6f * u, key, 1.0f);
-        text(im, u, x, y + 6.0f, "에어팟 고개 인식을 켤까요?", key, 1.05f, 1.0f);
-        for (int i = 0; i < 3; i++) text(im, u, x, y + 32.0f + (float)i * 20.0f, v->say[i], i == 0 ? ink : soft, 0.9f, 1.0f);
-        art_keys(im, u, x, 372.0f, k, 2);
+        const float cx = 480.0f, bw = 700.0f, bh = 280.0f, bx = cx - bw * 0.5f, by = 152.0f;   /* 제목 꼬리표(y 144) 아래 */
+        const float big = 1.8f, mid = 1.2f;
+        hd_rrect(im, bx * u, by * u, bw * u, bh * u, 14.0f * u, hd_rgb(12, 15, 30), 0.96f);
+        hd_rrect_stroke(im, bx * u, by * u, bw * u, bh * u, 14.0f * u, 2.4f * u, key, 1.0f);
+        static const char *const q = "에어팟 고개 인식을 켤까요?";
+        text(im, u, cx - hd_text_w(q, 12.0f * big) * 0.5f, by + 26.0f, q, key, big, 1.0f);
+        text(im, u, cx - hd_text_w(v->say[0], 12.0f * big) * 0.5f, by + 84.0f, v->say[0], hd_rgb(255, 140, 90), big, 1.0f);
+        for (int i = 1; i < 3; i++)
+            text(im, u, cx - hd_text_w(v->say[i], 12.0f * mid) * 0.5f, by + 136.0f + (float)(i - 1) * 26.0f, v->say[i], ink, mid, 1.0f);
+        /* 자판 두 개와 할 일: [ENTER] 계속    [Q] 취소 (가운데 맞춤) */
+        static const struct { const char *key, *what; } kk[2] = { { "ENTER", "계속" }, { "Q", "취소" } };
+        const float ks = 1.2f, kc = 12.0f * ks, pad = 8.0f, gap = 10.0f, sep = 46.0f, ky = by + bh - 62.0f, kh = kc + 12.0f;
+        float total = 0.0f;
+        for (int i = 0; i < 2; i++) total += hd_text_w(kk[i].key, kc) + 2.0f * pad + gap + hd_text_w(kk[i].what, kc) + (i ? 0.0f : sep);
+        float kx = cx - total * 0.5f;
+        for (int i = 0; i < 2; i++) {
+            float kw = hd_text_w(kk[i].key, kc) + 2.0f * pad;
+            hd_rrect(im, kx * u, (ky + 2.5f) * u, kw * u, kh * u, 5.0f * u, hd_rgb(110, 96, 40), 1.0f);   /* 옆면 */
+            hd_rrect(im, kx * u, ky * u, kw * u, kh * u, 5.0f * u, key, 1.0f);                          /* 윗면 */
+            text(im, u, kx + pad, ky + 6.0f + (float)UI_KFONT_LATIN_DY * ks, kk[i].key, hd_rgb(20, 20, 30), ks, 1.0f);
+            kx += kw + gap;
+            text(im, u, kx, ky + 6.0f, kk[i].what, ink, ks, 1.0f);
+            kx += hd_text_w(kk[i].what, kc) + sep;
+        }
         return;
     }
 
