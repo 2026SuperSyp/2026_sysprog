@@ -1356,7 +1356,7 @@ static void obstacle_look(canvas_t *cv, const cam_t *c, int k)
  * 좌우 기울기, 점프, 슬라이드, 부딪힘, 물려 놀람, 엎어짐)을, 초파리의 눈(앞을 보는 카메라)에는 뒷모습을 보인다.
  * 옷의 세 색(C_WING 빛, C_CYAN 몸, C_BLUE 그늘)은 runner_seat.spr에 적은 참가자 색(로비의 순서)으로 바꿔 그린다 */
 enum { RF_RUN = 0, RF_SCARED = 4, RF_LEAN_L = 6, RF_LEAN_R, RF_JUMP, RF_SLIDE, RF_HIT, RF_SURPRISED, RF_DOWN,
-       RF_BACK = 13, RF_BACK_JUMP = 17, RF_BACK_SLIDE };
+       RF_BACK = 13, RF_BACK_JUMP = 17, RF_BACK_SLIDE, RF_FALL1, RF_FALL2, RF_DOWN2 };
 #define RUN_U    0.0586f                 /* 사람 그림 한 칸의 월드 크기(정면 카메라에서 내 캐릭터가 한 칸 = 한 점) */
 static sprite_id_t spr_runner, spr_seat, spr_chaser;
 static color_t seat_col[3][3];           /* 자리마다 빛, 몸, 그늘 */
@@ -1467,7 +1467,7 @@ static void draw_runner(canvas_t *cv, const cam_t *c, const runner_t *r, int who
 /* ---- 물리는 장면(그리기에만 쓴다. 판정과 점수는 그대로다) ----
  * 닿아 있는 동안(fly_touch_at부터) 초파리는 날갯짓을 빨리 하며 몸을 들어 덮칠 자세를 잡는다(예비 동작).
  * 물린 화면부터 BITE_TICKS(0.3초) 동안 그 자세에서 끊김 없이 이어서 뒤 위쪽으로 포물선을 그리며 덮치고, 내려앉는 화면에
- * 칸이 짧게 흔들리며(stage_tick) 먼지가 인다. 캐릭터는 놀라 팔을 들었다가 화면 쪽으로 앞으로 엎어지고(눌려 납작해지는 두 장),
+ * 칸이 짧게 흔들리며(stage_tick) 먼지가 인다. 캐릭터는 놀라 팔을 들었다가 화면 쪽으로 앞으로 고꾸라져(숙이며 낮아지는 두 장) 납작 엎드리고,
  * 초파리는 그 등 뒤에 올라타 다리로 붙잡고 고개를 숙였다 들며 먹는다(사람은 버둥거린다). 달리던 몸은 바로 서지 않고
  * SLIDE_TICKS(0.3초) 동안 미끄러지며 멈추고 카메라도 따라가므로 배경이 뚝 멈추지 않는다. 화면 가장자리는 조금 어두워진다.
  * 살아 있는 사람이 있어도 WATCH_TICKS(1.2초) 동안은 내가 물린 자리를 보여 주고 그 뒤에 관전으로 넘어간다.
@@ -1921,15 +1921,36 @@ static int fly_legs(int sx, int sy, int w, int h, color_t k)
 /* 물린 사람이 엎어진 그림의 자리(물린 자리에서 미끄러진 만큼, 넘어지며 화면 쪽으로 나온 만큼 앞) */
 #define DOWN_AHEAD 0.3f
 
+/* 바닥에 깔린 그림자: x 둘레 hw, 깊이 z0(먼 쪽)~z1(가까운 쪽)의 바닥을 반만 검게 찍는다 */
+static void ground_shadow(canvas_t *cv, const cam_t *c, float x, float hw, float z0, float z1, float k)
+{
+    float d0 = dep(c, z1), d1 = dep(c, z0);                  /* 가까운 쪽, 먼 쪽 */
+    if (d0 > d1) { float t = d0; d0 = d1; d1 = t; }
+    if (d1 < 0.6f) return;
+    if (d0 < 0.6f) d0 = 0.6f;
+    for (int y = py_of(c, 0.0f, d1); y <= py_of(c, 0.0f, d0) && y < PANE_H; y++) {
+        float dz = y > HZ(c) ? clampf(FOCAL * c->h / (float)(y - HZ(c)), d0, d1) : d1;
+        for (int px = px_of(c, x - hw, dz); px <= px_of(c, x + hw, dz); px++)
+            if (dith(px, y, k)) ui_px(cv, px, y, C_BLACK);
+    }
+}
+
+/* 엎드린 몸의 그림자가 깔리는 범위(엎드린 그림의 자리 기준): 발끝 쪽으로 뒤에, 정수리 바로 아래까지 */
+#define DOWN_FEET 0.6f
+#define DOWN_HEAD 0.06f
+
 /* 물린 사람(정면)과 덮치는 초파리. 내 칸이든 남의 칸이든 물린 사람의 자리에 같은 장면을 그린다 */
 static void draw_bitten_front(canvas_t *cv, const cam_t *c, const runner_t *r, int who)
 {
     int t = since_bite(r), seat = who % 3;
-    float zd = down_z(r);
+    float zd = down_z(r), zb = zd + DOWN_AHEAD;
     if (!fly_rides(who)) {                                   /* 초파리가 다른 사람에게 갔다: 엎어진 몸만(초파리는 따로 그린다) */
-        blit_spr(cv, c, spr_runner, RF_DOWN, RUN_U, r->x, 0.0f, dep(c, zd + DOWN_AHEAD), seat, 0);
+        ground_shadow(cv, c, r->x, 0.72f, zb - DOWN_FEET, zb + DOWN_HEAD, 0.5f);
+        blit_spr(cv, c, spr_runner, RF_DOWN, RUN_U, r->x, 0.0f, dep(c, zb), seat, 0);
         return;
     }
+    if (t >= SURPRISE_TICKS)                                 /* 넘어지기 시작하면 바닥에 넓은 그림자가 깔린다 */
+        ground_shadow(cv, c, r->x, 0.72f, zb - DOWN_FEET, zb + DOWN_HEAD, t < SURPRISE_TICKS + 2 ? 0.25f : 0.5f);
     /* 초파리: 물린 화면 바로 앞의 자세(덮칠 준비)에서 이어 뒤 위쪽으로 포물선을 그리며 엎어진 등 뒤에 내려앉는다 */
     fly_pose_t p0 = chaser_pose(r->out_tick, fly_bit_touch, r);
     float k = bite_reach(t), ride_z = zd + DOWN_AHEAD - RIDE_BACK;
@@ -1948,19 +1969,16 @@ static void draw_bitten_front(canvas_t *cv, const cam_t *c, const runner_t *r, i
         x += SW[e % 10];
     }
     draw_chaser(cv, c, x, z, lift, frame);
-    /* 사람: 놀라 팔을 들었다가(SURPRISE_TICKS) 화면 쪽으로 앞으로 고꾸라지며 두 장에 걸쳐 눌리고, 엎어진 뒤에는 버둥거린다 */
+    /* 사람: 놀라 팔을 들었다가(SURPRISE_TICKS) 화면 쪽으로 앞으로 고꾸라지며(두 장: 숙이며 낮아지고 넓어진다) 납작 엎드리고,
+     * 엎드린 뒤에는 벌린 손과 발끝을 좌우로 까딱이며 버둥거린다(두 장을 0.15초마다 바꾼다) */
     if (t < SURPRISE_TICKS) {
         blit_spr(cv, c, spr_runner, RF_SURPRISED, RUN_U, r->x, 0.0f, dep(c, zd), seat, 0);
     } else if (t < SURPRISE_TICKS + 2) {
         float f = (float)(t - SURPRISE_TICKS + 1) / 3.0f;   /* 1/3, 2/3 */
-        blit_ex(cv, c, spr_runner, RF_HIT, RUN_U, r->x, 0.0f, dep(c, zd + DOWN_AHEAD * f), seat, 0, 1.0f - 0.55f * f, NULL);
+        blit_spr(cv, c, spr_runner, t == SURPRISE_TICKS ? RF_FALL1 : RF_FALL2, RUN_U, r->x, 0.0f, dep(c, zd + DOWN_AHEAD * f), seat, 0);
     } else {
         int s = t - (SURPRISE_TICKS + 2);
-        static const float KICK[4] = { 0.0f, 0.035f, 0.0f, -0.035f };
-        float dzp = dep(c, zd + DOWN_AHEAD);
-        box(cv, c, r->x - 0.5f, r->x + 0.5f, -0.02f, 0.02f, dzp, C_BLACK);
-        blit_ex(cv, c, spr_runner, RF_DOWN, RUN_U, r->x + (landed ? KICK[(s / 2) % 4] : 0.0f), 0.0f, dzp, seat, 0,
-                landed && (s / 3) % 2 ? 0.93f : 1.0f, NULL);
+        blit_spr(cv, c, spr_runner, landed && (s / 3) % 2 ? RF_DOWN2 : RF_DOWN, RUN_U, r->x, 0.0f, dep(c, zb), seat, 0);
     }
     if (!landed) return;
     /* 다리로 붙잡는다: 초파리 다리를 사람 위에 덧그린다 */
