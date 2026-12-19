@@ -1426,11 +1426,28 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     int stun = b->fly.stun, tick = b->tick;
     stun_full = stun > stun_full ? stun : (stun == 0 ? 0 : stun_full);
     float lift = boss_view_fly_lift(b);              /* 떠 있는 높이 */
-    /* 결정타로 쓰러졌다: 정지가 풀린 뒤 쓰러지는 모션(boss_view_die). 떠 있었으면 그 높이에서 떨어진다 */
+    /* 결정타로 쓰러졌다: 정지가 풀린 뒤 쓰러지는 모션(boss_view_die). 튀어 올라 반 바퀴 돌며 배를 위로 떨어진다.
+     * 떠 있었으면 그 높이에서 튀어 오른다. 때린 사람(모르면 보는 눈)의 반대쪽으로 조금 밀리고 그쪽으로 돈다 */
     int die_ms = boss_view_die_ms(b, v->end_ms), dying = die_ms >= 0;
     boss_die_t dd;
-    boss_view_die(die_ms, lift, &dd);
-    if (dying) lift = dd.fall;
+    float jump = 0.0f, ax_ = eye_x, ay_ = eye_y;
+    if (dying) {
+        /* 뛰는 높이 1칸(몸 높이의 1.2배쯤). 끈끈이에 붙어 있었으면 낮게. 옆으로 누운 몸과 펼친 날개(1.3칸쯤)가 화면 위로
+         * 잘리지 않게 줄인다 */
+        float room = (fy - 0.06f * (float)VH) / scale - 1.3f - lift;
+        jump = minf(stun ? 0.35f : 1.0f, maxf(room, 0.25f));
+        for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
+            if ((b->ev[k].kind == BOSS_EV_SWAT_HIT || b->ev[k].kind == BOSS_EV_SPRAY_HIT) && b->ev[k].who < BOSS_PLAYERS) {
+                ax_ = (float)b->p[b->ev[k].who].x / BOSS_FIX;
+                ay_ = (float)b->p[b->ev[k].who].y / BOSS_FIX;
+            }
+    }
+    boss_view_die(die_ms, lift, jump, &dd);
+    if (dying) {
+        lift = dd.fall;
+        float ex = t->x - eye_x, ey = t->y - eye_y, el = sqrtf(ex * ex + ey * ey), px_ = t->x - ax_, py_ = t->y - ay_, pl = sqrtf(px_ * px_ + py_ * py_);
+        if (el > 1e-4f && pl > 1e-4f) cx += (-px_ * ey + py_ * ex) / (pl * el) * dd.push * scale;     /* 밀린 만큼 화면에서 옆으로 */
+    }
     fly_sx = cx;
     fly_sy = fy - (bz + lift) * S;
     int perched = !dying && (b->fly.pose & BOSS_POSE_PERCH) != 0;
@@ -1477,6 +1494,10 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
         floor_shadow(im, t, cx, fy, S, sinf(FLY_TILT + atan2f(EZ - BOSS_VIEW_EYE_H, t->depth)), dvx, dvy, 0.62f + 0.25f * l, 0.36f + 0.25f * l,
                      -0.10f, 0.55f - 0.3f * l, (const float (*)[2])spots, ns);
     }
+    if (dd.dust > 0.0f)                              /* 등으로 떨어진 자리: 옅은 먼지 셋이 바닥을 따라 퍼지며 사라진다 */
+        for (int k = -1; k <= 1; k++)
+            blot(im, t, cx + (float)k * (0.25f + 0.45f * dd.dust) * S, fy - 0.02f * S, (0.30f + 0.35f * dd.dust) * S * (k ? 0.8f : 1.0f),
+                 (col_t){ 190, 186, 178 }, 0.45f * (1.0f - dd.dust));
     if (stun > 0 && stun_full > 30)                  /* 끈끈이에 붙었다(막혀서 멈춘 것은 짧다) */
         blot(im, t, cx, fy, scale * 0.8f, (col_t){ 240, 140, 40 }, 0.9f);
 
@@ -1493,19 +1514,13 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     if (dying) {
         /* 때린 사람의 반대쪽으로 넘어간다(그 사람을 모르면 보는 눈의 반대쪽). 앞에서 맞으면 머리가 젖혀진다.
          * 누운 만큼 몸의 가운데를 내려 기운 몸(가슴과 배)의 가장 낮은 곳이 바닥에 닿게 한다 */
-        float ax_ = eye_x, ay_ = eye_y;
-        for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
-            if ((b->ev[k].kind == BOSS_EV_SWAT_HIT || b->ev[k].kind == BOSS_EV_SPRAY_HIT) && b->ev[k].who < BOSS_PLAYERS) {
-                ax_ = (float)b->p[b->ev[k].who].x / BOSS_FIX;
-                ay_ = (float)b->p[b->ev[k].who].y / BOSS_FIX;
-            }
         float dx = t->x - ax_, dy = t->y - ay_, fwd = dx * hx + dy * hy, right = -dx * hy + dy * hx;
         pitch = (fwd < 0.0f ? 1.0f : -1.0f) * dd.pitch;
         roll_b = (right > 0.0f ? -1.0f : 1.0f) * dd.roll;
         float sr = sinf(dd.roll), cr = cosf(dd.roll);
         float ht = sqrtf(lk->tho_r[1] * lk->tho_r[1] * sr * sr + lk->tho_r[2] * lk->tho_r[2] * cr * cr) - lk->tho_c[2] * cr;
         float ha = sqrtf(lk->abd_r[1] * lk->abd_r[1] * sr * sr + lk->abd_r[2] * lk->abd_r[2] * cr * cr) - lk->abd_c[2] * cr;
-        sink = dd.sink * (bz - maxf(ht, ha));
+        sink = dd.sink * (bz - maxf(ht, ha)) + 0.10f * dd.squash;      /* 맞은 충격에 눌리면 조금 더 내려간다 */
     }
     to_body(dir0, pitch, roll_b, dir);
     to_body(rv0, pitch, roll_b, rv);
