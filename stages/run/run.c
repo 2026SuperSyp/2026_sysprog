@@ -23,6 +23,8 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define MAX_OBS   48
 #define HUD_H     17
@@ -61,6 +63,8 @@ static float run_speed, jump_height, stumble_keep, goo_keep, start_gap, gap_far;
 static float fly_speed, fly_strafe, pursue_turn, see_level, center_band, contact_z, contact_x, sugar_level, feed_level;
 static int   lane_ticks, jump_ticks, slide_ticks, stumble_ticks, goo_ticks, eat_ticks, side_hold_ticks;
 static float speed_up, warn_gap;     /* 끝날 때 빠르기가 처음의 (1 + speed_up)배. 초파리가 warn_gap 안으로 오면 피하라고 알린다 */
+static int   look;                   /* 모습 시안(SSP_RUN_LOOK=a|b|c). 0이면 지금 모습 */
+static float seg_len;                /* 풍경 한 구간의 길이: 판 전체에서 달릴 거리의 1/3 */
 static float hint_dist;              /* 장애물이 이 거리 안으로 오면 무엇을 할지 화면에 적는다. 0이면 적지 않는다 */
 
 static const stage_info_t info = {
@@ -115,6 +119,9 @@ void stage_start(const stage_ctx_t *ctx)
     if (gap_far < 1.0f) gap_far = 1.0f;
     if (speed_up < 0.0f) speed_up = 0.0f;
     if (gap_min < 3.0f) gap_min = 3.0f;
+    const char *lk = getenv("SSP_RUN_LOOK");
+    look = lk && lk[0] >= 'a' && lk[0] <= 'c' ? lk[0] - 'a' + 1 : 0;
+    seg_len = run_speed * (float)(n_ticks > 0 ? n_ticks : 600) * (1.0f + speed_up * 0.5f) / 3.0f;
     if (gap_max < gap_min) gap_max = gap_min;
 
     /* 문제(장애물)는 씨앗에서만 만든다. */
@@ -314,8 +321,838 @@ static void box(canvas_t *cv, const cam_t *c, float x0, float x1, float y0, floa
     ui_rect(cv, ax, ay, bx - ax, by - ay, col);
 }
 
+/* ---- 모습 시안(SSP_RUN_LOOK) ------------------------------------------------
+ * 시안을 고르기 위한 임시 코드다. 고른 것만 남기고 정리한다. 규칙, 장애물의 자리와 판정은 그대로이고 그림만 다르다.
+ *   a: 낮의 캠퍼스 길(정문 -> 벚꽃 가로수길 -> 일청담 곁)
+ *   b: IT대학 건물 안 복도(복도 -> 계단참 -> 실습실 앞)
+ *   c: 해 질 녘에서 밤의 캠퍼스(노을 길 -> 석조 건물 앞 -> IT대학 건물 앞)
+ * 풍경은 달려온 거리로 세 구간으로 나뉜다(seg_len: 판 전체에서 달릴 거리의 1/3). 바닥, 벽, 천장, 하늘은 픽셀마다
+ * 광선을 쏘아 어느 면에 닿는지 구해 칠하고, 옆으로 지나가는 것(가로등, 나무, 분수...)은 그 위에 먼 것부터 그린다. */
+enum { S_SKY, S_FLOOR, S_CEIL, S_WALL };
+
+static uint32_t hsh(uint32_t x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+static uint32_t hsh2(int a, int b) { return hsh((uint32_t)a * 73856093u ^ (uint32_t)b * 19349663u); }
+static float fracf(float v) { return v - floorf(v); }
+static int seg_at(float z) { return z < seg_len ? 0 : (z < 2.0f * seg_len ? 1 : 2); }
+static const uint8_t BAYER[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+static int dith(int x, int y, float a) { return (float)BAYER[(y & 3) * 4 + (x & 3)] + 0.5f < a * 16.0f; }   /* 비율 a만큼 켜진다 */
+
+/* 벽: 구간과 쪽(-1 왼쪽, 1 오른쪽)마다 통로 가운데에서의 거리와 높이. 0이면 그 쪽에 벽이 없다 */
+static float wall_x(int s, int side)
+{
+    if (look == 1) return s == 1 ? 0.0f : (s == 2 && side < 0 ? 0.0f : 9.0f);
+    if (look == 2) return 2.7f;
+    return s == 1 && side > 0 ? 0.0f : (s == 2 ? 6.5f : 7.0f);
+}
+static float wall_h(int s)
+{
+    if (look == 1) return s == 2 ? 6.0f : 5.0f;
+    if (look == 2) return 3.6f;
+    return s == 0 ? 4.0f : (s == 1 ? 5.5f : 7.0f);
+}
+#define LAB_CEIL 3.6f
+
+/* 4x5 글자(표지용). 줄마다 4비트, 위가 첫 줄 */
+static const uint8_t *glyph(char ch)
+{
+    static const uint8_t K[5] = { 9, 10, 12, 10, 9 }, N[5] = { 9, 13, 11, 9, 9 }, U[5] = { 9, 9, 9, 9, 6 }, I[5] = { 14, 4, 4, 4, 14 },
+                         T[5] = { 14, 4, 4, 4, 4 }, E[5] = { 15, 8, 14, 8, 15 }, L[5] = { 8, 8, 8, 8, 15 }, C[5] = { 7, 8, 8, 8, 7 },
+                         D4[5] = { 10, 10, 15, 2, 2 }, D6[5] = { 7, 8, 15, 9, 6 }, D2[5] = { 14, 1, 6, 8, 15 };
+    switch (ch) {
+    case 'K': return K; case 'N': return N; case 'U': return U; case 'I': return I; case 'T': return T; case 'E': return E;
+    case 'L': return L; case 'C': return C; case '4': return D4; case '6': return D6; case '2': return D2; default: return NULL;
+    }
+}
+
+/* 카메라를 바라보는 글자: (x, y)가 글자줄의 가운데 아래, p는 글자 한 점의 크기(월드) */
+static void word3d(canvas_t *cv, const cam_t *c, const char *s, float x, float y, float dz, float p, color_t col, color_t shade)
+{
+    int n = (int)strlen(s);
+    float x0 = x - (float)(n * 5 - 1) * p * 0.5f;
+    for (int i = 0; i < n; i++) {
+        const uint8_t *g = glyph(s[i]);
+        if (!g) continue;
+        for (int r = 0; r < 5; r++)
+            for (int b = 0; b < 4; b++)
+                if (g[r] & (8 >> b)) {
+                    float gx = x0 + (float)(i * 5 + b) * p, gy = y + (float)(4 - r) * p;
+                    box(cv, c, gx + p * 0.25f, gx + p * 1.25f, gy - p * 0.25f, gy + p * 0.75f, dz, shade);   /* 그림자 */
+                    box(cv, c, gx, gx + p, gy, gy + p, dz, col);
+                }
+    }
+}
+
+/* x = xs 평면에 선 네모(z0..z1, y0..y1)를 칠한다. 상자의 옆면 */
+static void side_quad(canvas_t *cv, const cam_t *c, float xs, float z0, float z1, float y0, float y1, color_t col)
+{
+    float d0 = z0 - c->z, d1 = z1 - c->z;
+    if (d1 < 0.5f) return;
+    if (d0 < 0.5f) d0 = 0.5f;
+    int xa = px_of(c, xs, d0), xb = px_of(c, xs, d1);
+    if (xa > xb) { int t = xa; xa = xb; xb = t; }
+    if (xa < 0) xa = 0;
+    if (xb > PANE_W - 1) xb = PANE_W - 1;
+    for (int x = xa; x <= xb; x++) {
+        if (x == CX) continue;
+        float dz = clampf(FOCAL * (xs - c->x) / (float)(x - CX), d0, d1);
+        int ya = py_of(c, y1, dz), yb = py_of(c, y0, dz);
+        ui_rect(cv, x, ya, 1, yb - ya + 1, col);
+    }
+}
+
+/* 상자의 앞면과 카메라 쪽 옆면. 앞면에는 검은 테를 두른다(멀면 생략) */
+static void solid(canvas_t *cv, const cam_t *c, float x0, float x1, float y0, float y1, float z, float depth, color_t front, color_t side)
+{
+    float dz = z - c->z;
+    if (dz < 0.5f) return;
+    if (c->x < x0) side_quad(cv, c, x0, z, z + depth, y0, y1, side);
+    else if (c->x > x1) side_quad(cv, c, x1, z, z + depth, y0, y1, side);
+    if (dz < 26.0f) {
+        int ax = px_of(c, x0, dz), bx = px_of(c, x1, dz), ay = py_of(c, y1, dz), by = py_of(c, y0, dz);
+        ui_rect(cv, ax - 1, ay - 1, bx - ax + 2, by - ay + 2, C_BLACK);
+    }
+    box(cv, c, x0, x1, y0, y1, dz, front);
+}
+
+/* 화면에서 둥근 덩어리(나무 잎, 구름 같은 것). 무늬는 덩어리 안의 자리로 정해서 커져도 같다 */
+static void blob(canvas_t *cv, const cam_t *c, float wx, float wy, float dz, float rx, float ry, color_t col, color_t speck, color_t speck2, uint32_t seed)
+{
+    if (dz < 0.5f) return;
+    float cx = (float)CX + FOCAL * (wx - c->x) / dz, cy = (float)HOR + FOCAL * (c->h - wy) / dz;
+    float sx = FOCAL * rx / dz, sy = FOCAL * ry / dz;
+    int y0 = (int)floorf(cy - sy), y1 = (int)ceilf(cy + sy), x0 = (int)floorf(cx - sx), x1 = (int)ceilf(cx + sx);
+    if (y0 < HUD_H) y0 = HUD_H;
+    if (y1 > PANE_H - MIR_H - 1) y1 = PANE_H - MIR_H - 1;
+    if (x0 < 0) x0 = 0;
+    if (x1 > PANE_W - 1) x1 = PANE_W - 1;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            float u = ((float)x + 0.5f - cx) / sx, v = ((float)y + 0.5f - cy) / sy;
+            float bump = 0.12f * sinf(atan2f(v, u) * 5.0f + (float)(seed & 7));     /* 가장자리를 울퉁불퉁하게 */
+            if (u * u + v * v > (1.0f + bump) * (1.0f + bump) * 0.92f) continue;
+            uint32_t h = hsh2((int)floorf((u + 2.0f) * 5.0f), (int)floorf((v + 2.0f) * 5.0f) + (int)seed * 31);
+            color_t k = col;
+            if (v > 0.35f && (h & 1)) k = speck2;                /* 아래쪽은 그늘 */
+            else if (speck && (h % 5) == 0) k = speck;
+            ui_px(cv, x, y, k);
+        }
+}
+
+/* ---- 하늘(벽, 바닥, 천장에 닿지 않은 광선). 화면 자리로 칠한다 ---- */
+static int sky_seg(const cam_t *c, int x, int y)
+{
+    float ahead = c->z + 22.0f;                              /* 멀리 보이는 풍경이 먼저 바뀐다. 12만큼 섞어서 바꾼다 */
+    int s = seg_at(ahead);
+    float b = s == 0 ? -1e9f : (float)s * seg_len;
+    if (s > 0 && ahead < b + 12.0f && !dith(x, y, (ahead - b) / 12.0f)) s--;
+    return s;
+}
+
+static color_t cloud_at(int x, int y)
+{
+    static const int cl[3][3] = { { 10, 22, 9 }, { 52, 19, 12 }, { 88, 26, 8 } };
+    for (int i = 0; i < 3; i++) {
+        int cx = ((cl[i][0] + tick_no / 6) % 140) - 23;
+        float dx = (float)(x - cx) / (float)cl[i][2], dy = (float)(y - cl[i][1]) / 3.2f;
+        float dx2 = (float)(x - cx - cl[i][2] / 2) / (float)cl[i][2] * 1.6f, dy2 = (float)(y - cl[i][1] + 2) / 3.0f;
+        if (dx * dx + dy * dy < 1.0f || dx2 * dx2 + dy2 * dy2 < 1.0f) return dy > 0.4f ? C_WEB : C_WHITE;
+    }
+    return C_NONE;
+}
+
+static color_t sky_a(int s, int x, int y)
+{
+    int up = HOR - y;                                        /* 지평선에서 위로 */
+    int hx = (x + 1000) / (s == 1 ? 4 : 6);
+    int hh = 2 + (int)(hsh2(hx, s) % (s == 1 ? 4u : 7u));    /* 먼 스카이라인 */
+    if (up < hh) {
+        if (s == 1) return up < hh - 1 || (x & 1) ? C_GREEN : C_GOOD;     /* 먼 나무 줄 */
+        return (x % 6 == 2 && up % 2 == 1) ? C_WING : (hsh2(hx, 9) & 1 ? C_GRAY3 : C_WEB);
+    }
+    color_t cl = cloud_at(x, y);
+    if (cl) return cl;
+    if (up < 6) return C_WING;
+    if (up < 12) return dith(x, y, (float)(up - 6) / 6.0f) ? C_CYAN : C_WING;
+    return C_CYAN;
+}
+
+static color_t sky_c(int s, int x, int y)
+{
+    int up = HOR - y;
+    int hx = (x + 1000) / 5;
+    int hh = 3 + (int)(hsh2(hx, 77) % 6u);
+    if (up < hh) {                                           /* 먼 건물의 실루엣과 몇 개의 불 켜진 창 */
+        if (s > 0 && (x & 1) && up % 2 == 1 && (hsh2(x, up) % 4u) == 0) return s == 2 ? C_CYAN : C_WARN;
+        return C_BG;
+    }
+    if (s == 0) {                                            /* 노을: 위에서부터 보라, 분홍, 주황, 노랑 */
+        float sx = (float)(x - (CX - 18)), sy = (float)(y - HOR) * 1.3f;
+        float d = sqrtf(sx * sx + sy * sy);
+        if (d < 6.5f) return d < 4.0f ? C_WHITE : C_YELLOW;
+        static const color_t band[5] = { C_YELLOW, C_ORANGE, C_PINK, C_PURPLE, C_BLUE };
+        float f = (float)up / 5.0f;
+        int i = (int)f;
+        if (i > 3) return dith(x, y, clampf(f - 4.0f, 0.0f, 1.0f)) ? C_BLUE : C_PURPLE;
+        return dith(x, y, f - (float)i) ? band[i + 1] : band[i];
+    }
+    /* 밤: 별, 달. 석조 건물 앞은 달이 크고, IT대학 앞은 지평선이 도시 불빛으로 푸르다 */
+    if (s == 1) {
+        float dx = (float)(x - (CX + 26)), dy = (float)(y - 25);
+        if (dx * dx + dy * dy < 20.0f) return dx * dx + dy * dy < 9.0f || dx < 0.0f ? C_WHITE : C_WEB;
+    }
+    uint32_t h = hsh2(x, y * 3 + 1);
+    if ((h % 61u) == 0 && up > 4) return ((h >> 8) + (uint32_t)tick_no / 6) % 5 ? C_WHITE : C_GRAY2;
+    if (s == 2 && up < 9) return dith(x, y, 1.0f - (float)up / 9.0f) ? C_BLUE : C_BG;
+    return C_BG;
+}
+
+/* ---- 가: 낮의 캠퍼스 길 ---- */
+static color_t floor_a(int s, float wx, float wz, float t, int x, int y)
+{
+    float ax = fabsf(wx);
+    if (s == 2 && wx < -2.3f) {                              /* 일청담: 연못. 둘레는 돌 */
+        if (wx > -2.6f) return C_GRAY3;
+        float rp = sinf(wz * 2.1f + wx * 1.7f - (float)tick_no * 0.3f) + sinf(wz * 0.7f - wx * 2.3f + (float)tick_no * 0.17f);
+        if (rp > 1.55f && t < 22.0f) return C_WHITE;
+        return rp > 0.6f ? C_CYAN : (dith(x, y, 0.5f) ? C_CYAN : C_BLUE);
+    }
+    if (ax < 1.75f) {                                        /* 보도 블록 */
+        if (t > 22.0f) return s == 2 ? C_WEB : C_GRAY3;
+        if (fabsf(ax - 0.5f) < 0.035f && fracf(wz * 0.5f) < 0.5f) return C_WHITE;   /* 차선 */
+        if (s == 2) {                                        /* 넓은 돌판 */
+            if (fracf(wz / 0.9f) < 0.07f || fracf(wx / 0.9f + 0.5f) < 0.06f) return C_GRAY3;
+            return (hsh2((int)floorf(wx / 0.9f), (int)floorf(wz / 0.9f)) & 3) ? C_TEXT : C_WEB;
+        }
+        int row = (int)floorf(wz / 0.36f);
+        float bx = wx / 0.5f + ((row & 1) ? 0.5f : 0.0f);
+        if (fracf(wz / 0.36f) < 0.13f || fracf(bx) < 0.09f) return C_GRAY2;
+        if (s == 1 && (hsh2((int)floorf(wx * 9.0f), (int)floorf(wz * 9.0f)) % 7u) == 0) return (hsh2(row, 3) & 1) ? C_PINK : C_WHITE;
+        return (hsh2((int)floorf(bx), row) % 5u) == 0 ? C_WEB : C_GRAY3;
+    }
+    if (ax < 1.95f) return C_WHITE;                          /* 연석 */
+    if (s == 1 && t < 24.0f && (hsh2((int)floorf(wx * 7.0f), (int)floorf(wz * 7.0f)) % 6u) == 0) return C_PINK;   /* 꽃잎 */
+    if (t > 26.0f) return C_GREEN;
+    return (((int)floorf(wz / 1.6f) + (int)floorf(ax / 1.2f)) & 1) ? C_GREEN : C_GOOD;   /* 깎은 잔디의 줄무늬 */
+}
+
+static color_t wall_a(float v, float u)
+{
+    if (v < 0.5f) return C_GRAY2;
+    if (v > wall_h(seg_at(u)) - 0.25f) return C_GRAY2;
+    float fv = fracf((v - 0.5f) / 1.5f), fu = fracf(u / 1.6f);
+    if (fv > 0.3f && fv < 0.8f && fu > 0.15f && fu < 0.85f) return fv < 0.4f && fu < 0.3f ? C_WHITE : C_WING;
+    if (fu > 0.47f && fu < 0.53f) return C_WEB;
+    return C_TEXT;
+}
+
+static void props_a(canvas_t *cv, const cam_t *c)
+{
+    float far = c->z + VIEW_FAR, near = c->z + 0.6f;
+    /* 정문: 돌기둥 둘과 위의 보, 그 위에 선 붉은 글자 KNU */
+    float gz = 30.0f, dz = gz - c->z;
+    if (dz > 0.6f && dz < VIEW_FAR) {
+        for (int s = -1; s <= 1; s += 2) {
+            float x0 = s < 0 ? -3.7f : 2.5f;
+            solid(cv, c, x0, x0 + 1.2f, 0.0f, 4.4f, gz, 1.0f, C_GRAY3, C_GRAY2);
+            box(cv, c, x0 + 0.12f, x0 + 1.08f, 4.0f, 4.15f, dz, C_WEB);
+            box(cv, c, x0 + 0.12f, x0 + 1.08f, 0.0f, 0.5f, dz, C_GRAY2);
+        }
+        solid(cv, c, -4.0f, 4.0f, 4.4f, 4.95f, gz, 1.0f, C_GRAY2, C_GRAY1);
+        word3d(cv, c, "KNU", 0.0f, 5.1f, dz, 0.3f, C_RED, C_BLACK);
+    }
+    for (int i = (int)floorf(far / 2.6f); i >= (int)ceilf(near / 2.6f); i--) {
+        float z = (float)i * 2.6f, d = z - c->z;
+        int s = seg_at(z);
+        for (int side = -1; side <= 1; side += 2) {
+            uint32_t h = hsh2(i, side);
+            if (s == 1) {                                    /* 벚나무 가로수: 줄기와 분홍 잎. 위에서 서로 맞닿아 굴처럼 덮는다 */
+                float tx = (float)side * (2.45f + (float)(h % 3u) * 0.12f);
+                solid(cv, c, tx - 0.14f, tx + 0.14f, 0.0f, 2.3f, z, 0.25f, C_BROWN, C_FLY_BODY);
+                blob(cv, c, tx - (float)side * 0.3f, 3.0f, d, 1.55f, 0.95f, C_PINK, C_WHITE, C_PURPLE, h);
+                continue;
+            }
+            if (i % 3 == 0) {                                /* 가로등 */
+                float lx = (float)side * 2.15f;
+                solid(cv, c, lx - 0.06f, lx + 0.06f, 0.0f, 2.9f, z, 0.1f, C_GRAY1, C_BLACK);
+                solid(cv, c, lx - 0.2f, lx + 0.2f, 2.9f, 3.15f, z, 0.2f, C_WHITE, C_GRAY3);
+            }
+            if (s == 2 && side < 0) continue;                /* 연못 쪽 */
+            if (i % 3 == 1) {                                /* 둥근 나무 */
+                float tx = (float)side * (3.8f + (float)(h % 4u) * 0.3f);
+                solid(cv, c, tx - 0.15f, tx + 0.15f, 0.0f, 1.6f, z, 0.25f, C_BROWN, C_FLY_BODY);
+                blob(cv, c, tx, 2.4f, d, 1.1f, 1.05f, C_GREEN, C_GOOD, C_GREEN, h);
+            } else if (s == 0 && i % 3 == 2) {               /* 둥근 관목과 꽃 */
+                blob(cv, c, (float)side * 2.7f, 0.35f, d, 0.55f, 0.38f, C_GOOD, (h & 1) ? C_YELLOW : C_PINK, C_GREEN, h);
+            } else if (s == 2 && i % 3 == 2) {               /* 벤치 */
+                float bx = 2.5f;
+                solid(cv, c, bx - 0.1f, bx + 0.9f, 0.0f, 0.42f, z, 0.6f, C_BROWN, C_FLY_BODY);
+                solid(cv, c, bx + 0.7f, bx + 0.9f, 0.42f, 0.95f, z, 0.6f, C_BROWN, C_FLY_BODY);
+            }
+        }
+    }
+    /* 일청담의 분수: 연못 가운데에서 물줄기가 솟고 물방울이 떨어진다 */
+    for (int i = (int)floorf(far / 18.0f); i >= (int)ceilf(near / 18.0f); i--) {
+        float z = (float)i * 18.0f + 6.0f, d = z - c->z;
+        if (seg_at(z) != 2 || seg_at(z - 6.0f) != 2 || d < 0.6f || d > VIEW_FAR) continue;
+        float fxw = -5.0f;
+        solid(cv, c, fxw - 1.5f, fxw + 1.5f, 0.0f, 0.4f, z, 1.6f, C_GRAY3, C_GRAY2);
+        box(cv, c, fxw - 1.5f, fxw + 1.5f, 0.32f, 0.4f, d, C_WEB);
+        float pulse = 0.3f * sinf((float)tick_no * 0.4f);
+        for (int e = -1; e <= 1; e += 2)
+            solid(cv, c, fxw + (float)e * 0.7f - 0.08f, fxw + (float)e * 0.7f + 0.08f, 0.4f, 2.3f - pulse, z + 0.6f, 0.1f, C_WING, C_CYAN);
+        solid(cv, c, fxw - 0.15f, fxw + 0.15f, 0.4f, 4.2f + pulse, z + 0.8f, 0.1f, C_WHITE, C_WING);
+        blob(cv, c, fxw, 4.25f + pulse, d + 0.8f, 0.45f, 0.3f, C_WHITE, C_WING, C_WING, 3);
+        for (int j = 0; j < 20; j++) {                       /* 물방울: 포물선 */
+            float a = (float)((tick_no + j * 3) % 14) / 14.0f, dir = (j & 1) ? 1.0f : -1.0f;
+            float top = (j % 4 == 0 ? 4.0f : 2.2f) + pulse;
+            float px = fxw + dir * (0.2f + a * (0.9f + (float)(j % 3) * 0.3f)), py = 0.4f + top * (1.0f - (2.0f * a - 0.3f) * (2.0f * a - 0.3f) / 0.49f * 0.5f);
+            if (py < 0.4f) continue;
+            box(cv, c, px - 0.07f, px + 0.07f, py - 0.07f, py + 0.07f, d + 0.8f, (j % 3) ? C_WING : C_WHITE);
+        }
+    }
+    if (seg_at(c->z + 4.0f) == 1)                            /* 떨어지는 꽃잎(화면 자리) */
+        for (int j = 0; j < 16; j++) {
+            uint32_t h = hsh((uint32_t)j * 977u);
+            int x = (int)((h % 140u + (uint32_t)tick_no * (1u + (uint32_t)j % 2u)) % 110u) - 8;
+            int y = HUD_H + (int)((h >> 8) % 70u + (uint32_t)tick_no * 2u) % 72;
+            ui_px(cv, x, y, j % 3 ? C_PINK : C_WHITE);
+            if (j % 4 == 0) ui_px(cv, x + 1, y, C_PINK);
+        }
+}
+
+/* ---- 나: IT대학 건물 안 복도 ---- */
+static color_t floor_b(int s, float wx, float wz, float t, int x, int y)
+{
+    if (t > 24.0f) return s == 1 ? C_GRAY3 : C_WEB;
+    if (s == 1) {                                            /* 계단참: 화강암 판 */
+        if (fracf(wz / 0.9f) < 0.06f || fracf(wx / 0.9f) < 0.05f) return C_GRAY2;
+        return (hsh2((int)floorf(wx * 6.0f), (int)floorf(wz * 6.0f)) % 5u) == 0 ? C_WEB : C_GRAY3;
+    }
+    float lz = fracf(wz / 4.0f);                             /* 천장 등이 바닥에 비친다 */
+    if (fabsf(wx) < 0.35f && lz < 0.2f && t < 16.0f && dith(x, y, 0.4f)) return C_WHITE;
+    if (s == 2) {
+        if (fabsf(fabsf(wx) - 1.75f) < 0.09f) return C_BLUE;                     /* 실습실 앞 안내선 */
+        return ((int)floorf(wz / 0.8f) + (int)floorf(wx / 0.8f + 10.0f)) & 1 ? C_WING : C_WEB;
+    }
+    if (fracf(wz) < 0.05f || fracf(wx + 0.5f) < 0.04f) return C_GRAY3;
+    return C_WEB;
+}
+
+static color_t ceil_b(int s, float wx, float wz, float t)
+{
+    if (t > 24.0f) return C_WEB;
+    float lz = fracf(wz / 4.0f);
+    if (s == 1) {                                            /* 계단참: 둥근 등 */
+        float dx = wx, dzz = (lz - 0.15f) * 4.0f;
+        if (dx * dx + dzz * dzz < 0.16f) return C_WHITE;
+        return fracf(wz / 0.6f) < 0.06f ? C_GRAY3 : C_TEXT;
+    }
+    if (fabsf(wx) < 0.6f && lz < 0.28f) return lz < 0.03f || lz > 0.25f || fabsf(wx) > 0.52f ? C_WING : C_WHITE;
+    if (fracf(wz / 0.6f) < 0.05f || fracf(wx / 0.6f) < 0.05f) return C_GRAY3;
+    return C_TEXT;
+}
+
+static color_t wall_b(int s, int side, float v, float u, float t)
+{
+    if (v < 0.15f) return C_GRAY1;                           /* 걸레받이 */
+    if (t > 24.0f) return C_WEB;
+    if (s == 1) {
+        if (side < 0) {                                      /* 계단참의 큰 창: 하늘과 나무 */
+            float fu = fracf(u / 2.4f);
+            if (v > 0.9f && v < 3.1f && fu > 0.05f && fu < 0.95f) {
+                if (fabsf(fu - 0.5f) < 0.025f || fabsf(v - 2.0f) < 0.04f) return C_WHITE;
+                if (v < 1.5f + 0.3f * sinf(u * 1.7f)) return (hsh2((int)(u * 5.0f), (int)(v * 5.0f)) & 3) ? C_GREEN : C_GOOD;
+                return v > 2.5f ? C_CYAN : C_WING;
+            }
+            return v < 0.9f ? C_GRAY3 : C_WEB;
+        }
+        int n = (int)floorf(u / 0.45f);                      /* 위로 오르는 계단의 옆모습과 난간 */
+        float top = (float)(n % 8) * 0.38f;
+        if (v < top) return v > top - 0.06f ? C_WHITE : (fracf(u / 0.45f) < 0.12f ? C_GRAY2 : C_GRAY3);
+        if (v > top + 0.85f && v < top + 0.95f) return C_GRAY1;
+        if (v < top + 0.9f && fracf(u / 0.45f) < 0.08f && (n & 1)) return C_GRAY1;
+        return C_WEB;
+    }
+    if (v > 1.0f && v < 1.1f) return C_RED;                  /* 벽을 따라 도는 붉은 띠 */
+    if (s == 2) {                                            /* 실습실 창: 어두운 방, 줄지어 켜진 모니터 */
+        float fu = fracf(u / 5.0f);
+        if (v > 1.2f && v < 2.6f && fu > 0.06f && fu < 0.94f) {
+            if (fabsf(v - 1.9f) < 0.03f) return C_GRAY1;
+            float mv = fracf((v - 1.2f) / 0.7f), mu = fracf(u / 0.55f);
+            if (mv > 0.25f && mv < 0.7f && mu > 0.12f && mu < 0.88f) {
+                uint32_t h = hsh2((int)floorf(u / 0.55f), (int)floorf((v - 1.2f) / 0.7f) + side * 7);
+                static const color_t scr[4] = { C_CYAN, C_GOOD, C_BLUE, C_PURPLE };
+                if (mv > 0.35f && mv < 0.6f && fracf(mu * 3.0f + (float)(h % 5u) * 0.2f) < 0.5f && ((int)(mv * 12.0f) & 1)) return C_WHITE;
+                return scr[h % 4u];
+            }
+            return C_BG;
+        }
+        return v < 1.0f ? C_GRAY3 : C_WEB;
+    }
+    /* 복도: 왼쪽은 강의실 문, 오른쪽은 게시판과 사물함 */
+    float fu = fracf(u / 7.0f) * 7.0f;
+    if (side < 0 && fu > 2.0f && fu < 3.2f && v < 2.35f) {
+        if (fu < 2.07f || fu > 3.13f || v > 2.28f) return C_GRAY1;
+        if (v > 1.35f && v < 1.95f && fu > 2.25f && fu < 2.95f) return C_WING;
+        if (v > 0.95f && v < 1.05f && fu > 2.9f && fu < 3.05f) return C_YELLOW;
+        return C_BROWN;
+    }
+    if (side > 0 && fu > 0.5f && fu < 2.6f && v > 1.25f && v < 2.25f) {           /* 게시판과 붙은 종이 */
+        if (fu < 0.56f || fu > 2.54f || v < 1.31f || v > 2.19f) return C_GRAY1;
+        uint32_t h = hsh2((int)floorf(u / 0.3f), (int)floorf(v / 0.25f));
+        static const color_t note[6] = { C_PINK, C_YELLOW, C_WHITE, C_CYAN, C_BROWN, C_BROWN };
+        if (fracf(u / 0.3f) > 0.15f && fracf(v / 0.25f) > 0.15f) return note[h % 6u];
+        return C_BROWN;
+    }
+    if (side > 0 && fu > 3.4f && fu < 6.6f && v < 2.0f) {                         /* 사물함 */
+        float lu = fracf((fu - 3.4f) / 0.53f);
+        if (lu < 0.07f || v > 1.95f || fabsf(v - 1.0f) < 0.03f) return C_GRAY1;
+        if (fabsf(v - 1.75f) < 0.04f || fabsf(v - 0.75f) < 0.04f) return C_GRAY2;
+        if (lu > 0.75f && lu < 0.85f && (fabsf(v - 1.4f) < 0.07f || fabsf(v - 0.4f) < 0.07f)) return C_WHITE;
+        return C_BLUE;
+    }
+    return v < 1.0f ? C_GRAY3 : C_WEB;
+}
+
+static void props_b(canvas_t *cv, const cam_t *c)
+{
+    float far = c->z + VIEW_FAR, near = c->z + 0.6f;
+    /* 매달린 표지 글자: 처음의 IT, 실습실 구간 들머리의 ELEC462 */
+    float zs[2] = { 30.0f, 2.0f * seg_len + 8.0f };
+    const char *ws[2] = { "IT", "ELEC462" };
+    for (int k = 0; k < 2; k++) {
+        float dz = zs[k] - c->z;
+        if (dz < 0.6f || dz > VIEW_FAR) continue;
+        float p = k ? 0.12f : 0.22f, w = (float)((int)strlen(ws[k]) * 5) * p;
+        box(cv, c, -w * 0.4f, -w * 0.4f + 0.03f, 3.0f, LAB_CEIL, dz, C_GRAY1);      /* 매단 줄 */
+        box(cv, c, w * 0.4f, w * 0.4f + 0.03f, 3.0f, LAB_CEIL, dz, C_GRAY1);
+        word3d(cv, c, ws[k], 0.0f, 2.35f, dz, p, C_RED, C_GRAY1);
+    }
+    for (int i = (int)floorf(far / 4.0f); i >= (int)ceilf(near / 4.0f); i--) {
+        float z = (float)i * 4.0f, d = z - c->z;
+        int s = seg_at(z);
+        uint32_t h = hsh2(i, 5);
+        if (s == 0 && i % 4 == 1) {                          /* 자판기: 오른쪽 벽에 붙어 통로 쪽으로 나와 있다 */
+            float x0 = 2.0f;
+            side_quad(cv, c, x0, z, z + 0.9f, 0.0f, 2.1f, C_RED);
+            side_quad(cv, c, x0, z + 0.1f, z + 0.8f, 1.0f, 1.9f, C_WHITE);
+            for (int j = 0; j < 3; j++) side_quad(cv, c, x0, z + 0.15f + 0.22f * (float)j, z + 0.27f + 0.22f * (float)j, 1.15f, 1.45f, (j + i) % 3 == 0 ? C_ORANGE : ((j + i) % 3 == 1 ? C_CYAN : C_GOOD));
+            side_quad(cv, c, x0, z + 0.2f, z + 0.7f, 0.25f, 0.45f, C_BLACK);
+            solid(cv, c, x0, 2.7f, 0.0f, 2.1f, z, 0.0f, C_RED, C_RED);
+            box(cv, c, x0 + 0.08f, 2.62f, 1.9f, 2.02f, d, C_WHITE);
+        } else if (i % 4 == 3) {                             /* 화분 */
+            float px = (h & 1) ? 2.25f : -2.25f;
+            solid(cv, c, px - 0.25f, px + 0.25f, 0.0f, 0.5f, z, 0.4f, s == 1 ? C_GRAY3 : C_BROWN, C_FLY_BODY);
+            blob(cv, c, px, 0.95f, d, 0.42f, 0.5f, C_GREEN, C_GOOD, C_GREEN, h);
+        } else if (s != 1 && i % 4 == 2) {                   /* 소화기 */
+            float px = -2.6f;
+            solid(cv, c, px, px + 0.18f, 0.25f, 0.75f, z, 0.18f, C_RED, C_RED);
+        }
+    }
+}
+
+/* ---- 다: 해 질 녘에서 밤의 캠퍼스 ---- */
+static int lamp_lit(int s) { return s > 0 || tick_no % 40 < 38; }
+static color_t floor_c(int s, float wx, float wz, float t, int x, int y)
+{
+    float ax = fabsf(wx);
+    if (s > 0 && ax < 3.4f) {                                /* 가로등 불빛이 바닥에 고인다 */
+        float lz = wz - (floorf(wz / 5.0f) * 5.0f + 2.5f);
+        float dd = (ax - 2.1f) * (ax - 2.1f) * 0.7f + lz * lz;
+        if (dd < 1.5f && dith(x, y, 0.62f - dd / 2.4f)) return dd < 0.4f ? C_YELLOW : C_WARN;
+    }
+    if (ax < 1.8f) {                                         /* 아스팔트와 차선 */
+        if (fabsf(ax - 0.5f) < 0.045f && fracf(wz * 0.5f) < 0.5f && t < 30.0f) return s ? C_YELLOW : C_WHITE;
+        if (t < 14.0f && (hsh2((int)floorf(wx * 10.0f), (int)floorf(wz * 10.0f)) % 9u) == 0) return s ? C_GRAY2 : C_GRAY3;
+        if (s == 0) return t > 18.0f && dith(x, y, 0.5f) ? C_ORANGE : C_GRAY2;  /* 노을빛이 길에 비친다 */
+        return C_GRAY1;
+    }
+    if (ax < 1.95f) return C_GRAY3;
+    if (ax < 3.2f) {
+        if (fracf(wz / 0.5f) < 0.12f || fracf(ax / 0.6f) < 0.1f) return s ? C_BG : C_GRAY1;
+        return s ? C_GRAY1 : C_GRAY2;
+    }
+    if (s == 1 && t < 20.0f && (hsh2((int)floorf(wx * 3.0f), (int)floorf(wz * 3.0f)) % 23u) == 0 &&
+        ((uint32_t)tick_no / 3 + (uint32_t)x) % 4u) return C_YELLOW;                 /* 반딧불 */
+    if (s == 0) return dith(x, y, 0.25f) ? C_ORANGE : C_GREEN;
+    return dith(x, y, 0.5f) ? C_GREEN : C_BG;
+}
+
+static color_t wall_c(int s, int side, float v, float u)
+{
+    if (s == 0) {                                            /* 노을 속 건물: 어두운 벽, 몇 개 켜진 창 */
+        float fv = fracf(v / 1.2f), fu = fracf(u / 1.3f);
+        if (fv > 0.35f && fv < 0.75f && fu > 0.25f && fu < 0.75f)
+            return (hsh2((int)floorf(u / 1.3f), (int)floorf(v / 1.2f) + side) % 3u) == 0 ? C_ORANGE : C_GRAY1;
+        return C_BG;
+    }
+    if (s == 1) {                                            /* 석조 건물: 돌 쌓기, 기둥, 따뜻하게 켜진 창 */
+        float fu = fracf(u / 3.0f);
+        if (fu < 0.12f) return fracf(v / 0.5f) < 0.08f ? C_GRAY2 : C_WEB;          /* 기둥 */
+        float fv = fracf(v / 1.8f);
+        if (v > 0.6f && fv > 0.25f && fv < 0.8f && fu > 0.3f && fu < 0.85f) {
+            if (fabsf(fu - 0.575f) < 0.025f || fabsf(fv - 0.52f) < 0.03f) return C_GRAY1;
+            return (hsh2((int)floorf(u / 3.0f), (int)floorf(v / 1.8f)) % 4u) ? C_WARN : C_YELLOW;
+        }
+        int row = (int)floorf(v / 0.3f);
+        if (fracf(v / 0.3f) < 0.12f || fracf(u / 0.6f + ((row & 1) ? 0.5f : 0.0f)) < 0.06f) return C_GRAY1;
+        return C_GRAY2;
+    }
+    /* IT대학 건물: 유리 칸, 켜진 방과 꺼진 방 */
+    float fv = fracf(v / 1.1f), fu = fracf(u / 0.9f);
+    if (fv < 0.12f || fu < 0.1f) return C_GRAY1;
+    uint32_t h = hsh2((int)floorf(u / 0.9f), (int)floorf(v / 1.1f) * 3 + side);
+    if (h % 5u < 2u) return fv > 0.7f ? C_WHITE : C_CYAN;
+    return h % 5u == 2u ? C_BLUE : C_BG;
+}
+
+static void props_c(canvas_t *cv, const cam_t *c)
+{
+    float far = c->z + VIEW_FAR, near = c->z + 0.6f;
+    for (int i = (int)floorf(far / 2.5f); i >= (int)ceilf(near / 2.5f); i--) {
+        float z = (float)i * 2.5f, d = z - c->z;
+        int s = seg_at(z);
+        for (int side = -1; side <= 1; side += 2) {
+            uint32_t h = hsh2(i, side + 3);
+            if (i & 1) {                                     /* 가로등(5마다): 기둥, 머리, 둘레의 빛 */
+                float lx = (float)side * 2.1f;
+                solid(cv, c, lx - 0.06f, lx + 0.06f, 0.0f, 2.8f, z, 0.1f, C_GRAY1, C_BLACK);
+                solid(cv, c, lx - 0.22f, lx + 0.22f, 2.8f, 3.05f, z, 0.2f, C_GRAY1, C_BLACK);
+                if (lamp_lit(s)) {
+                    if (s > 0 && d < 30.0f) blob(cv, c, lx, 2.75f, d, 0.55f, 0.3f, C_WARN, C_NONE, C_WARN, h);
+                    box(cv, c, lx - 0.17f, lx + 0.17f, 2.7f, 2.82f, d, C_YELLOW);
+                    box(cv, c, lx - 0.08f, lx + 0.08f, 2.72f, 2.8f, d, C_WHITE);
+                }
+            } else if (s == 1 && side > 0) {                 /* 석조 건물 맞은편: 어두운 나무 */
+                float tx = 4.2f + (float)(h % 3u) * 0.4f;
+                solid(cv, c, tx - 0.14f, tx + 0.14f, 0.0f, 1.8f, z, 0.25f, C_FLY_BODY, C_BLACK);
+                blob(cv, c, tx, 2.7f, d, 1.3f, 1.2f, C_GREEN, C_NONE, C_BG, h);
+            } else if (s != 1 && (i % 4) == 2 && side < 0) { /* 벤치 */
+                solid(cv, c, -3.0f, -2.3f, 0.0f, 0.42f, z, 0.6f, s ? C_BROWN : C_FLY_BODY, C_FLY_BODY);
+            }
+        }
+    }
+    /* IT대학 건물 지붕의 붉은 글자 */
+    for (int k = 0; k < 4; k++) {
+        float z = 2.0f * seg_len + 14.0f + (float)k * 36.0f, dz = z - c->z;
+        if (dz < 0.6f || dz > VIEW_FAR || seg_at(z) != 2) continue;
+        word3d(cv, c, "IT", k ? 4.8f : -4.8f, 7.1f, dz, 0.3f, (tick_no / 10) % 6 ? C_RED : C_PINK, C_BG);
+    }
+}
+
+/* 통로 전체: 픽셀마다 광선이 처음 닿는 면을 구해 칠한다 */
+static void scene_draw(canvas_t *cv, const cam_t *c)
+{
+    for (int y = HUD_H; y < PANE_H - MIR_H; y++) {
+        float ry = (float)(HOR - y) / FOCAL;
+        for (int x = 0; x < PANE_W; x++) {
+            float rx = (float)(x - CX) / FOCAL, t = 1e9f;
+            int surf = S_SKY, side = 0;
+            if (ry < 0.0f) { t = -c->h / ry; surf = S_FLOOR; }
+            else if (look == 2 && ry > 0.0f) { t = (LAB_CEIL - c->h) / ry; surf = S_CEIL; }
+            if (rx != 0.0f) {
+                int sd = rx < 0.0f ? -1 : 1;
+                for (int ps = 0; ps < 3; ps++) {             /* 구간마다 벽의 자리가 달라서 구간마다의 벽을 다 본다 */
+                    float wxp = wall_x(ps, sd);
+                    if (wxp == 0.0f) continue;
+                    float tw = ((float)sd * wxp - c->x) / rx;
+                    if (tw <= 0.0f || tw >= t) continue;
+                    float wz = c->z + tw, wy = c->h + ry * tw;
+                    int s = seg_at(wz);
+                    if (wall_x(s, sd) != wxp || wy < 0.0f || wy > wall_h(s)) continue;
+                    t = tw; surf = S_WALL; side = sd;
+                }
+            }
+            color_t col;
+            float wx = c->x + rx * t, wy = c->h + ry * t, wz = c->z + t;
+            if (surf == S_SKY) {
+                int s = sky_seg(c, x, y);
+                col = look == 1 ? sky_a(s, x, y) : (look == 3 ? sky_c(s, x, y) : C_WEB);
+            } else if (look == 2 && t > VIEW_FAR) {
+                col = C_WHITE;                               /* 복도 끝은 밝다 */
+            } else {
+                int s = seg_at(wz);
+                if (surf == S_FLOOR) col = look == 1 ? floor_a(s, wx, wz, t, x, y) : (look == 2 ? floor_b(s, wx, wz, t, x, y) : floor_c(s, wx, wz, t, x, y));
+                else if (surf == S_CEIL) col = ceil_b(s, wx, wz, t);
+                else col = look == 1 ? wall_a(wy, wz) : (look == 2 ? wall_b(s, side, wy, wz, t) : wall_c(s, side, wy, wz));
+            }
+            ui_px(cv, x, y, col);
+        }
+    }
+    if (look == 1) props_a(cv, c);
+    else if (look == 2) props_b(cv, c);
+    else props_c(cv, c);
+}
+
+/* ---- 장애물: 자리와 크기는 그대로, 구간에 맞는 모습. 무엇을 할지(옆으로, 점프, 숙이기)는 색으로도 같게 남긴다 ---- */
+static void obstacle_look(canvas_t *cv, const cam_t *c, int k)
+{
+    float dz = ob[k].z - c->z;
+    if (dz < 0.6f || dz > VIEW_FAR) return;
+    int s = seg_at(ob[k].z);
+    if (ob[k].kind == OB_BAR) {                              /* 낮은 차단 막대: 빨강과 노랑 줄무늬. 뛰어넘는다 */
+        for (int e = -1; e <= 1; e += 2) solid(cv, c, (float)e * HALF - 0.08f, (float)e * HALF + 0.08f, 0.0f, 0.5f, ob[k].z, 0.12f, C_GRAY1, C_BLACK);
+        solid(cv, c, -HALF, HALF, 0.12f, 0.42f, ob[k].z, 0.12f, C_RED, C_RED);
+        for (int i = 0; i < 8; i += 2) box(cv, c, -HALF + 0.4f * (float)i, -HALF + 0.4f * (float)(i + 1), 0.12f, 0.42f, dz, C_YELLOW);
+        if (look == 3 && (tick_no / 4) % 2) for (int e = -1; e <= 1; e += 2) box(cv, c, (float)e * HALF - 0.06f, (float)e * HALF + 0.06f, 0.5f, 0.6f, dz, C_YELLOW);
+        return;
+    }
+    if (ob[k].kind == OB_BEAM) {                             /* 머리 높이의 현수막: 밑으로 미끄러진다 */
+        for (int e = -1; e <= 1; e += 2) solid(cv, c, (float)e * (HALF + 0.05f) - 0.06f, (float)e * (HALF + 0.05f) + 0.06f, 0.0f, 1.7f, ob[k].z, 0.1f, C_GRAY1, C_BLACK);
+        solid(cv, c, -HALF, HALF, 1.0f, 1.55f, ob[k].z, 0.05f, C_ORANGE, C_ORANGE);
+        box(cv, c, -HALF, HALF, 1.0f, 1.07f, dz, C_YELLOW);
+        box(cv, c, -HALF, HALF, 1.48f, 1.55f, dz, C_YELLOW);
+        for (int i = 0; i < 6; i++) {                        /* 삼각 깃 무늬 */
+            float x0 = -HALF + 0.25f + 0.5f * (float)i;
+            box(cv, c, x0, x0 + 0.2f, 1.2f, 1.35f, dz, look == 3 && (tick_no / 3 + i) % 2 ? C_WHITE : C_YELLOW);
+        }
+        return;
+    }
+    for (int lane = -1; lane <= 1; lane++) {
+        if (!(ob[k].lanes & (1 << (lane + 1)))) continue;
+        float x0 = (float)lane - 0.45f, x1 = (float)lane + 0.45f;
+        if (ob[k].kind == OB_PILLAR) {
+            if (look == 1) {                                 /* 화단: 돌 바탕 위의 덤불과 꽃 */
+                solid(cv, c, x0, x1, 0.0f, 0.8f, ob[k].z, 0.6f, C_GRAY3, C_GRAY2);
+                solid(cv, c, x0 + 0.04f, x1 - 0.04f, 0.8f, 2.6f, ob[k].z + 0.05f, 0.5f, s == 1 ? C_PINK : C_GREEN, s == 1 ? C_PURPLE : C_GOOD);
+                for (int j = 0; j < 7; j++) {
+                    uint32_t h = hsh2(k * 7 + j, lane);
+                    float fx0 = x0 + 0.1f + (float)(h % 60u) * 0.012f, fy = 0.95f + (float)((h >> 8) % 140u) * 0.012f;
+                    box(cv, c, fx0, fx0 + 0.1f, fy, fy + 0.1f, dz, s == 1 ? C_WHITE : (j & 1 ? C_YELLOW : C_PINK));
+                }
+            } else if (look == 2) {                          /* 바퀴 달린 화이트보드 */
+                solid(cv, c, x0, x1, 0.25f, 2.6f, ob[k].z, 0.12f, C_GRAY2, C_GRAY1);
+                box(cv, c, x0 + 0.06f, x1 - 0.06f, 0.55f, 2.52f, dz, C_WHITE);
+                box(cv, c, x0 + 0.15f, x0 + 0.6f, 2.1f, 2.16f, dz, C_BLUE);
+                box(cv, c, x0 + 0.15f, x0 + 0.45f, 1.85f, 1.91f, dz, C_BLUE);
+                box(cv, c, x0 + 0.2f, x1 - 0.2f, 1.3f, 1.36f, dz, C_RED);
+                box(cv, c, x0 + 0.3f, x1 - 0.15f, 1.05f, 1.11f, dz, C_GOOD);
+                box(cv, c, x0, x1, 0.4f, 0.48f, dz, C_GRAY1);
+                box(cv, c, x0 + 0.05f, x0 + 0.15f, 0.0f, 0.12f, dz, C_BLACK);
+                box(cv, c, x1 - 0.15f, x1 - 0.05f, 0.0f, 0.12f, dz, C_BLACK);
+            } else {                                         /* 불 켜진 안내 기둥 */
+                solid(cv, c, x0, x1, 0.0f, 2.6f, ob[k].z, 0.5f, C_GRAY1, C_BLACK);
+                box(cv, c, x0 + 0.1f, x1 - 0.1f, 0.6f, 2.35f, dz, s == 0 ? C_ORANGE : (s == 1 ? C_WARN : C_CYAN));
+                box(cv, c, x0 + 0.2f, x1 - 0.2f, 1.9f, 2.2f, dz, C_WHITE);
+                box(cv, c, x0 + 0.2f, x1 - 0.2f, 1.2f, 1.3f, dz, C_WHITE);
+                box(cv, c, x0 + 0.2f, x1 - 0.35f, 0.9f, 1.0f, dz, C_WHITE);
+            }
+        } else {                                             /* 끈끈이: 바닥에 퍼진 초록 웅덩이와 거품 */
+            float z0 = ob[k].z - 0.4f, z1 = ob[k].z + 0.9f;
+            int ya = py_of(c, 0.0f, z1 - c->z), yb = py_of(c, 0.0f, (z0 - c->z) > 0.6f ? z0 - c->z : 0.6f);
+            for (int y = ya; y <= yb && y < PANE_H; y++) {
+                if (y <= HOR) continue;
+                float rz = FOCAL * c->h / (float)(y - HOR), v = (c->z + rz - z0) / (z1 - z0);
+                if (v < 0.0f || v > 1.0f) continue;
+                float w = 0.47f * sqrtf(1.0f - (2.0f * v - 1.0f) * (2.0f * v - 1.0f)) * (1.0f + 0.08f * sinf(v * 19.0f));
+                int xa = px_of(c, (float)lane - w, rz), xb = px_of(c, (float)lane + w, rz);
+                ui_rect(cv, xa - 1, y, xb - xa + 3, 1, C_BLACK);
+                ui_rect(cv, xa, y, xb - xa + 1, 1, C_GREEN);
+                if (v > 0.55f && v < 0.75f) ui_rect(cv, xa + (xb - xa) / 4, y, (xb - xa) / 4 + 1, 1, C_GOOD);
+            }
+            for (int j = 0; j < 3; j++) {                    /* 거품이 솟았다 터진다 */
+                int a = (tick_no + j * 4) % 12;
+                float bx = (float)lane - 0.25f + 0.25f * (float)j, by = 0.03f * (float)a;
+                if (a < 9) box(cv, c, bx - 0.05f, bx + 0.05f, by, by + 0.1f, dz + 0.2f * (float)j, a < 7 ? C_GOOD : C_WHITE);
+            }
+        }
+    }
+}
+
+/* ---- 달리는 사람: 픽셀 그림을 거리에 맞춰 키워 그린다 ----
+ * 16x30칸. 회색 머리, 참가자 색의 과 점퍼(흰 소매, 흰 고무단), 파란 바지, 검은 신발(차고 오를 때 흰 밑창이 보인다).
+ * 달리기 네 장(팔다리가 번갈아), 차선을 옮길 때 그쪽으로 기울기, 점프(팔을 들고 무릎을 접음), 슬라이드(낮게 앉아
+ * 두 손으로 바닥을 짚음), 초파리가 바짝 붙으면 고개를 돌려 놀란 얼굴과 땀방울. 테두리는 그린 뒤에 검게 두른다 */
+#define SPW 16
+#define SPH 30
+#define SPU 0.054f
+enum { P_RUN, P_JUMP, P_SLIDE };
+static color_t spr[SPH][SPW];
+
+static void sp_rect(int x, int y, int w, int h, color_t col)
+{
+    for (int j = y; j < y + h; j++)
+        for (int i = x; i < x + w; i++)
+            if (i >= 0 && i < SPW && j >= 0 && j < SPH) spr[j][i] = col;
+}
+
+static void sp_head(int hy, int turn)
+{
+    sp_rect(5, hy, 6, 1, C_GRAY2);
+    sp_rect(4, hy + 1, 8, 1, C_GRAY2);
+    sp_rect(3, hy + 2, 10, 7, C_GRAY2);
+    sp_rect(4, hy + 9, 8, 1, C_GRAY1);
+    sp_rect(11, hy + 2, 2, 7, C_GRAY1);                      /* 오른쪽 아래 그늘 */
+    sp_rect(5, hy + 1, 2, 1, C_GRAY3);                       /* 빛 */
+    sp_rect(4, hy + 2, 1, 2, C_GRAY3);
+    sp_rect(8, hy - 1, 1, 1, C_GRAY2);                       /* 삐친 머리카락 */
+    sp_rect(2, hy + 5, 1, 2, C_TEXT);                        /* 귀 */
+    sp_rect(13, hy + 5, 1, 2, C_TEXT);
+    if (turn) {                                              /* 고개를 돌려 뒤를 본다: 놀란 눈과 동그란 입 */
+        int fx0 = turn > 0 ? 10 : 3;
+        sp_rect(fx0, hy + 4, 3, 5, C_TEXT);
+        sp_rect(turn > 0 ? 13 : 2, hy + 5, 1, 2, C_TEXT);
+        sp_rect(turn > 0 ? 11 : 4, hy + 5, 1, 2, C_BLACK);
+        sp_rect(turn > 0 ? 12 : 3, hy + 5, 1, 1, C_WHITE);
+        sp_rect(turn > 0 ? 12 : 3, hy + 8, 1, 1, C_BLACK);
+    }
+}
+
+static void sp_arm(int x, int ay, color_t body)
+{
+    sp_rect(x, ay, 2, 5, C_WHITE);                           /* 흰 소매 */
+    sp_rect(x, ay + 5, 2, 1, body);                          /* 소맷부리 */
+    sp_rect(x, ay + 6, 2, 2, C_TEXT);                        /* 손 */
+}
+
+static void sp_leg(int x, int top, int lift)
+{
+    if (lift) {                                              /* 뒤로 차올린 다리: 짧은 바지와 흰 밑창 */
+        sp_rect(x, top, 4, 3, C_BLUE);
+        sp_rect(x, top + 3, 4, 2, C_BLACK);
+        sp_rect(x, top + 5, 4, 1, C_WHITE);
+    } else {
+        sp_rect(x, top, 4, 26 - top, C_BLUE);
+        sp_rect(x, 26, 4, 3, C_BLACK);
+    }
+}
+
+static void compose_runner(int pose, int k, int lean, int turn, color_t body)
+{
+    memset(spr, 0, sizeof spr);
+    if (pose == P_SLIDE) {
+        sp_head(13, turn);
+        sp_rect(3, 23, 10, 5, body);                         /* 뒤로 젖힌 몸 */
+        sp_rect(6, 23, 4, 1, C_WHITE);
+        sp_rect(3, 27, 10, 1, C_WHITE);
+        sp_rect(0, 23, 3, 2, C_WHITE);                       /* 두 팔을 벌려 바닥을 짚는다 */
+        sp_rect(13, 23, 3, 2, C_WHITE);
+        sp_rect(0, 25, 2, 3, C_TEXT);
+        sp_rect(14, 25, 2, 3, C_TEXT);
+        sp_rect(4, 28, 2, 1, C_BLACK);
+        sp_rect(10, 28, 2, 1, C_BLACK);
+    } else {
+        int bob = pose == P_RUN && (k & 1);
+        int hy = 2 + bob, ty = hy + 11;
+        sp_head(hy, turn);
+        sp_rect(7, hy + 10, 2, 1, C_TEXT);                   /* 목 */
+        sp_rect(4, ty, 8, 8, body);                          /* 점퍼 */
+        sp_rect(6, ty, 4, 1, C_WHITE);                       /* 깃 */
+        sp_rect(4, ty + 7, 8, 1, C_WHITE);                   /* 고무단 */
+        if (pose == P_JUMP) {
+            sp_rect(1, ty - 5, 2, 5, C_WHITE); sp_rect(1, ty - 7, 2, 2, C_TEXT);
+            sp_rect(13, ty - 5, 2, 5, C_WHITE); sp_rect(13, ty - 7, 2, 2, C_TEXT);
+            sp_rect(1, ty, 3, 1, body); sp_rect(12, ty, 3, 1, body);
+            sp_leg(4, ty + 8, 1);
+            sp_leg(8, ty + 8, 1);
+        } else {
+            int la = k == 0 ? ty - 2 : (k == 2 ? ty + 2 : ty + 1);       /* 다리와 반대쪽 팔이 뒤로 올라온다 */
+            int ra = k == 2 ? ty - 2 : (k == 0 ? ty + 2 : ty + 1);
+            sp_arm(2, la, body);
+            sp_arm(12, ra, body);
+            sp_leg(4, ty + 8, k == 0);
+            sp_leg(8, ty + 8, k == 2);
+        }
+    }
+    if (lean) {                                              /* 기울기: 위로 갈수록 옮겨 가는 쪽으로 민다 */
+        for (int y = 0; y < 22; y++) {
+            int sh = lean * (22 - y) / 9;
+            if (!sh) continue;
+            color_t row[SPW];
+            for (int x = 0; x < SPW; x++) { int sx = x - sh; row[x] = sx >= 0 && sx < SPW ? spr[y][sx] : C_NONE; }
+            memcpy(spr[y], row, sizeof row);
+        }
+    }
+    static color_t out[SPH][SPW];                            /* 검은 테 */
+    memcpy(out, spr, sizeof out);
+    for (int y = 0; y < SPH; y++)
+        for (int x = 0; x < SPW; x++) {
+            if (spr[y][x]) continue;
+            if ((x > 0 && spr[y][x - 1]) || (x < SPW - 1 && spr[y][x + 1]) || (y > 0 && spr[y - 1][x]) || (y < SPH - 1 && spr[y + 1][x]))
+                out[y][x] = C_BLACK;
+        }
+    memcpy(spr, out, sizeof spr);
+}
+
+/* 그린 그림을 (x, 발밑 높이 y0, 거리 dz)에 놓는다. 그림의 29번째 줄 아래가 발밑이다 */
+static void blit_runner(canvas_t *cv, const cam_t *c, float x, float y0, float dz)
+{
+    if (dz < 0.5f) return;
+    float l = (float)CX + FOCAL * (x - (float)SPW * 0.5f * SPU - c->x) / dz, r = (float)CX + FOCAL * (x + (float)SPW * 0.5f * SPU - c->x) / dz;
+    float t = (float)HOR + FOCAL * (c->h - (y0 + (float)(SPH - 1) * SPU)) / dz, b = (float)HOR + FOCAL * (c->h - (y0 - SPU)) / dz;
+    int xa = (int)floorf(l), xb = (int)ceilf(r), ya = (int)floorf(t), yb = (int)ceilf(b);
+    if (xa < 0) xa = 0;
+    if (xb > PANE_W) xb = PANE_W;
+    if (ya < 0) ya = 0;
+    if (yb > PANE_H) yb = PANE_H;
+    for (int py = ya; py < yb; py++) {
+        int sy = (int)(((float)py + 0.5f - t) / (b - t) * (float)SPH);
+        if (sy < 0 || sy >= SPH) continue;
+        for (int px = xa; px < xb; px++) {
+            int sx = (int)(((float)px + 0.5f - l) / (r - l) * (float)SPW);
+            if (sx < 0 || sx >= SPW || !spr[sy][sx]) continue;
+            ui_px(cv, px, py, spr[sy][sx]);
+        }
+    }
+}
+
+static float nearness(const runner_t *r);
+
+static void puff(canvas_t *cv, const cam_t *c, float x, float y, float dz, float s, color_t col)
+{
+    box(cv, c, x - s, x + s, y, y + s * 1.4f, dz, col);
+}
+
+static void runner_look(canvas_t *cv, const cam_t *c, const runner_t *r, int who)
+{
+    float dz = r->z - c->z;
+    if (dz < 0.6f || dz > VIEW_FAR) return;
+    float y0 = jump_z(r), x = r->x;
+    color_t body = BODY[who % 3];
+    int hurt = tick_no <= r->stumble_until;
+    if (hurt && (tick_no / 2) % 2) body = C_BAD;
+    box(cv, c, x - 0.32f, x + 0.32f, -0.02f, 0.02f, dz, C_BLACK);                 /* 그림자 */
+    if (hurt) x += (tick_no / 2) % 2 ? 0.06f : -0.06f;
+    int lean = 0;
+    if (r->lane != r->from_lane && tick_no - r->lane_at <= lane_ticks) lean = r->lane > r->from_lane ? 1 : -1;
+    int scared = r->alive && nearness(r) > 0.5f;
+    int turn = 0;
+    int pose = sliding(r) ? P_SLIDE : (in_air(r) ? P_JUMP : P_RUN);
+    int k = (tick_no / 2 + who) % 4;
+    compose_runner(pose, k, lean * (pose == P_SLIDE ? 0 : 2), turn, body);
+    blit_runner(cv, c, x, y0, dz);
+    /* 발밑 먼지: 발이 닿을 때마다 작은 먼지, 내려앉을 때 큰 먼지, 미끄러지는 동안 계속 */
+    if (pose == P_RUN && !hurt) {
+        int a = tick_no % 4;
+        float fx0 = x + ((tick_no / 4 + who) % 2 ? 0.14f : -0.14f);
+        puff(cv, c, fx0 - 0.05f * (float)a, 0.02f + 0.05f * (float)a, dz - 0.15f - 0.12f * (float)a, 0.05f + 0.025f * (float)a, a < 2 ? C_WHITE : C_GRAY3);
+    }
+    int land = tick_no - (r->jump_at + jump_ticks);
+    if (land >= 0 && land < 5)
+        for (int e = -1; e <= 1; e += 2)
+            for (int j = 0; j < 2; j++)
+                puff(cv, c, x + (float)e * (0.3f + 0.12f * (float)land + 0.12f * (float)j), 0.02f + 0.04f * (float)land, dz - 0.1f * (float)j, 0.07f + 0.02f * (float)land, land < 3 ? C_WHITE : C_GRAY3);
+    if (pose == P_SLIDE)
+        for (int e = -1; e <= 1; e += 2) {
+            int a = (tick_no + (e > 0)) % 3;
+            puff(cv, c, x + (float)e * (0.42f + 0.06f * (float)a), 0.02f + 0.06f * (float)a, dz - 0.2f * (float)a, 0.06f + 0.02f * (float)a, a ? C_GRAY3 : C_WHITE);
+        }
+    if (scared) {                                            /* 놀람: 머리 위의 느낌표와 튀는 땀방울 */
+        float top = y0 + (pose == P_SLIDE ? 0.9f : 1.62f) + ((tick_no / 2) % 2 ? 0.04f : 0.0f);
+        solid(cv, c, x - 0.05f, x + 0.05f, top + 0.16f, top + 0.42f, r->z, 0.0f, C_YELLOW, C_YELLOW);
+        solid(cv, c, x - 0.05f, x + 0.05f, top, top + 0.1f, r->z, 0.0f, C_YELLOW, C_YELLOW);
+        float hy = y0 + (pose == P_SLIDE ? 0.85f : 1.5f);
+        for (int j = 0; j < 2; j++) {
+            int a = (tick_no + j * 3) % 6;
+            float sx = x - (float)turn * (0.25f + 0.06f * (float)a), sy = hy + 0.08f * (float)a - 0.02f * (float)(a * a) * 0.5f;
+            box(cv, c, sx - 0.04f, sx + 0.04f, sy, sy + 0.1f, dz, a < 4 ? C_CYAN : C_WHITE);
+        }
+    }
+}
+
 static void draw_corridor(canvas_t *cv, const cam_t *c)
 {
+    if (look) { scene_draw(cv, c); return; }
     ui_clear(cv, C_BROWN);                                   /* 벽 */
     for (int y = HOR + 1; y < PANE_H; y++) {                 /* 바닥: 줄마다 거리를 구해 띠를 칠한다 */
         float dz = FOCAL * c->h / (float)(y - HOR);
@@ -344,6 +1181,7 @@ static void draw_corridor(canvas_t *cv, const cam_t *c)
 
 static void draw_obstacle(canvas_t *cv, const cam_t *c, int k)
 {
+    if (look) { obstacle_look(cv, c, k); return; }
     float dz = ob[k].z - c->z;
     if (dz < 0.6f || dz > VIEW_FAR) return;
     if (ob[k].kind == OB_BAR) {
@@ -371,6 +1209,7 @@ static void draw_obstacle(canvas_t *cv, const cam_t *c, int k)
 
 static void draw_runner(canvas_t *cv, const cam_t *c, const runner_t *r, int who)
 {
+    if (look) { runner_look(cv, c, r, who); return; }
     float dz = r->z - c->z;
     if (dz < 0.6f || dz > VIEW_FAR) return;
     /* 모든 게임이 같이 쓰는 사람을 뒤에서 본 모습: 회색 머리, 티(참가자 색), 파란 바지, 검은 신발 */
