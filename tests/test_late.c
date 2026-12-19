@@ -73,6 +73,71 @@ int main(void)
     T_EQ_INT(r(b.score[0]), 12);
     T_EQ_INT(r(b.fly_score), 6);
 
+    /* 참가자가 모두 뛰지 않게 되어 남은 시간을 빨리 감기 시작한 틱(late_watch) 뒤로 초파리가 얻은 점수에는 붙이지 않는다.
+     * 파리채 피하기에서 190틱에 74점으로 탈락하고 바로 넘겼다: 초파리는 10초 전 33점, 끝 71점. 배율이 붙으면 79점으로 사람이 졌다 */
+    late_t k;
+    late_reset(&k, 1);
+    memset(&a, 0, sizeof a);
+    a.score[0] = 74.0f; a.fly_score = 30.0f;
+    late_watch(&k, 190, 0, 0, a.fly_score);          /* 뛰는 사람 0, 넘길지 고르는 사람 0: 바로 빨리 감는다 */
+    a.fly_score = 33.0f;
+    late_note(&k, 199, 400, &a);
+    memset(&b, 0, sizeof b);
+    b.score[0] = 74.0f; b.fly_score = 71.0f;
+    late_apply(&k, 399, 400, &b);
+    T_EQ_INT(r(b.fly_score), 71);                    /* 74 대 71: 사람이 이긴다 */
+    T_EQ_INT(r(b.score[0]), 74);
+
+    /* 마지막 10초 안에서 빨리 감기 시작: 그 틱까지 는 몫(50 -> 60)에만 붙는다. 60 + 2 + 10 = 72 */
+    late_reset(&k, 1);
+    a.fly_score = 50.0f;
+    late_note(&k, 199, 400, &a);
+    late_watch(&k, 300, 0, 0, 60.0f);
+    b.fly_score = 60.0f;
+    late_apply(&k, 300, 400, &b);                    /* 빨리 감기를 정한 틱 자체는 아직 평소대로다 */
+    T_EQ_INT(r(b.fly_score), 62);
+    b.fly_score = 70.0f;
+    late_apply(&k, 399, 400, &b);
+    T_EQ_INT(r(b.fly_score), 72);
+    b.fly_score = 55.0f;                             /* 그 뒤로 잃었다: 잃은 것을 키우지 않는 규칙 그대로 */
+    late_apply(&k, 399, 400, &b);
+    T_EQ_INT(r(b.fly_score), 56);
+
+    /* 한 사람이라도 뛰고 있으면 지금 규칙 그대로다 */
+    late_reset(&k, 1);
+    late_note(&k, 199, 400, &a);
+    late_watch(&k, 300, 1, 0, 60.0f);
+    b.fly_score = 70.0f;
+    late_apply(&k, 399, 400, &b);
+    T_EQ_INT(r(b.fly_score), 74);
+
+    /* 탈락한 채 넘길지 고르는 사람이 있으면 서버처럼 AUTO_SKIP_TICKS(3초)를 기다린다. 그 안에 되살아나면 처음부터 센다 */
+    T_EQ_INT(AUTO_SKIP_TICKS, 60);
+    late_reset(&k, 1);
+    late_note(&k, 199, 400, &a);
+    late_watch(&k, 210, 0, 1, 52.0f);
+    late_watch(&k, 260, 1, 0, 55.0f);                /* 되살아났다 */
+    late_watch(&k, 270, 0, 1, 56.0f);
+    late_watch(&k, 329, 0, 1, 59.0f);                /* 아직 59틱 */
+    b.fly_score = 70.0f;
+    late_apply(&k, 399, 400, &b);
+    T_EQ_INT(r(b.fly_score), 74);                    /* 아직 빨리 감지 않았다 */
+    late_watch(&k, 330, 0, 1, 60.0f);                /* 60틱: 서버가 저절로 빨리 감는다 */
+    b.fly_score = 70.0f;
+    late_apply(&k, 399, 400, &b);
+    T_EQ_INT(r(b.fly_score), 72);
+    late_watch(&k, 340, 1, 0, 65.0f);                /* 빨리 감기는 되돌아가지 않는다 */
+    b.fly_score = 70.0f;
+    late_apply(&k, 399, 400, &b);
+    T_EQ_INT(r(b.fly_score), 72);
+
+    /* score_at_end인 스테이지(거미줄 탈출 등)는 빨리 감아도 그대로 붙이지 않는다 */
+    late_reset(&off, 0);
+    late_watch(&off, 300, 0, 0, 60.0f);
+    b.fly_score = 70.0f;
+    late_apply(&off, 399, 400, &b);
+    T_EQ_INT(r(b.fly_score), 70);
+
     /* 연장전: 연장전에서 얻은 점수가 1점이라도 앞서는 순간 정해진다. 같은 틱에 같이 얻으면 계속한다 */
     T_EQ_INT(OT_TICKS, 200);
     T_EQ_INT(ot_decide(0, 0), OT_WAIT);

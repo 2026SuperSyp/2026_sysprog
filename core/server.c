@@ -82,7 +82,6 @@
 #define TICK_MS      50
 #define STAGE_WAIT_MS 2000       /* 스테이지가 이만큼 답하지 않으면 죽인다 */
 #define FAST_TICK_MS 10          /* 남은 시간을 빨리 감을 때의 틱 간격(5배속). 진짜 뇌의 한 틱 계산(평균 5ms쯤)보다는 길게 둔다 */
-#define AUTO_SKIP_TICKS 60       /* 사람 참가자가 모두 탈락한 뒤 이만큼(3초) 아무도 되살아나지 않으면 저절로 빨리 감는다 */
 #define HELLO_WAIT_MS 3000       /* 접속하고 이만큼 HELLO가 오지 않으면 끊는다 */
 #define SEND_WAIT_MS  3000       /* 접속자가 이만큼 하나도 받아 가지 않으면 끊는다 */
 #define REJOIN_WAIT_MS 10000     /* 게임 도중에 접속이 끊긴 사람의 자리를 이만큼 남겨 둔다. 그 안에 다시 들어오면 이어서 한다 */

@@ -14,6 +14,11 @@
  *  - 점수가 판이 끝날 때 정해지는 스테이지(stage_info_t의 score_at_end: 보트 탈출, 보스전 1페이즈의 추격)에는 붙이지 않는다.
  *    판 도중의 점수가 진짜 점수가 아니라 보여 주기용이기 때문이다. 거미줄 탈출도 이것을 켠다: 초파리보다 먼저 도착한
  *    쪽이 이기는 판인데, 배율은 늦게 도착할수록 더 붙어서 먼저 도착한 사람을 지게 만들었다.
+ *  - 참가자가 모두 뛰지 않게 되어(탈락, 일찍 끝냄) 남은 시간을 빨리 감기 시작한 틱 뒤로 초파리가 얻은 점수에는 붙이지
+ *    않는다(late_watch). 그때부터 사람은 점수를 더 얻을 수 없으니 배율의 혜택이 초파리에게만 갔다(파리채 피하기에서
+ *    74 대 71로 이긴 판이 74 대 79로 졌다). 빨리 감기를 시작하는 때는 서버(core/server.c의 skip_check)와 같은 규칙이다:
+ *    모두 더 할 일이 없거나 넘기기를 눌렀으면 그 틱, 넘길지 고르는 사람이 있으면 AUTO_SKIP_TICKS 뒤. 한 사람이라도 뛰고
+ *    있으면 그대로다. 스테이지 실행기는 봇인지 모르므로 봇도 참가자로 센다(봇이 뛰는 동안은 그대로 붙는다).
  *
  * 연장전(core/server.c의 "연장전"): 미니게임 라운드가 끝났을 때 초파리와 점수가 같은 참가자는 판정 전에 같은 스테이지를
  * 처음부터 OT_TICKS(10초) 동안 다시 한다. 연장전에서 얻은 점수를 틱마다 견주어 한쪽이 1점이라도 앞서는 순간 정해진다
@@ -27,6 +32,7 @@
 #define LATE_TICKS 200           /* 마지막 10초의 틱 수 */
 #define LATE_EXTRA 0.2f          /* 마지막 10초에 늘어난 점수에 더 주는 몫(1.2배) */
 #define OT_TICKS   200           /* 연장전의 길이(10초) */
+#define AUTO_SKIP_TICKS 60       /* 참가자가 모두 탈락한 뒤 이만큼(3초) 아무도 되살아나지 않으면 저절로 빨리 감는다 */
 
 enum { OT_NONE = 0,              /* 연장전에 가지 않았다 */
        OT_WAIT,                  /* 연장전에서 아직 정해지지 않았다 */
@@ -48,11 +54,26 @@ typedef struct {
     int on;                              /* 0이면 붙이지 않는다(점수가 판 끝에 정해지는 스테이지) */
     float base[STAGE_MAX_PLAYERS];       /* 참가자마다의 기준 */
     float fly_base;
+    int out_since;                       /* 모두 뛰지 않게 된 첫 틱. 뛰는 사람이 있으면 -1 */
+    int cut_tick;                        /* 빨리 감기를 시작한 틱(그 틱까지는 평소대로). 아직이면 -1 */
+    float fly_cut;                       /* 그 틱의 초파리 원래 점수 */
 } late_t;
 
 static inline void late_reset(late_t *l, int on)
 {
-    *l = (late_t){ .on = on };
+    *l = (late_t){ .on = on, .out_since = -1, .cut_tick = -1 };
+}
+
+/* 틱마다 부른다. playing: 그 틱을 돈 뒤 뛰는 중(STAGE_PLAYING)인 참가자 수. undecided: 탈락(STAGE_DOWN)해 넘기기를
+ * 아직 누르지 않은 참가자 수. fly_raw: 그 틱의 초파리 원래 점수. 빨리 감기를 시작하는 틱이면 적는다(되돌리지 않는다) */
+static inline void late_watch(late_t *l, int tick, int playing, int undecided, float fly_raw)
+{
+    if (l->cut_tick >= 0) return;
+    if (playing > 0) { l->out_since = -1; return; }
+    if (l->out_since < 0) l->out_since = tick;
+    if (undecided > 0 && tick - l->out_since < AUTO_SKIP_TICKS) return;
+    l->cut_tick = tick;
+    l->fly_cut = fly_raw;
 }
 
 /* 틱마다 부른다. 마지막 10초 전의 틱이면 그 틱의 원래 점수를 기준으로 적는다. 창 안에서는 아무것도 하지 않는다 */
@@ -68,7 +89,15 @@ static inline void late_apply(const late_t *l, int tick, int n_ticks, stage_resu
 {
     if (!l->on || !late_window(tick, n_ticks)) return;
     for (int p = 0; p < STAGE_MAX_PLAYERS; p++) r->score[p] = late_score(r->score[p], l->base[p]);
-    r->fly_score = late_score(r->fly_score, l->fly_base);
+    float fly = r->fly_score;
+    if (l->cut_tick < 0 || tick <= l->cut_tick) {
+        r->fly_score = late_score(fly, l->fly_base);
+    } else if (late_window(l->cut_tick, n_ticks)) {
+        /* 마지막 10초 안에서 빨리 감기 시작: 그 틱까지 는 몫에만 붙이고, 그 뒤에 는 몫은 그대로 더한다 */
+        float c = l->fly_cut;
+        r->fly_score = late_score(fly < c ? fly : c, l->fly_base) + (fly > c ? fly - c : 0.0f);
+    }
+    /* 마지막 10초 전에 빨리 감기 시작: 초파리에는 붙이지 않는다 */
 }
 
 /* 연장전의 한 틱: 연장전에서 얻은 점수(my_gain, fly_gain)로 정한다. 정해지지 않았으면 OT_WAIT */
