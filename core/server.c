@@ -1348,6 +1348,7 @@ static void start_fight(void)
     if (n == 0) { finish_game(); return; }
     boss_over = 0;
     boss_init(&boss, &boss_cfg, game_seed ^ 0xB055u, n, lives);
+    brain_host_wander(boss_cfg.brain_wander);
     brain_host_reset(game_seed, boss_brain);
     memset(&st.info, 0, sizeof st.info);
     snprintf(st.info.title, sizeof st.info.title, "보스전");

@@ -13,13 +13,16 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define TICK_STEPS   (50 * LIF_STEPS_PER_MS)
 #define TICK_SEC     0.05f
 #define WINDOW_MAX   8
-#define RUNAWAY_SPIKES 20000     /* 한 틱의 발화가 이보다 많으면 폭주로 본다(정상 최대는 약 6,500) */
+#define RUNAWAY_SPIKES 10000     /* 한 틱의 발화가 이보다 많으면 폭주로 본다(정상 최대는 약 6,500). 틱 도중에도 넘는 순간 끊는다:
+                                    폭주는 한 틱 만에 약 1,500에서 40,000으로 뛰고 그런 틱은 계산에 100~300ms가 걸린다 */
+#define RUNAWAY_5MS    3000      /* 5ms 사이의 발화가 이보다 많으면 폭주(정상은 한 틱 6,500, 5ms에 650쯤. 폭주는 5ms에 약 4,300) */
 #define OUT_MAX      8             /* 출력 집단 하나의 뉴런 수 상한 */
 #define AROUSAL_HALF 1000.0f       /* 각성이 0.5가 되는 한 틱의 발화 수(ui/brain_fx.c의 B_AROUSAL_HALF와 같다) */
 
@@ -72,6 +75,7 @@ static lif_t *brain;
 static uint64_t seen_total;
 
 /* 자발적 좌우 움직임(brain_real.h의 brain_real_wander) */
+#define QUIET_LIMIT     2000       /* 자극이 없는 틱에 이보다 많이 발화하면 경고를 남긴다 */
 #define WANDER_N        5
 #define WANDER_HZ_DEF   0.0f       /* 기본 세기(설정 SSP_BRAIN_WANDER_HZ). 0이면 논문 모델 그대로 */
 #define WANDER_TAU_DEF  1.0f
@@ -80,6 +84,7 @@ static int wander_n[2];
 static float wander_hz, wander_tau = WANDER_TAU_DEF;
 static double wander_x;
 static uint64_t wander_rng = 1;
+static int quiet_warned;
 
 static double wander_gauss(void)
 {
@@ -89,6 +94,11 @@ static double wander_gauss(void)
         u[k] = ((double)((wander_rng * 0x2545F4914F6CDD1DULL) >> 11) + 0.5) / 9007199254740992.0;
     }
     return sqrt(-2.0 * log(u[0])) * cos(6.283185307179586 * u[1]);
+}
+
+void brain_real_wander_game(float hz)
+{
+    if (!getenv("SSP_BRAIN_WANDER_HZ")) brain_real_wander(hz, wander_tau);
 }
 
 void brain_real_wander(float hz, float tau_s)
@@ -196,6 +206,7 @@ void brain_real_reset(uint32_t seed)
     seen_total = 0;
     tick_no = 0;
     wander_x = 0.0;
+    quiet_warned = 0;
     wander_rng = ((uint64_t)seed * 0x9E3779B97F4A7C15ULL) ^ 0x5851F42D4C957F2DULL;
     if (!wander_rng) wander_rng = 1;
     memset(map_heat, 0, sizeof map_heat);
@@ -216,13 +227,34 @@ void brain_real_tick(const float *stim, float *rate)
         lif_stim_add(brain, wander_idx[side], wander_n[side], hz);
     }
 
-    lif_run(brain, TICK_STEPS);
+    struct timespec c0, c1;
+    clock_gettime(CLOCK_MONOTONIC, &c0);
+    int steps = lif_run_capped(brain, TICK_STEPS, RUNAWAY_SPIKES, RUNAWAY_5MS);
+    clock_gettime(CLOCK_MONOTONIC, &c1);
+    double calc_ms = (double)(c1.tv_sec - c0.tv_sec) * 1e3 + (double)(c1.tv_nsec - c0.tv_nsec) / 1e6;
 
     /* 폭주 막기. 이 뇌는 어떤 자극에서는 스스로 계속 발화하는 상태에 빠지고, 자극을 꺼도 멈추지 않는다.
      * 그러면 한 틱 계산이 100ms를 넘는다. 그런 틱이 나오면 뇌를 처음 상태로 되돌리고 이번 틱은 조용한 것으로 한다. */
-    if (lif_total_spikes(brain) - seen_total > RUNAWAY_SPIKES) {
-        fprintf(stderr, "경고: 뇌가 폭주해서(한 틱에 %llu번 발화) 처음 상태로 되돌립니다\n",
-                (unsigned long long)(lif_total_spikes(brain) - seen_total));
+    uint64_t this_tick = lif_total_spikes(brain) - seen_total;
+    int quiet = 1;                                   /* 이번 틱에 게임이 준 자극이 하나도 없다 */
+    for (int i = 0; i < N_INPUTS; i++) if (stim[inputs[i].group] > 0.0f) quiet = 0;
+    if (quiet && this_tick > QUIET_LIMIT && !quiet_warned) {
+        /* 자극이 없는데 많이 발화한다: 스스로 도는 상태에 들어가는 중일 수 있다(판마다 한 번만 적는다) */
+        fprintf(stderr, "경고: 자극 없이 한 틱에 %llu번 발화(틱 %d, 자발적 좌우 %.2f Hz)\n", (unsigned long long)this_tick,
+                tick_no, wander_hz);
+        quiet_warned = 1;
+    }
+    if (steps < TICK_STEPS || this_tick > RUNAWAY_SPIKES) {
+        char what[256] = "";
+        size_t used = 0;
+        for (int i = 0; i < N_INPUTS && used < sizeof what - 40; i++)
+            if (stim[inputs[i].group] > 0.0f)
+                used += (size_t)snprintf(what + used, sizeof what - used, " %s=%.2f", brain_group_name(inputs[i].group),
+                                         stim[inputs[i].group]);
+        fprintf(stderr, "경고: 뇌가 폭주해서(%.1fms 동안 %llu번 발화하고 끊음) 처음 상태로 되돌립니다(틱 %d, 자발적 좌우 %.2f Hz x %.2f, "
+                        "자극:%s)\n", (double)steps / LIF_STEPS_PER_MS, (unsigned long long)this_tick, tick_no, wander_hz, wander_x,
+                used ? what : " 없음");
+        fprintf(stderr, "  그 틱의 계산 %.1fms\n", calc_ms);
         brain_real_reset(last_seed + 1);
         memset(rate, 0, sizeof(float) * BRAIN_GROUP_COUNT);
         rate[BR_FORWARD] = 1.0f;

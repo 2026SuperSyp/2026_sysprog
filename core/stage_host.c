@@ -44,6 +44,7 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
     snprintf(path, sizeof path, "%s/config.ini", o->stage_dir);
     cfg_load(path);
     ui_set_stage_dir(o->stage_dir);
+    brain_host_wander(cfg_get_opt("brain_wander", 0.0f));   /* 자발적 좌우 움직임(진짜 뇌). 게임의 config.ini에서 */
     brain_host_reset(o->seed, o->brain);
     fx_reset();
     fly_mismatch = 0;

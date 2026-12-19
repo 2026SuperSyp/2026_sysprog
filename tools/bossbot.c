@@ -75,6 +75,7 @@ static int bot_key(const boss_state_t *s, int i, int strat, bot_t *b, stage_rng_
 typedef struct {
     int games, wins;
     double ticks, dealt, taken, charges, hits, escape, backward, near_wall, stuck_turns, takeoffs, descends;
+    double turn_deg, turn_flips;         /* 초파리가 몸을 돌린 양(도)과 도는 쪽이 바뀐 횟수 */
 } stat_t;
 
 static int near_wall(const boss_state_t *s)
@@ -118,6 +119,11 @@ static double tick_ms_sum, tick_ms_max;
 static long tick_n;
 static int start_lives = 3;          /* --lives */
 
+/* --only=전략:인원(예: mix:3)이면 그 줄만, --max-sec=초면 한 판을 그만큼에서 끊는다(이긴 판으로 치지 않는다), --seed0=씨앗을 더한다 */
+static const char *only;
+static int max_ticks;
+static uint32_t seed0;
+
 static void play(const boss_cfg_t *c, brain_mode_t mode, int strat, int n, uint32_t seed, stat_t *st)
 {
     static boss_state_t s;
@@ -128,8 +134,9 @@ static void play(const boss_cfg_t *c, brain_mode_t mode, int strat, int n, uint3
     memset(bots, 0, sizeof bots);
     stage_rng_seed(&r, seed * 2654435761u + 1u);
     boss_init(&s, c, seed, n, lives);
+    brain_host_wander(c->brain_wander);
     brain_host_reset(seed, mode);
-    while (s.outcome == BOSS_GOING) {
+    while (s.outcome == BOSS_GOING && (max_ticks <= 0 || s.tick < max_ticks)) {
         if (s.tick % 3 == 0) {
             for (int i = 0; i < n; i++) {
                 if (!s.p[i].alive) continue;
@@ -149,7 +156,18 @@ static void play(const boss_cfg_t *c, brain_mode_t mode, int strat, int n, uint3
         for (int g = 0; g < BRAIN_GROUP_COUNT; g++) rate[g] = brain_rate((brain_group_t)g);
         brain_host_end_tick();
         int ang_before = s.fly.stuck_ticks;
+        float a0 = s.fly.ang;
         boss_tick(&s, rate);
+        {
+            float da = s.fly.ang - a0;
+            while (da > 3.14159265f) da -= 6.2831853f;
+            while (da < -3.14159265f) da += 6.2831853f;
+            static int last_sign;
+            int sg = da > 1e-3f ? 1 : (da < -1e-3f ? -1 : 0);
+            st->turn_deg += fabsf(da) * 57.29578f;
+            if (sg && last_sign && sg != last_sign) st->turn_flips++;
+            if (sg) last_sign = sg;
+        }
         double dt = now_ms() - t0;
         tick_ms_sum += dt;
         tick_n++;
@@ -182,6 +200,7 @@ static void row(const char *brain, int strat, int n, const stat_t *st)
            st->dealt / g / n, st->taken / g / n,
            st->charges / g, st->hits / g, st->takeoffs / g, st->descends / g, 100.0 * st->escape / t, 100.0 * st->backward / t, 100.0 * st->near_wall / t,
            st->stuck_turns / g);
+    printf("      몸을 돌린 양 %.0f도/분, 도는 쪽이 바뀐 횟수 %.1f번/분\n", st->turn_deg / (t / 1200.0), st->turn_flips / (t / 1200.0));
 }
 
 /* ---- 병렬 자가 대전 훈련(--train) ------------------------------------------------------
@@ -391,6 +410,9 @@ int main(int argc, char **argv)
         else if (strncmp(argv[i], "--target-sec=", 13) == 0) target_sec = (float)atof(argv[i] + 13);
         else if (strncmp(argv[i], "--target-win=", 13) == 0) target_win = (float)atof(argv[i] + 13) / 100.0f;
         else if (strncmp(argv[i], "--out=", 6) == 0) out_path = argv[i] + 6;
+        else if (strncmp(argv[i], "--only=", 7) == 0) only = argv[i] + 7;
+        else if (strncmp(argv[i], "--max-sec=", 10) == 0) max_ticks = (int)(atof(argv[i] + 10) * 20.0);
+        else if (strncmp(argv[i], "--seed0=", 8) == 0) seed0 = (uint32_t)atoi(argv[i] + 8);
         else { printf("모르는 옵션: %s\n", argv[i]); return 2; }
     }
     if (start_lives < 1 || start_lives > 3) { printf("--lives는 1부터 3까지입니다\n"); return 2; }
@@ -408,16 +430,18 @@ int main(int argc, char **argv)
         brain_mode_t mode = pass ? BRAIN_REAL : BRAIN_FAKE_FAST;
         int g = pass ? real_games : games;               /* 진짜 뇌는 발표용 빌드에서 한 판에 2초쯤 걸린다 */
         if (pass && brain_host_open_real("data") != 0) { printf("진짜 뇌의 자료(data/)가 없어 건너뜁니다\n"); break; }
-        probe(mode, pass ? "real" : "fake", 0);
-        probe(mode, pass ? "real" : "fake", 1);
+        if (!only) probe(mode, pass ? "real" : "fake", 0);
+        if (!only) probe(mode, pass ? "real" : "fake", 1);
         tick_ms_sum = tick_ms_max = 0.0;
         tick_n = 0;
         for (int strat = 0; strat <= N_STRAT; strat++) {
             for (int n = 1; n <= 3; n++) {
                 if (strat == N_STRAT && n != 3) continue;
+                if (only && !(strncmp(only, strat_name[strat], strlen(strat_name[strat])) == 0 &&
+                              only[strlen(strat_name[strat])] == ':' && atoi(only + strlen(strat_name[strat]) + 1) == n)) continue;
                 stat_t st;
                 memset(&st, 0, sizeof st);
-                for (int k = 0; k < g; k++) play(&c, mode, strat, n, (uint32_t)(1000 * n + 17 * k + strat), &st);
+                for (int k = 0; k < g; k++) play(&c, mode, strat, n, seed0 + (uint32_t)(1000 * n + 17 * k + strat), &st);
                 row(pass ? "real" : "fake", strat, n, &st);
             }
         }

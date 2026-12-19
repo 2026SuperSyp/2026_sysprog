@@ -112,7 +112,7 @@ void boss_cfg_apply(boss_cfg_t *c, const char *path)
     F(body_mm); F(walk_mm_s); F(run_mm_s); F(back_mm_s); F(turn_deg_s); F(speed_scale); F(turn_scale);
     F(step_hz); F(cpg_couple); F(cpg_converge); F(swing_front); F(swing_mid); F(swing_hind);
     F(foot_lift); F(foot_fore); F(foot_side); F(body_spring_hz); F(body_damping); F(leg_grip); F(hit_push);
-    F(takeoff_level); F(takeoff_mm_s); I(air_ticks); I(air_rest_ticks); F(takeoff_scale);
+    F(takeoff_level); F(takeoff_mm_s); I(air_ticks); I(air_rest_ticks); F(takeoff_scale); F(brain_wander);
     F(trap_loom); F(trap_see); I(stun_struggle);
     F(air_turn_deg_s); F(air_turn_scale); F(land_level); F(surface_gain); I(air_min_ticks); I(air_land_ticks);
     F(surface_max); I(perch_rest_ticks);

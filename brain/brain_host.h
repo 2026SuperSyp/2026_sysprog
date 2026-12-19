@@ -20,6 +20,9 @@ typedef enum {
 int  brain_host_open_real(const char *dir);
 
 void brain_host_reset(uint32_t seed, brain_mode_t mode);   /* 판을 시작할 때 한 번 */
+/* 다음 brain_host_reset부터 쓸 자발적 좌우 움직임의 세기(brain/brain_real.h의 brain_real_wander, 진짜 뇌에서만).
+ * 게임마다 설정 파일의 brain_wander로 정한다. 환경 변수 SSP_BRAIN_WANDER_HZ가 있으면 그것이 이긴다(실험용) */
+void brain_host_wander(float hz);
 void brain_host_begin_tick(void);
 void brain_host_end_tick(void);
 

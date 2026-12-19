@@ -41,6 +41,9 @@ int    lif_top_inputs(const lif_t *l, const uint32_t *tg, int ntg, int k, uint32
 
 /* steps만큼 시간을 진행한다. */
 void   lif_run(lif_t *l, int steps);
+/* lif_run과 같되 이번에 발화한 수가 max_spikes를 넘거나, 5ms(50스텝)마다 본 그 사이의 발화가 max_5ms를 넘으면 그 스텝에서
+ * 멈춘다(폭주를 한 틱이 다 가기 전에 끊는다). 진행한 스텝 수를 돌려준다 */
+int    lif_run_capped(lif_t *l, int steps, uint32_t max_spikes, uint32_t max_5ms);
 
 uint32_t lif_neurons(const lif_t *l);
 uint32_t lif_count(const lif_t *l, uint32_t idx);        /* 이 뉴런이 지금까지 발화한 횟수 */

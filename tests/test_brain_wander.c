@@ -3,7 +3,8 @@
  *   - 켜면 자극이 없어도 방향 전환 명령(DNa02, BR_STEER_L/R)이 왼쪽과 오른쪽 모두 나온다
  *   - 방향 전환 말고 다른 행동(도약, 먹기, 걷기, 후진, 착지, 날며 꺾기)은 나오지 않는다(기준 0.5에 한참 못 미친다)
  *   - 폭주하지 않는다(한 틱의 발화가 2,000을 넘지 않는다)
- *   - 같은 씨앗이면 같은 결과 */
+ *   - 같은 씨앗이면 같은 결과
+ *   - 게임이 정하는 세기(brain_real_wander_game, 설정 파일의 brain_wander)가 쓰인다 */
 #include "brain/brain_real.h"
 #include "brain.h"
 #include "t.h"
@@ -56,6 +57,17 @@ int main(void)
     T_CHECK(steer_l > 0.2f && steer_r > 0.2f);
     T_CHECK(other < 0.2f);
     T_CHECK(arousal < 0.66f);    /* 각성이 s / 2500이든 s / (s + 1000)이든 한 틱의 발화 s가 2,000 아래 */
+
+    /* 게임이 정하는 세기(설정 파일의 brain_wander): brain_host_wander가 다음 판부터 쓰인다. 0이면 방향 반응이 없다 */
+    brain_real_wander(0.0f, 1.0f);
+    for (int on = 0; on < 2; on++) {
+        brain_real_wander_game(on ? 1.0f : 0.0f);
+        run(11, 0);
+        float m = 0;
+        for (int t = 0; t < TICKS; t++) { if (rates[t][BR_STEER_L] > m) m = rates[t][BR_STEER_L]; if (rates[t][BR_STEER_R] > m) m = rates[t][BR_STEER_R]; }
+        if (on) T_CHECK(m > 0.2f); else T_CHECK(m == 0.0f);
+    }
+    brain_real_wander(3.0f, 1.0f);
 
     /* 같은 씨앗이면 같다 */
     run(9, 1);

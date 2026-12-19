@@ -54,6 +54,13 @@ void cfg_load(const char *path)
     fclose(f);
 }
 
+float cfg_get_opt(const char *key, float fallback)
+{
+    for (int i = 0; i < n_keys; i++)
+        if (strcmp(table[i].key, key) == 0) return table[i].val;
+    return fallback;
+}
+
 float cfg_get(const char *key, float fallback)
 {
     for (int i = 0; i < n_keys; i++)

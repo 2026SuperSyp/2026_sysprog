@@ -12,9 +12,12 @@
 #include "brain/brain_shm.h"
 #include "core/log.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static float want_wander;                        /* brain_host_wander. 다음 reset에 넘긴다 */
 
 #define N          BRAIN_GROUP_COUNT
 #define FIRE_LEVEL 0.5f        /* brain_fired의 기준 */
@@ -90,6 +93,7 @@ static void shm_reset(uint32_t seed)
     memset(&game, 0, sizeof game);
     game.game_no = no ? no : 1u;
     game.seed = seed;
+    game.reserved = (uint32_t)lroundf(want_wander * 1000.0f);   /* 자발적 좌우 움직임의 세기(1/1000 Hz) */
     game.sent_ns = brain_shm_now_ns();
     memset(&seen, 0, sizeof seen);
     memset(&ls, 0, sizeof ls);
@@ -164,6 +168,9 @@ int brain_host_open_real(const char *dir)
     return brain_model_open_real(dir);
 }
 
+
+void brain_host_wander(float hz) { want_wander = hz > 0.0f ? hz : 0.0f; }
+
 void brain_host_reset(uint32_t seed, brain_mode_t m)
 {
     shm_report();                                /* 같은 프로세스에서 판을 또 시작하면 앞 판을 남긴다 */
@@ -172,7 +179,7 @@ void brain_host_reset(uint32_t seed, brain_mode_t m)
     in_tick = 0;
     stim_ticks = fired_ticks = 0;
     if (shm_get()) shm_reset(seed);              /* 어떤 모델인지는 뇌 프로세스가 정한다 */
-    else brain_model_reset(seed, m, next_rate);
+    else { brain_model_wander(want_wander); brain_model_reset(seed, m, next_rate); }
 }
 
 void brain_host_begin_tick(void)

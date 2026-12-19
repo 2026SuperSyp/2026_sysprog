@@ -98,6 +98,7 @@ typedef struct {
     /* 도약. 뇌의 달아남 출력(거대 섬유 뉴런)이 takeoff_level 이상이면 뛰어오른다 */
     float takeoff_level, takeoff_mm_s;           /* 뛰는 기준(반응), 뛰어오른 직후의 빠르기(잰 값) */
     float takeoff_scale;                         /* 도약에만 곱하는 게임용 배율(speed_scale 대신) */
+    float brain_wander;                          /* 진짜 뇌의 자발적 좌우 움직임 세기(brain_host_wander). 0이면 끔 */
     /* 떠 있는 동안. 꺾는 것과 내려앉는 때는 뇌가 정한다(명령 뉴런 DNp06, DNp07) */
     float air_turn_deg_s, air_turn_scale;        /* 꺾기 명령이 1일 때 도는 빠르기(잰 값)와 게임용 배율 */
     int   stun_struggle;                         /* 붙어 있을 때 뇌의 달아남 출력이 기준을 넘는 틱마다 더 줄어드는 틱 수 */
