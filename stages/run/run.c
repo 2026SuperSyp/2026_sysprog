@@ -12,7 +12,11 @@
  *  - 물기: 초파리가 참가자에게 닿으면 단맛 자극(BR_SUGAR)을 준다. 먹기 반응(BR_FEED)이 feed_level 이상이면
  *          물린 것이고 그 참가자는 바로 탈락한다. 반응은 몇 틱 늦게 오므로 닿은 직후에 벌어지면 살 수 있다.
  *
- * 화면: 내 칸은 내 캐릭터의 뒤에서 본 통로다. 초파리가 가까워지면 가장자리가 붉어지고 바닥에 그림자가 드리운다.
+ * 화면: 내 칸은 내 캐릭터의 앞에서 뒤를 돌아본 통로다(정면 구도). 사람은 화면 쪽으로 달려오고 큰 초파리가 뒤에서 날아온다.
+ *       앞으로 올 길은 사람 아래의 짧은 띠라서, 다가오는 장애물은 그 차선의 바닥 칸에 미리 표시한다(front_warn).
+ *       좌우는 화면 기준이다(A를 누르면 화면에서 왼쪽으로). 초파리가 가까워지면 가장자리가 붉어진다.
+ *       배경은 셋(SSP_RUN_LOOK=a 낮의 캠퍼스 길(기본), b IT대학 복도, c 해 질 녘에서 밤). SSP_RUN_LOOK=0이거나 그림 파일이
+ *       없으면 예전의 뒤에서 본 통로로 그린다.
  *       초파리 칸은 초파리의 자리에서 본 통로와 달아나는 참가자들이고,
  *       그 위에 겹눈의 벌집 무늬를 얹는다.
  *
@@ -445,7 +449,7 @@ static void blob(canvas_t *cv, const cam_t *c, float wx, float wy, float dz, flo
             float u = ((float)x + 0.5f - cx) / sx, v = ((float)y + 0.5f - cy) / sy;
             float bump = 0.12f * sinf(atan2f(v, u) * 5.0f + (float)(seed & 7));     /* 가장자리를 울퉁불퉁하게 */
             if (u * u + v * v > (1.0f + bump) * (1.0f + bump) * 0.92f) continue;
-            uint32_t h = hsh2((int)floorf((u + 2.0f) * 5.0f), (int)floorf((v + 2.0f) * 5.0f) + (int)seed * 31);
+            uint32_t h = hsh2((int)floorf((u + 2.0f) * 5.0f), (int)floorf((v + 2.0f) * 5.0f) + (int)(seed % 997u) * 31);
             color_t k = col;
             if (v > 0.35f && (h & 1)) k = speck2;                /* 아래쪽은 그늘 */
             else if (speck && (h % 5) == 0) k = speck;
@@ -980,9 +984,7 @@ static void obstacle_look(canvas_t *cv, const cam_t *c, int k)
 /* ---- 달리는 사람: 로비와 판정 화면의 사람(ui/assets/person.spr)과 같은 사람 ----
  * stages/run/assets/runner.spr(18x28칸)를 거리에 맞춰 키워 그린다. 정면 구도의 카메라에는 앞모습(달리기 4장, 겁먹고 달리기 2장,
  * 좌우 기울기, 점프, 슬라이드, 부딪힘, 물려 놀람, 엎어짐)을, 초파리의 눈(앞을 보는 카메라)에는 뒷모습을 보인다.
- * 옷의 세 색(C_WING 빛, C_CYAN 몸, C_BLUE 그늘)은 runner_seat.spr에 적은 참가자 색(로비의 순서)으로 바꿔 그린다.
- * 그림의 점을 읽는 ui_sprite_pixels는 공개 약속(include/ui.h)에 없어서 여기서 선언한다 */
-const color_t *ui_sprite_pixels(sprite_id_t id, int frame, int *w, int *h);
+ * 옷의 세 색(C_WING 빛, C_CYAN 몸, C_BLUE 그늘)은 runner_seat.spr에 적은 참가자 색(로비의 순서)으로 바꿔 그린다 */
 enum { RF_RUN = 0, RF_SCARED = 4, RF_LEAN_L = 6, RF_LEAN_R, RF_JUMP, RF_SLIDE, RF_HIT, RF_SURPRISED, RF_DOWN,
        RF_BACK = 13, RF_BACK_JUMP = 17, RF_BACK_SLIDE };
 #define RUN_U    0.0586f                 /* 사람 그림 한 칸의 월드 크기(정면 카메라에서 내 캐릭터가 한 칸 = 한 점) */

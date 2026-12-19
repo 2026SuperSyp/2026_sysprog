@@ -1,7 +1,8 @@
 /* 초파리 추격(stages/run)에서 물리는 장면을 본다. 그리기만 보고 판정과 점수는 보지 않는다.
  *   - 덮치는 초파리는 물린 화면부터 조금씩 다가가 BITE_TICKS째 화면에 올라탈 자리에 닿고, 그때 뛰어오른 높이는 0이다
  *   - 물린 사람의 칸은 WATCH_TICKS 동안 자기 자리를 보여 주고, 그 뒤에 살아 있는 사람을 따라간다(아무도 없으면 자기)
- *   - 물린 뒤에도 내 칸에 내 캐릭터(티 색)와 초파리의 몸이 보인다(캐릭터가 사라지지 않는다) */
+ *   - 물린 뒤에도 내 칸에 내 캐릭터(옷 색)와 초파리의 몸이 보인다(캐릭터가 사라지지 않는다). 예전 모습과 정면 구도 둘 다
+ *   - 정면 구도의 좌우는 화면 기준이다: 왼쪽 차선(A로 가는 쪽)의 장애물 표시는 화면 왼쪽에 칠해진다 */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"     /* 스테이지 약속의 함수는 쓰지 않는 인자를 받는다 */
 #include "stages/run/run.c"
@@ -57,16 +58,38 @@ int main(void)
     fly_eat_until = 100 + 24;
     canvas_t *me = canvas_new(PANE_W, PANE_H), *eye = canvas_new(PANE_W, PANE_H);
     T_CHECK(me && eye);
+    ui_set_stage_dir("stages/run");
+    T_CHECK(load_art());
     int ticks[] = { 101, 102, 104, 106, 111, 121, 160 };
-    for (size_t i = 0; i < sizeof ticks / sizeof ticks[0]; i++) {
-        tick_no = ticks[i];
-        stage_draw(0, eye, me);
-        int body = count(me, C_GREEN, C_BAD), fly = count(me, C_FLY_BODY, C_FLY_BODY);
-        if (body < 20 || fly < 60) printf("  화면 %d: 캐릭터 %d칸, 초파리 몸 %d칸\n", tick_no - 101, body, fly);
-        T_CHECK(body >= 20);
-        T_CHECK(fly >= 60);
-        T_CHECK(count(eye, C_GREEN, C_GREEN) >= 20);     /* 초파리의 눈에도 먹고 있는 사람이 보인다 */
-    }
+    for (look = 0; look <= 1; look++)                    /* 0 예전(뒤에서 봄), 1 정면 구도 */
+        for (size_t i = 0; i < sizeof ticks / sizeof ticks[0]; i++) {
+            tick_no = ticks[i];
+            stage_draw(0, eye, me);
+            color_t cloth = look ? seat_col[0][1] : BODY[0];
+            int body = count(me, cloth, C_BAD), fly = count(me, C_FLY_BODY, C_FLY_BODY);
+            if (body < 20 || fly < 60) printf("  모습 %d 화면 %d: 캐릭터 %d칸, 초파리 몸 %d칸\n", look, tick_no - 101, body, fly);
+            T_CHECK(body >= 20);
+            T_CHECK(fly >= 60);
+            T_CHECK(count(eye, cloth, cloth) >= 20);         /* 초파리의 눈에도 먹고 있는 사람이 보인다 */
+        }
+
+    /* 좌우: 살아 있는 사람 앞 6에 왼쪽 차선만 막는 기둥이 있으면 그 바닥 표시(빨강)는 화면 왼쪽 절반에 있다 */
+    look = 1;
+    n_players = 1;
+    pl[0] = (runner_t){ .z = 50.0f, .alive = 1, .lane_at = -1000, .jump_at = -1000, .slide_at = -1000, .stumble_until = -1, .goo_until = -1 };
+    fz = 30.0f;
+    front_warn = 18.0f;
+    n_ob = 1;
+    ob[0].z = 56.0f; ob[0].kind = OB_PILLAR; ob[0].lanes = 1;   /* 비트 0이 왼쪽 차선(x = -1, SK_LEFT로 가는 쪽) */
+    pl[0].next_ob = 0;
+    tick_no = 200;
+    stage_draw(0, eye, me);
+    int left = 0, right = 0;
+    for (int y = PANE_H / 2; y < PANE_H - MIR_H; y++)
+        for (int x = 0; x < PANE_W; x++)
+            if (me->px[y * PANE_W + x] == C_RED) { if (x < PANE_W / 2) left++; else right++; }
+    if (left <= right * 4) printf("  왼쪽 차선 표시: 왼쪽 %d칸, 오른쪽 %d칸\n", left, right);
+    T_CHECK(left > 10 && left > right * 4);
     canvas_free(me);
     canvas_free(eye);
     T_DONE();

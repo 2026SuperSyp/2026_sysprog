@@ -58,6 +58,8 @@ int         ui_sprite_w     (sprite_id_t id);
 int         ui_sprite_h     (sprite_id_t id);
 int         ui_sprite_frames(sprite_id_t id);
 void        ui_sprite(canvas_t *c, sprite_id_t id, int x, int y, int frame);
+/* 그림 한 장의 점(색 번호, w x h개, 왼쪽 위부터 줄 순서). 키우거나 색을 바꿔 직접 그릴 때 쓴다. 없으면 NULL */
+const color_t *ui_sprite_pixels(sprite_id_t id, int frame, int *w, int *h);
 
 /* 손맛 이펙트. 첫 인자는 칸 번호다.
  *  - 사건이 난 틱에 stage_tick, stage_input, stage_pointer에서 부른다.
