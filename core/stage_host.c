@@ -119,6 +119,7 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
             }
             fx_set_in_draw(0);
         }
+        float fly_raw = res.fly_score;
         late_apply(&late, tick, o->n_ticks, &res);
         if (o->draws_per_tick > 0) {
             fx_apply(PANE_FLY, fly);
@@ -126,11 +127,16 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
         }
 
         /* 참가자의 상태. 되살아나 다시 뛰는 사람의 "넘기기"는 지운다 */
+        int playing = 0, undecided = 0;
         for (int p = 0; p < n; p++) {
             int s = state_of(p);
             if (s == STAGE_PLAYING) skip[p] = 0;
             state[p] = (uint8_t)(s | (skip[p] ? HOST_SKIP : 0));
+            playing += s == STAGE_PLAYING;
+            undecided += s == STAGE_DOWN && !skip[p];
         }
+        /* 모두 뛰지 않게 되어 남은 시간을 빨리 감기 시작하면 그 뒤로 초파리가 얻은 점수에는 배율을 붙이지 않는다(core/late.h) */
+        late_watch(&late, tick, playing, undecided, fly_raw);
 
         /* 7. 앞단으로 넘긴다. 8. 이펙트의 남은 시간을 줄인다. */
         if (fe->frame) fe->frame(fe, tick, fly, panes, &res, state);

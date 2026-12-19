@@ -1,6 +1,6 @@
 /* 고장 상황 검사(make test-fail). 서버와 클라이언트가 실패 상황을 견디는지 본다. 경우마다 한 줄(통과/실패)을 찍는다.
  *   build/dev/tests/failrun [첫 포트] [경우 번호 ...]
- * 첫 포트부터 11개를 쓴다(기본 4720~4730, 경우 c가 첫 포트 + c - 1). 번호를 주면 그 경우만 돌린다.
+ * 첫 포트부터 12개를 쓴다(기본 4720~4731, 경우 c가 첫 포트 + c - 1). 번호를 주면 그 경우만 돌린다.
  * 경우들은 프로세스 하나씩으로 나뉘어 서로 다른 포트에서 동시에 돈다. FAIL_SERIAL=1이면 하나씩 돌린다.
  * 다른 빌드를 보려면 SSP_BUILD=build/release 처럼 준다(기본 build/dev).
  * 로그는 build/logs/fail/ 에 남는다. 스레드 검사용 실행 파일은 build/tsan/ 에 따로 만든다.
@@ -33,6 +33,9 @@
  *  11  남은 시간 넘기기: (가) 모두 끝낸 판은 라운드마다 바로 빨리 감고 남은 초를 알리지 않는다 (나) 아무도 누르지 않으면
  *      3초 동안 남은 초(3, 2, 1)를 알린 뒤 빨리 감는다 (다) 두 사람 가운데 한 명만 누르면 3초 뒤에 (라) 둘 다 누르면
  *      바로 빨리 감는다 (마) 봇만 있으면 빨리 감지 않고 평소 길이로 끝난다. 게임 단계의 길이도 서로 견준다
+ *  12  데몬으로 뜨기(server --daemon): (가) 로그 폴더가 없어도 만들어 뜨고, 부모는 데몬이 포트를 연 뒤에 0으로 끝난다
+ *      (나) 포트가 쓰이는 중 (다) 같은 pid 파일로 이미 떠 있음 (라) 로그를 열 수 없음: 부모가 0이 아닌 값으로 끝나고
+ *      까닭을 표준 오류에 찍고, 실패한 쪽의 pid 파일은 남지 않는다. SIGTERM으로 끝내면 pid 파일을 지운다
  *
  * 새는 것은 세 가지로 본다: 서버가 끝날 때 메모리 검사 도구가 남긴 것(서버, 봇, 클라이언트, 스테이지 로그),
  * 판이나 접속이 끝난 뒤 서버의 fd와 스레드 수(1번, 9번), 접속을 되풀이하는 동안 서버의 메모리(9번).
@@ -61,7 +64,7 @@
 
 #define L       "build/logs/fail"
 #define T       "build/tsan"            /* 스레드 검사용 빌드(10번) */
-#define NCASE   11
+#define NCASE   12
 #define NONE    LONG_MIN                /* 로그에서 값을 찾지 못함(셸의 빈 값) */
 
 static const char *B;                   /* 빌드 폴더. SSP_BUILD, 없으면 build/dev */
@@ -1390,9 +1393,94 @@ static void case_11(void)
     report("남은 시간 넘기기: 모두 끝내면 바로, 되살아날 수 있으면 3초 뒤나 모두 누르면 바로 빨리 감고, 봇만 있으면 평소대로");
 }
 
+/* ---- 12. 데몬으로 뜨기 ------------------------------------------------------------------- */
+/* server --daemon을 띄우고 처음 부모가 끝난 값을 돌려준다. 부모의 출력(표준 출력과 오류)은 c12.<name>.log */
+static int daemon_run(const char *name, const char *log, const char *pid)
+{
+    char bin[256], la[300], pa[300];
+    snprintf(bin, sizeof bin, "%s/server", B);
+    snprintf(la, sizeof la, "--log=%s", log);
+    snprintf(pa, sizeof pa, "--pid=%s", pid);
+    const char *argv[] = { SERVER_BIN ? SERVER_BIN : bin, "--daemon", PORTARG, la, pa, "--brain=fast",
+                           "--ranking=" L "/ranking.txt", NULL };
+    pid_t p = spawn(argv, lp(name), 0, 0, NOASLR);
+    note_pid(p);
+    return wait_exit(p, 15);
+}
+
+/* pid 파일에 적힌 pid. 파일이 없거나 비었으면 0 */
+static pid_t pid_in(const char *path)
+{
+    char buf[32] = "";
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    buf[n > 0 ? n : 0] = 0;
+    return (pid_t)atoi(buf);
+}
+
+/* 처음 부모는 자식이 로그, pid 파일, 포트를 다 열 때까지 기다렸다가 그 결과로 끝난다. 실패하면 0이 아닌 값과 까닭을
+ * 표준 오류에 남기고 pid 파일을 남기지 않는다. 로그 폴더가 없으면 만든다(make만 한 새 사본에는 build/logs가 없다) */
+static void case_12(void)
+{
+    begin();
+    const char *dir = L "/c12_new", *sub = L "/c12_new/logs", *log = L "/c12_new/logs/server.log";
+    const char *pid = L "/c12.pid", *pid_b = L "/c12_b.pid", *pid_d = L "/c12_d.pid";
+    unlink(log);
+    rmdir(sub);
+    rmdir(dir);
+    unlink(pid);
+    unlink(pid_b);
+    unlink(pid_d);
+
+    /* (가) 로그 폴더가 없는 채로 띄운다: 0으로 끝나고, 데몬이 포트에서 기다리고, pid 파일에 그 pid가 있다 */
+    int ra = daemon_run("a", log, pid);
+    pid_t d = pid_in(pid);
+    if (d > 0) note_pid(d);
+    char pat[64];
+    snprintf(pat, sizeof pat, "포트 %d에서 기다립니다", PORT);
+    if (ra != 0) why("(가) 부모가 %d로 끝남(0이어야 함)", ra);
+    if (!(d > 0 && alive(d))) why("(가) pid 파일(%s)의 데몬(%d)이 살아 있지 않음", pid, (int)d);
+    if (!wait_line(log, pat, 5)) why("(가) 새 로그 폴더의 로그에 '%s'가 없음", pat);
+
+    /* (나) 같은 포트로 하나 더: 포트를 열 수 없다. 0이 아닌 값, 까닭을 표준 오류에, pid 파일은 남지 않는다 */
+    int rb = daemon_run("b", L "/c12_b.server.log", pid_b);
+    if (rb == 0) why("(나) 포트가 쓰이는 중인데 부모가 0으로 끝남");
+    if (!has(lp("b"), "Address already in use")) why("(나) 부모의 표준 오류에 까닭이 없음");
+    if (access(pid_b, F_OK) == 0) {
+        why("(나) 실패했는데 pid 파일(%s)이 남음", pid_b);
+        pid_t x = pid_in(pid_b);
+        if (x > 0 && x != d) kill9(x);           /* 잘못 떠 있으면 다음 검사의 포트를 막지 않게 없앤다 */
+    }
+
+    /* (다) 같은 pid 파일로 하나 더: 이미 떠 있다. 0이 아닌 값, 까닭, 떠 있는 데몬의 pid 파일은 그대로 */
+    int rc = daemon_run("c", L "/c12_c.server.log", pid);
+    if (rc == 0) why("(다) 이미 떠 있는데 부모가 0으로 끝남");
+    if (!has(lp("c"), "이미 떠 있습니다")) why("(다) 부모의 표준 오류에 까닭이 없음");
+    if (d > 0 && pid_in(pid) != d) why("(다) 떠 있는 데몬의 pid 파일이 바뀜(%d)", (int)pid_in(pid));
+
+    /* (라) 로그를 열 수 없다(/proc 밑에는 폴더를 만들 수 없다): 0이 아닌 값, 까닭, pid 파일 없음 */
+    int rd = daemon_run("d", "/proc/ssp_no_dir/server.log", pid_d);
+    if (rd == 0) why("(라) 로그를 열 수 없는데 부모가 0으로 끝남");
+    if (!has(lp("d"), "로그")) why("(라) 부모의 표준 오류에 까닭이 없음");
+    if (access(pid_d, F_OK) == 0) why("(라) 실패했는데 pid 파일(%s)이 남음", pid_d);
+
+    /* 끝내기(SIGTERM): 데몬이 사라지고 pid 파일도 지운다 */
+    if (d > 0) {
+        kill(d, SIGTERM);
+        if (!wait_gone(d, 5)) { why("SIGTERM 뒤에도 데몬(%d)이 남음", (int)d); kill9(d); }
+        else if (access(pid, F_OK) == 0) why("데몬이 끝났는데 pid 파일이 남음");
+    }
+    unlink(log);
+    rmdir(sub);
+    rmdir(dir);
+    report("데몬으로 뜨기: 준비를 마친 뒤에 0으로 끝나고, 실패하면 0이 아닌 값과 까닭을 알리고 pid 파일을 남기지 않음");
+}
+
 /* ---- 실행 ------------------------------------------------------------------------------- */
 static void (*const CASES[NCASE + 1])(void) = {
-    NULL, case_1, case_2, case_3, case_4, case_5, case_6, case_7, case_8, case_9, case_10, case_11
+    NULL, case_1, case_2, case_3, case_4, case_5, case_6, case_7, case_8, case_9, case_10, case_11, case_12
 };
 
 /* 끝날 때(신호로 끊겨도) 이 검사가 띄운 프로세스만(적어 둔 pid만) 정리하고 가짜 스테이지를 지운다.

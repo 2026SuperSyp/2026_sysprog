@@ -82,7 +82,6 @@
 #define TICK_MS      50
 #define STAGE_WAIT_MS 2000       /* 스테이지가 이만큼 답하지 않으면 죽인다 */
 #define FAST_TICK_MS 10          /* 남은 시간을 빨리 감을 때의 틱 간격(5배속). 진짜 뇌의 한 틱 계산(평균 5ms쯤)보다는 길게 둔다 */
-#define AUTO_SKIP_TICKS 60       /* 사람 참가자가 모두 탈락한 뒤 이만큼(3초) 아무도 되살아나지 않으면 저절로 빨리 감는다 */
 #define HELLO_WAIT_MS 3000       /* 접속하고 이만큼 HELLO가 오지 않으면 끊는다 */
 #define SEND_WAIT_MS  3000       /* 접속자가 이만큼 하나도 받아 가지 않으면 끊는다 */
 #define REJOIN_WAIT_MS 10000     /* 게임 도중에 접속이 끊긴 사람의 자리를 이만큼 남겨 둔다. 그 안에 다시 들어오면 이어서 한다 */
@@ -522,29 +521,120 @@ static void *ctl_main(void *arg)
  *   3. 한 번 더 fork한다: 세션의 대표가 아니므로 실수로 터미널을 다시 얻을 수 없다
  *   4. 표준 입력은 /dev/null로, 표준 출력과 오류는 로그 파일로 돌린다(dup2). 새 파일의 권한은 umask로 정한다
  *   5. pid를 파일에 적고 잠근다(flock): 같은 포트로 둘이 뜨지 않게 하고, 끝낼 때 누구를 kill할지 알 수 있다
- * 일하는 폴더는 바꾸지 않는다(스테이지 실행 파일과 자료를 상대 경로로 찾는다) */
+ * 일하는 폴더는 바꾸지 않는다(스테이지 실행 파일과 자료를 상대 경로로 찾는다)
+ * 처음 부모는 바로 끝나지 않고 파이프로 데몬의 준비 결과를 기다린다. 데몬은 포트까지 연 뒤에 DAEMON_OK 한 바이트를,
+ * 실패하면 까닭을 적고 끝난다. 부모는 그것을 보고 0으로 끝나거나, 까닭을 표준 오류에 찍고 1로 끝난다. 그래서 셸과
+ * make가 실패를 안다. 로그와 pid 파일의 폴더가 없으면 만든다(make만 한 새 사본에는 build/logs가 없다).
+ * pid 파일은 잠금을 쥔 데몬이 끝날 때(실패해서 끝날 때도) 지운다 */
+#define DAEMON_OK 0x06
+static int ready_fd = -1;                    /* 데몬: 준비 결과를 기다리는 처음 부모에게 가는 파이프. 다 알렸으면 -1 */
+static int stderr_is_log;                    /* 데몬: 표준 오류를 이미 로그 파일로 돌렸다 */
+static const char *pid_owned;                /* 데몬: 잠금을 쥔 pid 파일. 끝날 때 지운다 */
+
+static void pid_remove(void)
+{
+    if (pid_owned) unlink(pid_owned);
+}
+
+/* 뜨지 못한 까닭(what, err가 0이 아니면 그 설명을 붙인다)을 표준 오류에 찍는다. 데몬이면 처음 부모에게도 보낸다 */
+static void start_fail(const char *what, int err)
+{
+    char buf[512];
+    int n = err ? snprintf(buf, sizeof buf, "%s: %s\n", what, strerror(err)) : snprintf(buf, sizeof buf, "%s\n", what);
+    if (n < 0) return;
+    if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+    if (ready_fd < 0 || stderr_is_log) fputs(buf, stderr);
+    if (ready_fd >= 0) {
+        ssize_t w = write(ready_fd, buf, (size_t)n);
+        (void)w;
+        close(ready_fd);
+        ready_fd = -1;
+    }
+}
+
+/* 데몬이 손님을 받을 준비를 마쳤다. 처음 부모를 0으로 끝나게 한다 */
+static void ready_ok(void)
+{
+    if (ready_fd < 0) return;
+    const char ok = DAEMON_OK;
+    ssize_t w = write(ready_fd, &ok, 1);
+    (void)w;
+    close(ready_fd);
+    ready_fd = -1;
+}
+
+/* path가 든 폴더들을 만든다(있으면 그대로) */
+static void mkdir_parents(const char *path)
+{
+    char d[512];
+    snprintf(d, sizeof d, "%s", path);
+    for (char *p = d + 1; *p; p++)
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(d, 0755);
+            *p = '/';
+        }
+}
+
 static int daemonize(const char *log_path, const char *pid_path)
 {
+    int rp[2];
+    mkdir_parents(log_path);
+    mkdir_parents(pid_path);
+    if (pipe2(rp, O_CLOEXEC) != 0) { perror("데몬으로 뜰 수 없습니다"); return -1; }
     pid_t pid = fork();
-    if (pid < 0) return -1;
-    if (pid > 0) _exit(0);
-    if (setsid() < 0) return -1;
+    if (pid < 0) { perror("데몬으로 뜰 수 없습니다"); return -1; }
+    if (pid > 0) {                               /* 처음 부모: 데몬의 준비 결과를 기다린다(쓰는 쪽이 모두 닫히면 끝) */
+        char buf[600];
+        size_t n = 0;
+        close(rp[1]);
+        while (n < sizeof buf - 1) {
+            ssize_t r = read(rp[0], buf + n, sizeof buf - 1 - n);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) break;
+            n += (size_t)r;
+        }
+        if (n == 1 && buf[0] == DAEMON_OK) _exit(0);
+        buf[n] = '\0';
+        if (n == 0) snprintf(buf, sizeof buf, "준비를 마치기 전에 끝났습니다(로그: %s)\n", log_path);
+        fprintf(stderr, "데몬으로 뜰 수 없습니다: %s", buf);
+        _exit(1);
+    }
+    close(rp[0]);
+    ready_fd = rp[1];
+    if (setsid() < 0) { start_fail("데몬으로 뜰 수 없습니다(setsid)", errno); return -1; }
     pid = fork();
-    if (pid < 0) return -1;
+    if (pid < 0) { start_fail("데몬으로 뜰 수 없습니다(fork)", errno); return -1; }
     if (pid > 0) _exit(0);
     umask(022);
-    int nul = open("/dev/null", O_RDONLY), log = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (nul < 0 || log < 0) return -1;
+    int nul = open("/dev/null", O_RDONLY | O_CLOEXEC), log = open(log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (nul < 0 || log < 0) {
+        char what[300];
+        snprintf(what, sizeof what, "로그 파일 %s 을 열 수 없습니다", log_path);
+        start_fail(what, errno);
+        return -1;
+    }
     dup2(nul, STDIN_FILENO);
     dup2(log, STDOUT_FILENO);
     dup2(log, STDERR_FILENO);
     close(nul);
     close(log);
+    stderr_is_log = 1;
     int pf = open(pid_path, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
-    if (pf < 0 || flock(pf, LOCK_EX | LOCK_NB) != 0) { fprintf(stderr, "서버: 이미 떠 있습니다(%s)\n", pid_path); return -1; }
+    if (pf < 0 || flock(pf, LOCK_EX | LOCK_NB) != 0) {
+        char what[300];
+        snprintf(what, sizeof what, "서버: 이미 떠 있습니다(%s)", pid_path);
+        start_fail(what, pf < 0 ? errno : 0);
+        return -1;
+    }
+    pid_owned = pid_path;                        /* 이제부터 끝날 때(실패해서 끝날 때도) pid 파일을 지운다 */
+    atexit(pid_remove);
     char buf[32];
     int len = snprintf(buf, sizeof buf, "%d\n", (int)getpid());
-    if (ftruncate(pf, 0) != 0 || write(pf, buf, (size_t)len) != len) return -1;      /* pf는 닫지 않는다: 잠금을 쥐고 있다 */
+    if (ftruncate(pf, 0) != 0 || write(pf, buf, (size_t)len) != len) {        /* pf는 닫지 않는다: 잠금을 쥐고 있다 */
+        start_fail("pid 파일에 쓸 수 없습니다", errno);
+        return -1;
+    }
     openlog("ssp_server", LOG_PID, LOG_DAEMON);
     syslog(LOG_INFO, "started on port %d, log %s", opt.port, log_path);
     return 0;
@@ -816,14 +906,15 @@ static void send_top(int to)
         if (members[i].in && (to < 0 || i == to)) conn_post(i, members[i].gen, MSG_TOP, 0, &top_now, sizeof top_now, 0);
 }
 
-/* 한 판이 끝났다. 자리에 앉았던 사람의 누적 점수를 파일에 붙이고 새 순위를 모두에게 보낸다. */
+/* 한 판이 끝났다. 자리에 앉았던 사람의 누적 점수를 파일에 붙이고 새 순위를 모두에게 보낸다.
+ * 봇(client --bot)의 기록은 역대 랭킹에 적지 않는다. 데모를 여러 번 하면 역대 순위가 봇으로 찬다 */
 static void save_ranking(void)
 {
     rank_rec_t recs[PROTO_SEATS];
     int n = 0;
     int64_t when = (int64_t)time(NULL);
     for (int s = 0; s < PROTO_SEATS; s++) {
-        if (!seats[s].used) continue;
+        if (!seats[s].used || seats[s].bot) continue;
         memcpy(recs[n].name, seats[s].name, PROTO_NAME_LEN);
         recs[n].score = seats[s].total;
         recs[n].when = when;
@@ -1109,7 +1200,10 @@ static void enter_verdict(void)
             if (seats[s].revived) seats[s].lives = 1;
             else if (!seats[s].passed && seats[s].lives > 0) seats[s].lives--;
         }
-        seats[s].total += seats[s].score;
+        /* 추격의 점수는 누적에 더하지 않는다. 추격의 결과는 3D 싸움의 체력(물렸는가)에만 쓴다. 판정 화면에는 그 판의 점수로
+         * 그대로 보낸다. 도중에 나간 사람(판정 때 접속해 있지 않음)은 진 것이고, 나간 뒤에도 스테이지가 그 칸을 돌려 쌓인
+         * 점수도 누적에 더하지 않는다 */
+        if (!chase_on && seats[s].connected) seats[s].total += seats[s].score;
         if (!chase_on) {
             award_bonus(s);
             award_snap(&seats[s].aw, before, seats[s].total);
@@ -1871,7 +1965,7 @@ int main(int argc, char **argv)
     if (opt.fast) opt.card_ms = opt.ready_ms = opt.verdict_ms = opt.rank_ms = 100;
 
     /* 데몬으로 뜨는 것은 스레드와 자식을 만들기 전에 한다(fork는 부른 스레드만 복사한다) */
-    if (as_daemon && daemonize(log_path, pid_path) != 0) { perror("데몬으로 뜰 수 없습니다"); return 1; }
+    if (as_daemon && daemonize(log_path, pid_path) != 0) return 1;     /* 까닭은 daemonize가 알렸다 */
     /* 우선순위를 낮춘다(--nice=N). 여럿이 쓰는 컴퓨터에서 뇌 계산이 남의 일을 밀어내지 않게 한다. 자식(스테이지, 뇌)도
      * 이 값을 물려받는다. 높이는 것(음수)은 관리자만 할 수 있다 */
     if (nice_by != 0 && setpriority(PRIO_PROCESS, 0, nice_by) != 0) perror("우선순위를 바꿀 수 없습니다");
@@ -1900,12 +1994,15 @@ int main(int argc, char **argv)
     struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons((uint16_t)opt.port),
                                 .sin_addr = { htonl(INADDR_ANY) } };
     if (evfd < 0 || lfd < 0 || bind(lfd, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(lfd, 16) != 0) {
-        perror("서버를 열 수 없습니다");
+        start_fail("서버를 열 수 없습니다", errno);
         return 1;
     }
 
     /* 뇌 프로세스와 감시 스레드. 환경 변수를 바꾸므로 다른 스레드를 만들기 전에 한다 */
-    if (!brain_inproc && brain_sup_start(opt.brain, opt.fast, brain_strict, brain_stall_event) != 0) return 1;
+    if (!brain_inproc && brain_sup_start(opt.brain, opt.fast, brain_strict, brain_stall_event) != 0) {
+        start_fail("뇌 프로세스를 띄울 수 없습니다(로그를 보세요)", 0);
+        return 1;
+    }
     if (brain_inproc) {                              /* 보스전의 뇌를 서버 안에서 계산한다 */
         if (strcmp(opt.brain, "slow") == 0) boss_brain = BRAIN_FAKE_SLOW;
         else if (strcmp(opt.brain, "real") == 0 && brain_host_open_real("data") == 0) boss_brain = BRAIN_REAL;
@@ -1929,6 +2026,7 @@ int main(int argc, char **argv)
     struct itimerval beat = { { 0, TICK_MS * 1000 }, { 0, TICK_MS * 1000 } };
     setitimer(ITIMER_REAL, &beat, NULL);
     printf("서버: 포트 %d에서 기다립니다 (스테이지 %d종, %d라운드)\n", opt.port, opt.n_order, opt.n_rounds);
+    ready_ok();                                  /* --daemon: 기다리던 처음 부모가 0으로 끝난다 */
 
     game_master();
     return 0;
