@@ -73,12 +73,14 @@ int main(void)
             T_CHECK(count(eye, cloth, cloth) >= 20);         /* 초파리의 눈에도 먹고 있는 사람이 보인다 */
         }
 
-    /* 좌우: 살아 있는 사람 앞 6에 왼쪽 차선만 막는 기둥이 있으면 그 바닥 표시(빨강)는 화면 왼쪽 절반에 있다 */
+    /* 좌우: 왼쪽 차선을 달리는 사람 앞 6에 그 차선만 막는 기둥이 있으면 그 바닥 표시(빨강)는 화면 왼쪽 절반에 있다 */
     look = 1;
     n_players = 1;
-    pl[0] = (runner_t){ .z = 50.0f, .alive = 1, .lane_at = -1000, .jump_at = -1000, .slide_at = -1000, .stumble_until = -1, .goo_until = -1 };
+    pl[0] = (runner_t){ .z = 50.0f, .x = -1.0f, .lane = -1, .from_lane = -1, .alive = 1, .lane_at = -1000, .jump_at = -1000, .slide_at = -1000, .stumble_until = -1, .goo_until = -1 };
     fz = 30.0f;
     front_warn = 18.0f;
+    run_speed = 0.5f;                            /* 알림의 때는 달리는 빠르기로 셈한다 */
+    lane_ticks = 3;
     n_ob = 1;
     ob[0].z = 56.0f; ob[0].kind = OB_PILLAR; ob[0].lanes = 1;   /* 비트 0이 왼쪽 차선(x = -1, SK_LEFT로 가는 쪽) */
     pl[0].next_ob = 0;
@@ -90,6 +92,22 @@ int main(void)
             if (me->px[y * PANE_W + x] == C_RED) { if (x < PANE_W / 2) left++; else right++; }
     if (left <= right * 4) printf("  왼쪽 차선 표시: 왼쪽 %d칸, 오른쪽 %d칸\n", left, right);
     T_CHECK(left > 10 && left > right * 4);
+    /* 그 칸의 화살표는 열린 쪽(가운데 차선, 화면 오른쪽 = D로 가는 쪽)을 가리킨다: 칸 가운데보다 오른쪽에 흰 점이 더 많다 */
+    int x0 = PANE_W, x1 = -1, y0 = PANE_H, y1 = -1, wl = 0, wr = 0;
+    for (int y = PANE_H * 2 / 3; y < PANE_H; y++)            /* 발밑 아래 빨간 칸이 차지한 네모(머리 위 알림은 빼고) */
+        for (int x = 0; x < PANE_W / 2; x++)
+            if (me->px[y * PANE_W + x] == C_RED) {
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+    int mid = (x0 + x1) / 2;
+    for (int y = y0 - 3; y <= y1 + 3; y++)
+        for (int x = x0 - 2; x <= x1 + 2; x++)
+            if (x >= 0 && y >= 0 && me->px[y * PANE_W + x] == C_WHITE) { if (x > mid + 1) wr++; else if (x < mid - 1) wl++; }
+    if (wr <= wl) printf("  화살표: 가운데 %d, 왼쪽 흰 점 %d, 오른쪽 %d\n", mid, wl, wr);
+    T_CHECK(wr > wl);
     canvas_free(me);
     canvas_free(eye);
     T_DONE();
