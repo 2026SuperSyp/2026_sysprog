@@ -15,8 +15,7 @@
  * 화면: 내 칸은 내 캐릭터의 앞에서 뒤를 돌아본 통로다(정면 구도). 사람은 화면 쪽으로 달려오고 큰 초파리가 뒤에서 날아온다.
  *       앞으로 올 길은 사람 아래의 짧은 띠라서, 다가오는 장애물은 그 차선의 바닥 칸에 미리 표시한다(front_warn).
  *       좌우는 화면 기준이다(A를 누르면 화면에서 왼쪽으로). 초파리가 가까워지면 가장자리가 붉어진다.
- *       배경은 셋(SSP_RUN_LOOK=a 낮의 캠퍼스 길(기본), b IT대학 복도, c 해 질 녘에서 밤). SSP_RUN_LOOK=0이거나 그림 파일이
- *       없으면 예전의 뒤에서 본 통로로 그린다.
+ *       배경은 판마다 씨앗으로 셋 중 하나(낮의 캠퍼스 길, IT대학 복도, 해 질 녘에서 밤)를 뽑는다.
  *       초파리 칸은 초파리의 자리에서 본 통로와 달아나는 참가자들이고,
  *       그 위에 겹눈의 벌집 무늬를 얹는다.
  *
@@ -27,7 +26,6 @@
 
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #define MAX_OBS   48
@@ -35,12 +33,8 @@
 #define CX        (PANE_W / 2)
 #define HOR       40                 /* 지평선의 줄 */
 #define FOCAL     58.0f              /* 거리 1에서 길이 1이 차지하는 픽셀 수 */
-#define CAM_H     1.7f               /* 눈높이 */
-#define CAM_BACK  3.2f               /* 카메라는 내 캐릭터의 이만큼 뒤에 있다 */
 #define HALF      1.6f               /* 통로의 반폭 */
-#define CEIL      3.2f               /* 천장 높이 */
 #define VIEW_FAR  44.0f
-#define MIR_H     12                 /* 뒤 거울의 높이(칸의 맨 아래) */
 
 enum { OB_PILLAR, OB_BAR, OB_BEAM, OB_GOO };
 enum { MSG_NONE, MSG_HIT, MSG_GOO, MSG_TOUCH };
@@ -68,7 +62,7 @@ static float run_speed, jump_height, stumble_keep, goo_keep, start_gap, gap_far;
 static float fly_speed, fly_strafe, pursue_turn, see_level, center_band, contact_z, contact_x, sugar_level, feed_level;
 static int   lane_ticks, jump_ticks, slide_ticks, stumble_ticks, goo_ticks, eat_ticks, side_hold_ticks;
 static float speed_up, warn_gap;     /* 끝날 때 빠르기가 처음의 (1 + speed_up)배. 초파리가 warn_gap 안으로 오면 피하라고 알린다 */
-static int   look;                   /* 배경(SSP_RUN_LOOK=a|b|c, 기본 a). 0이면 뒤에서 보는 예전 모습(SSP_RUN_LOOK=0) */
+static int   look;                   /* 이 판의 배경: 1 낮의 캠퍼스 길, 2 IT대학 복도, 3 해 질 녘에서 밤. 씨앗에서 뽑는다 */
 static float front_warn;             /* 정면 구도에서 다가오는 장애물을 바닥에 미리 표시하는 거리(빨라지면 그만큼 늘린다) */
 static float seg_len;                /* 풍경 한 구간의 길이: 판 전체에서 달릴 거리의 1/3 */
 static float hint_dist;              /* 장애물이 이 거리 안으로 오면 무엇을 할지 화면에 적는다. 0이면 적지 않는다 */
@@ -85,7 +79,6 @@ const stage_info_t *stage_info(void) { return &info; }
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-static const color_t BODY[3] = { C_BLUE, C_GREEN, C_PINK };     /* 로비의 참가자 색 순서(ui/play_hd.c ARCADE_SEAT) */
 
 static int load_art(void);
 
@@ -128,9 +121,12 @@ void stage_start(const stage_ctx_t *ctx)
     if (speed_up < 0.0f) speed_up = 0.0f;
     if (gap_min < 3.0f) gap_min = 3.0f;
     front_warn = cfg_get("front_warn", 18.0f);
-    const char *lk = getenv("SSP_RUN_LOOK");
-    look = lk && lk[0] == '0' ? 0 : (lk && lk[0] >= 'a' && lk[0] <= 'c' ? lk[0] - 'a' + 1 : 1);
-    if (look && !load_art()) look = 0;                       /* 그림 파일이 없으면 예전 모습으로 */
+    /* 배경은 씨앗을 섞은 값으로 셋 중 하나를 고른다. 장애물을 만드는 난수(아래 rng)와는 따로라서 판의 내용은 그대로다.
+     * 모든 참가자의 칸과 초파리의 눈 칸이 같은 배경이다 */
+    uint32_t mix = ctx->seed * 2654435761u;
+    mix ^= mix >> 15;
+    look = 1 + (int)(mix % 3u);
+    load_art();
     seg_len = run_speed * (float)(n_ticks > 0 ? n_ticks : 600) * (1.0f + speed_up * 0.5f) / 3.0f;
     if (gap_max < gap_min) gap_max = gap_min;
 
@@ -336,8 +332,8 @@ static void box(canvas_t *cv, const cam_t *c, float x0, float x1, float y0, floa
     ui_rect(cv, ax, ay, bx - ax, by - ay, col);
 }
 
-/* ---- 모습 시안(SSP_RUN_LOOK) ------------------------------------------------
- * 배경 셋(사용자가 고르면 하나만 남긴다). 규칙, 장애물의 자리와 판정은 그대로이고 그림만 다르다.
+/* ---- 배경 -----------------------------------------------------------------------
+ * 배경 셋 중 하나를 판마다 뽑는다. 규칙, 장애물의 자리와 판정은 그대로이고 그림만 다르다.
  *   a: 낮의 캠퍼스 길(정문 -> 벚꽃 가로수길 -> 일청담 곁)
  *   b: IT대학 건물 안 복도(복도 -> 계단참 -> 실습실 앞)
  *   c: 해 질 녘에서 밤의 캠퍼스(노을 길 -> 석조 건물 앞 -> IT대학 건물 앞)
@@ -358,9 +354,9 @@ static int dith(int x, int y, float a) { return (float)BAYER[(y & 3) * 4 + (x & 
 /* 벽: 구간과 쪽(-1 왼쪽, 1 오른쪽)마다 통로 가운데에서의 거리와 높이. 0이면 그 쪽에 벽이 없다 */
 static float wall_x(int s, int side)
 {
-    if (look == 1) return s == 1 ? 0.0f : (s == 2 && side < 0 ? 0.0f : 9.0f);
+    if (look == 1) return s == 1 || side < 0 ? 0.0f : 9.0f;       /* 왼쪽은 일청담과 본관이 보이게 비운다 */
     if (look == 2) return 2.7f;
-    return s == 1 && side > 0 ? 0.0f : (s == 2 ? 6.5f : 7.0f);
+    return s == 1 || (s == 0 && side < 0) ? 0.0f : (s == 2 ? 6.5f : 7.0f);   /* 밤의 본관 앞과 노을의 일청담 쪽은 비운다 */
 }
 static float wall_h(int s)
 {
@@ -441,7 +437,7 @@ static void blob(canvas_t *cv, const cam_t *c, float wx, float wy, float dz, flo
     float sx = FOCAL * rx / dz, sy = FOCAL * ry / dz;
     int y0 = (int)floorf(cy - sy), y1 = (int)ceilf(cy + sy), x0 = (int)floorf(cx - sx), x1 = (int)ceilf(cx + sx);
     if (y0 < HUD_H) y0 = HUD_H;
-    if (y1 > PANE_H - MIR_H - 1) y1 = PANE_H - MIR_H - 1;
+    if (y1 > PANE_H - 1) y1 = PANE_H - 1;
     if (x0 < 0) x0 = 0;
     if (x1 > PANE_W - 1) x1 = PANE_W - 1;
     for (int y = y0; y <= y1; y++)
@@ -528,12 +524,126 @@ static color_t sky_c(int s, int x, int y)
 /* 옆으로 지나가는 것들의 자리 번호 i(간격 S): 카메라가 보는 쪽으로 먼 것부터 */
 #define FOR_SLOTS(c, i, S) for (int i##_b = (c)->back ? (int)floorf(((c)->z - 0.6f) / (S)) : (int)ceilf(((c)->z + 0.6f) / (S)), i = (c)->back ? (int)ceilf(((c)->z - VIEW_FAR) / (S)) : (int)floorf(((c)->z + VIEW_FAR) / (S)); (c)->back ? i <= i##_b : i >= i##_b; i += (c)->back ? 1 : -1)
 
+/* ---- 경북대의 두 곳: 일청담과 본관(지나온 풍경으로 뒤에 보인다) ----
+ * 일청담: 둥근 연못, 흰 돌난간, 가운데의 조형물과 둘레에서 안쪽으로 활처럼 솟는 물줄기, 곁의 벚나무와 벤치.
+ * 본관: 회색 화강암, 가운데에 삼각 지붕과 높은 사각 기둥 여섯의 현관, 넓은 계단, 좌우로 긴 날개의 짙은 창, 지붕 가운데의
+ *       청록 돔, 앞 잔디밭의 돌 글자 KNU. 둘 다 통로의 왼쪽에 앞면이 카메라를 보게 놓는다 */
+#define POND_X  (-6.8f)
+#define POND_R  3.4f
+
+/* 일청담의 가운데 z들(배경마다). 없으면 0개 */
+static int pond_list(float out[2])
+{
+    if (look == 1) { out[0] = 3.0f; out[1] = 60.0f; return 2; }    /* 가: 출발하는 자리 곁과 첫 구간 */
+    if (look == 3) { out[0] = 50.0f; return 1; }                   /* 다: 노을 구간 */
+    return 0;
+}
+
+/* 바닥의 이 자리가 일청담인가: 0 아님, 1 물, 2 둘레의 흰 돌 */
+static int pond_floor(float wx, float wz)
+{
+    float zs[2];
+    int n = pond_list(zs);
+    for (int i = 0; i < n; i++) {
+        float dx = wx - POND_X, dz = wz - zs[i], d = dx * dx + dz * dz;
+        if (d < POND_R * POND_R) return 1;
+        if (d < (POND_R + 0.35f) * (POND_R + 0.35f)) return 2;
+    }
+    return 0;
+}
+
+static void ilcheongdam(canvas_t *cv, const cam_t *c, float cz, int night)
+{
+    float base = dep(c, cz);
+    if (base < -POND_R - 1.0f || base > VIEW_FAR + POND_R) return;
+    /* 흰 돌난간: 둘레의 기둥(먼 쪽부터) */
+    for (int i = 0; i < 16; i++) {
+        float a = (float)i * 6.2831853f / 16.0f, px = POND_X + (POND_R + 0.18f) * cosf(a), pz = cz + (POND_R + 0.18f) * sinf(a);
+        if ((c->back ? -sinf(a) : sinf(a)) < 0.0f) continue;      /* 먼 쪽 반 */
+        solid(cv, c, px - 0.08f, px + 0.08f, 0.0f, 0.42f, pz, 0.12f, C_WHITE, C_WEB);
+    }
+    /* 가운데 조형물: 둥근 받침 위에 솟은 조각 */
+    solid(cv, c, POND_X - 0.7f, POND_X + 0.7f, 0.0f, 0.35f, cz, 0.6f, C_GRAY3, C_GRAY2);
+    solid(cv, c, POND_X - 0.22f, POND_X + 0.22f, 0.35f, 1.9f, cz, 0.3f, night ? C_GRAY2 : C_WEB, C_GRAY3);
+    blob(cv, c, POND_X, 2.05f, dep(c, cz), 0.35f, 0.3f, night ? C_GRAY2 : C_WEB, C_GRAY3, C_GRAY3, 5);
+    /* 물줄기: 둘레의 열 곳에서 가운데로 활처럼 솟는다 */
+    for (int j = 0; j < 10; j++) {
+        float a = (float)j * 6.2831853f / 10.0f, sx = POND_X + (POND_R - 0.3f) * cosf(a), sz = cz + (POND_R - 0.3f) * sinf(a);
+        for (int q = 0; q < 6; q++) {
+            float u = ((float)q + (float)((tick_no + j) % 3) / 3.0f) / 6.0f;
+            float x = sx + (POND_X - sx) * u * 0.85f, z = sz + (cz - sz) * u * 0.85f, y = 0.15f + 2.2f * 4.0f * u * (1.0f - u) * 0.55f;
+            float d = dep(c, z);
+            if (d > 0.6f) box(cv, c, x - 0.06f, x + 0.06f, y, y + 0.12f, d, q % 2 ? C_WING : C_WHITE);
+        }
+    }
+    for (int i = 0; i < 16; i++) {                           /* 가까운 쪽 반의 난간 */
+        float a = (float)i * 6.2831853f / 16.0f, px = POND_X + (POND_R + 0.18f) * cosf(a), pz = cz + (POND_R + 0.18f) * sinf(a);
+        if ((c->back ? -sinf(a) : sinf(a)) >= 0.0f) continue;
+        solid(cv, c, px - 0.08f, px + 0.08f, 0.0f, 0.42f, pz, 0.12f, C_WHITE, C_WEB);
+    }
+    /* 곁의 벚나무 둘과 벤치 */
+    for (int s = -1; s <= 1; s += 2) {
+        float tz = cz + (float)s * (POND_R + 1.6f), d = dep(c, tz);
+        solid(cv, c, POND_X - 2.6f - 0.14f, POND_X - 2.6f + 0.14f, 0.0f, 2.0f, tz, 0.25f, C_BROWN, C_FLY_BODY);
+        blob(cv, c, POND_X - 2.4f, 2.7f, d, 1.4f, 0.9f, night ? C_PURPLE : C_PINK, C_WHITE, night ? C_BG : C_PURPLE, (uint32_t)(s + 7));
+        solid(cv, c, POND_X + 1.0f, POND_X + 2.2f, 0.0f, 0.42f, tz, 0.5f, C_BROWN, C_FLY_BODY);
+    }
+}
+
+/* 본관: 왼쪽 x0..x1에 앞면이 z(카메라 쪽)인 건물 */
+/* 카메라 쪽 앞면이 zface인 상자(깊이 depth만큼 카메라 반대쪽으로) */
+static void solid_f(canvas_t *cv, const cam_t *c, float x0, float x1, float y0, float y1, float zface, float depth, color_t front, color_t side)
+{
+    solid(cv, c, x0, x1, y0, y1, c->back ? zface - depth : zface, depth, front, side);
+}
+
+static void bongwan(canvas_t *cv, const cam_t *c, float z, int night)
+{
+    const float x0 = -13.0f, x1 = -3.4f, cxm = (x0 + x1) * 0.5f;
+    float d = dep(c, z);
+    if (d < 0.6f || d > VIEW_FAR + 4.0f) return;
+    color_t stone = night ? C_GRAY2 : C_GRAY3, dark = night ? C_GRAY1 : C_GRAY2;
+    blob(cv, c, cxm, 4.9f, dep(c, c->back ? z - 2.5f : z + 2.5f), 1.1f, 0.85f, C_GOOD, C_CYAN, C_GREEN, 11);   /* 청록 돔(뒤쪽 지붕 위) */
+    box(cv, c, cxm - 0.25f, cxm + 0.25f, 4.2f, 4.6f, dep(c, c->back ? z - 2.5f : z + 2.5f), dark);
+    for (int s = -1; s <= 1; s += 2) {                       /* 좌우의 긴 날개와 짙은 창 */
+        float a = s < 0 ? x0 : cxm + 1.9f, b = s < 0 ? cxm - 1.9f : x1;
+        solid_f(cv, c, a, b, 0.0f, 3.4f, z, 2.0f, stone, dark);
+        box(cv, c, a, b, 3.25f, 3.4f, d, dark);
+        for (int row = 0; row < 3; row++)
+            for (float wx = a + 0.35f; wx < b - 0.4f; wx += 0.75f) {
+                color_t win = night ? ((hsh2((int)(wx * 10.0f), row) % 3u) ? C_WARN : C_BG) : C_BG;
+                box(cv, c, wx, wx + 0.38f, 0.5f + (float)row * 0.95f, 1.1f + (float)row * 0.95f, d, win);
+            }
+    }
+    /* 가운데 현관: 안쪽 벽, 높은 사각 기둥 여섯, 위의 가로대와 삼각 지붕 */
+    float zp = c->back ? z + 0.6f : z - 0.6f, dp = dep(c, zp);
+    solid_f(cv, c, cxm - 1.9f, cxm + 1.9f, 0.0f, 3.8f, z, 1.0f, dark, dark);
+    box(cv, c, cxm - 0.5f, cxm + 0.5f, 0.4f, 1.8f, d, night ? C_WARN : C_BG);   /* 정문(밤에는 불빛) */
+    for (int i = 0; i < 6; i++) {
+        float px = cxm - 1.7f + (float)i * 0.66f;
+        solid_f(cv, c, px, px + 0.3f, 0.45f, 3.6f, zp, 0.3f, night ? C_GRAY3 : C_WEB, stone);
+    }
+    solid_f(cv, c, cxm - 2.0f, cxm + 2.0f, 3.6f, 3.9f, zp, 1.2f, stone, dark);
+    for (int k = 0; k < 5; k++) {                            /* 삼각 지붕: 위로 갈수록 좁은 층 */
+        float w = 2.0f * (1.0f - (float)k / 5.0f);
+        box(cv, c, cxm - w, cxm + w, 3.9f + (float)k * 0.16f, 4.06f + (float)k * 0.16f, dp, k == 0 ? dark : (night ? C_GRAY3 : C_WEB));
+    }
+    for (int k = 0; k < 3; k++) {                            /* 넓은 계단 */
+        float zs = c->back ? zp + 0.35f * (float)(k + 1) : zp - 0.35f * (float)(k + 1);
+        solid_f(cv, c, cxm - 2.4f - 0.2f * (float)k, cxm + 2.4f + 0.2f * (float)k, 0.0f, 0.45f - 0.15f * (float)k, zs, 0.35f, k % 2 ? stone : C_WEB, dark);
+    }
+    /* 앞 잔디밭의 돌 글자 */
+    float zl = c->back ? z + 4.0f : z - 4.0f, dl = dep(c, zl);
+    if (dl > 0.6f) word3d(cv, c, "KNU", cxm, 0.0f, dl, 0.2f, night ? C_GRAY3 : C_WEB, C_GRAY1);
+}
+
 /* ---- 가: 낮의 캠퍼스 길 ---- */
 static color_t floor_a(int s, float wx, float wz, float t, int x, int y)
 {
     float ax = fabsf(wx);
-    if (s == 2 && wx < -2.3f) {                              /* 일청담: 연못. 둘레는 돌 */
-        if (wx > -2.6f) return C_GRAY3;
+    int pf = pond_floor(wx, wz);
+    if (pf == 2) return C_WHITE;                             /* 일청담의 둘레 */
+    if (pf == 1) {                                           /* 일청담: 물결 */
         float rp = sinf(wz * 2.1f + wx * 1.7f - (float)tick_no * 0.3f) + sinf(wz * 0.7f - wx * 2.3f + (float)tick_no * 0.17f);
         if (rp > 1.55f && t < 22.0f) return C_WHITE;
         return rp > 0.6f ? C_CYAN : (dith(x, y, 0.5f) ? C_CYAN : C_BLUE);
@@ -611,25 +721,10 @@ static void props_a(canvas_t *cv, const cam_t *c)
             }
         }
     }
-    /* 일청담의 분수: 연못 가운데에서 물줄기가 솟고 물방울이 떨어진다 */
-    FOR_SLOTS(c, i, 18.0f) {
-        float z = (float)i * 18.0f + 6.0f, d = dep(c, z);
-        if (seg_at(z) != 2 || seg_at(z - 6.0f) != 2 || d < 0.6f || d > VIEW_FAR) continue;
-        float fxw = -5.0f;
-        solid(cv, c, fxw - 1.5f, fxw + 1.5f, 0.0f, 0.4f, z, 1.6f, C_GRAY3, C_GRAY2);
-        box(cv, c, fxw - 1.5f, fxw + 1.5f, 0.32f, 0.4f, d, C_WEB);
-        float pulse = 0.3f * sinf((float)tick_no * 0.4f);
-        for (int e = -1; e <= 1; e += 2)
-            solid(cv, c, fxw + (float)e * 0.7f - 0.08f, fxw + (float)e * 0.7f + 0.08f, 0.4f, 2.3f - pulse, z + 0.6f, 0.1f, C_WING, C_CYAN);
-        solid(cv, c, fxw - 0.15f, fxw + 0.15f, 0.4f, 4.2f + pulse, z + 0.8f, 0.1f, C_WHITE, C_WING);
-        blob(cv, c, fxw, 4.25f + pulse, d + 0.8f, 0.45f, 0.3f, C_WHITE, C_WING, C_WING, 3);
-        for (int j = 0; j < 20; j++) {                       /* 물방울: 포물선 */
-            float a = (float)((tick_no + j * 3) % 14) / 14.0f, dir = (j & 1) ? 1.0f : -1.0f;
-            float top = (j % 4 == 0 ? 4.0f : 2.2f) + pulse;
-            float px = fxw + dir * (0.2f + a * (0.9f + (float)(j % 3) * 0.3f)), py = 0.4f + top * (1.0f - (2.0f * a - 0.3f) * (2.0f * a - 0.3f) / 0.49f * 0.5f);
-            if (py < 0.4f) continue;
-            box(cv, c, px - 0.07f, px + 0.07f, py - 0.07f, py + 0.07f, d + 0.8f, (j % 3) ? C_WING : C_WHITE);
-        }
+    {   /* 일청담과 본관(정문 구간에서 정문을 나서기 전) */
+        float zs[2];
+        for (int i = 0, n = pond_list(zs); i < n; i++) ilcheongdam(cv, c, zs[i], 0);
+        bongwan(cv, c, 2.0f * seg_len + 12.0f, 0);
     }
     if (seg_at(wat(c, 4.0f)) == 1)                            /* 떨어지는 꽃잎(화면 자리) */
         for (int j = 0; j < 16; j++) {
@@ -738,12 +833,12 @@ static color_t wall_b(int s, int side, float v, float u, float t)
 static void props_b(canvas_t *cv, const cam_t *c)
 {
     /* 매달린 표지 글자: 처음의 IT, 실습실 구간 들머리의 ELEC462 */
-    float zs[2] = { 30.0f, 2.0f * seg_len + 8.0f };
-    const char *ws[2] = { "IT", "ELEC462" };
-    for (int k = 0; k < 2; k++) {
+    float zs[3] = { 30.0f, seg_len + 10.0f, 2.0f * seg_len + 8.0f };
+    const char *ws[3] = { "IT", "KNU", "ELEC462" };
+    for (int k = 0; k < 3; k++) {
         float dz = dep(c, zs[k]);
         if (dz < 0.6f || dz > VIEW_FAR) continue;
-        float p = k ? 0.12f : 0.22f, w = (float)((int)strlen(ws[k]) * 5) * p;
+        float p = k == 2 ? 0.12f : 0.22f, w = (float)((int)strlen(ws[k]) * 5) * p;
         box(cv, c, -w * 0.4f, -w * 0.4f + 0.03f, 3.0f, LAB_CEIL, dz, C_GRAY1);      /* 매단 줄 */
         box(cv, c, w * 0.4f, w * 0.4f + 0.03f, 3.0f, LAB_CEIL, dz, C_GRAY1);
         word3d(cv, c, ws[k], 0.0f, 2.35f, dz, p, C_RED, C_GRAY1);
@@ -776,6 +871,9 @@ static int lamp_lit(int s) { return s > 0 || tick_no % 40 < 38; }
 static color_t floor_c(int s, float wx, float wz, float t, int x, int y)
 {
     float ax = fabsf(wx);
+    int pf = pond_floor(wx, wz);
+    if (pf == 2) return s ? C_GRAY3 : C_WEB;
+    if (pf == 1) return sinf(wz * 2.3f + wx * 1.5f - (float)tick_no * 0.3f) > 0.7f ? C_ORANGE : (dith(x, y, 0.5f) ? C_BLUE : C_PURPLE);   /* 노을이 비친 물 */
     if (s > 0 && ax < 3.4f) {                                /* 가로등 불빛이 바닥에 고인다 */
         float lz = wz - (floorf(wz / 5.0f) * 5.0f + 2.5f);
         float dd = (ax - 2.1f) * (ax - 2.1f) * 0.7f + lz * lz;
@@ -851,6 +949,11 @@ static void props_c(canvas_t *cv, const cam_t *c)
             }
         }
     }
+    {   /* 노을 구간의 일청담과 밤 구간의 본관 */
+        float zs[2];
+        for (int i = 0, n = pond_list(zs); i < n; i++) ilcheongdam(cv, c, zs[i], 0);
+        bongwan(cv, c, seg_len * 1.5f, 1);
+    }
     /* IT대학 건물 지붕의 붉은 글자 */
     for (int k = 0; k < 4; k++) {
         float z = 2.0f * seg_len + 14.0f + (float)k * 36.0f, dz = dep(c, z);
@@ -863,7 +966,7 @@ static void props_c(canvas_t *cv, const cam_t *c)
 static void scene_draw(canvas_t *cv, const cam_t *c)
 {
     cur_hor = HZ(c);
-    for (int y = HUD_H; y < PANE_H - MIR_H; y++) {
+    for (int y = HUD_H; y < PANE_H; y++) {
         float ry = (float)(cur_hor - y) / FOCAL;
         for (int x = 0; x < PANE_W; x++) {
             float rx = (float)(x - CX) / FOCAL, t = 1e9f;
@@ -991,7 +1094,7 @@ enum { RF_RUN = 0, RF_SCARED = 4, RF_LEAN_L = 6, RF_LEAN_R, RF_JUMP, RF_SLIDE, R
 static sprite_id_t spr_runner, spr_seat, spr_chaser;
 static color_t seat_col[3][3];           /* 자리마다 빛, 몸, 그늘 */
 
-/* 그림을 읽어 둔다. 하나라도 없으면 0을 돌려준다(그러면 뒤에서 보는 지금 모습으로 그린다) */
+/* 그림을 읽어 둔다. 하나라도 없으면 0(로그에 이유가 남고 그 그림은 빈칸으로 그린다) */
 static int load_art(void)
 {
     spr_runner = ui_sprite_load("runner");
@@ -1020,7 +1123,7 @@ static void blit_spr(canvas_t *cv, const cam_t *c, sprite_id_t id, int frame, fl
     if (xa < 0) xa = 0;
     if (xb > PANE_W) xb = PANE_W;
     if (ya < HUD_H) ya = HUD_H;
-    if (yb > PANE_H - MIR_H) yb = PANE_H - MIR_H;
+    if (yb > PANE_H) yb = PANE_H;
     for (int py = ya; py < yb; py++) {
         int sy = (int)(((float)py + 0.5f - t) / (b - t) * (float)h);
         if (sy < 0 || sy >= h) continue;
@@ -1083,145 +1186,9 @@ static void runner_look(canvas_t *cv, const cam_t *c, const runner_t *r, int who
         }
 }
 
-static void draw_corridor(canvas_t *cv, const cam_t *c)
-{
-    if (look) { scene_draw(cv, c); return; }
-    ui_clear(cv, C_BROWN);                                   /* 벽 */
-    for (int y = HOR + 1; y < PANE_H; y++) {                 /* 바닥: 줄마다 거리를 구해 띠를 칠한다 */
-        float dz = FOCAL * c->h / (float)(y - HOR);
-        int xl = px_of(c, -HALF, dz), xr = px_of(c, HALF, dz);
-        int band = ((int)floorf((c->z + dz) / 2.0f)) & 1;
-        ui_rect(cv, xl, y, xr - xl + 1, 1, band ? C_GRAY2 : C_GRAY1);
-    }
-    for (int y = HUD_H; y < HOR; y++) {                      /* 천장 */
-        float dz = FOCAL * (CEIL - c->h) / (float)(HOR - y);
-        int xl = px_of(c, -HALF, dz), xr = px_of(c, HALF, dz);
-        ui_rect(cv, xl, y, xr - xl + 1, 1, C_BLACK);
-    }
-    box(cv, c, -HALF, HALF, 0.0f, CEIL, VIEW_FAR, C_BLACK);  /* 멀리는 어둡다 */
-    /* 벽의 이음매: 달리면 뒤로 흘러서 빠르기가 보인다 */
-    float first = ceilf((c->z + 1.2f) / 3.0f) * 3.0f;
-    for (float wz = first; wz < c->z + VIEW_FAR; wz += 3.0f) {
-        float dz = wz - c->z;
-        for (int s = -1; s <= 1; s += 2) {
-            int x = px_of(c, s * HALF, dz);
-            ui_line(cv, x, py_of(c, CEIL, dz), x, py_of(c, 0.0f, dz), C_BLACK);
-        }
-    }
-    for (int s = -1; s <= 1; s += 2)                         /* 차선 */
-        ui_line(cv, px_of(c, s * 0.5f, 1.3f), py_of(c, 0.0f, 1.3f), px_of(c, s * 0.5f, VIEW_FAR), py_of(c, 0.0f, VIEW_FAR), C_GRAY3);
-}
-
-static void draw_obstacle(canvas_t *cv, const cam_t *c, int k)
-{
-    if (look) { obstacle_look(cv, c, k); return; }
-    float dz = ob[k].z - c->z;
-    if (dz < 0.6f || dz > VIEW_FAR) return;
-    if (ob[k].kind == OB_BAR) {
-        box(cv, c, -HALF, HALF, 0.0f, 0.42f, dz, C_RED);
-        box(cv, c, -HALF, HALF, 0.3f, 0.42f, dz, C_YELLOW);
-        return;
-    }
-    if (ob[k].kind == OB_BEAM) {
-        box(cv, c, -HALF, HALF, 1.0f, 1.55f, dz, C_ORANGE);
-        box(cv, c, -HALF, HALF, 1.0f, 1.12f, dz, C_YELLOW);
-        return;
-    }
-    for (int lane = -1; lane <= 1; lane++) {
-        if (!(ob[k].lanes & (1 << (lane + 1)))) continue;
-        if (ob[k].kind == OB_PILLAR) {
-            box(cv, c, lane - 0.45f, lane + 0.45f, 0.0f, 2.6f, dz, C_GRAY3);
-            box(cv, c, lane + 0.25f, lane + 0.45f, 0.0f, 2.6f, dz, C_GRAY2);
-        } else {                                             /* 끈끈이: 바닥에 깔린 얼룩 */
-            int ya = py_of(c, 0.0f, dz + 0.9f), yb = py_of(c, 0.0f, dz > 1.0f ? dz - 0.4f : 0.6f);
-            int xa = px_of(c, lane - 0.45f, dz), xb = px_of(c, lane + 0.45f, dz);
-            ui_rect(cv, xa, ya, xb - xa + 1, yb - ya + 1, C_GREEN);
-        }
-    }
-}
-
-static void draw_runner(canvas_t *cv, const cam_t *c, const runner_t *r, int who)
-{
-    if (look) { runner_look(cv, c, r, who); return; }
-    float dz = r->z - c->z;
-    if (dz < 0.6f || dz > VIEW_FAR) return;
-    /* 모든 게임이 같이 쓰는 사람을 뒤에서 본 모습: 회색 머리, 티(참가자 색), 파란 바지, 검은 신발 */
-    float y0 = jump_z(r), x = r->x;
-    color_t body = BODY[who % 3];
-    int hurt = tick_no <= r->stumble_until;
-    if (hurt && (tick_no / 2) % 2) body = C_BAD;                                 /* 비틀거리면 티가 깜빡인다 */
-    box(cv, c, x - 0.3f, x + 0.3f, -0.02f, 0.02f, dz, C_BLACK);                  /* 그림자 */
-    if (hurt) x += (tick_no / 2) % 2 ? 0.06f : -0.06f;                           /* 좌우로 휘청 */
-    if (sliding(r)) {                                                            /* 미끄러지는 중: 납작하다 */
-        box(cv, c, x - 0.22f, x + 0.22f, 0.04f, 0.16f, dz, C_BLUE);
-        box(cv, c, x - 0.3f, x + 0.3f, 0.12f, 0.46f, dz, body);
-        box(cv, c, x - 0.38f, x - 0.3f, 0.12f, 0.22f, dz, C_TEXT);              /* 바닥을 짚은 손 */
-        box(cv, c, x + 0.3f, x + 0.38f, 0.12f, 0.22f, dz, C_TEXT);
-        box(cv, c, x - 0.09f, x + 0.09f, 0.44f, 0.5f, dz, C_TEXT);
-        box(cv, c, x - 0.22f, x + 0.22f, 0.5f, 0.8f, dz, C_GRAY2);
-        box(cv, c, x + 0.14f, x + 0.22f, 0.5f, 0.8f, dz, C_GRAY1);
-        return;
-    }
-    int step = (tick_no / 2) % 2;                                                /* 다리와 팔을 번갈아 든다 */
-    float ll = step ? 0.12f : 0.0f, rl = step ? 0.0f : 0.12f;
-    box(cv, c, x - 0.22f, x - 0.04f, y0 + ll, y0 + ll + 0.07f, dz, C_BLACK);     /* 신발 */
-    box(cv, c, x + 0.04f, x + 0.22f, y0 + rl, y0 + rl + 0.07f, dz, C_BLACK);
-    box(cv, c, x - 0.22f, x - 0.04f, y0 + ll + 0.07f, y0 + 0.48f, dz, C_BLUE);  /* 바지 */
-    box(cv, c, x + 0.04f, x + 0.22f, y0 + rl + 0.07f, y0 + 0.48f, dz, C_BLUE);
-    float la = hurt ? 0.25f : rl * 0.5f, ra = hurt ? 0.25f : ll * 0.5f;          /* 다리와 반대로 팔을 흔든다. 휘청이면 둘 다 든다 */
-    box(cv, c, x - 0.38f, x - 0.3f, y0 + 0.62f + la, y0 + 0.94f + la, dz, body);  /* 소매 */
-    box(cv, c, x + 0.3f, x + 0.38f, y0 + 0.62f + ra, y0 + 0.94f + ra, dz, body);
-    box(cv, c, x - 0.38f, x - 0.3f, y0 + 0.52f + la, y0 + 0.62f + la, dz, C_TEXT); /* 손 */
-    box(cv, c, x + 0.3f, x + 0.38f, y0 + 0.52f + ra, y0 + 0.62f + ra, dz, C_TEXT);
-    box(cv, c, x - 0.3f, x + 0.3f, y0 + 0.46f, y0 + 0.98f, dz, body);            /* 티 */
-    box(cv, c, x - 0.09f, x + 0.09f, y0 + 0.96f, y0 + 1.03f, dz, C_TEXT);        /* 목 */
-    box(cv, c, x - 0.3f, x + 0.3f, y0 + 1.1f, y0 + 1.22f, dz, C_TEXT);           /* 귀 */
-    box(cv, c, x - 0.26f, x + 0.26f, y0 + 1.02f, y0 + 1.5f, dz, C_GRAY2);        /* 뒤통수 */
-    box(cv, c, x + 0.18f, x + 0.26f, y0 + 1.02f, y0 + 1.42f, dz, C_GRAY1);       /* 머리 그림자 */
-}
-
-/* 날개 자세: 날갯짓의 세 장과, 내려앉아 등 위에 접은 것 */
-enum { WING_UP, WING_MID, WING_DOWN, WING_FOLD };
-
-/* 날개 하나: 몸 옆(root_x)에서 끝(tip_x)까지, 높이는 뿌리 쪽 r0~r1에서 끝 쪽 t0~t1로 고르게 바뀐다.
- * 테두리는 흰색, 안은 한 칸 건너 하나씩 칠해 뒤가 비쳐 보인다(반투명) */
-static void draw_wing(canvas_t *cv, const cam_t *c, float root_x, float tip_x, float r0, float r1, float t0, float t1, float dz)
-{
-    int ax = px_of(c, root_x, dz), bx = px_of(c, tip_x, dz), step = bx >= ax ? 1 : -1, n = (bx - ax) * step;
-    for (int i = 0; i <= n; i++) {
-        float u = n > 0 ? (float)i / (float)n : 0.0f;
-        int x = ax + i * step, ya = py_of(c, r1 + (t1 - r1) * u, dz), yb = py_of(c, r0 + (t0 - r0) * u, dz);
-        for (int y = ya; y <= yb; y++) {
-            if (y == ya || y == yb || i == n) ui_px(cv, x, y, C_WHITE);
-            else if ((x + y) & 1) ui_px(cv, x, y, C_WING);
-        }
-    }
-}
-
-/* 뒤에서 본 초파리의 몸과 날개. (x, z)에서 lift만큼 떠 있고, 바닥의 그림자는 몸이 뜬 만큼 떨어져 있다 */
-static void draw_fly_body(canvas_t *cv, const cam_t *c, float x, float z, float lift, int wing)
-{
-    float dz = z - c->z;
-    if (dz < 0.6f || dz > VIEW_FAR) return;
-    box(cv, c, x - 0.55f, x + 0.55f, -0.02f, 0.02f, dz, C_BLACK);                /* 그림자 */
-    static const float TIP[3][2] = { { 1.45f, 1.75f }, { 0.95f, 1.22f }, { 0.48f, 0.76f } };   /* 날개 끝의 높이(위, 가운데, 아래) */
-    if (wing != WING_FOLD)
-        for (int s = -1; s <= 1; s += 2)
-            draw_wing(cv, c, x + s * 0.3f, x + s * 1.0f, lift + 0.92f, lift + 1.2f, lift + TIP[wing][0], lift + TIP[wing][1], dz);
-    box(cv, c, x - 0.5f, x + 0.5f, lift + 0.15f, lift + 1.1f, dz, C_FLY_BODY);
-    box(cv, c, x - 0.5f, x + 0.5f, lift + 0.35f, lift + 0.48f, dz, C_BLACK);
-    box(cv, c, x - 0.5f, x + 0.5f, lift + 0.62f, lift + 0.75f, dz, C_BLACK);
-    if (wing == WING_FOLD)                                   /* 접은 날개: 등 위에 겹쳐 비친다 */
-        for (int s = -1; s <= 1; s += 2) draw_wing(cv, c, x + s * 0.06f, x + s * 0.46f, lift + 0.72f, lift + 1.06f, lift + 0.6f, lift + 0.96f, dz);
-}
-
-/* 뒤에서 본 초파리(쫓아올 때와 내 앞으로 지나간 경우). 날갯짓을 하며 몸이 떠서 위아래로 흔들린다 */
-static void draw_fly_back(canvas_t *cv, const cam_t *c)
-{
-    static const int FLAP[4] = { WING_UP, WING_MID, WING_DOWN, WING_MID };
-    static const float BOB[4] = { 0.0f, 0.05f, 0.1f, 0.05f };
-    draw_fly_body(cv, c, fx, fz, 0.06f + BOB[(tick_no / 2) % 4], FLAP[tick_no % 4]);
-}
+static void draw_corridor(canvas_t *cv, const cam_t *c) { scene_draw(cv, c); }
+static void draw_obstacle(canvas_t *cv, const cam_t *c, int k) { obstacle_look(cv, c, k); }
+static void draw_runner(canvas_t *cv, const cam_t *c, const runner_t *r, int who) { runner_look(cv, c, r, who); }
 
 /* ---- 물리는 장면(그리기에만 쓴다. 판정과 점수는 그대로다) ----
  * 물린 화면부터 BITE_TICKS(0.3초) 동안 뒤에서 쫓던 초파리가 뛰어올라 내 캐릭터를 덮친다. 캐릭터는 놀라 팔을 들었다가
@@ -1230,7 +1197,6 @@ static void draw_fly_back(canvas_t *cv, const cam_t *c)
 #define BITE_TICKS      6
 #define WATCH_TICKS     10
 #define SURPRISE_TICKS  2            /* 놀라 팔을 든 화면 수. 그 뒤로는 엎어져 있다 */
-#define RIDE_DZ         0.05f        /* 올라탄 초파리의 자리: 캐릭터 허리의 바로 앞 */
 #define RIDE_LIFT       0.14f        /* 올라탄 초파리가 바닥에서 뜬 높이(몸 아래가 엎어진 캐릭터의 등에 닿는다) */
 
 /* 물린 뒤 지난 화면 수. 물린 틱의 화면이 0이다(물기는 stage_tick 안에서 정해지고 그리기는 tick_no를 올린 뒤에 한다) */
@@ -1263,99 +1229,13 @@ static int view_of(int player)
 /* 초파리가 이 사람 위에 올라타 있는가: 마지막으로 문 사람이고, 아직 먹는 중이거나 쫓을 사람이 없어 그 자리에 머문다 */
 static int fly_rides(int who) { return who == fly_bit && (tick_no <= fly_eat_until || fly_target < 0); }
 
-/* 바닥에 누운 납작한 덩어리: 높이 h의 윗면(z0~z1, z0이 가깝다)과 가까운 쪽의 앞면 */
-static void slab(canvas_t *cv, const cam_t *c, float x0, float x1, float h, float z0, float z1, color_t top, color_t front)
-{
-    float d0 = z0 - c->z, d1 = z1 - c->z;
-    if (d0 < 0.6f || d1 > VIEW_FAR || h >= c->h) return;
-    for (int y = py_of(c, h, d1); y <= py_of(c, h, d0); y++) {           /* 윗면: 줄마다 그 줄의 거리에서 폭을 구한다 */
-        float dz = y > HOR ? clampf(FOCAL * (c->h - h) / (float)(y - HOR), d0, d1) : d1;
-        int xl = px_of(c, x0, dz), xr = px_of(c, x1, dz);
-        ui_rect(cv, xl, y, xr - xl + 1, 1, top);
-    }
-    box(cv, c, x0, x1, 0.0f, h, d0, front);
-}
-
-/* 앞으로 엎어진 사람(뒤에서 본다. 머리가 먼 쪽). 몸의 부분 가운데 가운데 자리가 (zmin, zmax] 안(캐릭터 z 기준)인 것만
- * 먼 것부터 그린다. 올라탄 초파리를 그 사이에 끼워 그릴 수 있다 */
-static void draw_down(canvas_t *cv, const cam_t *c, float x, float z, color_t body, float zmin, float zmax)
-{
-    static const struct { float x0, x1, h, z0, z1; int part; } P[] = {
-        { -0.22f,  0.22f, 0.30f,  0.42f, 0.78f, 0 },     /* 뒤통수 */
-        { -0.78f, -0.62f, 0.10f,  0.56f, 0.72f, 1 },     /* 양옆으로 뻗은 손(만세 자세) */
-        {  0.62f,  0.78f, 0.10f,  0.56f, 0.72f, 1 },
-        { -0.64f, -0.30f, 0.14f,  0.22f, 0.56f, 2 },     /* 소매 */
-        {  0.30f,  0.64f, 0.14f,  0.22f, 0.56f, 2 },
-        { -0.30f,  0.30f, 0.26f, -0.05f, 0.45f, 2 },     /* 등(티) */
-        { -0.24f, -0.03f, 0.16f, -0.50f, -0.05f, 3 },    /* 다리 */
-        {  0.03f,  0.24f, 0.16f, -0.50f, -0.05f, 3 },
-        { -0.24f, -0.03f, 0.22f, -0.62f, -0.50f, 4 },    /* 하늘을 본 신발 바닥 */
-        {  0.03f,  0.24f, 0.22f, -0.62f, -0.50f, 4 },
-    };
-    box(cv, c, x - 0.5f, x + 0.5f, -0.02f, 0.02f, z - 0.3f - c->z, C_BLACK);  /* 그림자 */
-    for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) {
-        float mid = (P[i].z0 + P[i].z1) * 0.5f;
-        if (mid <= zmin || mid > zmax) continue;
-        color_t top = P[i].part == 0 ? C_GRAY2 : P[i].part == 1 ? C_TEXT : P[i].part == 2 ? body : P[i].part == 3 ? C_BLUE : C_BLACK;
-        color_t front = P[i].part == 0 ? C_GRAY1 : P[i].part == 4 ? C_GRAY1 : top;
-        slab(cv, c, x + P[i].x0, x + P[i].x1, P[i].h, z + P[i].z0, z + P[i].z1, top, front);
-    }
-}
-
-/* 덮치거나 올라탄 초파리(쫓아오던 그 초파리): 몸과 날개에 머리(먼 쪽, 고개를 끄덕인다)를 더하고, 내려앉았으면 다리로 바닥을 짚는다 */
-static void draw_fly_riding(canvas_t *cv, const cam_t *c, float x, float z, float lift, float nod, int landed)
-{
-    float dz = z - c->z, hz = z + 0.45f - c->z;
-    if (dz < 0.6f || dz > VIEW_FAR) return;
-    box(cv, c, x - 0.34f, x + 0.34f, lift + 1.0f - nod, lift + 1.42f - nod, hz, C_FLY_BODY);    /* 머리(몸 위로 조금 보인다) */
-    box(cv, c, x - 0.42f, x - 0.30f, lift + 1.1f - nod, lift + 1.34f - nod, hz, C_FLY_EYE);     /* 겹눈의 뒤 가장자리 */
-    box(cv, c, x + 0.30f, x + 0.42f, lift + 1.1f - nod, lift + 1.34f - nod, hz, C_FLY_EYE);
-    if (landed)
-        for (int s = -1; s <= 1; s += 2) {                   /* 다리 넷: 몸 옆에서 바닥까지 */
-            box(cv, c, x + s * 0.50f - 0.04f, x + s * 0.50f + 0.04f, 0.0f, lift + 0.4f, dz + 0.25f, C_BLACK);
-            box(cv, c, x + s * 0.62f - 0.04f, x + s * 0.62f + 0.04f, 0.0f, lift + 0.3f, dz - 0.25f, C_BLACK);
-        }
-    /* 덮치는 동안은 쫓을 때의 반 빠르기로 날갯짓하고, 내려앉으면 날개를 등 위에 접는다 */
-    static const int SLOW[4] = { WING_UP, WING_MID, WING_DOWN, WING_MID };
-    draw_fly_body(cv, c, x, z, lift, landed ? WING_FOLD : SLOW[(tick_no / 2) % 4]);
-}
-
-/* 물린 사람의 칸(관전으로 넘어가기 전, 또는 살아 있는 사람이 없을 때) */
-static void draw_bitten(canvas_t *cv, const cam_t *c, const runner_t *r, int who)
-{
-    int t = since_bite(r);
-    color_t body = BODY[who % 3];
-    if (!fly_rides(who)) {                                   /* 초파리가 다른 사람에게 갔다: 엎어진 나와 초파리를 먼 것부터 */
-        if (fz > r->z) draw_fly_back(cv, c);
-        draw_down(cv, c, r->x, r->z, body, -9.0f, 9.0f);
-        if (fz <= r->z) draw_fly_back(cv, c);
-        return;
-    }
-    int landed = t >= BITE_TICKS - 1;
-    float k = bite_reach(t), lift = bite_hop(t) + k * RIDE_LIFT;
-    float nod = landed && (tick_no / 3) % 2 ? 0.14f : 0.0f; /* 먹는 동안 고개를 끄덕인다 */
-    float x = fx + (r->x - fx) * k, z = fz + (r->z + RIDE_DZ - fz) * k;
-    if (t < SURPRISE_TICKS) {    /* 장애물에 부딪힌 것과 같은 맞은 모습(팔을 들고 휘청). 쫓을 때처럼 나를 초파리 위에 그린다 */
-        runner_t hit = *r;
-        hit.stumble_until = tick_no;
-        hit.slide_at = -1000;
-        hit.jump_at = -1000;
-        draw_fly_riding(cv, c, x, z, lift, 0.0f, 0);
-        draw_runner(cv, c, &hit, who);
-        return;
-    }
-    draw_down(cv, c, r->x, r->z, body, z - r->z, 9.0f);      /* 초파리보다 먼 부분(머리, 팔, 등) */
-    draw_fly_riding(cv, c, x, z, lift + nod * 0.3f, nod, landed);
-    draw_down(cv, c, r->x, r->z, body, -9.0f, z - r->z);     /* 가까운 부분(다리, 신발) */
-}
-
 /* 물린 뒤 화면 가장자리를 조금 어둡게: 바깥은 반, 안쪽은 4분의 1만 검은 점을 찍는다 */
 static void draw_dim(canvas_t *cv, float k)
 {
     int w = (int)(k * 10.0f);
-    for (int y = HUD_H; y < PANE_H - MIR_H; y++)
+    for (int y = HUD_H; y < PANE_H; y++)
         for (int x = 0; x < PANE_W; x++) {
-            int e = x < PANE_W - 1 - x ? x : PANE_W - 1 - x, ey = y - HUD_H < PANE_H - MIR_H - 1 - y ? y - HUD_H : PANE_H - MIR_H - 1 - y;
+            int e = x < PANE_W - 1 - x ? x : PANE_W - 1 - x, ey = y - HUD_H < PANE_H - 1 - y ? y - HUD_H : PANE_H - 1 - y;
             if (ey * 2 < e) e = ey * 2;                      /* 위아래는 좌우의 절반 폭 */
             if (e >= w) continue;
             if (e < w / 2 ? ((x + y) & 1) == 0 : ((x & 1) && (y & 1))) ui_px(cv, x, y, C_BLACK);
@@ -1368,54 +1248,18 @@ static float nearness(const runner_t *r)
     return passed(r) ? 0.0f : clampf(1.0f - (r->z - fz) / (gap_far * 0.4f), 0.0f, 1.0f);
 }
 
-/* 뒤에서 드리우는 초파리의 그림자: 가까울수록 바닥을 타고 올라온다. 초파리가 있는 쪽으로 치우친다 */
-static void draw_shadow(canvas_t *cv, const cam_t *c, const runner_t *r)
-{
-    float n = nearness(r);
-    int ry = (int)(n * 30.0f), base = PANE_H - MIR_H, cxs = CX + (int)lroundf((fx - c->x) * 26.0f);
-    if (!r->alive || ry < 2) return;
-    for (int y = base - ry; y < base; y++)
-        for (int x = 0; x < PANE_W; x++) {
-            float dx = (float)(x - cxs) / 36.0f, dy = (float)(base - y) / (float)ry;
-            if (((x + y) & 1) && dx * dx + dy * dy < 1.0f) ui_px(cv, x, y, C_BLACK);
-        }
-}
-
 /* 가장자리의 붉은 기운: 가까울수록 넓고, 날갯짓에 맞춰 떨린다 */
 static void draw_alarm(canvas_t *cv, const runner_t *r)
 {
     float n = nearness(r);
     if (!r->alive || n <= 0.0f) return;
     int w = 1 + (int)(n * 9.0f) + (tick_no / 2) % 2;
-    for (int y = HUD_H; y < PANE_H - MIR_H; y++)
+    for (int y = HUD_H; y < PANE_H; y++)
         for (int i = 0; i < w; i++) {
             if (i > w / 3 && ((i + y + tick_no / 2) & 1)) continue;          /* 안쪽은 성기게 */
             ui_px(cv, i, y, C_RED);
             ui_px(cv, PANE_W - 1 - i, y, C_RED);
         }
-}
-
-/* 뒤 거울: 위에서 내려다본 띠. 윗줄이 참가자들이고 그 아래가 초파리다(다가올수록 위로 올라온다).
- * 초파리가 내 차선에 바짝 붙으면 테두리가 붉게 깜빡인다. 차선을 바꾸면 물리지 않는다 */
-static int mir_x(float w) { return CX + (int)lroundf(clampf(w, -1.2f, 1.2f) * 24.0f); }
-static void draw_mirror(canvas_t *cv, const runner_t *r, int who)
-{
-    int y0 = PANE_H - MIR_H;
-    ui_rect(cv, 0, y0, PANE_W, MIR_H, C_BLACK);
-    ui_rect(cv, 0, y0, PANE_W, 1, on_tail(r) && (tick_no / 2) % 2 ? C_RED : C_GRAY2);
-    for (int s = -1; s <= 1; s += 2)                         /* 차선의 경계 */
-        for (int y = y0 + 2; y < PANE_H; y += 2) ui_px(cv, mir_x((float)s * 0.5f), y, C_GRAY1);
-    for (int p = 0; p < n_players; p++)
-        if (pl[p].alive && p != who) ui_rect(cv, mir_x(pl[p].x) - 1, y0 + 2, 3, 2, BODY[p % 3]);
-    if (r->alive) ui_rect(cv, mir_x(r->x) - 2, y0 + 2, 5, 2, BODY[who % 3]);
-    if (passed(r)) return;                                   /* 앞질러 간 초파리는 거울에 없다(앞에 보인다) */
-    float gap = r->z - fz;
-    int fy = y0 + 5 + (int)(clampf(gap / gap_far, 0.0f, 1.0f) * 4.0f), m = mir_x(fx);
-    ui_rect(cv, m - 1, fy, 3, 2, C_GRAY3);                   /* 초파리: 몸, 붉은 눈 둘, 날개 */
-    ui_px(cv, m - 2, fy, C_FLY_EYE);
-    ui_px(cv, m + 2, fy, C_FLY_EYE);
-    ui_rect(cv, m - 4, fy + 1, 2, 1, C_WING);
-    ui_rect(cv, m + 3, fy + 1, 2, 1, C_WING);
 }
 
 /* 겹눈의 벌집 무늬. (x, y)에서 가장 가까운 낱눈의 가운데와 둘째로 가까운 가운데까지의 거리 차를 돌려준다.
@@ -1484,7 +1328,7 @@ static void draw_fly_eye(canvas_t *cv)
             }
         }
     }
-    if (eat) draw_down(cv, &c, c.x, c.z + 1.7f, BODY[fly_bit % 3], -9.0f, 9.0f);     /* 올라탄 채 내려다보므로 눈 바로 앞 */
+    if (eat) blit_spr(cv, &c, spr_runner, RF_DOWN, RUN_U, c.x, 0.0f, 1.7f, fly_bit % 3, 0);   /* 올라탄 채 내려다보므로 눈 바로 앞 */
     /* 겹눈의 무늬 */
     const float ecx = (float)PANE_W * 0.5f, ecy = (float)(HUD_H + PANE_H) * 0.5f;
     for (int y = HUD_H; y < PANE_H; y++) {
@@ -1532,7 +1376,7 @@ static const char *hint_for(const runner_t *r, color_t *col)
     }
 }
 
-/* ---- 정면 구도(기본): 카메라가 달리는 사람들의 앞쪽 위에서 뒤를 돌아본다 ----
+/* ---- 정면 구도: 카메라가 달리는 사람들의 앞쪽 위에서 뒤를 돌아본다 ----
  * 사람은 화면 쪽으로 달려오고, 길은 사람 뒤로 멀어지며, 초파리는 뒤에서 정면으로 날아온다. 좌우는 화면 기준이다
  * (월드의 왼쪽 차선이 화면 왼쪽: 그림만 좌우가 맞도록 그리므로 A를 누르면 화면에서 왼쪽으로 간다).
  * 앞으로 올 길은 사람 아래의 짧은 띠뿐이라, 다가오는 장애물은 그 차선의 바닥 칸에 미리 표시한다(draw_marks) */
@@ -1540,7 +1384,8 @@ static const char *hint_for(const runner_t *r, color_t *col)
 #define CAM_FH     3.0f                  /* 그 높이 */
 #define FRONT_HOR  26                    /* 소실점의 줄 */
 #define CHASER_U   0.08f                 /* 초파리 그림 한 칸의 월드 크기(통로를 거의 막는 덩어리로 보이게 크게) */
-#define CHASER_FAR 30.0f                 /* 초파리가 이보다 멀어도 이 거리에 그린다(늘 보이게) */
+#define CHASER_FAR 22.0f                 /* 초파리가 이보다 멀어도 이 거리에 그린다(늘 보이게) */
+#define CHASER_BIG 16.0f                 /* 이보다 멀면 그만큼 키워 그린다(멀어도 통로 폭의 1/4~1/3은 되게. 보이는 크기만) */
 
 static cam_t front_cam(const runner_t *r) { return (cam_t){ r->x * 0.6f, r->z + CAM_FRONT, CAM_FH, FRONT_HOR, 1 }; }
 
@@ -1551,7 +1396,7 @@ static void draw_chaser(canvas_t *cv, const cam_t *c, float x, float z, float li
     if (dz < 0.6f) return;
     if (dz > CHASER_FAR) dz = CHASER_FAR;
     box(cv, c, x - 0.9f, x + 0.9f, -0.02f, 0.02f, dz, C_BLACK);
-    blit_spr(cv, c, spr_chaser, frame, CHASER_U, x, lift, dz, -1, 0);
+    blit_spr(cv, c, spr_chaser, frame, CHASER_U * (dz > CHASER_BIG ? dz / CHASER_BIG : 1.0f), x, lift, dz, -1, 0);
 }
 
 static void draw_chaser_flying(canvas_t *cv, const cam_t *c)
@@ -1570,7 +1415,7 @@ static void floor_tile(canvas_t *cv, const cam_t *c, float x0, float x1, float z
     if (d0 > d1) { float t = d0; d0 = d1; d1 = t; }
     if (d0 < 0.6f) d0 = 0.6f;
     int ya = py_of(c, 0.0f, d1), yb = py_of(c, 0.0f, d0);
-    if (yb > PANE_H - MIR_H - 1) yb = PANE_H - MIR_H - 1;
+    if (yb > PANE_H - 1) yb = PANE_H - 1;
     for (int y = ya; y <= yb; y++) {
         float dz = y > HZ(c) ? clampf(FOCAL * c->h / (float)(y - HZ(c)), d0, d1) : d1;
         int xl = px_of(c, x0, dz), xr = px_of(c, x1, dz);
@@ -1662,6 +1507,15 @@ static void draw_front(canvas_t *me, const runner_t *r, int view)
     }
 }
 
+/* 검은 테를 두른 글자(바탕 상자 없이) */
+static void outline_text(canvas_t *cv, int x, int y, const char *s, color_t col)
+{
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+            if (dx || dy) ui_text(cv, x + dx, y + dy, s, C_BLACK);
+    ui_text(cv, x, y, s, col);
+}
+
 void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
 {
     char buf[24];
@@ -1669,29 +1523,9 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
     /* 물린 사람은 물리는 장면을 0.5초 본 뒤 살아 있는 사람을 따라가며 본다(관전). 아무도 없으면 물린 자리에 머문다 */
     int view = view_of(player);
     const runner_t *r = &pl[view];
-    cam_t c = { r->x * 0.6f, r->z - CAM_BACK, CAM_H, 0, 0 };
 
     draw_fly_eye(fly_canvas);
-
-    if (look) draw_front(me, r, view);
-    else {
-    draw_corridor(me, &c);
-    /* 먼 것부터 그린다. 이미 지나친 장애물은 그리지 않는다(카메라와 나 사이에 있어서 화면을 가린다).
-     * 바로 뒤까지 온 초파리는 카메라 앞에 들어오므로 보인다. 그 위에 나를 그려서 내 자리가 가려지지 않게 한다 */
-    for (int k = n_ob - 1; k >= 0; k--)
-        if (ob[k].z > r->z + 0.2f) draw_obstacle(me, &c, k);
-    for (int p = 0; p < n_players; p++)
-        if (p != view && pl[p].alive && pl[p].z > r->z) draw_runner(me, &c, &pl[p], p);
-    draw_shadow(me, &c, r);
-    if (r->alive) {
-        draw_fly_back(me, &c);
-        draw_runner(me, &c, r, view);
-    } else {
-        draw_bitten(me, &c, r, view);                        /* 덮치는 초파리와 엎어진 나(초파리는 한 마리만 그린다) */
-    }
-    for (int p = 0; p < n_players; p++)
-        if (p != view && pl[p].alive && pl[p].z <= r->z) draw_runner(me, &c, &pl[p], p);
-    }
+    draw_front(me, r, view);
     draw_alarm(me, r);
     if (!r->alive) draw_dim(me, bite_reach(since_bite(r)));
 
@@ -1718,7 +1552,7 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
     if (r->alive)
         ui_bar(me, 2, HUD_H - 4, PANE_W - 4, clampf(1.0f - gap / gap_far, 0.0f, 1.0f), danger ? C_RED : C_ORANGE);
     if (self->alive) {
-        /* 띠 바로 아래 한 줄: 방금 일어난 일(쿵, 끈적, 붙었다)을 6틱 보여 주고, 그 뒤로는 다가오는 장애물에
+        /* 칸의 맨 아래 한 줄(검은 테 글자): 방금 일어난 일(쿵, 끈적, 붙었다)을 6틱 보여 주고, 그 뒤로는 다가오는 장애물에
          * 할 일이 먼저다(안내가 없으면 일어난 일을 12틱까지 마저 보여 준다) */
         color_t col = C_BAD;
         const char *line = tick_no < r->msg_until - 6 ? NULL : hint_for(r, &col);
@@ -1728,12 +1562,10 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
             col = r->msg == MSG_GOO ? C_GREEN : C_BAD;
         }
         if (line) {
-            int w = ui_text_w(line);
-            ui_rect(me, (PANE_W - w) / 2 - 2, HUD_H + 1, w + 4, 14, C_BLACK);
-            ui_text(me, (PANE_W - w) / 2, HUD_H + 2, line, col);
+            int w = ui_text_w(line);                         /* 칸의 맨 아래(초파리의 얼굴과 바닥 표시를 가리지 않는다) */
+            outline_text(me, (PANE_W - w) / 2, PANE_H - UI_KFONT_H - 1, line, col);
         }
     }
-    draw_mirror(me, r, view);
 }
 
 /* 물린 사람은 더 할 일이 없다(되살아나지 않는다). 사람 참가자가 모두 물리면 코어가 남은 시간을 빨리 돌린다 */
