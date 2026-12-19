@@ -8,6 +8,9 @@
  *     같은 틱을 다시 주면 아무것도 하지 않고, 틱이 되돌아가거나 라운드가 바뀌면 기록을 지운다. 건너뛴 틱은 앞 틱의 값으로 채운다
  *   - 카운트다운(판의 길이가 0인 화면): 지난 판의 기록을 지우고 선과 받아 둔 뇌 지도의 발화를 그리지 않는다
  *   - 행동의 원인 한 줄: 명령이 기준을 넘은 틱에 0.6초, 떠 있는 동안 다음 것은 기다리고 같은 행동은 1초에 한 번. 뉴런과 행동의 짝
+ *   - 초당 발화: 받은 뇌 지도(절반씩 줄여 더한 값을 4배 해 버림)에서 이번 틱의 발화 수를 되찾아 초당으로(20배) 바꾼다.
+ *     틱마다 바뀐다. 지난 틱을 받았으면 정확하고, 틱을 건너뛰어도 5% 안. 빨리 감는 동안은 화면의 1초(100배). 가짜 뇌와
+ *     카운트다운에는 없다
  *   - 띠에 올릴 종류: 켜진 적 있는 것 가운데 최근에 많이 켜진 것, 감각은 둘까지(명령이 셋 이상이면 하나), 감각 다음 명령 */
 #include "ui/brain_fx.h"
 #include "brain.h"
@@ -331,6 +334,105 @@ static void strip(void)
     T_CHECK(!brain_fx_strip_at(BFX_ESCAPE, cols, cols, &v, &b) && !brain_fx_strip_at(BFX_ESCAPE, -1, cols, &v, &b));
 }
 
+/* 초당 발화: 서버의 뇌 지도는 칸마다 "지난 값의 절반 + 이번 틱의 발화 수"이고 화면 메시지에는 4배 해서 0~255로 버림해
+ * 실려 온다(core/frame.c). 칸마다 지난 값을 들고 있으면 이번 틱에 더해진 정수가 하나로 정해진다: 지난 틱을 받았으면 정확.
+ * 초당으로 바꾼다(한 틱이 뇌의 50ms라 20배). 틱마다 바뀐다. 빨리 감는 동안은 한 틱이 화면의 10ms라 100배다 */
+#define MAPN (BRAIN_MAP_W * BRAIN_MAP_H)
+static float heat_true[MAPN], heat_q[MAPN];
+static uint16_t dens_r[MAPN];
+static uint8_t mark_r[MAPN];
+static unsigned lcg = 12345u;
+static unsigned rnd(unsigned n) { lcg = lcg * 1103515245u + 12345u; return (lcg >> 8) % n; }
+/* 한 틱: spikes번 발화를 무작위 칸에 뿌리고(한 칸에 몰린 것도 섞는다) 지도를 서버처럼 고치고 받은 모양으로 줄인다 */
+static void map_tick(int spikes)
+{
+    for (int c = 0; c < MAPN; c++) heat_true[c] *= 0.5f;
+    for (int k = 0; k < spikes; k++) heat_true[k % 7 == 0 ? 600 + (int)rnd(40) : (int)rnd(MAPN)] += 1.0f;
+    for (int c = 0; c < MAPN; c++) {
+        float h = heat_true[c] * 4.0f;
+        heat_q[c] = (float)(h > 255.0f ? 255 : (uint8_t)h) / 4.0f;
+    }
+}
+/* 서버처럼 각성에 이번 틱의 발화 수 s를 s / (s + 1000)으로 담고 0~255로 버림해 보낸다 */
+static void set_arousal(int spikes)
+{
+    float f = (float)spikes / ((float)spikes + 1000.0f);
+    rate[BR_AROUSAL] = (float)(uint8_t)(f * 255.0f) / 255.0f;
+}
+static void rate_tick(int t, int spikes, int fast)
+{
+    map_tick(spikes);
+    set_arousal(spikes);
+    brain_map_t map = { BRAIN_MAP_W, BRAIN_MAP_H, dens_r, heat_q, mark_r };
+    hud_t h = { .ticks_left = 400 - t - 1, .n_ticks = 400, .round = 1, .brain_stim = stim, .brain_rate = rate, .brain_map = &map,
+                .fast = fast };
+    brain_fx_step(&h, NULL);
+}
+
+static void fire_rate(void)
+{
+    float r = -1.0f;
+    brain_fx_reset();
+    memset(heat_true, 0, sizeof heat_true);
+    memset(stim, 0, sizeof stim); memset(rate, 0, sizeof rate);
+    T_CHECK(!brain_fx_fire_rate(&r));                        /* 받은 지도가 없다 */
+    tick(0, 1);                                              /* 가짜 뇌: 지도가 없다 */
+    T_CHECK(!brain_fx_fire_rate(&r));
+    brain_fx_reset();
+    rate_tick(0, 2000, 0);                                   /* 첫 틱: 지난 지도가 없어도 그 틱의 발화다(판의 처음은 0에서 시작) */
+    T_CHECK(brain_fx_fire_rate(&r));
+    T_CHECK(fabsf(r - 40000.0f) < 0.5f);
+    int bad = 0;
+    for (int t = 1; t < 30; t++) {                           /* 틱마다 2000번: 초당 40,000번 */
+        rate_tick(t, 2000, 0);
+        if (!brain_fx_fire_rate(&r) || fabsf(r - 40000.0f) > 0.5f) bad++;   /* 지난 틱을 받았으면 정확하다 */
+    }
+    T_EQ_INT(bad, 0);
+    rate_tick(30, 200, 0);                                   /* 다음 틱에 바로 그 틱의 값: 초당 4,000번 */
+    T_CHECK(brain_fx_fire_rate(&r));
+    T_CHECK(fabsf(r - 4000.0f) < 0.5f);
+    rate_tick(31, 3000, 0);
+    T_CHECK(brain_fx_fire_rate(&r));
+    T_CHECK(fabsf(r - 60000.0f) < 0.5f);
+    for (int t = 32; t < 50; t++) rate_tick(t, 0, 0);       /* 조용하면 0 */
+    T_CHECK(brain_fx_fire_rate(&r)); T_CHECK(r < 1.0f);
+    /* 틱을 건너뛰어도(그리는 쪽이 늦을 때) 크게 틀리지 않는다: 2틱에 한 번만 받는다 */
+    bad = 0;
+    for (int t = 50; t < 90; t++) {
+        map_tick(1000);
+        set_arousal(1000);
+        if (t % 2) continue;
+        brain_map_t map = { BRAIN_MAP_W, BRAIN_MAP_H, dens_r, heat_q, mark_r };
+        hud_t h = { .ticks_left = 400 - t - 1, .n_ticks = 400, .round = 1, .brain_stim = stim, .brain_rate = rate, .brain_map = &map };
+        brain_fx_step(&h, NULL);
+        if (t > 52 && (!brain_fx_fire_rate(&r) || fabsf(r - 20000.0f) > 20000.0f * 0.05f)) bad++;
+    }
+    T_EQ_INT(bad, 0);
+    /* 칸이 넘쳐도(한 칸에 몰린 발화) 각성의 범위 안: 틱마다 3000번 가운데 1000번이 한 칸에 */
+    bad = 0;
+    for (int t = 90; t < 110; t++) {
+        for (int c = 0; c < MAPN; c++) heat_true[c] *= 0.5f;
+        heat_true[300] += 1000.0f;
+        for (int k = 0; k < 2000; k++) heat_true[rnd(MAPN)] += 1.0f;
+        for (int c = 0; c < MAPN; c++) { float hq = heat_true[c] * 4.0f; heat_q[c] = (float)(hq > 255.0f ? 255 : (uint8_t)hq) / 4.0f; }
+        set_arousal(3000);
+        brain_map_t map = { BRAIN_MAP_W, BRAIN_MAP_H, dens_r, heat_q, mark_r };
+        hud_t h = { .ticks_left = 400 - t - 1, .n_ticks = 400, .round = 1, .brain_stim = stim, .brain_rate = rate, .brain_map = &map };
+        brain_fx_step(&h, NULL);
+        if (!brain_fx_fire_rate(&r) || fabsf(r - 60000.0f) > 60000.0f * 0.03f) bad++;
+    }
+    T_EQ_INT(bad, 0);
+    memset(heat_true, 0, sizeof heat_true);
+    /* 빨리 감는 동안: 한 틱이 화면의 10ms */
+    for (int t = 110; t < 120; t++) rate_tick(t, 1000, 1);
+    T_CHECK(brain_fx_fire_rate(&r));
+    T_CHECK(fabsf(r - 100000.0f) < 0.5f);
+    /* 카운트다운(새 판 전)에는 없다 */
+    hud_t cd = { .n_ticks = 0, .round = 2 };
+    brain_fx_step(&cd, NULL);
+    T_CHECK(!brain_fx_fire_rate(&r));
+}
+
 static void pick(void)
 {
     float busy[BFX_KINDS] = { 0 };
@@ -373,6 +475,7 @@ int main(void)
     countdown();
     cause();
     strip();
+    fire_rate();
     pick();
     T_DONE();
 }
