@@ -15,7 +15,7 @@
 
 #define B3_PATH       "ui/assets/brain_points.bin"
 #define B3_ANG        1024       /* 한 바퀴를 몇으로 나누는가 */
-#define B3_TURN_TICKS 180        /* 한 바퀴에 드는 틱(9초) */
+#define B3_TURN_TICKS 120        /* 한 바퀴에 드는 틱(6초) */
 
 /* 자료를 읽는다(처음 한 번만 실제로 읽는다). 점의 수, 실패하면 0 */
 int  brain3d_load(const char *path);
