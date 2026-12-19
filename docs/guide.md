@@ -102,7 +102,7 @@
 - **방 만들기와 방 참가.** 입장 화면의 메뉴에 방 만들기, 방 참가, 에어팟이 생기고 "입장"은 없어졌다(지금의 메뉴는 12/16에 설정이 더해진 여섯이다. 위 "설정 화면"). 방 만들기는 서버를 띄우고(WSL이면 다른 컴퓨터가 들어올 길까지 열고) 방 번호를 보여 주며, 방 참가는 같은 망의 방을 늘어놓거나 방 번호로 들어간다(`ui/room.c`). 이름은 처음에 한 번 묻고 `~/.ssp_name`에 적어 둔다. `make server`, `make client HOST=... NAME=...`, `make demo-local`, `--no-title`, `--host=auto`도 전처럼 된다. 아래 "방 만들기와 방 참가".
 - **시스템 콜 59종.** 이때 `make syscalls`가 59종을 셌다(12/16에는 64종). 새로 든 것은 `close_range`다(띄운 서버가 클라이언트의 열린 파일을 물려받지 않게).
 - **입장 화면의 에어팟 설정.** 입장 화면에 "3 에어팟"이 생겼다. "3 에어팟"이 블루투스 어댑터 확인, 에어팟 찾기, 짝짓기, 센서 통로 열기를 다 한다. 전에는 `bluetoothctl`로 손수 짝짓고 `client --airpods=블루투스주소`로 주소를 줘야 했다. 한 번 연결하면 다음부터는 옵션 없이 `make client`만으로 다시 연결한다. 이날 에어팟 프로 2 실물로 처음 확인했다. 쓰는 법, WSL에서 어댑터를 넘겨받는 것, 확인한 것과 못 한 것은 아래 "에어팟"에 있다.
-- **WSL에서 어댑터를 게임이 넘겨받는다.** WSL 안에서 커널에 블루투스 어댑터가 없거나 블루투스 데몬이 꺼져 있으면, 설정 화면이 윈도우의 `usbipd.exe`, `powershell.exe`, `wsl.exe`를 띄워 어댑터를 넘겨받고 데몬을 켠다(`ui/wslbt.c`). 게임이 넘겨받은 어댑터는 끝날 때 윈도우에 돌려준다. 사람은 윈도우에 뜨는 허락 창에서 "예"만 누른다(컴퓨터마다 처음 한 번). 손으로 치던 `usbipd` 명령은 스스로 안 될 때만 쓴다. 아래 "WSL에서 어댑터 넘겨받기".
+- **WSL에서 어댑터를 게임이 넘겨받는다.** WSL 안에서 커널에 블루투스 어댑터가 없거나 블루투스 데몬이 꺼져 있으면, 설정 화면이 윈도우의 `usbipd.exe`, `winget.exe`, `powershell.exe`, `wsl.exe`를 띄워 어댑터를 넘겨받고 데몬을 켠다(`ui/wslbt.c`). 게임이 넘겨받은 어댑터는 끝날 때 윈도우에 돌려준다. 사람은 윈도우에 뜨는 허락 창에서 "예"만 누른다(컴퓨터마다 처음 한 번). 손으로 치던 `usbipd` 명령은 스스로 안 될 때만 쓴다. 아래 "WSL에서 어댑터 넘겨받기".
 - **미니게임을 고개로.** 미니게임(보스전 2페이즈인 초파리 추격 포함)에서는 클라이언트가 고개의 움직임을 키보드와 같은 키로 바꿔 올린다: 오른쪽으로 돌리면 D, 왼쪽은 A, 숙이면 S, 들면 W(`ui/headkeys.c`). 서버와 스테이지는 그대로이고 키보드로 눌렀는지 고개로 눌렀는지 모른다. 스테이지 코드는 손댈 것이 없다. 숙이는 것을 재려면 에어팟 화면에서 끄덕임을 한 번 배워야 한다. **이것은 아직 실물 에어팟으로 해 보지 않았고 검사로만 확인했다.** 아래 "미니게임을 고개로".
 - 검사: `tests/test_btctl.c`, `tests/test_pods_setup.c`, `tests/test_headkeys.c`, `tests/test_wslbt.c`, `tests/test_room.c`가 생기고 `tests/test_airpods.c`에 더했다. 다른 `tests/test_*.c`처럼 `make test`가 돌린다(단위 검사 프로그램은 이때 14개, 12/16에 15개).
 
@@ -528,11 +528,11 @@ WSL에서는 윈도우가 쥐고 있는 블루투스 어댑터를 윈도우의 u
 | 순서 | 하는 일 |
 |---|---|
 | LIST | `usbipd.exe list`로 블루투스 어댑터의 BUSID와 상태를 본다 |
-| INSTALL | usbipd가 없을 때만. `powershell.exe`로 `winget install --id dorssel.usbipd-win`을 돌린다. 윈도우가 허락 창을 띄운다(컴퓨터마다 한 번). 방금 깐 usbipd는 이미 떠 있는 WSL의 PATH에 아직 없으므로 깔리는 자리(`/mnt/c/Program Files/usbipd-win/usbipd.exe`)도 본다 |
-| BIND | 어댑터가 "Not shared"일 때만. 관리자 권한으로 도는 `usbipd bind`를 PowerShell의 `Start-Process -Verb RunAs`로 띄운다. 윈도우가 허락 창을 띄운다(컴퓨터마다 한 번) |
-| PREP | `wsl.exe -u root`로 `modprobe vhci_hcd; modprobe btusb`를 돌린다(윈도우 쪽에서 WSL에 들어가면 비밀번호 없이 root가 된다) |
+| INSTALL | usbipd가 없을 때만. `winget.exe install --id dorssel.usbipd-win ...`을 인자와 함께 바로 띄운다(PowerShell을 거치지 않는다). 윈도우가 허락 창을 띄운다(컴퓨터마다 한 번). 방금 깐 usbipd는 이미 떠 있는 WSL의 PATH에 아직 없으므로 깔리는 자리(`/mnt/c/Program Files/usbipd-win/usbipd.exe`)도 본다 |
+| BIND | 어댑터가 "Not shared"일 때만. 관리자 권한으로 도는 `usbipd bind`를 PowerShell의 `Start-Process -Verb RunAs` 한 문장으로 띄운다(권한을 올리는 창은 윈도우 API라 리눅스에서 부를 수 없어, 게임에서 PowerShell에 명령 글자열을 넘기는 곳은 이것과 방 화면의 포트 열기뿐이다). 윈도우가 허락 창을 띄운다(컴퓨터마다 한 번) |
+| PREP | `wsl.exe -u root -e modprobe vhci_hcd`, `wsl.exe -u root -e modprobe btusb`를 하나씩 띄운다(`-e`는 셸 없이 그 프로그램을 바로 실행한다. 윈도우 쪽에서 WSL에 들어가면 비밀번호 없이 root가 된다). 실패해도 다음으로 간다 |
 | ATTACH | `usbipd.exe attach --wsl --busid 자리` |
-| START | 어댑터가 `/sys/class/bluetooth`에 나타나기를 기다렸다가 블루투스 데몬을 root로 켠다(`systemctl start bluetooth`, 안 되면 `service bluetooth start`). 데몬이 저장된 열쇠를 올리도록 1.5초 기다린다 |
+| START | 어댑터가 `/sys/class/bluetooth`에 나타나기를 게임이 직접 기다렸다가(0.1초마다 50번 `opendir`로 본다. root가 필요 없다) 블루투스 데몬을 root로 켠다(`wsl.exe -u root -e systemctl start bluetooth`, 안 되면 `wsl.exe -u root -e service bluetooth start`). 데몬이 저장된 열쇠를 올리도록 1.5초 기다린다 |
 
 그다음은 보통 순서(확인, 찾기, 짝짓기, 연결)로 이어진다. 적어 둔 에어팟(`~/.ssp_airpods`)이 있으면 설정 화면을 열 때가 아니라 게임이 시작할 때 이미 넘겨받기를 시작한다.
 
@@ -578,11 +578,11 @@ WSL에서는 윈도우가 쥐고 있는 블루투스 어댑터를 윈도우의 u
 - `ui/btctl.c`: `bluetoothctl`을 자식 프로세스로 띄운다(`pipe2` 둘, `fork`, `dup2`, `execlp`). 명령을 한 줄씩 보내고, 찍히는 글을 논블로킹 `read`로 읽어 필요한 것만 골라낸다. 그 글은 사람이 보라고 찍는 것이라 색 코드와 프롬프트가 섞여 있고 줄의 중간에서 잘려 온다. 끝낼 때는 `kill`과 `waitpid`로 거둔다.
 - 왜 `bluetoothctl`인가: 짝짓기는 블루투스 데몬이 하고, 데몬에게 말을 거는 길은 D-Bus뿐이다. D-Bus를 구현하는 대신 데몬과 같이 깔리는 도구를 부린다. 센서 통로는 전처럼 라이브러리 없이 소켓으로 직접 연다.
 - `ui/pods_setup.c`: 순서를 기다리지 않는 상태 기계로 짰다. 화면을 그릴 때마다 한 걸음씩 나아가므로 화면이 멈추지 않는다. IDLE → CHECK → SCAN → PAIR → CONNECT → START → LIVE, 그리고 기다리는 상태 NO_TOOL(`bluetoothctl`이 없다), NO_DAEMON(블루투스 데몬이 꺼져 있다), NO_ADAPTER(어댑터가 없다). WSL에서 어댑터가 없거나 데몬이 꺼져 있으면 HANDOVER(윈도우에서 넘겨받기)를 거친다.
-- `ui/wslbt.c`: WSL에서 어댑터를 넘겨받고 돌려준다. 윈도우 프로그램(`usbipd.exe`, `powershell.exe`, `wsl.exe`)을 자식 프로세스로 띄우고 출력을 파이프로 읽는다. 이것도 기다리지 않고 한 걸음씩 나아간다. 쓴 것: `fork`, `execvp`, `pipe2`, `dup2`, `waitpid`, `kill`, `access`.
+- `ui/wslbt.c`: WSL에서 어댑터를 넘겨받고 돌려준다. 윈도우 프로그램(`usbipd.exe`, `winget.exe`, `powershell.exe`, `wsl.exe`)을 자식 프로세스로 띄우고 출력을 파이프로 읽는다. 셸(`sh -c`)은 쓰지 않는다: root로 돌릴 것은 `wsl.exe -u root -e 프로그램 인자`로 하나씩 띄우고, 어댑터를 기다리는 것은 게임이 sysfs를 직접 본다. 이것도 기다리지 않고 한 걸음씩 나아간다. 쓴 것: `fork`, `execvp`, `pipe2`, `dup2`, `waitpid`, `kill`, `access`, `opendir`, `readdir`.
 - `ui/airpods.c`: L2CAP 소켓의 `connect`를 논블로킹으로 건다(`EINPROGRESS`). 그 뒤 `poll`로 `POLLOUT`이 됐는지 보고 `getsockopt(SO_ERROR)`로 결과를 읽는다. 센서를 켜는 패킷 다섯은 필요한 간격을 두고 한 걸음에 하나씩 보낸다.
 - 어댑터가 있는지는 커널의 `/sys/class/bluetooth`를 `opendir`, `readdir`로 직접 읽어 본다. 어댑터가 없으면 데몬이 뜨지 않아서 `bluetoothctl`이 쓸 만한 말을 하지 않는다.
 - `ui/headkeys.c`: 좌우로 돈 각도와 숙인 각도를 키 누름으로 바꾼다(위 "미니게임을 고개로"). 바꾼 키는 키보드로 누른 것과 같은 꼴로 서버에 올린다.
-- 검사: `tests/test_btctl.c`(실제 `bluetoothctl`에서 받아 둔 출력으로 읽어 내기, 자식 띄우기), `tests/test_pods_setup.c`(가짜 `bluetoothctl`인 `tests/fake_bluetoothctl.c`와 에어팟 대신 놓은 socketpair로 순서 전체, 끄덕임 배우기), `tests/test_headkeys.c`(키로 바꾸기: 문턱, 누를 때와 놓을 때의 문턱 차이, 되풀이, 쌓인 오차 지우기. 숙임: 기준, 배우기, 옆으로 기울인 것은 무시, 가만히 있으면 기준 다시 잡기, 에어팟을 빼면 멈추기), `tests/test_wslbt.c`(넘겨받는 순서를 `tests/`의 가짜 `usbipd`, `powershell`, `wsl` 프로그램으로. `tests/fake_*.c`), `tests/test_airpods.c`에 더한 것. `make test`에 들어 있다.
+- 검사: `tests/test_btctl.c`(실제 `bluetoothctl`에서 받아 둔 출력으로 읽어 내기, 자식 띄우기), `tests/test_pods_setup.c`(가짜 `bluetoothctl`인 `tests/fake_bluetoothctl.c`와 에어팟 대신 놓은 socketpair로 순서 전체, 끄덕임 배우기), `tests/test_headkeys.c`(키로 바꾸기: 문턱, 누를 때와 놓을 때의 문턱 차이, 되풀이, 쌓인 오차 지우기. 숙임: 기준, 배우기, 옆으로 기울인 것은 무시, 가만히 있으면 기준 다시 잡기, 에어팟을 빼면 멈추기), `tests/test_wslbt.c`(넘겨받는 순서를 `tests/`의 가짜 `usbipd`, `winget`, `powershell`, `wsl` 프로그램으로. 셸이 한 번도 불리지 않는지도 본다. `tests/fake_*.c`), `tests/test_airpods.c`에 더한 것. `make test`에 들어 있다.
 
 ### 실물로 확인한 것 (12/15, 12/16)
 
