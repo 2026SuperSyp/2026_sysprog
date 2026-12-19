@@ -6,12 +6,16 @@
  *   build/dev/sound_test 이름...    이름의 일부가 맞는 소리만(예: build/dev/sound_test 음식 우승 북), 묶음 이름이면 그 묶음 전부
  *   build/dev/sound_test bgm        배경 음악(ui/bgm.h)을 곡마다 이름, 박자, 빠르기, 조, 쓰는 화면을 찍으며 8초씩 낸다
  *   build/dev/sound_test bgm 보트   이름(또는 쓰는 화면)의 일부가 맞는 곡만 20초(뒤 8초는 세기 2: 한 겹 더, 빠르게)
+ *   build/dev/sound_test wav 파일.wav 보트 [초]   소리 장치 없이 그 곡을 WAV로 적는다(기본 30초, 20초가 넘으면 마지막
+ *                                   10초는 세기 2). 만드는 데 든 CPU 시간도 찍는다
  *   build/dev/sound_test voice      목소리 조각(ui/assets/voice/)을 말마다 이름과 길이를 찍으며 차례로 낸다
  * 끝에 내보낸 양(PulseAudio면 서버가 달라고 한 바이트와 보낸 바이트, 바닥남 수)을 찍는다. 자세한 것은 build/logs/sound.log */
 #include "ui/snd.h"
 #include "ui/bgm.h"
 
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -73,9 +77,54 @@ static int play_bgm(int n, char **names)
     return any ? 0 : 1;
 }
 
+/* 배경 음악 한 곡을 소리 장치 없이 WAV 파일(16비트 스테레오 44100)로 적는다. 앞은 세기 0, 20초가 넘으면 마지막 10초는
+ * 세기 2(마지막 10초와 같이 한 겹 더하고 빠르게). 곡을 만드는 데 든 CPU 시간과 곡 길이의 비도 찍는다 */
+static void put32(FILE *f, uint32_t v) { for (int i = 0; i < 4; i++) fputc((int)((v >> (8 * i)) & 255), f); }
+static void put16(FILE *f, uint16_t v) { fputc(v & 255, f); fputc(v >> 8, f); }
+
+static int write_wav(const char *path, const char *name, double sec)
+{
+    int track = 0;
+    for (int t = 1; t < BGM_N && !track; t++) {
+        bgm_info_t in = bgm_info(t);
+        if (strstr(in.name, name) || strstr(in.where, name)) track = t;
+    }
+    if (!track) { printf("그런 곡이 없습니다: %s\n", name); return 1; }
+    FILE *f = fopen(path, "wb");
+    if (!f) { printf("열 수 없습니다: %s\n", path); return 1; }
+    long frames = (long)(sec * SND_RATE), hot = sec > 20.0 ? (long)((sec - 10.0) * SND_RATE) : frames;
+    fputs("RIFF", f); put32(f, (uint32_t)(36 + frames * 4)); fputs("WAVEfmt ", f);
+    put32(f, 16); put16(f, 1); put16(f, 2); put32(f, SND_RATE); put32(f, SND_RATE * 4); put16(f, 4); put16(f, 16);
+    fputs("data", f); put32(f, (uint32_t)(frames * 4));
+    static bgm_t b;
+    static float buf[1024 * 2];
+    bgm_init(&b);
+    bgm_set(&b, track, BGM_V_FULL, 0, 1.0f);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t0);
+    for (long done = 0; done < frames;) {
+        if (done == hot) bgm_set(&b, track, BGM_V_FULL, 2, 1.0f);
+        int k = frames - done > 1024 ? 1024 : (int)(frames - done);
+        if (done < hot && done + k > hot) k = (int)(hot - done);
+        memset(buf, 0, sizeof(float) * (size_t)k * 2);
+        bgm_render(&b, buf, k);
+        for (int i = 0; i < k * 2; i++) {
+            float v = buf[i] * 32767.0f;
+            put16(f, (uint16_t)(int16_t)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : (int)v));
+        }
+        done += k;
+    }
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t1);
+    fclose(f);
+    double cpu = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
+    printf("%s: %s %.0f초 (CPU %.3f초, 곡 길이의 %.2f%%)\n", path, bgm_info(track).name, sec, cpu, cpu / sec * 100.0);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc >= 4 && strcmp(argv[1], "wav") == 0) return write_wav(argv[2], argv[3], argc >= 5 ? atof(argv[4]) : 30.0);
     snd_init(1);
     const char *out = snd_output(3000);
     printf("소리를 내는 곳: %s\n", out);

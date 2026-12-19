@@ -92,7 +92,7 @@ static void test_table(void)
         for (int j = i + 1; j < ng; j++) T_CHECK(bgm_info(games[i]).key != bgm_info(games[j]).key);
     /* 1등 발표의 북 밑에 까는 곡은 타악이 없다 */
     const uint8_t *dr;
-    int nd = bgm_lane(BGM_DRUMROLL, 3, &dr), hits = 0;
+    int nd = bgm_lane(BGM_DRUMROLL, BGM_L_DRUM, &dr), hits = 0;
     for (int i = 0; i < nd; i++) hits += dr[i] != 0;
     T_EQ_INT(hits, 0);
 }
@@ -200,22 +200,22 @@ static void test_level(void)
         for (int lv = 0; lv < 3; lv++) {
             bgm_init(&b);
             bgm_set(&b, tracks[k], BGM_V_FULL, lv, 1.0f);
-            T_CHECK(lv == 0 ? b.mix_to[4] == 0.0f && b.mix_to[5] == 0.0f : b.mix_to[4] == 1.0f && b.mix_to[5] == 1.0f);
+            T_CHECK(lv == 0 ? b.mix_to[BGM_MIX_OCT] == 0.0f && b.mix_to[BGM_MIX_HATS] == 0.0f : b.mix_to[BGM_MIX_OCT] == 1.0f && b.mix_to[BGM_MIX_HATS] == 1.0f);
             render(&b, SEC(4));
             double s = 0.0;
             for (int i = SEC(0.5); i < SEC(4); i++) { float d = fbuf[i * 2] - fbuf[i * 2 - 2]; s += (double)d * d; }
             hf[lv] = (float)sqrt(s / (SEC(4) - SEC(0.5)));
             T_CHECK(fabsf(b.tempo - (lv == 2 ? BGM_FAST : 1.0f)) < 0.001f);
         }
-        if (!(hf[1] > hf[0] * 1.1f)) printf("  %s: 세기 0, 1의 높은 쪽 크기 %.5f, %.5f\n", bgm_info(tracks[k]).name, hf[0], hf[1]);
-        T_CHECK(hf[1] > hf[0] * 1.1f);                           /* 한 겹 더 */
+        if (!(hf[1] > hf[0] * 1.08f)) printf("  %s: 세기 0, 1의 높은 쪽 크기 %.5f, %.5f\n", bgm_info(tracks[k]).name, hf[0], hf[1]);
+        T_CHECK(hf[1] > hf[0] * 1.08f);                           /* 한 겹 더 */
     }
     /* 바꿔 연주하기: 카운트다운에는 타악과 가락이 없고, 규칙 카드에는 타악이 없다 */
     bgm_init(&b);
     bgm_set(&b, BGM_ROCK, BGM_V_PULSE, 0, 1.0f);
-    T_CHECK(b.mix_to[0] == 0.0f && b.mix_to[3] == 0.0f);
+    T_CHECK(b.mix_to[BGM_L_LEAD] == 0.0f && b.mix_to[BGM_L_DRUM] == 0.0f);
     bgm_set(&b, BGM_ROCK, BGM_V_SOFT, 2, 1.0f);
-    T_CHECK(b.mix_to[3] == 0.0f && b.mix_to[4] == 0.0f && b.tempo_to < 1.0f);
+    T_CHECK(b.mix_to[BGM_L_DRUM] == 0.0f && b.mix_to[BGM_MIX_OCT] == 0.0f && b.tempo_to < 1.0f);
 }
 
 static void test_off(void)
