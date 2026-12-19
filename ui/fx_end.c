@@ -102,12 +102,35 @@ int fx_end_ot_lost(const round_result_t *r)
     return !r->passed[r->me] && round_i((double)r->score[r->me]) == round_i((double)r->fly_score);
 }
 
+int fx_end_chase(const round_result_t *r) { return r && r->n > 0 && r->next[0] == NEXT_FIGHT; }
+
+const char *fx_end_head(const round_result_t *r)
+{
+    if (!r || r->me < 0 || r->me >= r->n || r->me >= 8) return "결과";
+    int won = r->passed[r->me] != 0;
+    if (fx_end_chase(r)) return won ? "안 물렸어요!" : "물렸어요...";
+    return fx_end_draw(r) ? "비겼어요!" : (won ? "이겼어요!" : "아쉬워요...");
+}
+
 int fx_end_reason(const round_result_t *r, char *out, size_t cap)
 {
     char buf[160];
     int why;
     int n = r->n < 8 ? r->n : 8, f = round_i((double)r->fly_score);
-    if (r->me < 0 || r->me >= n) {
+    if (fx_end_chase(r)) {                                   /* 보스전 1페이즈(추격): 점수 대신 물렸는가와 다음 단계 */
+        if (r->me < 0 || r->me >= n) {
+            int k = 0;
+            for (int i = 0; i < n; i++) k += r->passed[i] != 0;
+            snprintf(buf, sizeof buf, "%d명 중 %d명 안 물림 · 이제 3D 싸움!", n, k);
+            why = FX_END_WHY_CHASE_WATCH;
+        } else if (r->passed[r->me]) {
+            snprintf(buf, sizeof buf, "이제 3D 싸움!");
+            why = FX_END_WHY_CHASE_SAFE;
+        } else {
+            snprintf(buf, sizeof buf, "체력 하나 잃고 · 이제 3D 싸움!");
+            why = FX_END_WHY_CHASE_BIT;
+        }
+    } else if (r->me < 0 || r->me >= n) {
         int k = 0;
         for (int i = 0; i < n; i++) k += r->passed[i] != 0;
         snprintf(buf, sizeof buf, "%d명 중 %d명 통과 · 초파리 %d점", n, k, f);

@@ -245,6 +245,55 @@ static void reason(void)
         }
 }
 
+/* 보스전 1페이즈(초파리 추격)의 판정: 물렸는가와 3D 싸움에 들고 갈 체력만 정한다. 머리말과 이유 한 줄에 점수 견주기,
+ * "동점", "통과", "연장전"이 나오지 않고 다음 단계(3D 싸움)를 말한다. 미니게임 판정의 머리말은 그대로다 */
+static void chase(void)
+{
+    char s[128];
+    round_result_t r = one(100, 100);
+    T_CHECK(!fx_end_chase(&r));
+    T_CHECK(strcmp(fx_end_head(&r), "비겼어요!") == 0);
+    for (int i = 0; i < 8; i++) r.next[i] = NEXT_FIGHT;
+    T_CHECK(fx_end_chase(&r));
+    r.lives[0] = 3;
+    T_CHECK(strcmp(fx_end_head(&r), "안 물렸어요!") == 0);
+    T_EQ_INT(fx_end_reason(&r, s, sizeof s), FX_END_WHY_CHASE_SAFE);
+    T_CHECK(strstr(s, "3D 싸움") && !strstr(s, "동점") && !strstr(s, "통과") && !strstr(s, "100"));
+
+    r.passed[0] = 0;                                        /* 물렸다: 같은 점수여도 "연장전 패"가 아니다 */
+    r.lives[0] = 2;
+    T_CHECK(strcmp(fx_end_head(&r), "물렸어요...") == 0);
+    T_EQ_INT(fx_end_reason(&r, s, sizeof s), FX_END_WHY_CHASE_BIT);
+    T_CHECK(strstr(s, "3D 싸움") && strstr(s, "체력") && !strstr(s, "연장전") && !strstr(s, "동점"));
+
+    r.n = 3;                                                /* 관전자: 몇 명이 안 물렸나 */
+    r.me = -1;
+    r.passed[0] = 1; r.passed[1] = 0; r.passed[2] = 1;
+    T_CHECK(strcmp(fx_end_head(&r), "결과") == 0);
+    T_EQ_INT(fx_end_reason(&r, s, sizeof s), FX_END_WHY_CHASE_WATCH);
+    T_CHECK(strstr(s, "3명 중 2명") && strstr(s, "안 물림") && strstr(s, "3D 싸움") && !strstr(s, "통과"));
+
+    /* 미니게임 판정의 머리말 */
+    r = one(12, 9);
+    T_CHECK(strcmp(fx_end_head(&r), "이겼어요!") == 0);
+    r = one(3, 9);
+    T_CHECK(strcmp(fx_end_head(&r), "아쉬워요...") == 0);
+    r.me = -1;
+    T_CHECK(strcmp(fx_end_head(&r), "결과") == 0);
+    T_CHECK(strcmp(fx_end_head(NULL), "결과") == 0);
+
+    /* 가장 긴 글도 화면 가운데 144칸 안에 들어간다 */
+    for (int g = 0; g < 3; g++) {
+        r = one(999, 999);
+        r.n = 8;
+        for (int i = 0; i < 8; i++) { r.next[i] = NEXT_FIGHT; r.passed[i] = g != 1; }
+        if (g == 2) r.me = -1;
+        fx_end_reason(&r, s, sizeof s);
+        T_CHECK(tx_w(FX_END_REASON_TS, s) <= 144.0f);
+        T_CHECK(tx_w(7.0f, FX_END_CHASE_SUB) <= 200.0f);
+    }
+}
+
 int main(void)
 {
     timeline();
@@ -253,5 +302,6 @@ int main(void)
     reveal_and_blink();
     words();
     reason();
+    chase();
     T_DONE();
 }

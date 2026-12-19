@@ -17,6 +17,10 @@
  * 딱지. 그 뒤 1초 넘게 다 보인 채로 둔다. 색종이와 전구만 2.5초까지 움직인다. 같은 점수(통과)는 "비겼어요!"로 따로 보인다.
  * 같은 점수인데 진 것(비긴 뒤 연장전에서 짐)은 이유 한 줄과 "연장전 패" 딱지, 시프봇의 말로 보인다.
  * 글자 칸 화면(screen_result)은 전의 때를 그대로 쓴다.
+ * 보스전 1페이즈(초파리 추격)의 판정(fx_end_chase)은 물렸는가와 3D 싸움에 들고 갈 체력만 정한다: 결과 한 마디는 "안 물렸어요!"
+ * / "물렸어요...", 부제는 "보스전 1페이즈 · 초파리 추격", 이유 한 줄 자리에 다음 단계("이제 3D 싸움!"). 순위, 왕관, 통과 도장,
+ * 딱지, 초파리 선과 깃발, 큰 X는 그리지 않고 사람 위에 "안 물림" / "물림", 단상 밑 하트는 3D 싸움 체력(이름 한 줄을 단상들의
+ * 오른쪽에)이며 물린 사람은 공개 때 하트 하나가 비고 "-1"이 붙는다.
  *
  * 바탕 넷(팀장 결정 12/17): 하늘 무대와 색종이, 비스듬한 평행 줄무늬와 깃발 줄, 무대 커튼과 위에서 내려오는 조명,
  * 하늘과 전구 테두리. 한 판(미니게임 네 라운드)에 한 번씩, 판마다 다른 순서로 나온다(art_result_bg). 공개 전에는 모두
@@ -263,10 +267,12 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     if (!im || !r) return;
     char buf[96];
     int n = r->n < 8 ? r->n : 8, me = r->me >= 0 && r->me < n ? r->me : -1, won = me >= 0 && r->passed[me];
-    int draw = fx_end_draw(r);                             /* 같은 점수(통과): "비겼어요!" */
+    int chase = fx_end_chase(r);                           /* 보스전 1페이즈(추격): 물렸는가와 3D 싸움 체력만 */
+    int draw = !chase && fx_end_draw(r);                   /* 같은 점수(통과): "비겼어요!" */
     double te = fx_end_time(r->t, r->dur);
     int shown = fx_end_revealed(te), rk = fx_end_tick(te) - fx_end_tick(FX_END_REVEAL);   /* 공개 뒤 몇 틱 */
-    int lit = shown && (me < 0 || won), party = lit && !draw;    /* 불은 공개 때 켜진다. 진 판은 가라앉은 채로 */
+    /* 불은 공개 때 켜진다. 진 판은 가라앉은 채로. 추격 판정은 다음(3D 싸움)으로 가는 길이라 색종이와 대당첨 없이 */
+    int lit = shown && (me < 0 || won), party = lit && !draw && !chase;
     double at = fx_end_motion(te);
     int nb = 0, items[8][4], n_items[8];
     for (int i = 0; i < n; i++) {
@@ -276,7 +282,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     int added = fx_end_bonus_shown(te, nb), added_before = fx_end_bonus_shown(te - 0.05, nb);
     px_t P = px_begin(im), *p = &P;
     /* 이긴 판의 대당첨(ui/fx_big.h의 1): 공개 틱은 한 장 하얗고, 그 뒤로 금빛 바탕과 무지개 고리, 빛 기둥, 쏟아짐 */
-    int jack = fxb_win_on(r), jk = jack ? fxb_win_k(te) : -1, jm = jack ? fxb_win_motion(te) : -1;
+    int jack = !chase && fxb_win_on(r), jk = jack ? fxb_win_k(te) : -1, jm = jack ? fxb_win_motion(te) : -1;
     if (jk == 0) {
         int x0, y0, w, h;
         px_bounds(p, &x0, &y0, &w, &h);
@@ -295,8 +301,9 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
 
     /* 위: 결과 한 마디(픽셀 글자, 공개 때 뜨고 처음 두 장은 희고, 이겼으면 흔들린다)와 스테이지, 라운드. 판 없이 어두운 테와
      * 아래 그림자로 무늬 위에서도 읽히게 한다. 대당첨이면 두 배 글자가 두 틱에 한 글자씩 박히고 스테이지 줄은 그 자리를 비킨다 */
-    const char *head = me < 0 ? "결과" : (draw ? "비겼어요!" : (won ? "이겼어요!" : "아쉬워요..."));
-    if (round > 0 && n_rounds > 0) snprintf(buf, sizeof buf, "%s · %d/%d판 끝", r->stage_name ? r->stage_name : "", round, n_rounds);
+    const char *head = fx_end_head(r);
+    if (chase) snprintf(buf, sizeof buf, "%s", FX_END_CHASE_SUB);
+    else if (round > 0 && n_rounds > 0) snprintf(buf, sizeof buf, "%s · %d/%d판 끝", r->stage_name ? r->stage_name : "", round, n_rounds);
     else snprintf(buf, sizeof buf, "%s", r->stage_name ? r->stage_name : "");
     if (jk > 0) {
         fxb_word_rainbow(p, PX_GW / 2, 4, head, 2, jk, fxb_cycle(jm, 20));
@@ -317,8 +324,8 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         tx_c(p, (float)(PX_GW / 2), jk > 0 ? 33.5f : 32.0f, FX_END_REASON_TS, why, &wk);   /* 대당첨은 두 배 글자 밑으로 */
     }
 
-    /* 딱지: 부활!, 아슬아슬!, N연승! (이유 한 줄과 같은 때) */
-    if (me >= 0 && fx_end_reason_on(te)) {
+    /* 딱지: 부활!, 아슬아슬!, N연승! (이유 한 줄과 같은 때). 추격 판정에는 없다 */
+    if (me >= 0 && !chase && fx_end_reason_on(te)) {
         const char *tag[3];
         rgb_t tc[3];
         char streak[24];
@@ -351,7 +358,8 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     int fly_h = (int)((float)hmax * r->fly_score / max * (float)count);
     if (fly_h < MIN_FLY) fly_h = MIN_FLY;
     int fly_y = base - fly_h;
-    for (int x = x0 - 10; x < x0 + total + 8; x += 4) px_rect(p, x, fly_y, 2, 1, BAD);    /* 초파리 선(단상 뒤로) */
+    if (!chase)                                            /* 초파리 선(단상 뒤로). 추격 판정은 점수로 가르지 않는다 */
+        for (int x = x0 - 10; x < x0 + total + 8; x += 4) px_rect(p, x, fly_y, 2, 1, BAD);
     int pw, ph;
     px_sprite_size("person", &pw, &ph);
     for (int i = 0; i < n; i++) {
@@ -363,7 +371,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         rgb_t c = dim ? hd_mix(darken(ARCADE_SEAT[i % 3], 0.35f), (rgb_t){ 0x80, 0x84, 0x96 }, 0.45f) : ARCADE_SEAT[i % 3];
         if (i == me) px_plate(p, x - 3, base - hgt - 3, colw + 6, hgt + 9, ACC, INK, 0);
         px_plate(p, x, base - hgt, colw, hgt + 6, c, INK, 3);
-        if (hgt > base - fly_y) { px_rect(p, x + 1, fly_y, 4, 1, BAD); px_rect(p, x + colw - 5, fly_y, 4, 1, BAD); }
+        if (!chase && hgt > base - fly_y) { px_rect(p, x + 1, fly_y, 4, 1, BAD); px_rect(p, x + colw - 5, fly_y, 4, 1, BAD); }
         snprintf(buf, sizeof buf, "%d", round_i((double)r->score[i] * count));
         pf_ink_t nk = ink_num(PAPER, lighten(c, 0.6f), darken(c, 0.6f));
         char nm[64];
@@ -371,7 +379,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         px_num_c(p, x + colw / 2, base - hgt + 3, buf, &nk);   /* 숫자 밑에 이름 */
         tx_fit(TS, r->name[i], (float)(colw - 4), nm, sizeof nm);
         tx_c(p, (float)x + (float)colw * 0.5f, (float)(base - hgt + 18), TS, nm, &dk);
-        if (shown && (r->passed[i] || r->revived[i]) && hgt >= 42) {      /* 통과(또는 부활!) 도장 */
+        if (shown && !chase && (r->passed[i] || r->revived[i]) && hgt >= 42) {      /* 통과(또는 부활!) 도장 */
             const char *st = r->revived[i] ? "부활!" : "통과";
             int stw = px_tag(NULL, 0, 0, 11, TS_T, st, INK, INK, 1);
             px_tag(p, x + (colw - stw) / 2, base - hgt + 28, 11, TS_T, st, r->revived[i] ? ACC2 : GOOD, INK, 1);
@@ -380,7 +388,10 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         static const int hop[8] = { 0, -1, -2, -3, -3, -2, -1, 0 };        /* 대당첨: 이긴 사람이 단상에서 뛴다 */
         int jump = jk > 0 && r->passed[i] ? hop[jm % 8] : 0;
         px_sprite(p, "person", 0, x + colw / 2 - pw / 2, base - hgt - ph - 1 + jump, dim ? (rgb_t){ 0xb4, 0xb8, 0xc4 } : PAPER, INK, NULL, NULL);
-        if (shown) {
+        if (shown && chase) {                              /* 추격: 순위 대신 물렸는가(판 없이 윤곽선 글자) */
+            tx_ink_t bk = { r->passed[i] ? lighten(GOOD, 0.35f) : (rgb_t){ 0xff, 0x5a, 0x6e }, INK, 1, 1, 1 };
+            tx_c(p, (float)x + (float)colw * 0.5f, (float)(base - hgt - ph - 11), TS, r->passed[i] ? "안 물림" : "물림", &bk);
+        } else if (shown) {
             snprintf(buf, sizeof buf, "%d", rank[i]);
             pf_ink_t rk2 = ink_num(rank[i] == 1 ? ACC : PAPER, rank[i] == 1 ? ACC2 : lighten(BEZEL, 0.6f), INK);
             int nw = px_num(NULL, 0, 0, buf, &rk2), dw = (int)ceilf(tx_w(TS, "등")), rw = nw + 1 + dw;
@@ -399,21 +410,41 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
             snprintf(buf, sizeof buf, "+%d", b);
             px_tag(p, x + colw / 2 + pw / 2 + 2, base - hgt - 11, 10, TS_T, buf, fresh ? PAPER : ACC, INK, 1);
         }
-        for (int hh = 0; hh < 3; hh++)                     /* 남은 기회 */
-            px_heart(p, x + colw / 2 - 14 + hh * 9, base + 6, shown ? hh < r->lives[i] : 0, BAD, INK, darken(PAPER, 0.4f));
+        if (chase) {
+            /* 추격: 3D 싸움에 들고 갈 체력. 공개 전에는 추격 전의 체력(물린 사람은 하나 더)이 차 있고, 공개 때 물린 사람의
+             * 하트 하나가 비며 그 오른쪽에 "-1" */
+            int bit = !r->passed[i], hp = r->lives[i] < 0 ? 0 : r->lives[i], before = hp + bit, nh = before > 3 ? before : 3;
+            if (nh > 5) nh = 5;
+            int hx = x + colw / 2 - (nh * 9 - 1) / 2;
+            for (int hh = 0; hh < nh; hh++)
+                px_heart(p, hx + hh * 9, base + 6, hh < (shown ? hp : before), BAD, INK, darken(PAPER, 0.4f));
+            if (shown && bit) {
+                tx_ink_t mk = { (rgb_t){ 0xff, 0x5a, 0x6e }, INK, 1, 1, 1 };
+                tx(p, (float)(hx + nh * 9 + 1), (float)base + 5.0f, TS_T, "-1", &mk);
+            }
+        } else {
+            for (int hh = 0; hh < 3; hh++)                 /* 남은 기회 */
+                px_heart(p, x + colw / 2 - 14 + hh * 9, base + 6, shown ? hh < r->lives[i] : 0, BAD, INK, darken(PAPER, 0.4f));
+        }
     }
-    /* 초파리 깃발과 안내 */
-    snprintf(buf, sizeof buf, "초파리 %d점", round_i((double)r->fly_score * count));
-    tx_ink_t fk = tink(FLY_HI);
-    const char *hint = "이 선을 넘으면 통과";
-    tx_ink_t hk = { PAPER, INK, 1, 1, 1 };                 /* 판 없이 어두운 테와 아래 그림자 */
-    int lw = (int)ceilf(tx_w(TS_T, buf)), hw2 = (int)ceilf(tx_w(TS_T, hint)) + 3, fxp = x0 + total + 8;
-    int right = (bg & 3) == 3 ? PX_GW - 7 : PX_GW - 2, need = lw + 24 > hw2 + 1 ? lw + 24 : hw2 + 1;   /* 전구 테두리 안쪽까지 */
-    if (fxp + need > right) fxp = right - need;
-    px_spiky(p, fxp, fly_y - 7, lw + 22, 15, FLY_DARK, BAD, 2);
-    px_sprite(p, "fly_idle", 0, fxp + 3, fly_y - 6, FLY_DARK, INK, NULL, NULL);
-    tx(p, (float)(fxp + 19), (float)fly_y - TS_T * 0.5f, TS_T, buf, &fk);
-    tx(p, (float)fxp + 1.0f, (float)fly_y + 11.0f, TS_T, hint, &hk);
+    if (chase) {                                           /* 하트 줄의 이름(단상들의 오른쪽, 하트와 같은 높이) */
+        tx_ink_t lk = { PAPER, INK, 1, 1, 1 };
+        tx(p, (float)(x0 + total + 14), (float)base + 5.0f, TS_T, FX_END_CHASE_HP, &lk);
+    }
+    /* 초파리 깃발과 안내(추격 판정에는 없다) */
+    if (!chase) {
+        snprintf(buf, sizeof buf, "초파리 %d점", round_i((double)r->fly_score * count));
+        tx_ink_t fk = tink(FLY_HI);
+        const char *hint = "이 선을 넘으면 통과";
+        tx_ink_t hk = { PAPER, INK, 1, 1, 1 };             /* 판 없이 어두운 테와 아래 그림자 */
+        int lw = (int)ceilf(tx_w(TS_T, buf)), hw2 = (int)ceilf(tx_w(TS_T, hint)) + 3, fxp = x0 + total + 8;
+        int right = (bg & 3) == 3 ? PX_GW - 7 : PX_GW - 2, need = lw + 24 > hw2 + 1 ? lw + 24 : hw2 + 1;   /* 전구 테두리 안쪽까지 */
+        if (fxp + need > right) fxp = right - need;
+        px_spiky(p, fxp, fly_y - 7, lw + 22, 15, FLY_DARK, BAD, 2);
+        px_sprite(p, "fly_idle", 0, fxp + 3, fly_y - 6, FLY_DARK, INK, NULL, NULL);
+        tx(p, (float)(fxp + 19), (float)fly_y - TS_T * 0.5f, TS_T, buf, &fk);
+        tx(p, (float)fxp + 1.0f, (float)fly_y + 11.0f, TS_T, hint, &hk);
+    }
 
     /* 왼쪽 아래: 시프봇과 말풍선(점수 차이, 다음에 가는 곳) */
     int sw2, sh2;
