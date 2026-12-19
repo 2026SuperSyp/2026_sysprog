@@ -741,7 +741,7 @@ static int boss_can_walk(int *sneak)
     pthread_mutex_lock(&S.mu);
     int me = (S.have_phase && S.ph.me >= 0 && S.ph.me < PROTO_SEATS) ? S.ph.pane_of[S.ph.me] : -1;
     int ok = S.have_phase && S.ph.phase == PH_BOSS && S.have_boss && !S.boss_help && S.boss.tick > 0 &&
-             S.boss.outcome == BOSS_GOING && !S.boss.hold && me >= 0 && me < S.boss.n_players && me < BOSS_PLAYERS &&
+             S.boss.outcome == BOSS_GOING && me >= 0 && me < S.boss.n_players && me < BOSS_PLAYERS &&
              S.boss.p[me].alive;
     *sneak = ok && S.boss.p[me].sneak;
     pthread_mutex_unlock(&S.mu);
