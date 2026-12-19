@@ -410,20 +410,48 @@ static void draw_runner(canvas_t *cv, const cam_t *c, const runner_t *r, int who
     box(cv, c, x + 0.18f, x + 0.26f, y0 + 1.02f, y0 + 1.42f, dz, C_GRAY1);       /* 머리 그림자 */
 }
 
-/* 뒤에서 본 초파리의 몸과 날개. (x, z)에서 lift만큼 떠 있다 */
-static void draw_fly_body(canvas_t *cv, const cam_t *c, float x, float z, float lift)
+/* 날개 자세: 날갯짓의 세 장과, 내려앉아 등 위에 접은 것 */
+enum { WING_UP, WING_MID, WING_DOWN, WING_FOLD };
+
+/* 날개 하나: 몸 옆(root_x)에서 끝(tip_x)까지, 높이는 뿌리 쪽 r0~r1에서 끝 쪽 t0~t1로 고르게 바뀐다.
+ * 테두리는 흰색, 안은 한 칸 건너 하나씩 칠해 뒤가 비쳐 보인다(반투명) */
+static void draw_wing(canvas_t *cv, const cam_t *c, float root_x, float tip_x, float r0, float r1, float t0, float t1, float dz)
+{
+    int ax = px_of(c, root_x, dz), bx = px_of(c, tip_x, dz), step = bx >= ax ? 1 : -1, n = (bx - ax) * step;
+    for (int i = 0; i <= n; i++) {
+        float u = n > 0 ? (float)i / (float)n : 0.0f;
+        int x = ax + i * step, ya = py_of(c, r1 + (t1 - r1) * u, dz), yb = py_of(c, r0 + (t0 - r0) * u, dz);
+        for (int y = ya; y <= yb; y++) {
+            if (y == ya || y == yb || i == n) ui_px(cv, x, y, C_WHITE);
+            else if ((x + y) & 1) ui_px(cv, x, y, C_WING);
+        }
+    }
+}
+
+/* 뒤에서 본 초파리의 몸과 날개. (x, z)에서 lift만큼 떠 있고, 바닥의 그림자는 몸이 뜬 만큼 떨어져 있다 */
+static void draw_fly_body(canvas_t *cv, const cam_t *c, float x, float z, float lift, int wing)
 {
     float dz = z - c->z;
     if (dz < 0.6f || dz > VIEW_FAR) return;
-    box(cv, c, x - 0.95f, x - 0.3f, lift + 0.9f, lift + 1.25f, dz, C_WING);
-    box(cv, c, x + 0.3f, x + 0.95f, lift + 0.9f, lift + 1.25f, dz, C_WING);
+    box(cv, c, x - 0.55f, x + 0.55f, -0.02f, 0.02f, dz, C_BLACK);                /* 그림자 */
+    static const float TIP[3][2] = { { 1.45f, 1.75f }, { 0.95f, 1.22f }, { 0.48f, 0.76f } };   /* 날개 끝의 높이(위, 가운데, 아래) */
+    if (wing != WING_FOLD)
+        for (int s = -1; s <= 1; s += 2)
+            draw_wing(cv, c, x + s * 0.3f, x + s * 1.0f, lift + 0.92f, lift + 1.2f, lift + TIP[wing][0], lift + TIP[wing][1], dz);
     box(cv, c, x - 0.5f, x + 0.5f, lift + 0.15f, lift + 1.1f, dz, C_FLY_BODY);
     box(cv, c, x - 0.5f, x + 0.5f, lift + 0.35f, lift + 0.48f, dz, C_BLACK);
     box(cv, c, x - 0.5f, x + 0.5f, lift + 0.62f, lift + 0.75f, dz, C_BLACK);
+    if (wing == WING_FOLD)                                   /* 접은 날개: 등 위에 겹쳐 비친다 */
+        for (int s = -1; s <= 1; s += 2) draw_wing(cv, c, x + s * 0.06f, x + s * 0.46f, lift + 0.72f, lift + 1.06f, lift + 0.6f, lift + 0.96f, dz);
 }
 
-/* 뒤에서 본 초파리(내 앞으로 지나간 경우에 보인다) */
-static void draw_fly_back(canvas_t *cv, const cam_t *c) { draw_fly_body(cv, c, fx, fz, 0.0f); }
+/* 뒤에서 본 초파리(쫓아올 때와 내 앞으로 지나간 경우). 날갯짓을 하며 몸이 떠서 위아래로 흔들린다 */
+static void draw_fly_back(canvas_t *cv, const cam_t *c)
+{
+    static const int FLAP[4] = { WING_UP, WING_MID, WING_DOWN, WING_MID };
+    static const float BOB[4] = { 0.0f, 0.05f, 0.1f, 0.05f };
+    draw_fly_body(cv, c, fx, fz, 0.06f + BOB[(tick_no / 2) % 4], FLAP[tick_no % 4]);
+}
 
 /* ---- 물리는 장면(그리기에만 쓴다. 판정과 점수는 그대로다) ----
  * 물린 화면부터 BITE_TICKS(0.3초) 동안 뒤에서 쫓던 초파리가 뛰어올라 내 캐릭터를 덮친다. 캐릭터는 놀라 팔을 들었다가
@@ -504,7 +532,7 @@ static void draw_down(canvas_t *cv, const cam_t *c, float x, float z, color_t bo
     }
 }
 
-/* 덮치거나 올라탄 초파리: 몸과 날개에 머리(먼 쪽, 고개를 끄덕인다)를 더하고, 내려앉았으면 다리로 바닥을 짚는다 */
+/* 덮치거나 올라탄 초파리(쫓아오던 그 초파리): 몸과 날개에 머리(먼 쪽, 고개를 끄덕인다)를 더하고, 내려앉았으면 다리로 바닥을 짚는다 */
 static void draw_fly_riding(canvas_t *cv, const cam_t *c, float x, float z, float lift, float nod, int landed)
 {
     float dz = z - c->z, hz = z + 0.45f - c->z;
@@ -517,7 +545,9 @@ static void draw_fly_riding(canvas_t *cv, const cam_t *c, float x, float z, floa
             box(cv, c, x + s * 0.50f - 0.04f, x + s * 0.50f + 0.04f, 0.0f, lift + 0.4f, dz + 0.25f, C_BLACK);
             box(cv, c, x + s * 0.62f - 0.04f, x + s * 0.62f + 0.04f, 0.0f, lift + 0.3f, dz - 0.25f, C_BLACK);
         }
-    draw_fly_body(cv, c, x, z, lift);
+    /* 덮치는 동안은 쫓을 때의 반 빠르기로 날갯짓하고, 내려앉으면 날개를 등 위에 접는다 */
+    static const int SLOW[4] = { WING_UP, WING_MID, WING_DOWN, WING_MID };
+    draw_fly_body(cv, c, x, z, lift, landed ? WING_FOLD : SLOW[(tick_no / 2) % 4]);
 }
 
 /* 물린 사람의 칸(관전으로 넘어가기 전, 또는 살아 있는 사람이 없을 때) */
