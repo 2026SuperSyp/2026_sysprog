@@ -191,8 +191,8 @@ $(B)/client: $(B)/core/client.o $(B)/core/msg.o $(B)/core/frame.o $(B)/core/scen
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-# 효과음을 들어 보는 도구(tools/sound_test.c). 효과음 부분(ui/snd*.c)만 링크한다
-$(B)/sound_test: $(B)/tools/sound_test.o $(B)/ui/snd.o $(B)/ui/snd_mix.o $(B)/ui/snd_pa.o
+# 효과음과 배경 음악을 들어 보는 도구(tools/sound_test.c). 소리 부분(ui/snd*.c, ui/bgm.c)만 링크한다
+$(B)/sound_test: $(B)/tools/sound_test.o $(B)/ui/snd.o $(B)/ui/snd_mix.o $(B)/ui/snd_pa.o $(B)/ui/bgm.o
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
