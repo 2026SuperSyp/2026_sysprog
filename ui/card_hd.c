@@ -552,7 +552,7 @@ static void ready_line(px_t *p, const art_card_t *c, double t, int dx)
     int kw = g.key ? (int)ceilf(tx_w(GUIDE_KTS, g.key)) + 8 : 0, gap = g.key ? 2 : 0;
     while (ts > 6.0f && (float)(kw + gap) + tx_w(ts, g.say) > max_w) ts -= 0.5f;
     float w = (float)(kw + gap) + tx_w(ts, g.say), x = (float)(MX + dx + PANE_W / 2) - w * 0.5f;
-    int y = GUIDE_Y;
+    int y = GUIDE_Y - (g.sub[0] ? 2 : 0);              /* 아래 작은 줄이 있으면 그림의 밑(격자 160칸)에 잘리지 않게 올린다 */
     if (g.key) {                                         /* 큰 자판: 밝은 윗면과 어두운 옆면, 누르면 노랗게 내려앉는다 */
         int kx = (int)lroundf(x), dy = down ? 1 : 0;
         if (!down) px_rect(p, kx + 1, y + 11, kw - 2, 1, darken(PAPER, 0.5f));
@@ -565,7 +565,7 @@ static void ready_line(px_t *p, const art_card_t *c, double t, int dx)
     tx(p, x + (float)(kw + gap), (float)y + (11.0f - ts) * 0.5f, ts, g.say, &sk);
     if (g.sub[0]) {
         tx_ink_t uk = { lighten(SKY, 0.85f), INK, 1, 1, 1 };
-        tx_c(p, (float)(MX + dx + PANE_W / 2), (float)y + 12.5f, TS_S - 0.5f, g.sub, &uk);
+        tx_c(p, (float)(MX + dx + PANE_W / 2), (float)y + 11.5f, TS_S - 0.5f, g.sub, &uk);
     }
 }
 
