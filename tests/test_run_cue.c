@@ -29,7 +29,7 @@ int main(void)
             int ph = cue_phase(r, &q);
             if (ph) shown++;
             int want = early ? (ph == 1 || ph == 4) : ph == 4;
-            if (want && !r->buf_key) {
+            if (want && r->nq == 0) {
                 int key = q.act == ACT_JUMP ? SK_UP : (q.act == ACT_SLIDE ? SK_DOWN : (q.left ? SK_LEFT : SK_RIGHT));
                 stage_input(0, key, 0.0);
             }
