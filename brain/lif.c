@@ -7,6 +7,15 @@
  *   v가 문턱(-45mV)을 넘으면 발화하고, 휴지 전위(-52mV)로 돌아가 2.2ms 동안 쉰다.
  *   외부 자극은 막 전위에 0.275mV x 250을 한 번에 더한다(사실상 그 뉴런을 발화시킨다).
  *
+ * 배경 발화(우리가 더한 단순화. 논문 모델은 기저 발화가 0 Hz다. lif_bg_set으로 켜고 0이면 논문 모델 그대로)
+ *   뉴런마다 고정된 배경 발화율을 둔다: 평균이 정한 값이 되게, 로그 정규 분포(시그마 BG_SIGMA)의 가중치를 고정 씨앗으로
+ *   뽑는다. 그래서 몇몇 뉴런은 자주, 대부분은 드물게 발화한다. 실제 뉴런 종류별 배경 발화율을 따른 것은 아니다.
+ *   게임이 쓰는 집단(brain_groups.txt)의 뉴런, 곧 게임이 자극하는 감각 뉴런과 반응을 읽는 명령, 운동 뉴런은 직접
+ *   대상에서 뺀다(시냅스로 받아 발화하는 것은 그대로).
+ *   스텝마다 "이번 스텝의 배경 발화 수"를 포아송으로 뽑고, 그만큼 가중치의 누적표에서 이분 탐색으로 뉴런을 골라
+ *   외부 자극과 같은 길로 발화시킨다(막 전위에 STIM_MV). 난수는 lif_reset의 씨앗에서 나온 따로 된 흐름이라
+ *   외부 자극의 난수 차례를 바꾸지 않는다.
+ *
  * 빠르게 돌리는 방법
  *   - 연결표는 파일을 mmap으로 붙여서 그대로 읽는다.
  *   - 매 스텝 계산하는 것은 "곧 발화할 수 있는" 뉴런뿐이다. 입력이 더 오지 않으면 문턱에
@@ -36,6 +45,8 @@
 #define PEAK_GAIN    0.1575f       /* 시냅스 입력 g가 앞으로 막 전위를 최대 얼마나 올릴 수 있는가(g의 배수) */
 
 #define MAX_GROUPS   32
+#define BG_SIGMA     1.2f          /* 배경 발화율의 불균일: 로그 정규 분포의 시그마 */
+#define BG_W_SEED    20241002ULL   /* 뉴런마다의 배경 가중치를 정하는 고정 씨앗(뇌의 성질이라 판마다 같다) */
 #define HEADER_BYTES 24
 
 typedef struct { char name[24]; uint32_t *idx; int n; } group_t;
@@ -70,6 +81,13 @@ struct lif {
     uint32_t *stim_idx; float *stim_p; uint32_t n_stim, cap_stim;
 
     group_t groups[MAX_GROUPS]; int n_groups;
+
+    /* 배경 발화 */
+    float bg_mean;                 /* 평균(Hz). 0이면 끔 */
+    uint32_t *bg_idx; double *bg_cum; uint32_t n_bg;   /* 대상 뉴런과 가중치의 누적표(합이 1) */
+    float *bg_w;                   /* 뉴런마다의 가중치(평균 1). 대상이 아니면 0 */
+    double bg_exp;                 /* exp(-한 스텝에 기대하는 배경 발화 수) */
+    uint64_t bg_rng, bg_total;
     float keep_u, keep_g, feed;    /* 한 스텝 동안의 변화 계수 */
     uint64_t step, rng, total;
 };
@@ -158,6 +176,7 @@ void lif_close(lif_t *l)
     for (int i = 0; i < DELAY_STEPS; i++) free(l->fired[i]);
     for (int i = 0; i < l->n_groups; i++) free(l->groups[i].idx);
     free(l->stim_idx); free(l->stim_p); free(l->recent);
+    free(l->bg_idx); free(l->bg_cum); free(l->bg_w);
     free(l);
 }
 
@@ -172,7 +191,62 @@ void lif_reset(lif_t *l, uint64_t seed)
     l->total = 0;
     l->rng = (seed << 1) | 1ULL;
     for (int i = 0; i < 8; i++) rand01(l);
+    l->bg_rng = (seed * 0x9E3779B97F4A7C15ULL) ^ 0xD1B54A32D192ED03ULL;
+    if (!l->bg_rng) l->bg_rng = 1;
+    l->bg_total = 0;
 }
+
+static double bg_rand(lif_t *l)
+{
+    l->bg_rng ^= l->bg_rng >> 12;
+    l->bg_rng ^= l->bg_rng << 25;
+    l->bg_rng ^= l->bg_rng >> 27;
+    return (double)((l->bg_rng * 0x2545F4914F6CDD1DULL) >> 11) / 9007199254740992.0;
+}
+
+void lif_bg_set(lif_t *l, float mean_hz)
+{
+    l->bg_mean = mean_hz > 0.0f ? mean_hz : 0.0f;
+    if (l->bg_mean == 0.0f) return;
+    if (!l->bg_w) {                                /* 가중치는 처음 한 번만 정한다 */
+        l->bg_w = calloc(l->n, sizeof(float));
+        l->bg_idx = malloc(sizeof(uint32_t) * l->n);
+        l->bg_cum = malloc(sizeof(double) * l->n);
+        uint8_t *skip = calloc(l->n, 1);
+        if (!l->bg_w || !l->bg_idx || !l->bg_cum || !skip) { free(skip); l->bg_mean = 0.0f; return; }
+        for (int g = 0; g < l->n_groups; g++)
+            for (int k = 0; k < l->groups[g].n; k++) skip[l->groups[g].idx[k]] = 1;
+        uint64_t r = BG_W_SEED;
+        double sum = 0.0;
+        l->n_bg = 0;
+        for (uint32_t i = 0; i < l->n; i++) {
+            if (skip[i]) continue;
+            double u1, u2;                         /* 표준 정규(박스-뮬러) */
+            r ^= r >> 12; r ^= r << 25; r ^= r >> 27; u1 = ((double)((r * 0x2545F4914F6CDD1DULL) >> 11) + 1.0) / 9007199254740993.0;
+            r ^= r >> 12; r ^= r << 25; r ^= r >> 27; u2 = (double)((r * 0x2545F4914F6CDD1DULL) >> 11) / 9007199254740992.0;
+            double z = sqrt(-2.0 * log(u1)) * cos(6.283185307179586 * u2);
+            l->bg_w[i] = (float)exp((double)BG_SIGMA * z);
+            sum += l->bg_w[i];
+            l->bg_idx[l->n_bg++] = i;
+        }
+        free(skip);
+        double mean = l->n_bg ? sum / l->n_bg : 1.0, acc = 0.0;
+        for (uint32_t k = 0; k < l->n_bg; k++) {
+            l->bg_w[l->bg_idx[k]] = (float)(l->bg_w[l->bg_idx[k]] / mean);
+            acc += l->bg_w[l->bg_idx[k]];
+            l->bg_cum[k] = acc;
+        }
+        for (uint32_t k = 0; k < l->n_bg; k++) l->bg_cum[k] /= acc;
+    }
+    l->bg_exp = exp(-(double)l->bg_mean * (double)l->n_bg * (double)DT_MS / 1000.0);
+}
+
+float lif_bg_hz(const lif_t *l, uint32_t idx)
+{
+    return l->bg_w && idx < l->n ? l->bg_mean * l->bg_w[idx] : 0.0f;
+}
+
+uint64_t lif_bg_spikes(const lif_t *l) { return l->bg_total; }
 
 int lif_group(const lif_t *l, const char *name, const uint32_t **idx)
 {
@@ -262,6 +336,23 @@ static void step_once(lif_t *l)
             if (!c->awake) catch_up(l, c, now);
             c->u += STIM_MV;
             wake_if_needed(l, c, l->stim_idx[k]);
+        }
+    }
+
+    /* 2-1. 배경 발화: 이번 스텝의 수를 포아송으로 뽑고 가중치대로 뉴런을 고른다 */
+    if (l->bg_mean > 0.0f && l->n_bg) {
+        int k = 0;
+        for (double p = bg_rand(l); p > l->bg_exp; p *= bg_rand(l)) k++;
+        while (k-- > 0) {
+            double u = bg_rand(l);
+            uint32_t lo = 0, hi = l->n_bg - 1;
+            while (lo < hi) { uint32_t mid = (lo + hi) / 2; if (l->bg_cum[mid] < u) lo = mid + 1; else hi = mid; }
+            uint32_t i = l->bg_idx[lo];
+            cell_t *c = &cell[i];
+            if (!c->awake) catch_up(l, c, now);
+            c->u += STIM_MV;
+            wake_if_needed(l, c, i);
+            l->bg_total++;
         }
     }
 

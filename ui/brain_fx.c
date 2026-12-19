@@ -827,8 +827,8 @@ static void draw_info(px_t *p, const brain_fx_geo_t *g, const brain_map_t *m)
     for (int i = 0; i < m->w * m->h; i++) sum += m->heat[i];
     char b[40];
     long n = lround(sum);
-    if (n >= 1000) snprintf(b, sizeof b, "%ld,%03ld", n / 1000, n % 1000);
-    else snprintf(b, sizeof b, "%ld", n);
+    if (n >= 1000) snprintf(b, sizeof b, "%ld,%03ld회", n / 1000, n % 1000);
+    else snprintf(b, sizeof b, "%ld회", n);
     x += tx(p, x, y + 4.4f, STRIP_LABEL, "최근 발화 ", &lk);
     tx(p, x, y + 4.4f, STRIP_LABEL, b, &vk);
 }
