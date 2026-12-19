@@ -50,6 +50,8 @@ static struct {
     atomic_llong mute_at;            /* 음소거가 실제로 걸리는 때(켬 소리를 마저 낸 뒤) */
     atomic_uint kinds_seen[(SND_N + 31) / 32];   /* 이번에 낸 소리의 종류(로그에 몇 종류인지 적는다) */
     int voice_off;                   /* --no-voice */
+    int vonset[SND_V_N];             /* 조각마다 말소리가 시작하는 자리(ms) */
+    int capture;                     /* 검사용: 소리 스레드 없이 켰다 */
     snd_vclip_t vclip[SND_V_N];      /* 목소리 조각. snd_init이 소리 스레드를 띄우기 전에 읽고 snd_shutdown이 놓는다 */
     atomic_uint said;                /* 낸 말의 수 */
 } G = { .log_fd = -1, .out_mu = PTHREAD_MUTEX_INITIALIZER };
@@ -359,14 +361,34 @@ static void *snd_main(void *arg)
 
 /* ---- 게임 쪽 ---- */
 /* ---- 목소리 조각 ---- */
-static const char *const VFILE[SND_V_N] = { "ready", "go", "fever", "timeup", "finish", "perfect", "warning", "combo", "bonus",
+static const char *const VFILE[SND_V_N] = { "ready", "three", "two", "one", "go", "fever", "timeup", "finish", "perfect", "warning", "combo", "bonus",
                                             "win", "lose", "gate", "ko", "defeat", "safe", "caught", "champ" };
-static const char *const VTEXT[SND_V_N] = { "Ready", "Go!", "Fever time!", "Time!", "Finish!", "Perfect!", "Warning!", "Combo!",
+static const char *const VTEXT[SND_V_N] = { "Ready", "Three!", "Two!", "One!", "Go!!", "Fever time!", "Time!", "Finish!", "Perfect!", "Warning!", "Combo!",
                                             "Bonus!", "You win!", "You lose", "Final round", "K.O.!", "Game over", "Safe!",
                                             "Caught!", "Winner!" };
 const char *snd_voice_file(int v) { return v >= 0 && v < SND_V_N ? VFILE[v] : "?"; }
 const char *snd_voice_text(int v) { return v >= 0 && v < SND_V_N ? VTEXT[v] : "?"; }
 void snd_voice_enable(int on) { G.voice_off = !on; }
+
+/* 말소리가 시작하는 자리: 10ms 마디의 실효값이 가장 큰 마디의 20%를 처음 넘는 곳(앞머리의 숨, 약한 자음은 뺀다) */
+static int clip_onset(const snd_vclip_t *c)
+{
+    int w = c->rate / 100, nw = c->n / w;
+    double top = 0.0;
+    for (int k = 0; k < nw; k++) {
+        double e = 0.0;
+        for (int i = 0; i < w; i++) e += (double)c->pcm[k * w + i] * c->pcm[k * w + i];
+        if (e > top) top = e;
+    }
+    for (int k = 0; k < nw; k++) {
+        double e = 0.0;
+        for (int i = 0; i < w; i++) e += (double)c->pcm[k * w + i] * c->pcm[k * w + i];
+        if (e >= top * 0.04) return k * 10;          /* 실효값의 20% = 에너지의 4% */
+    }
+    return 0;
+}
+
+int snd_voice_onset_ms(int v) { return v >= 0 && v < SND_V_N && G.vclip[v].pcm ? G.vonset[v] : 0; }
 
 /* 조각을 읽는다. 자리는 다른 자료(글꼴 등)처럼 저장소 맨 위에서 본 ui/assets/voice/, 없으면 실행 파일(build/방식/)에서
  * 두 층 올라간 곳의 ui/assets/voice/. 없거나 깨진 조각은 빠진다 */
@@ -387,7 +409,7 @@ static void voice_load(void)
             snprintf(path, sizeof path, "%sui/assets/voice/%s.raw", base, VFILE[v]);
             snd_vclip_load(path, &G.vclip[v]);
         }
-        if (G.vclip[v].pcm) got++;
+        if (G.vclip[v].pcm) { got++; G.vonset[v] = clip_onset(&G.vclip[v]); }
         else slog("목소리 조각이 없거나 깨짐: ui/assets/voice/%s.raw (그 말은 빠집니다)", VFILE[v]);
     }
     slog("목소리 조각 %d/%d개를 읽음", got, SND_V_N);
@@ -456,9 +478,29 @@ void snd_init(int on)
     atomic_store_explicit(&G.inited, 1, memory_order_release);
 }
 
+void snd_test_capture(void)
+{
+    if (atomic_load(&G.inited)) return;
+    snd_ring_init(&G.ring);
+    G.pid = getpid();
+    G.t0 = now_ms();
+    G.capture = 1;
+    voice_load();
+    atomic_store(&G.backend, SND_OUT_PIPE);
+    atomic_store_explicit(&G.inited, 1, memory_order_release);
+}
+
+int snd_test_pop(snd_req_t *r) { return G.capture && snd_ring_pop(&G.ring, r); }
+
 void snd_shutdown(void)
 {
     if (!atomic_load(&G.inited) || getpid() != G.pid) return;
+    if (G.capture) {
+        for (int v = 0; v < SND_V_N; v++) snd_vclip_free(&G.vclip[v]);
+        atomic_store(&G.inited, 0);
+        G.capture = 0;
+        return;
+    }
     atomic_store(&G.stop, 1);
     pthread_join(G.th, NULL);
     atomic_store(&G.inited, 0);
@@ -482,7 +524,7 @@ int snd_on(void)
            atomic_load_explicit(&G.backend, memory_order_acquire) != SND_OUT_NONE;
 }
 
-static void push(int kind, float pan, float gain, int step, int lvl)
+static void push(int kind, float pan, float gain, int step, int lvl, int delay_ms)
 {
     if (!(pan >= -1.0f)) pan = -1.0f;
     if (pan > 1.0f) pan = 1.0f;
@@ -494,14 +536,21 @@ static void push(int kind, float pan, float gain, int step, int lvl)
     if (lvl > 3) lvl = 3;
     snd_req_t r = { .kind = (uint8_t)kind, .pan = (int8_t)lrintf(pan * 100.0f), .gain = (uint8_t)lrintf(gain * 255.0f),
                     .step = (int8_t)step, .lvl = (uint8_t)lvl };
+    int d = delay_ms / 10;
+    r.pad[0] = (uint8_t)(d < 0 ? 0 : d > 255 ? 255 : d);
     if (!snd_ring_push(&G.ring, r)) { atomic_fetch_add(&G.dropped, 1); return; }
     atomic_fetch_or(&G.kinds_seen[kind / 32], 1u << (kind % 32));
 }
 
-void snd_play_ex(int kind, float pan, float gain, int step, int lvl)
+void snd_play_at(int kind, float pan, float gain, int step, int lvl, int delay_ms)
 {
     if (kind < 0 || kind >= SND_N || !snd_on() || atomic_load(&G.muted)) return;
-    push(kind, pan, gain, step, lvl);
+    push(kind, pan, gain, step, lvl, delay_ms);
+}
+
+void snd_play_ex(int kind, float pan, float gain, int step, int lvl)
+{
+    snd_play_at(kind, pan, gain, step, lvl, 0);
 }
 
 void snd_play(int kind, float pan, float gain)
@@ -538,11 +587,11 @@ int snd_mute_toggle(void)
     int now_muted = !atomic_load(&G.muted);
     if (now_muted) {
         atomic_store(&G.mute_at, (long long)now_ms() + MUTE_AT_MS);
-        if (snd_on()) push(SND_MUTE_ON, 0.0f, 0.8f, 0, 0);
+        if (snd_on()) push(SND_MUTE_ON, 0.0f, 0.8f, 0, 0, 0);
         atomic_store(&G.muted, 1);
     } else {
         atomic_store(&G.muted, 0);
-        if (snd_on()) push(SND_MUTE_OFF, 0.0f, 0.8f, 0, 0);
+        if (snd_on()) push(SND_MUTE_OFF, 0.0f, 0.8f, 0, 0, 0);
     }
     return now_muted;
 }

@@ -602,7 +602,7 @@ int art_champion(image_t *im, const art_champ_t *v, double t)
 {
     if (!im || !v || im->w < SCREEN_W * 4) return 0;
     int c = fxb_champ_tick(t);
-    snd_cue_champ(c);                                /* 북채가 치는 틱에 북, 쾅에 심벌(ui/snd_cue.h) */
+    snd_cue_champ(t);                                /* 북채가 치는 틱에 북, 쾅에 심벌(ui/snd_cue.h). 시간으로 넘겨 앞서 맞춘다 */
     if (c < 0) c = FXB_CHAMP_TICKS - 1;
     px_t P = px_begin(im), *p = &P;
     int x0, y0, w, h;

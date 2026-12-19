@@ -31,7 +31,7 @@ static const char *const GROUP[SND_G_N] = { "공통", "게임별", "조작", "�
 static int climbs(int k)
 {
     return k == SND_GAIN || k == SND_FOOD_YUM || k == SND_FLAP_PASS || k == SND_WEB_CLIMB || k == SND_BONUS || k == SND_RANK_ROW ||
-           k == SND_TALLY;
+           k == SND_ROLL;
 }
 
 static void report(void)

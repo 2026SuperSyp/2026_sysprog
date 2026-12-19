@@ -86,8 +86,7 @@
 static const snd_note_t K_MENU[]   = { PING(0, 25, SQ12, G6, G6, 0.35f, V0), PING(0, 25, SQ12, A6, A6, 0.32f, V1) };
 static const snd_note_t K_SELECT[] = { PING(0, 35, SQ25, D6, D6, 0.36f), PING(45, 35, SQ25, D6, D6, 0.36f),
                                        PING(90, 100, SQ25, FS6, FS6, 0.38f, .ratio2 = 1.5f) };
-static const snd_note_t K_COUNT[]  = { TONE(0, 110, SQ25, D5, 0.50f, .vib_hz = 6.0f, .vib_dep = 0.004f), TONE(0, 110, TRI, D4, 0.40f),
-                                       HISS(0, 15, PERC, 0, 6000.0f, 6000.0f, 0.20f) };
+static const snd_note_t K_COUNT[]  = { TONE(0, 80, SQ25, D5, 0.45f), TONE(0, 80, TRI, D4, 0.35f) };
 static const snd_note_t K_GO[]     = { ADSR(0, 420, PULSE, D6, D6, 0.42f, 2, 60, 0.7f, 120, .pw0 = 0.5f, .pw1 = 0.15f,
                                             .vib_hz = 7.0f, .vib_dep = 0.008f),
                                        TONE(0, 400, TRI, D5, 0.45f), HISS(0, 60, PERC, 1, 4000.0f, 4000.0f, 0.25f),
@@ -138,16 +137,20 @@ static const snd_note_t K_FLIP[]  = { N(0, 130, PULSE, LINE, 2, 0, C5, C6, 0.34f
                                       BELL(120, 260, G6, 3.0f, 1.8f, 0.30f), PING(120, 160, SQ25, G6, G6, 0.22f, .ratio2 = 1.26f),
                                       HISS(120, 60, PERC, 0, 7000.0f, 7000.0f, 0.20f) };
 /* 판정: 이김(솔 도 미를 짚고 레를 지나 솔에서 화음으로 멈춘다) */
-static const snd_note_t K_WIN[]   = { TONE(0, 90, SQ25, G5, 0.36f), TONE(100, 90, SQ25, C6, 0.36f), TONE(200, 90, SQ25, E6, 0.36f),
-                                      TONE(300, 70, SQ25, D6, 0.34f),
-                                      ADSR(380, 560, PULSE, G6, G6, 0.36f, 3, 80, 0.7f, 160, .pw0 = 0.25f, .pw1 = 0.12f,
-                                           .ratio2 = 0.7937f, .vib_hz = 6.0f, .vib_dep = 0.008f),
-                                      TONE(0, 380, TRI, C4, 0.42f), TONE(380, 560, TRI, G3, 0.42f),
-                                      HISS(380, 140, PERC, 1, 7000.0f, 7000.0f, 0.22f) };
-static const snd_note_t K_LOSE[]  = { TONE(0, 260, SQ12, G4, 0.35f), TONE(0, 260, TRI, G3, 0.40f),
-                                      N(300, 620, SQ12, LINE, 3, 0, C4, B3, 0.35f, .vib_hz = 5.0f, .vib_dep = 0.012f),
-                                      N(300, 620, TRI, LINE, 3, 0, C3, C3 * 0.94f, 0.40f) };
-static const snd_note_t K_PASS[]  = { TONE(0, 90, SQ25, E6, 0.35f), TONE(100, 220, SQ25, G6, 0.35f, .ratio2 = 0.7937f), TONE(0, 320, TRI, C5, 0.30f) };
+/* 판정: 이김. 금관 같은 화음 세 번(솔-도-미 위의 장3화음)이 오르고 높은 화음이 길게 울린다. 첫 타격에 심벌과 큰북.
+ * 목소리("You win!")가 0.3초 뒤에 얹히므로 첫 두 타격은 짧게 끊는다 */
+#define BRASS(at, dur, f, vol, ...) ADSR(at, dur, PULSE, f, f, vol, 4, 60, 0.75f, 80, .pw0 = 0.35f, .pw1 = 0.2f, .ratio2 = 1.26f, \
+                                         .vib_hz = 6.0f, .vib_dep = 0.006f, __VA_ARGS__)
+static const snd_note_t K_WIN[]   = { BRASS(0, 140, G5, 0.32f), BRASS(150, 140, C6, 0.32f), BRASS(300, 900, E6, 0.32f),
+                                      BRASS(300, 900, C6, 0.20f), TONE(0, 280, TRI, G3, 0.42f), TONE(300, 900, TRI, C4, 0.42f),
+                                      N(0, 1100, NOISE, PERC, 2, 1, 6000.0f, 6000.0f, 0.42f), PING(0, 220, SINE, 110.0f, 50.0f, 0.75f, .fixed = 1),
+                                      HISS(300, 300, PERC, 2, 8000.0f, 8000.0f, 0.20f) };
+/* 판정: 짐. 짧게 두 번 내려가는 아쉬운 소리(0.75초) */
+static const snd_note_t K_LOSE[]  = { TONE(0, 200, SQ12, G4, 0.34f), TONE(0, 200, TRI, G3, 0.40f),
+                                      N(230, 520, SQ12, LINE, 3, 0, E4, D4, 0.34f, .vib_hz = 5.0f, .vib_dep = 0.015f),
+                                      N(230, 520, TRI, LINE, 3, 0, C3, C3 * 0.94f, 0.40f) };
+/* 판정: 비겨서 통과, 관전. 중립의 짧은 마무리 */
+static const snd_note_t K_PASS[]  = { TONE(0, 90, SQ25, E6, 0.30f), TONE(100, 260, SQ25, G6, 0.30f, .ratio2 = 0.7937f), TONE(0, 360, TRI, C5, 0.30f) };
 /* 보너스 한 줄: 종(줄마다 부르는 쪽이 한 음씩 올린다) */
 static const snd_note_t K_BONUS[] = { BELL(0, 380, A6, 2.0f, 1.6f, 0.38f), PING(0, 200, SINE, A6 * 2.0f, A6 * 2.0f, 0.12f),
                                       PING(0, 300, TRI, A5, A5, 0.20f) };
@@ -177,9 +180,10 @@ static const snd_note_t K_JOIN[]  = { BELL(0, 260, E5, 2.0f, 1.4f, 0.36f), BELL(
 static const snd_note_t K_READY[] = { PING(0, 80, SQ25, C6, C6, 0.30f, .ratio2 = 1.26f), HISS(0, 20, PERC, 0, 6000.0f, 6000.0f, 0.20f),
                                       PING(0, 100, TRI, C5, C5, 0.25f) };
 /* 세기 드르륵의 한 알(부르는 쪽이 한 알마다 높인다)과 멈춤 */
-static const snd_note_t K_TALLY[] = { PING(0, 18, SQ12, 1800.0f, 1800.0f, 0.30f), HISS(0, 10, PERC, 0, 6000.0f, 6000.0f, 0.18f) };
-static const snd_note_t K_TALLY_END[] = { BELL(0, 520, C7, 1.41f, 2.5f, 0.36f), PING(0, 90, SQ25, C6, C6, 0.28f),
-                                          HISS(0, 30, PERC, 0, 7000.0f, 7000.0f, 0.25f) };
+/* 결과 두구두구: 스네어 한 타(걸러 낸 잡음 + 짧은 몸통). 부르는 쪽이 점점 촘촘하고 크게, 한 타마다 조금씩 높게 친다 */
+static const snd_note_t K_ROLL[] = { HISS(0, 45, PERC, 0, 2500.0f, 1800.0f, 0.55f, V0), HISS(0, 40, PERC, 0, 3000.0f, 2000.0f, 0.55f, V1),
+                                     PING(0, 40, TRI, 210.0f, 150.0f, 0.45f, .fixed = 1), THUD(0, 30, PERC, 0, 900.0f, 500.0f, 0.30f) };
+
 /* 도장: 쿵 하고 찍히고 그 도장의 성격대로 */
 /* 판정 도장은 연속 판정마다 부르는 쪽이 음계를 한 단계씩 올리고(쿵은 그대로), 세 모양을 번갈아 낸다. 매번 나는 것은 짧고,
  * 5, 10, 20번째 같은 고비(세기 1, 2)에만 반짝임과 종과 메아리가 붙는다 */
@@ -204,15 +208,9 @@ static const snd_note_t K_STAMP_PERFECT[] = { STAMP_THUD,
 static const snd_note_t K_STAMP_CLOSE[] = { STAMP_THUD, PING(25, 60, SQ50, F5, F5, 0.22f, .vib_hz = 14.0f, .vib_dep = 0.02f),
                                             PING(90, 100, SQ50, B5, B5, 0.22f, .vib_hz = 14.0f, .vib_dep = 0.02f, V0),
                                             PING(90, 90, SQ25, A5, B5, 0.24f, .vib_hz = 18.0f, .vib_dep = 0.03f, V1) };
-static const snd_note_t K_STREAK[] = { TONE(0, 80, SQ25, F5, 0.34f), TONE(90, 80, SQ25, A5, 0.34f), TONE(180, 80, SQ25, C6, 0.34f),
-                                       ADSR(270, 420, PULSE, F6, F6, 0.34f, 2, 80, 0.7f, 140, .pw0 = 0.25f, .pw1 = 0.1f, .ratio2 = 0.8409f),
-                                       TONE(0, 690, TRI, F4, 0.38f), HISS(270, 100, PERC, 1, 7000.0f, 7000.0f, 0.20f) };
-static const snd_note_t K_LIFE_LOST[] = { HISS(0, 120, PERC, 0, 2000.0f, 400.0f, 0.45f),
-                                          TONE(0, 140, SQ50, A4, 0.24f), N(150, 320, SQ50, LINE, 2, 0, E4, A3, 0.24f, .vib_hz = 6.0f, .vib_dep = 0.02f),
-                                          TONE(0, 470, TRI, A3, 0.35f) };
-static const snd_note_t K_LIFE_BACK[] = { N(0, 220, PULSE, LINE, 2, 0, C5, C6, 0.30f, .pw0 = 0.1f, .pw1 = 0.5f),
-                                          BELL(200, 450, G6, 2.0f, 1.4f, 0.32f), PING(200, 300, SQ25, E6, E6, 0.20f, .ratio2 = 1.5f),
-                                          HISS(200, 150, PERC, 2, 8000.0f, 8000.0f, 0.18f) };
+
+
+
 /* 연장전: 높고 낮은 두 음이 떨며 번갈아 */
 static const snd_note_t K_OVERTIME[] = { TONE(0, 90, SQ50, A5, 0.26f), TONE(110, 90, SQ50, E6, 0.26f), TONE(220, 90, SQ50, A5, 0.26f),
                                          ADSR(330, 380, PULSE, E6, E6, 0.28f, 2, 60, 0.7f, 120, .pw0 = 0.5f, .pw1 = 0.15f,
@@ -241,24 +239,36 @@ static const snd_note_t K_MUTE_OFF[] = { PING(0, 50, SQ12, C6, C6, 0.32f), PING(
 
 /* ================= 게임별 ================= */
 /* 돌 피하기: 돌이 바닥에 쿵(부스러기가 다른 두 변형)과 피한 삑. 아슬하면 휙 스치고 반짝 */
-static const snd_note_t K_ROCK_LAND[] = { THUD(0, 160, PERC, 1, 300.0f, 80.0f, 0.75f), PING(0, 180, SINE, 95.0f, 45.0f, 0.70f),
-                                          HISS(50, 60, PERC, 0, 3000.0f, 3000.0f, 0.18f, V0), HISS(30, 40, PERC, 0, 2000.0f, 2000.0f, 0.20f, V1),
-                                          HISS(90, 30, PERC, 0, 4000.0f, 4000.0f, 0.15f, V1),
-                                          PING(20, 60, SQ25, E6, G6, 0.22f) };
-static const snd_note_t K_ROCK_GRAZE[] = { N(0, 90, NOISE, LINE, 20, 0, 1500.0f, 6000.0f, 0.45f, .pan = 0.3f),
-                                           THUD(40, 120, PERC, 1, 300.0f, 80.0f, 0.45f), PING(40, 140, SINE, 95.0f, 45.0f, 0.45f),
-                                           PING(50, 90, SQ12, B6, E7, 0.26f, .arp_ms = 20, .arp = { 5 }),
-                                           HISS(60, 50, PERC, 0, 8000.0f, 8000.0f, 0.20f) };
+/* 돌 피하기: 돌이 바닥에 쾅. 50~80Hz에서 빠르게 내려가는 몸통, 작은 스피커에서도 들리는 150~200Hz 배음, 타격 잡음,
+ * 낮은 울림과 잔돌 구르는 소리. 세 변형은 돌의 무게가 다른 듯 높이와 길이가 다르다(0.4~0.6초) */
+static const snd_note_t K_ROCK_LAND[] = {
+    PING(0, 420, SINE, 80.0f, 42.0f, 0.95f, V0), PING(0, 520, SINE, 70.0f, 36.0f, 0.95f, V1), PING(0, 360, SINE, 88.0f, 48.0f, 0.95f, V2),
+    PING(0, 220, TRI, 190.0f, 95.0f, 0.42f), N(0, 180, SQ50, PERC, 0, 0, 150.0f, 75.0f, 0.16f),
+    THUD(0, 70, PERC, 0, 2400.0f, 600.0f, 0.60f), THUD(10, 480, PERC, 4, 260.0f, 90.0f, 0.55f),
+    HISS(140, 25, PERC, 0, 3500.0f, 3500.0f, 0.14f, V0), HISS(230, 25, PERC, 0, 3000.0f, 3000.0f, 0.10f, V0),
+    HISS(170, 25, PERC, 0, 4000.0f, 4000.0f, 0.12f, V1), HISS(300, 25, PERC, 0, 3200.0f, 3200.0f, 0.09f, V1),
+    HISS(120, 25, PERC, 0, 3800.0f, 3800.0f, 0.13f, V2), HISS(200, 25, PERC, 0, 2800.0f, 2800.0f, 0.10f, V2),
+    PING(30, 80, SQ25, E6, G6, 0.14f) };
+static const snd_note_t K_ROCK_GRAZE[] = { N(0, 70, NOISE, LINE, 10, 0, 2000.0f, 6000.0f, 0.40f, .pan = 0.3f),
+    PING(0, 420, SINE, 78.0f, 42.0f, 0.90f), PING(0, 220, TRI, 185.0f, 92.0f, 0.40f), THUD(0, 70, PERC, 0, 2400.0f, 600.0f, 0.55f),
+    THUD(10, 420, PERC, 4, 260.0f, 90.0f, 0.50f), PING(40, 100, SQ12, B6, E7, 0.24f, .arp_ms = 20, .arp = { 5 }),
+    HISS(60, 50, PERC, 0, 8000.0f, 8000.0f, 0.18f) };
 /* 파리채 피하기: 바닥을 탁! 치고 피한 사람에게 작은 삑. 바로 옆이면 휙과 반짝. 맞으면 찰싹에 어질 */
-static const snd_note_t K_SWAT_SLAM[] = { HISS(0, 40, PERC, 0, 2500.0f, 2500.0f, 0.75f), PING(0, 40, SQ50, 420.0f, 160.0f, 0.30f),
-                                          THUD(0, 80, PERC, 0, 1500.0f, 400.0f, 0.40f, V0), THUD(0, 90, PERC, 0, 1200.0f, 350.0f, 0.40f, V1),
-                                          PING(70, 60, SQ25, G6, G6, 0.22f) };
-static const snd_note_t K_SWAT_NEAR[] = { N(0, 100, NOISE, LINE, 30, 0, 800.0f, 5000.0f, 0.50f, .pan = 0.4f),
-                                          HISS(60, 40, PERC, 0, 2500.0f, 2500.0f, 0.55f), THUD(60, 80, PERC, 0, 1500.0f, 400.0f, 0.30f),
-                                          PING(100, 120, SQ12, B6, E7, 0.26f, .arp_ms = 25, .arp = { 4, 7 }) };
-static const snd_note_t K_SWAT_SMACK[] = { HISS(0, 60, PERC, 0, 2000.0f, 2000.0f, 0.85f), THUD(0, 150, PERC, 0, 1800.0f, 300.0f, 0.55f),
-                                           PING(0, 200, SQ25, 200.0f, 70.0f, 0.40f),
-                                           N(70, 280, TRI, LINE, 5, 0, 650.0f, 330.0f, 0.30f, .vib_hz = 16.0f, .vib_dep = 0.06f) };
+/* 파리채 피하기: 넓고 납작한 것이 바닥을 철썩. 날카로운 타격 잡음, 200~400Hz의 짧은 몸통, 그물망이 떠는 짧은 울림(쇳소리
+ * 변조), 앞머리에 아주 짧은 휙. 돌의 쾅보다 높고 날카롭고 짧다(0.3초). 세 변형은 세기와 파리채 크기가 다른 듯 */
+static const snd_note_t K_SWAT_SLAM[] = {
+    N(0, 25, NOISE, LINE, 20, 1, 5000.0f, 2500.0f, 0.30f),
+    HISS(0, 50, PERC, 0, 3200.0f, 2200.0f, 0.85f), PING(0, 120, SQ50, 380.0f, 210.0f, 0.30f, V0),
+    PING(0, 100, SQ50, 340.0f, 190.0f, 0.32f, V1), PING(0, 140, SQ50, 420.0f, 230.0f, 0.28f, V2),
+    PING(0, 140, SINE, 160.0f, 90.0f, 0.55f), BELL(10, 260, 620.0f, 1.47f, 2.2f, 0.16f, .vib_hz = 22.0f, .vib_dep = 0.02f),
+    THUD(0, 90, PERC, 0, 1600.0f, 400.0f, 0.40f), PING(90, 60, SQ25, G6, G6, 0.16f) };
+static const snd_note_t K_SWAT_NEAR[] = { N(0, 90, NOISE, LINE, 20, 0, 900.0f, 5000.0f, 0.45f, .pan = 0.4f),
+    HISS(30, 50, PERC, 0, 3200.0f, 2200.0f, 0.75f), PING(30, 120, SQ50, 380.0f, 210.0f, 0.28f), PING(30, 140, SINE, 160.0f, 90.0f, 0.50f),
+    BELL(40, 240, 620.0f, 1.47f, 2.0f, 0.14f), PING(110, 120, SQ12, B6, E7, 0.24f, .arp_ms = 25, .arp = { 4, 7 }) };
+/* 파리채에 맞음: 철썩에 더해 낮은 퍽과 어질한 떨림(맞은 것이 분명히 다르게) */
+static const snd_note_t K_SWAT_SMACK[] = { HISS(0, 60, PERC, 0, 2600.0f, 1800.0f, 0.85f), PING(0, 120, SQ50, 360.0f, 200.0f, 0.30f),
+    THUD(0, 160, PERC, 0, 1800.0f, 300.0f, 0.55f), PING(0, 200, SQ25, 200.0f, 70.0f, 0.40f),
+    N(70, 300, TRI, LINE, 5, 0, 650.0f, 330.0f, 0.32f, .vib_hz = 16.0f, .vib_dep = 0.06f) };
 /* 음식 골라 먹기: 냠(두 변형, 연속이면 부르는 쪽이 음을 올린다)과 탑이 쌓이는 톡. 연속 보너스면 반짝 */
 static const snd_note_t K_FOOD_YUM[] = { THUD(0, 25, PERC, 0, 1200.0f, 800.0f, 0.35f), PING(0, 45, SQ25, C6, E6, 0.34f),
                                          PING(55, 70, SQ25, G6, G6, 0.32f, V0), PING(55, 70, SQ25, A6, A6, 0.32f, V1),
@@ -301,9 +311,17 @@ static const snd_note_t K_STEP[]  = { THUD(0, 28, PERC, 0, 900.0f, 600.0f, 0.60f
 static const snd_note_t K_WING[]  = { N(0, 75, NOISE, LINE, 10, 0, 600.0f, 2600.0f, 0.60f, V0), N(0, 65, NOISE, LINE, 8, 0, 800.0f, 3200.0f, 0.60f, V1),
                                       PING(0, 45, TRI, 300.0f, 520.0f, 0.25f),
                                       HISS(30, 25, PERC, 0, 5000.0f, 5000.0f, 0.15f) };
-static const snd_note_t K_OAR[]   = { THUD(0, 110, PERC, 2, 1800.0f, 600.0f, 0.70f), PING(0, 70, TRI, 260.0f, 170.0f, 0.30f),
-                                      PING(20, 35, SINE, 900.0f, 500.0f, 0.30f, V0), PING(25, 35, SINE, 1000.0f, 560.0f, 0.30f, V1) };
-static const snd_note_t K_OAR_MISS[] = { THUD(0, 90, PERC, 1, 500.0f, 400.0f, 0.65f), PING(0, 60, SQ50, 140.0f, 110.0f, 0.22f) };
+/* 보트: 노가 물에 들어가는 "첨"(짧은 저음 퍽 + 확 터지는 걸러 낸 잡음)과 물을 밀고 빠지는 "벙"(아래로 쓸려 사라지는
+ * 잡음과 물방울 몇 개). 0.3초. 세 변형은 물방울의 자리와 높이가 다르다. 왼쪽 노와 오른쪽 노는 부르는 쪽이 높이를 달리한다 */
+static const snd_note_t K_OAR[] = {
+    PING(0, 70, SINE, 160.0f, 80.0f, 0.65f), THUD(0, 60, PERC, 0, 2600.0f, 1200.0f, 0.70f), HISS(0, 50, PERC, 0, 4500.0f, 3000.0f, 0.35f),
+    THUD(50, 240, LINE, 20, 1800.0f, 300.0f, 0.55f),
+    PING(110, 30, SINE, 900.0f, 1500.0f, 0.22f, V0), PING(190, 25, SINE, 1200.0f, 1900.0f, 0.18f, V0),
+    PING(130, 30, SINE, 1000.0f, 1700.0f, 0.22f, V1), PING(230, 25, SINE, 1400.0f, 2100.0f, 0.16f, V1),
+    PING(90, 30, SINE, 800.0f, 1300.0f, 0.22f, V2), PING(160, 25, SINE, 1100.0f, 1800.0f, 0.18f, V2), PING(250, 25, SINE, 1600.0f, 2300.0f, 0.12f, V2) };
+/* 보트: 헛저음. 철퍽하고 둔하게(높은 쪽이 없는 잡음, 물방울 없음) */
+static const snd_note_t K_OAR_MISS[] = { PING(0, 90, SINE, 120.0f, 70.0f, 0.60f), THUD(0, 160, PERC, 2, 700.0f, 250.0f, 0.70f),
+                                         PING(0, 60, SQ50, 140.0f, 110.0f, 0.18f) };
 static const snd_note_t K_SPLASH[] = { HISS(0, 130, PERC, 3, 3000.0f, 3000.0f, 0.55f), THUD(0, 110, PERC, 2, 1500.0f, 700.0f, 0.50f),
                                        PING(40, 25, SINE, 1200.0f, 1800.0f, 0.25f), PING(85, 25, SINE, 1500.0f, 2200.0f, 0.22f) };
 static const snd_note_t K_FRUIT[] = { N(0, 60, NOISE, LINE, 15, 0, 1000.0f, 4000.0f, 0.40f), PING(30, 80, TRI, 600.0f, 1200.0f, 0.35f) };
@@ -343,13 +361,26 @@ static const snd_note_t K_CHARGE[] = { TONE(0, 70, SQ50, C6, 0.30f), TONE(110, 7
 static const snd_note_t K_BLOCK[] = { PING(0, 90, SQ25, 1200.0f, 1200.0f, 0.28f), PING(0, 90, SQ25, 1690.0f, 1690.0f, 0.23f),
                                       HISS(0, 40, PERC, 0, 3000.0f, 3000.0f, 0.40f), BELL(0, 300, 1200.0f, 1.41f, 2.5f, 0.22f) };
 /* 격파: 결정타 정지(0.4초) 뒤 화면이 하얘질 때 쾅, 이어서 팡파르 */
-static const snd_note_t K_KO[]    = { PING(400, 600, SINE, 90.0f, 40.0f, 0.90f), N(400, 1100, NOISE, PERC, 2, 1, 5000.0f, 5000.0f, 0.55f),
-                                      THUD(400, 300, PERC, 1, 800.0f, 200.0f, 0.50f),
-                                      TONE(850, 90, SQ25, G5, 0.35f), TONE(950, 90, SQ25, C6, 0.35f), TONE(1050, 90, SQ25, E6, 0.35f),
-                                      TONE(1150, 90, SQ25, G6, 0.35f),
-                                      ADSR(1250, 650, PULSE, C7, C7, 0.34f, 3, 80, 0.7f, 200, .pw0 = 0.25f, .pw1 = 0.1f,
-                                           .vib_hz = 6.0f, .vib_dep = 0.008f),
-                                      TONE(1250, 650, TRI, C4, 0.40f) };
+/* 초파리 격파(승패를 받은 때가 0). 화면(boss_view_die와 ui/fx_big.h의 격파 연출): 0~400 결정타 정지, 400 하얀 번쩍과 움찔,
+ * 500~1000 뛰어올라 반 바퀴 뒤집힘(꼭대기 750), 1000 등으로 착지, 1450~1700 다리를 오므리며 바르르.
+ * 소리: 정지 동안 숨죽인 낮은 울림, 번쩍에 짧은 타격, 뒤집히는 동안 "부우우웅~"(빠르게 떠는 굵은 버즈가 꼭대기까지 오르고
+ * 힘이 빠져 휘청휘청 내려감), 착지에 이 게임에서 가장 큰 "쾅!"(아주 낮은 몸통, 타격 잡음, 1초쯤의 울림), 바르르 두 번,
+ * 그 뒤 "K.O.!" 목소리(ui/snd_cue.c가 1800에)와 겹치지 않게 2350부터 승리 팡파르.
+ * 모든 음은 출력 지연(SND_OUT_LAT_MS 60)만큼 앞당겨 둔다 */
+static const snd_note_t K_KO[]    = {
+    ADSR(0, 340, SINE, 55.0f, 52.0f, 0.30f, 80, 60, 0.8f, 120), THUD(0, 340, LINE, 120, 200.0f, 160.0f, 0.12f),
+    HISS(340, 60, PERC, 0, 6000.0f, 4000.0f, 0.55f), PING(340, 120, SINE, 140.0f, 70.0f, 0.55f),
+    N(440, 250, PULSE, LINE, 30, 0, 90.0f, 190.0f, 0.34f, .pw0 = 0.2f, .pw1 = 0.12f, .vib_hz = 26.0f, .vib_dep = 0.05f),
+    N(690, 250, PULSE, LINE, 5, 0, 190.0f, 60.0f, 0.34f, .pw0 = 0.12f, .pw1 = 0.3f, .vib_hz = 7.0f, .vib_dep = 0.09f),
+    N(440, 500, NOISE, LINE, 60, 0, 300.0f, 900.0f, 0.18f, .vib_hz = 26.0f),
+    PING(940, 950, SINE, 62.0f, 26.0f, 0.95f, .fixed = 1), PING(940, 420, TRI, 150.0f, 55.0f, 0.45f, .fixed = 1),
+    HISS(940, 90, PERC, 0, 3000.0f, 1200.0f, 0.75f), THUD(940, 950, PERC, 3, 420.0f, 70.0f, 0.70f),
+    N(940, 1000, NOISE, PERC, 2, 1, 5000.0f, 5000.0f, 0.40f), BELL(940, 900, 98.0f, 1.41f, 2.5f, 0.20f),
+    N(1390, 100, PULSE, LINE, 10, 0, 130.0f, 110.0f, 0.12f, .pw0 = 0.2f, .pw1 = 0.2f, .vib_hz = 30.0f, .vib_dep = 0.06f),
+    N(1520, 90, PULSE, LINE, 10, 0, 120.0f, 100.0f, 0.08f, .pw0 = 0.2f, .pw1 = 0.2f, .vib_hz = 30.0f, .vib_dep = 0.06f),
+    TONE(2340, 90, SQ25, G5, 0.34f), TONE(2440, 90, SQ25, C6, 0.34f), TONE(2540, 90, SQ25, E6, 0.34f), TONE(2640, 90, SQ25, G6, 0.34f),
+    ADSR(2740, 700, PULSE, C7, C7, 0.32f, 3, 80, 0.7f, 200, .pw0 = 0.25f, .pw1 = 0.1f, .ratio2 = 0.7937f, .vib_hz = 6.0f, .vib_dep = 0.008f),
+    TONE(2740, 700, TRI, C4, 0.40f), HISS(2740, 200, PERC, 1, 7000.0f, 7000.0f, 0.22f) };
 static const snd_note_t K_DEFEAT[] = { TONE(0, 250, SQ12, G4, 0.35f), TONE(0, 250, TRI, G3, 0.40f), TONE(280, 250, SQ12, E4, 0.35f),
                                        TONE(280, 250, TRI, E4 / 2.0f, 0.40f),
                                        N(560, 700, SQ12, LINE, 3, 0, C4, B3, 0.35f, .vib_hz = 5.0f, .vib_dep = 0.015f),
@@ -420,14 +451,10 @@ static const struct {
     KIND(SND_WIPE, "화면 쓸림", K_WIPE, COMMON, UI, 1, 0.06f),
     KIND(SND_JOIN, "로비: 들어옴", K_JOIN, COMMON, UI, 1, 0.0f),
     KIND(SND_READY, "다른 사람 준비", K_READY, COMMON, UI, 1, 0.0f),
-    KIND(SND_TALLY, "점수 세기 드르륵", K_TALLY, COMMON, UI, 1, 0.02f),
-    KIND(SND_TALLY_END, "점수 세기 멈춤 땡", K_TALLY_END, COMMON, EVT, 1, 0.0f),
+    KIND(SND_ROLL, "결과 두구두구", K_ROLL, COMMON, EVT, 2, 0.03f),
     KIND(SND_STAMP_GOOD, "도장: 좋아", K_STAMP_GOOD, COMMON, EVT, 3, 0.01f),
     KIND(SND_STAMP_PERFECT, "도장: PERFECT", K_STAMP_PERFECT, COMMON, EVT, 3, 0.01f),
     KIND(SND_STAMP_CLOSE, "도장: 아슬, 접전", K_STAMP_CLOSE, COMMON, EVT, 2, 0.02f),
-    KIND(SND_STREAK, "연승", K_STREAK, COMMON, RES, 1, 0.0f),
-    KIND(SND_LIFE_LOST, "기회를 잃음", K_LIFE_LOST, COMMON, EVT, 1, 0.0f),
-    KIND(SND_LIFE_BACK, "부활", K_LIFE_BACK, COMMON, RES, 1, 0.0f),
     KIND(SND_OVERTIME, "연장전", K_OVERTIME, COMMON, ALERT, 1, 0.0f),
     KIND(SND_GATE_GO, "보스전 진출", K_GATE_GO, COMMON, RES, 1, 0.0f),
     KIND(SND_GATE_FAIL, "보스전 실패", K_GATE_FAIL, COMMON, RES, 1, 0.0f),
@@ -438,11 +465,11 @@ static const struct {
     KIND(SND_MUTE_ON, "음소거 켬", K_MUTE_ON, COMMON, UI, 1, 0.0f),
     KIND(SND_MUTE_OFF, "음소거 끔", K_MUTE_OFF, COMMON, UI, 1, 0.0f),
 
-    KIND(SND_ROCK_LAND, "돌 피하기: 돌이 쿵", K_ROCK_LAND, GAME, EVT, 2, 0.08f),
-    KIND(SND_ROCK_GRAZE, "돌 피하기: 아슬하게 스침", K_ROCK_GRAZE, GAME, EVT, 1, 0.05f),
-    KIND(SND_SWAT_SLAM, "파리채 피하기: 탁! 피함", K_SWAT_SLAM, GAME, EVT, 2, 0.06f),
-    KIND(SND_SWAT_NEAR, "파리채 피하기: 바로 옆에서 휙", K_SWAT_NEAR, GAME, EVT, 1, 0.05f),
-    KIND(SND_SWAT_SMACK, "파리채 피하기: 맞음", K_SWAT_SMACK, GAME, EVT, 1, 0.05f),
+    KIND(SND_ROCK_LAND, "돌 피하기: 돌이 쾅", K_ROCK_LAND, GAME, RES, 3, 0.06f),
+    KIND(SND_ROCK_GRAZE, "돌 피하기: 아슬하게 스침", K_ROCK_GRAZE, GAME, RES, 1, 0.05f),
+    KIND(SND_SWAT_SLAM, "파리채 피하기: 철썩 피함", K_SWAT_SLAM, GAME, RES, 3, 0.05f),
+    KIND(SND_SWAT_NEAR, "파리채 피하기: 바로 옆에서 휙", K_SWAT_NEAR, GAME, RES, 1, 0.05f),
+    KIND(SND_SWAT_SMACK, "파리채 피하기: 맞음", K_SWAT_SMACK, GAME, RES, 1, 0.05f),
     KIND(SND_FOOD_YUM, "음식 골라 먹기: 냠", K_FOOD_YUM, GAME, EVT, 2, 0.01f),
     KIND(SND_FOOD_YUCK, "음식 골라 먹기: 웩", K_FOOD_YUCK, GAME, EVT, 1, 0.05f),
     KIND(SND_FOOD_SKIP, "음식 골라 먹기: 피함", K_FOOD_SKIP, GAME, EVT, 1, 0.06f),
@@ -457,8 +484,8 @@ static const struct {
 
     KIND(SND_STEP, "발소리", K_STEP, CTRL, ACT, 2, 0.08f),
     KIND(SND_WING, "날갯짓", K_WING, CTRL, ACT, 2, 0.08f),
-    KIND(SND_OAR, "노 젓기", K_OAR, CTRL, ACT, 2, 0.06f),
-    KIND(SND_OAR_MISS, "노 엇박", K_OAR_MISS, CTRL, ACT, 1, 0.06f),
+    KIND(SND_OAR, "노 젓기 첨벙", K_OAR, CTRL, EVT, 3, 0.04f),
+    KIND(SND_OAR_MISS, "노 헛저음 철퍽", K_OAR_MISS, CTRL, EVT, 2, 0.06f),
     KIND(SND_SPLASH, "물 튀김", K_SPLASH, CTRL, ACT, 1, 0.06f),
     KIND(SND_FRUIT, "열매 던짐", K_FRUIT, CTRL, ACT, 1, 0.05f),
     KIND(SND_JUMP, "점프", K_JUMP, CTRL, ACT, 1, 0.04f),
@@ -658,6 +685,11 @@ int snd_mix_sounds(const snd_mix_t *m)
 
 int snd_mix_play(snd_mix_t *m, int kind, float pan, float gain, int step, int lvl)
 {
+    return snd_mix_play_at(m, kind, pan, gain, step, lvl, 0);
+}
+
+int snd_mix_play_at(snd_mix_t *m, int kind, float pan, float gain, int step, int lvl, int delay_ms)
+{
     if (kind < 0 || kind >= SND_N || !KINDS[kind].notes) return 0;
     int prio = KINDS[kind].cat;
     if (m->cnt[kind] && m->clock - m->last[kind] < (uint64_t)SND_RATE * 40 / 1000) return 0;    /* 방금 같은 것을 냈다 */
@@ -688,6 +720,7 @@ int snd_mix_play(snd_mix_t *m, int kind, float pan, float gain, int step, int lv
         snd_note_t n = KINDS[kind].notes[i];
         if (n.var && !((n.var >> var) & 1)) continue;
         if (n.lvl > lvl) continue;
+        if (delay_ms > 0) n.at_ms = (uint16_t)(n.at_ms + (delay_ms > 3000 ? 3000 : delay_ms));
         float mn = n.fixed ? 1.0f : mul;
         n.f0 *= mn;
         n.f1 *= mn;
@@ -721,7 +754,7 @@ int snd_mix_batch(snd_mix_t *m, snd_req_t *q, int n)
     int started = 0;
     for (int i = 0; i < k && i < SND_BATCH_MAX; i++) {
         float g = (float)q[i].gain / 255.0f * (i < SND_BATCH_FULL ? 1.0f : 0.6f);
-        started += snd_mix_play(m, q[i].kind, (float)q[i].pan / 100.0f, g, q[i].step, q[i].lvl);
+        started += snd_mix_play_at(m, q[i].kind, (float)q[i].pan / 100.0f, g, q[i].step, q[i].lvl, q[i].pad[0] * 10);
     }
     return started;
 }

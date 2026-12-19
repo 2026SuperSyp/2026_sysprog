@@ -43,6 +43,10 @@ int  snd_cue_gain_kind(int pal, int delta);
 int  snd_cue_loss_kind(int pal);
 /* 이어서 n번째로 얻은 점수의 음 높이(반음): 장음계를 타고 오른다(도 레 미 파 솔 라 시 도, 그 위 레 미 파에서 멈춘다) */
 int  snd_cue_run_step(int n);
+/* 화면 사건이 dt_ms 뒤이고 들리기까지 lead_ms(출력 지연 + 말소리의 앞머리)가 걸린다: 지금 넣어야 하면 늦출 시간, 아직이면 -1 */
+int  snd_cue_due(double dt_ms, int lead_ms);
+double snd_cue_count_at(int k);      /* 카운트다운의 k번째(0 셋, 1 둘, 2 하나, 3 시작) 화면 사건의 때(초) */
+double snd_cue_roll_at(int i);       /* 판정의 두구두구 i번째 타격의 때(판정 화면의 시간). 다 쳤으면 -1 */
 /* 이어서 n번째 PERFECT의 세기: 5의 배수에서만 1(10의 배수는 2), 그 밖은 0. 세기가 있을 때만 "Perfect!" 목소리 */
 int  snd_cue_judge_lvl(int n);
 /* 역전(dir 1)이나 추월당함(-1)을 알린 틱 */
@@ -75,8 +79,8 @@ void snd_cue_beat(int tick, int v);
 void snd_cue_verdict(const round_result_t *r);
 /* 숨은 보너스 공개(ui/award_show.c): 받은 사람이 뜨는 틱에 짠 */
 void snd_cue_award(const award_view_t *v, double t);
-/* 1등 발표(ui/fx_big.c의 art_champion): c는 발표의 틱(밖이면 -1). 북채가 치는 틱에 북, 쾅에 심벌, 이어서 우승 팡파르 */
-void snd_cue_champ(int c);
+/* 1등 발표(ui/fx_big.c의 art_champion): tc는 장면의 시간(초). 북채가 치는 틱에 북, 쾅에 심벌과 Winner! 목소리, 이어서 우승 팡파르 */
+void snd_cue_champ(double tc);
 
 /* 내가 누른 키(입력 스레드, 미니게임 진행 중이고 내가 뛰는 중일 때). code는 'a', 'd', 'w', 's', ' ', 'f' 가운데 하나로
  * 바꾼 것. 그 게임의 동작 소리를 바로 낸다 */

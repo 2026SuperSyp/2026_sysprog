@@ -9,6 +9,9 @@
  *            끝내면 자식이 남지 않는다(가짜 paplay: tests/fake_paplay.c) */
 #include "ui/snd.h"
 #include "ui/snd_cue.h"
+#include "ui/fx_big.h"
+#include "ui/fx_end.h"
+#include "ui/hd.h"
 #include "t.h"
 
 #include <errno.h>
@@ -127,8 +130,8 @@ static void test_synth(void)
         T_CHECK(snd_kind_name(k) && snd_kind_name(k)[0]);
         snd_mix_init(&m);
         snd_mix_start(&m, k, 0.0f, 1.0f);
-        snd_mix_render(&m, buf, SND_RATE * 3);
-        int pk = peak(buf, 0, SND_RATE * 3, 0) > peak(buf, 0, SND_RATE * 3, 1) ? peak(buf, 0, SND_RATE * 3, 0) : peak(buf, 0, SND_RATE * 3, 1);
+        snd_mix_render(&m, buf, SND_RATE * 4);
+        int pk = peak(buf, 0, SND_RATE * 4, 0) > peak(buf, 0, SND_RATE * 4, 1) ? peak(buf, 0, SND_RATE * 4, 0) : peak(buf, 0, SND_RATE * 4, 1);
         if (!(pk > 600 && pk < 16384)) printf("  %s: 꼭대기 %d\n", snd_kind_name(k), pk);
         T_CHECK(pk > 600 && pk < 16384);
         T_EQ_INT(snd_mix_busy(&m), 0);
@@ -618,7 +621,7 @@ static int used_in(const char *text, const char *id)
 static void test_kinds(void)
 {
     static const int limit[SND_CAT_N] = { [SND_CAT_ACT] = 150, [SND_CAT_UI] = 600, [SND_CAT_EVT] = 1300,
-                                          [SND_CAT_RES] = 2000, [SND_CAT_ALERT] = 1200 };
+                                          [SND_CAT_RES] = 3600, [SND_CAT_ALERT] = 1200 };
     int groups[SND_G_N] = { 0 };
     for (int k = 0; k < SND_N; k++) {
         int ms = snd_kind_ms(k), cat = snd_kind_cat(k);
@@ -760,6 +763,215 @@ static void test_voice(void)
     snd_vclip_free(&q);
 }
 
+/* ---- 화면 사건과 소리의 때 ----
+ * 소리 스레드 없이 켠 것처럼 하고(snd_test_capture), 그리는 장(50ms 사이, 0~20ms 흔들림)마다 연출의 시간으로 효과음을 부른
+ * 뒤 넣은 요청을 꺼내 "들리는 때 = 넣은 때 + 늦춘 시간 + 출력 지연(SND_OUT_LAT_MS) + 말소리의 앞머리"를 화면 사건의 때와
+ * 견준다. 기준: 시간표를 아는 사건은 ±50ms(카운트다운의 첫 "Three!"만 단계가 바뀌는 그 장에 나므로 +100ms까지) */
+typedef struct { double ms; int kind; } heard_t;
+static heard_t heard[512];
+static int n_heard;
+
+static void hear(double now_ms)
+{
+    snd_req_t r;
+    while (snd_test_pop(&r) && n_heard < 512) {
+        int v = r.kind >= SND_REQ_VOICE ? r.kind - SND_REQ_VOICE : -1;
+        heard[n_heard].ms = now_ms + r.pad[0] * 10 + SND_OUT_LAT_MS + (v >= 0 ? snd_voice_onset_ms(v) : 0);
+        heard[n_heard].kind = r.kind;
+        n_heard++;
+    }
+}
+
+static double frame_ms(int i) { return 3.0 + 50.0 * i + (double)((i * 37) % 21); }   /* 그리는 장의 때(흔들림 0~20ms) */
+
+static double heard_at(int kind, int nth)    /* kind의 nth번째(0부터)가 들리는 때. 없으면 -1e9 */
+{
+    for (int i = 0; i < n_heard; i++) if (heard[i].kind == kind && nth-- == 0) return heard[i].ms;
+    return -1e9;
+}
+
+static int near(const char *what, double got, double want, double tol)
+{
+    printf("  %-28s 화면 %7.0fms  소리 %7.0fms  차이 %+5.0fms\n", what, want, got, got - want);
+    return fabs(got - want) <= tol;
+}
+
+static void test_timing(void)
+{
+    snd_test_capture();
+    printf("  화면 사건과 소리가 들리는 때\n");
+    /* 카운트다운: 3, 2, 1, 시작(card_count_at의 경계)과 그 목소리, 삑 */
+    for (int k = 0; k < 4; k++) {
+        card_count_t c = card_count_at(snd_cue_count_at(k) + 0.001);
+        T_CHECK(k == 3 ? c.go : c.digit == 3 - k);
+        if (k > 0) T_CHECK(card_count_at(snd_cue_count_at(k) - 0.001).digit == 4 - k);
+    }
+    n_heard = 0;
+    snd_cue_phase(PH_CARD, 1, 0.0, 1);
+    hear(-100.0);
+    n_heard = 0;
+    for (int i = 0; frame_ms(i) < 2000.0; i++) {
+        snd_cue_phase(PH_READY, 2, frame_ms(i) / 1000.0, -1);
+        hear(frame_ms(i));
+    }
+    static const int VK[4] = { SND_V_THREE, SND_V_TWO, SND_V_ONE, SND_V_GO };
+    static const char *const VN[4] = { "목소리 Three!", "목소리 Two!", "목소리 One!", "목소리 Go!!" };
+    for (int k = 0; k < 4; k++) {
+        double want = snd_cue_count_at(k) * 1000.0, got = heard_at(SND_REQ_VOICE + VK[k], 0);
+        T_CHECK(near(VN[k], got, want, k == 0 ? 100.0 : 50.0));
+        if (k < 3) {                                 /* 다음 숫자가 뜨기 전에 다 끝난다 */
+            double end = got - snd_voice_onset_ms(VK[k]) + snd_voice_ms(VK[k]);
+            T_CHECK(end <= snd_cue_count_at(k + 1) * 1000.0 + 10.0);
+        }
+        T_CHECK(near(k < 3 ? "삑" : "시작 소리", heard_at(k < 3 ? SND_COUNT : SND_GO, k < 3 ? k : 0), want, k == 0 ? 100.0 : 50.0));
+    }
+    T_CHECK(heard_at(SND_REQ_VOICE + SND_V_READY, 0) < -1e8);   /* "Ready"는 카운트다운과 겹쳐 나지 않는다 */
+    snd_cue_phase(PH_PLAY, 3, 0.0, -1);
+
+    /* 마지막 3초의 째깍과 끝 신호: 화면의 큰 숫자 3, 2, 1과 시간 판 3.0, 2.0, 1.0(남은 틱 59, 39, 19), 끝(남은 틱 -1)에.
+     * 간격은 1초씩 */
+    n_heard = 0;
+    for (int i = 0; i <= 90; i++) {
+        int tl = 89 - i;                             /* 남은 틱. 틱 i는 i x 50ms에 온다 */
+        snd_cue_clock(1000 + i, tl, 600, 0);
+        hear(50.0 * i + (double)((i * 37) % 21));
+    }
+    double prev = 0.0;
+    for (int k = 0; k < 4; k++) {
+        int b = k < 3 ? 59 - 20 * k : -1;
+        double want = (89 - b) * 50.0, got = heard_at(k < 3 ? SND_CLOCK_HI : SND_TIMEUP, k < 3 ? k : 0);
+        char what[64];
+        if (k < 3) snprintf(what, sizeof what, "째깍 %d", 3 - k);
+        else snprintf(what, sizeof what, "끝 신호");
+        T_CHECK(near(what, got, want, 50.0));
+        if (k > 0) T_CHECK(fabs(got - prev - 1000.0) <= 30.0);
+        prev = got;
+    }
+
+    /* 판정: 두구두구는 끝 신호 뒤에 시작해 공개 직전에 멈추고, 공개 순간에 팡파르, 0.3초 뒤에 목소리 */
+    for (int lose = 0; lose < 2; lose++) {
+        round_result_t r = { .n = 1, .me = 0, .dur = 3.0, .fly_score = 10.0f };
+        r.score[0] = lose ? 5.0f : 20.0f;
+        r.passed[0] = (uint8_t)!lose;
+        n_heard = 0;
+        for (int i = 0; frame_ms(i) < 3000.0; i++) {
+            r.t = frame_ms(i) / 1000.0;
+            snd_cue_verdict(&r);
+            hear(frame_ms(i));
+        }
+        double reveal = FX_END_REVEAL * 1000.0, first = heard_at(SND_ROLL, 0), last = first, gap0 = 0.0, gapn = 0.0;
+        int rolls = 0;
+        for (int i = 0; i < n_heard; i++) if (heard[i].kind == SND_ROLL) {
+            if (rolls == 1) gap0 = heard[i].ms - last;
+            if (rolls > 0) gapn = heard[i].ms - last;
+            last = heard[i].ms;
+            rolls++;
+        }
+        if (!lose) {
+            T_CHECK(near("두구두구 시작", first, 850.0, 50.0));
+            T_CHECK(near("두구두구 멈춤(공개 앞)", last, reveal - 60.0, 50.0));
+            T_CHECK(rolls >= 12 && gapn < gap0);     /* 점점 촘촘하게 */
+        }
+        T_CHECK(last <= reveal - 20.0);
+        T_CHECK(near(lose ? "짐 소리" : "이김 팡파르", heard_at(lose ? SND_LOSE : SND_WIN, 0), reveal, 50.0));
+        T_CHECK(near(lose ? "목소리 You lose" : "목소리 You win!", heard_at(SND_REQ_VOICE + (lose ? SND_V_LOSE : SND_V_WIN), 0),
+                     reveal + 300.0, 50.0));
+    }
+
+    /* 1등 발표: 쾅(하얀 화면)과 "Winner!"가 FXB_CHAMP_HIT 틱에 */
+    n_heard = 0;
+    for (int i = 0; frame_ms(i) < FXB_CHAMP_LEN * 1000.0 - 60.0; i++) {
+        snd_cue_champ(frame_ms(i) / 1000.0);
+        hear(frame_ms(i));
+    }
+    T_CHECK(near("1등 발표 쾅", heard_at(SND_CRASH, 0), FXB_CHAMP_HIT * 50.0, 50.0));
+    T_CHECK(near("목소리 Winner!", heard_at(SND_REQ_VOICE + SND_V_CHAMP, 0), FXB_CHAMP_HIT * 50.0, 50.0));
+    T_CHECK(heard_at(SND_DRUM, 0) > -1e8);
+
+    /* 보스전 결과: 격파는 결정타 정지(400ms) 뒤 쓰러지는 장면에, 짐은 "졌어요..." 글자에 */
+    static boss_snap_t b;
+    memset(&b, 0, sizeof b);
+    b.n_players = 1;
+    b.p[0].alive = 1;
+    b.p[0].hp = 3;
+    b.fly.hp = 10;
+    b.fly.hp_max = 90;
+    b.tick = 5;
+    b.outcome = BOSS_GOING;
+    snd_cue_boss(&b, 0, 0, 3.0f);
+    n_heard = 0;
+    hear(0.0);
+    b.tick = 6;
+    b.fly.hp = 0;
+    b.outcome = BOSS_PLAYERS_WIN;
+    snd_cue_boss(&b, 0, 0, 3.0f);
+    hear(0.0);
+    /* 쓰러짐: 번쩍(정지가 풀린 때), 뛰어오름, 착지의 쾅이 그 순간에. "K.O.!"는 쾅 뒤, 팡파르 앞 */
+    const snd_note_t *ns;
+    int nn = snd_kind_notes(SND_KO, &ns);
+    double flash = -1e9, jump = -1e9, land = -1e9, fan = 1e9, base = heard_at(SND_KO, 0);
+    for (int i = 0; i < nn; i++) {
+        double at = base + ns[i].at_ms;
+        if (ns[i].wave == SND_W_NOISE && ns[i].hp && ns[i].dur_ms <= 100 && flash < -1e8) flash = at;
+        if (ns[i].wave == SND_W_PULSE && jump < -1e8) jump = at;
+        if (ns[i].wave == SND_W_SINE && ns[i].dur_ms >= 800) land = at;
+        if (ns[i].wave == SND_W_SQ25 && at < fan) fan = at;
+    }
+    T_CHECK(near("격파 번쩍", flash, BOSS_FINISH_MS, 50.0));
+    T_CHECK(near("뛰어오름 부우웅", jump, BOSS_FINISH_MS + 100, 50.0));
+    T_CHECK(near("착지 쾅", land, BOSS_FINISH_MS + BOSS_DIE_LAND_MS, 50.0));
+    double ko = heard_at(SND_REQ_VOICE + SND_V_KO, 0);
+    T_CHECK(near("목소리 K.O.!", ko, 1800.0, 50.0));
+    T_CHECK(ko - snd_voice_onset_ms(SND_V_KO) + snd_voice_ms(SND_V_KO) <= fan);   /* 목소리가 끝난 뒤 팡파르 */
+    T_CHECK(near("승리 팡파르", fan, 2400.0, 50.0));
+    b.tick = 1;                                      /* 새 싸움 */
+    b.fly.hp = 10;
+    b.outcome = BOSS_GOING;
+    snd_cue_boss(&b, 0, 0, 3.0f);
+    n_heard = 0;
+    hear(0.0);
+    b.tick = 2;
+    b.p[0].alive = 0;
+    b.outcome = BOSS_FLY_WINS;                       /* 모두 쓰러짐: 정지 뒤에 글자 */
+    snd_cue_boss(&b, 0, 0, 3.0f);
+    hear(0.0);
+    T_CHECK(near("보스전 패배 소리", heard_at(SND_DEFEAT, 0), BOSS_FINISH_MS + BOSS_LOSE_WAIT, 50.0));
+    T_CHECK(near("목소리 Game over", heard_at(SND_REQ_VOICE + SND_V_DEFEAT, 0), BOSS_FINISH_MS + BOSS_LOSE_WAIT, 50.0));
+    snd_shutdown();
+}
+
+/* 돌의 쾅과 파리채의 철썩은 다른 소리다: 돌이 낮고(첫 0.15초의 부호 바뀜이 적다) 길다. 노의 첨벙은 0.25~0.35초이고 헛저음은 둔하다 */
+static void test_impacts(void)
+{
+    int cr[3], len[3];
+    static const int K[3] = { SND_ROCK_LAND, SND_SWAT_SLAM, SND_OAR };
+    for (int k = 0; k < 3; k++) {
+        snd_mix_t m;
+        snd_mix_init(&m);
+        m.seed = 1;
+        snd_mix_play(&m, K[k], 0.0f, 1.0f, 0, 0);
+        snd_mix_render(&m, buf, SND_RATE / 2);
+        cr[k] = crossings(buf, 0, SND_RATE * 15 / 100, 0);
+        len[k] = snd_kind_ms(K[k]);
+        T_CHECK(snd_kind_vars(K[k]) >= 3);
+    }
+    printf("  돌의 쾅 %dms 부호 바뀜 %d, 파리채의 철썩 %dms 부호 바뀜 %d, 노 %dms\n", len[0], cr[0], len[1], cr[1], len[2]);
+    T_CHECK(len[0] >= 400 && len[0] <= 600);
+    T_CHECK(len[1] >= 250 && len[1] <= 400 && len[1] < len[0]);
+    T_CHECK(cr[1] > cr[0] * 2);
+    T_CHECK(len[2] >= 250 && len[2] <= 350);
+    T_CHECK(snd_cat_gain(snd_kind_cat(SND_ROCK_LAND)) > snd_cat_gain(snd_kind_cat(SND_STEP)));
+    T_CHECK(snd_cat_gain(snd_kind_cat(SND_OAR)) > snd_cat_gain(snd_kind_cat(SND_STEP)));
+    snd_mix_t a, b;
+    snd_mix_init(&a);
+    snd_mix_init(&b);
+    snd_mix_play(&a, SND_OAR, 0.0f, 1.0f, 0, 0);
+    snd_mix_play(&b, SND_OAR_MISS, 0.0f, 1.0f, 0, 0);
+    snd_mix_render(&a, buf, SND_RATE / 4);
+    snd_mix_render(&b, buf2, SND_RATE / 4);
+    T_CHECK(crossings(buf, 0, SND_RATE / 4, 0) > crossings(buf2, 0, SND_RATE / 4, 0));   /* 헛저음은 높은 쪽이 없다 */
+}
+
 int main(void)
 {
     /* make test는 검사가 띄우는 게임이 소리를 내지 않게 SSP_SOUND=0을 준다. 이 검사는 소리 모듈 자체를 보므로 그 값을
@@ -777,5 +989,7 @@ int main(void)
     test_ring();
     test_packets();
     test_output();
+    test_impacts();
+    test_timing();
     T_DONE();
 }
