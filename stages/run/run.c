@@ -65,7 +65,7 @@ static int   n_players, n_ticks, tick_no;
 static float run_speed, jump_height, stumble_keep, goo_keep, start_gap, gap_far;
 static float fly_speed, fly_strafe, pursue_turn, see_level, center_band, contact_z, contact_x, sugar_level, feed_level;
 static int   lane_ticks, jump_ticks, slide_ticks, stumble_ticks, goo_ticks, eat_ticks, side_hold_ticks;
-static float speed_up, warn_gap;     /* 끝날 때 빠르기가 처음의 (1 + speed_up)배. 초파리가 warn_gap 안으로 오면 피하라고 알린다 */
+static float speed_up, speed_ramp, min_gap_ticks, warn_gap;     /* 끝날 때 빠르기가 처음의 (1 + speed_up)배. 초파리가 warn_gap 안으로 오면 피하라고 알린다 */
 static int   look;                   /* 이 판의 배경: 1 낮의 캠퍼스 길, 2 IT대학 복도, 3 해 질 녘에서 밤. 씨앗에서 뽑는다 */
 static float front_warn;             /* 할 일 알림을 누를 때보다 몇 틱 앞서 띄우는가 */
 static float seg_len;                /* 풍경 한 구간의 길이: 판 전체에서 달릴 거리의 1/3 */
@@ -87,6 +87,18 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi 
 
 
 static int load_art(void);
+static float pace_at(int tk);
+
+/* 처음 자리에서 z까지 빠르기 배율대로 달려 닿는 틱(비틀거림과 번 거리는 빼고 어림한다) */
+static int tick_at_z(float z)
+{
+    float run = 0.0f;
+    for (int t = 0; t < 100000; t++) {
+        run += run_speed * pace_at(t);
+        if (run >= z) return t;
+    }
+    return 100000;
+}
 
 void stage_start(const stage_ctx_t *ctx)
 {
@@ -123,6 +135,8 @@ void stage_start(const stage_ctx_t *ctx)
     gap_cap       = cfg_get("gap_cap", 12.0f);
     speed_up      = cfg_get("speed_up", 0.0f);
     warn_gap      = cfg_get("warn_gap", 3.0f);
+    speed_ramp    = clampf(cfg_get("speed_ramp", 1.0f), 0.1f, 1.0f);
+    min_gap_ticks = cfg_get("min_gap_ticks", 0.0f);
     float first   = cfg_get("first_obstacle", 14.0f);
     float gap_min = cfg_get("gap_min", 8.0f), gap_max = cfg_get("gap_max", 13.0f);
     if (lane_ticks < 1) lane_ticks = 1;
@@ -162,7 +176,11 @@ void stage_start(const stage_ctx_t *ctx)
             ob[n_ob].kind = OB_GOO;
             ob[n_ob].lanes = 1 << stage_rng_range(&rng, 0, 2);
         }
-        z += gap_min + (gap_max - gap_min) * stage_rng_float(&rng);
+        /* 다음 장애물까지: 난수로 고른 거리, 다만 그 자리에 닿을 때의 빠르기(깨끗이 넘겨 번 거리를 더 달리는 것까지)로
+         * min_gap_ticks틱보다 짧지 않게. 빨라진 뒤에도 연달아 오는 장애물 사이의 반응 시간이 줄지 않는다 */
+        float gap = gap_min + (gap_max - gap_min) * stage_rng_float(&rng);
+        float need = min_gap_ticks * (run_speed * pace_at(tick_at_z(z)) + (pass_gain + streak_gain) / (float)(gain_ticks > 0 ? gain_ticks : 1));
+        z += gap > need ? gap : need;
     }
     fly_side = (int)(stage_rng_u32(&rng) & 1u);
 
@@ -190,7 +208,8 @@ static int in_air(const runner_t *r)  { int t = tick_no - r->jump_at;  return t 
 static void say(runner_t *r, int m) { r->msg = m; r->msg_until = tick_no + 12; }
 
 /* 지금의 빠르기 배율. 처음 1에서 끝날 때 1 + speed_up까지 고르게 오른다. 참가자와 초파리에 똑같이 곱한다 */
-static float pace_at(int tk) { return 1.0f + speed_up * clampf((float)tk / (float)(n_ticks > 0 ? n_ticks : 1), 0.0f, 1.0f); }
+/* tk틱의 빠르기 배율: 처음 1에서 판의 speed_ramp 몫까지 고르게 1 + speed_up으로 오르고 그 뒤로는 그대로다 */
+static float pace_at(int tk) { return 1.0f + speed_up * clampf((float)tk / ((float)(n_ticks > 0 ? n_ticks : 1) * speed_ramp), 0.0f, 1.0f); }
 static float pace(void) { return pace_at(tick_no); }
 
 /* 초파리가 이 참가자를 앞질러 갔는가. 그러면 초파리는 이 사람을 쫓지 않는다(fly_think가 고르는 기준과 같다) */
