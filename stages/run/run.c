@@ -67,6 +67,8 @@ static float speed_up, warn_gap;     /* 끝날 때 빠르기가 처음의 (1 + s
 static int   look;                   /* 모습 시안(SSP_RUN_LOOK=a|b|c). 0이면 지금 모습 */
 static int   chr;                    /* 캐릭터 시안(SSP_RUN_CHAR=a|b|c). 0이면 앞의 시안의 사람 */
 static sprite_id_t spr_runner;
+static int   flook;                  /* 쫓아오는 초파리 시안(SSP_RUN_FLY=a|b|c). 0이면 지금 모습 */
+static sprite_id_t spr_chaser;
 static float seg_len;                /* 풍경 한 구간의 길이: 판 전체에서 달릴 거리의 1/3 */
 static float hint_dist;              /* 장애물이 이 거리 안으로 오면 무엇을 할지 화면에 적는다. 0이면 적지 않는다 */
 
@@ -127,6 +129,9 @@ void stage_start(const stage_ctx_t *ctx)
     const char *ck = getenv("SSP_RUN_CHAR");
     chr = ck && ck[0] >= 'a' && ck[0] <= 'c' ? ck[0] - 'a' + 1 : 0;
     if (chr) spr_runner = ui_sprite_load(chr == 1 ? "runner_a" : (chr == 2 ? "runner_b" : "runner_c"));
+    const char *fk = getenv("SSP_RUN_FLY");
+    flook = fk && fk[0] >= 'a' && fk[0] <= 'c' ? fk[0] - 'a' + 1 : 0;
+    if (flook) spr_chaser = ui_sprite_load(flook == 1 ? "chaser_a" : (flook == 2 ? "chaser_b" : "chaser_c"));
     seg_len = run_speed * (float)(n_ticks > 0 ? n_ticks : 600) * (1.0f + speed_up * 0.5f) / 3.0f;
     if (gap_max < gap_min) gap_max = gap_min;
 
@@ -1112,15 +1117,16 @@ static float nearness(const runner_t *r);
 const color_t *ui_sprite_pixels(sprite_id_t id, int frame, int *w, int *h);
 enum { RP_RUN = 0, RP_LEAN = 4, RP_LEAN_L, RP_JUMP, RP_SLIDE, RP_LOOK, RP_LOOK_L };
 #define RUNNER_U 0.0517f                                     /* 그림 한 칸의 월드 크기 */
+#define CHASER_U (flook == 2 ? 0.062f : 0.048f)               /* 초파리 그림 한 칸. B는 1.3배로 크고 위협적이다 */
 
-static void blit_sprite(canvas_t *cv, const cam_t *c, int frame, int flip, int flash, float x, float y0, float dz)
+static void blit_sprite_u(canvas_t *cv, const cam_t *c, sprite_id_t id, float unit, int frame, int flip, int flash, float x, float y0, float dz)
 {
     int w = 0, h = 0;
-    const color_t *px = ui_sprite_pixels(spr_runner, frame, &w, &h);
+    const color_t *px = ui_sprite_pixels(id, frame, &w, &h);
     if (!px || dz < 0.5f) return;
-    float hw = (float)w * 0.5f * RUNNER_U;
+    float hw = (float)w * 0.5f * unit;
     float l = (float)CX + FOCAL * (x - hw - c->x) / dz, r = (float)CX + FOCAL * (x + hw - c->x) / dz;
-    float t = (float)HOR + FOCAL * (c->h - (y0 + (float)(h - 2) * RUNNER_U)) / dz, b = (float)HOR + FOCAL * (c->h - (y0 - 2.0f * RUNNER_U)) / dz;
+    float t = (float)HOR + FOCAL * (c->h - (y0 + (float)(h - 2) * unit)) / dz, b = (float)HOR + FOCAL * (c->h - (y0 - 2.0f * unit)) / dz;
     int xa = (int)floorf(l), xb = (int)ceilf(r), ya = (int)floorf(t), yb = (int)ceilf(b);
     if (xa < 0) xa = 0;
     if (xb > PANE_W) xb = PANE_W;
@@ -1147,7 +1153,7 @@ static void runner_sprite(canvas_t *cv, const cam_t *c, const runner_t *r, int w
     else if (scared) pose = fx < r->x ? RP_LOOK_L : RP_LOOK;                    /* 초파리가 있는 쪽으로 고개를 돌린다 */
     else if (r->lane != r->from_lane && tick_no - r->lane_at <= lane_ticks) pose = r->lane < r->from_lane ? RP_LEAN_L : RP_LEAN;
     else pose = RP_RUN + (tick_no / 2 + who) % 4;
-    blit_sprite(cv, c, (who % 3) * 10 + pose, flip, hurt && (tick_no / 2) % 2, x, y0, dz);
+    blit_sprite_u(cv, c, spr_runner, RUNNER_U, (who % 3) * 10 + pose, flip, hurt && (tick_no / 2) % 2, x, y0, dz);
 }
 
 static void puff(canvas_t *cv, const cam_t *c, float x, float y, float dz, float s, color_t col)
@@ -1326,6 +1332,10 @@ static void draw_fly_body(canvas_t *cv, const cam_t *c, float x, float z, float 
     float dz = z - c->z;
     if (dz < 0.6f || dz > VIEW_FAR) return;
     box(cv, c, x - 0.55f, x + 0.55f, -0.02f, 0.02f, dz, C_BLACK);                /* 그림자 */
+    if (flook) {                                             /* 시안: 2페이즈의 초파리와 같은 생김새의 뒷모습 그림(장 0~2 날갯짓, 3 접음) */
+        blit_sprite_u(cv, c, spr_chaser, CHASER_U, wing == WING_FOLD ? 3 : wing, 0, 0, x, lift - 0.06f, dz);
+        return;
+    }
     static const float TIP[3][2] = { { 1.45f, 1.75f }, { 0.95f, 1.22f }, { 0.48f, 0.76f } };   /* 날개 끝의 높이(위, 가운데, 아래) */
     if (wing != WING_FOLD)
         for (int s = -1; s <= 1; s += 2)
@@ -1429,6 +1439,12 @@ static void draw_fly_riding(canvas_t *cv, const cam_t *c, float x, float z, floa
 {
     float dz = z - c->z, hz = z + 0.45f - c->z;
     if (dz < 0.6f || dz > VIEW_FAR) return;
+    if (flook) {                                             /* 시안: 그림에 머리와 다리가 있다. 내려앉으면 접은 장, 끄덕이면 고개 숙인 장 */
+        static const int SLOWF[4] = { WING_UP, WING_MID, WING_DOWN, WING_MID };
+        box(cv, c, x - 0.55f, x + 0.55f, -0.02f, 0.02f, dz, C_BLACK);
+        blit_sprite_u(cv, c, spr_chaser, CHASER_U, landed ? (nod > 0.0f ? 4 : 3) : SLOWF[(tick_no / 2) % 4], 0, 0, x, landed ? 0.0f : lift - 0.06f, dz);
+        return;
+    }
     box(cv, c, x - 0.34f, x + 0.34f, lift + 1.0f - nod, lift + 1.42f - nod, hz, C_FLY_BODY);    /* 머리(몸 위로 조금 보인다) */
     box(cv, c, x - 0.42f, x - 0.30f, lift + 1.1f - nod, lift + 1.34f - nod, hz, C_FLY_EYE);     /* 겹눈의 뒤 가장자리 */
     box(cv, c, x + 0.30f, x + 0.42f, lift + 1.1f - nod, lift + 1.34f - nod, hz, C_FLY_EYE);
