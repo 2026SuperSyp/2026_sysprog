@@ -150,6 +150,71 @@ int boss_view_lose_rise(int ms)
     return (int)lroundf(1000.0f * q * q * q);
 }
 
+/* 휘두름의 열쇠 자세: -2틱부터 한 틱에 하나(머리의 가운데 x, y, 기울기, 크기). -2틱은 곡선의 처음 방향만 정한다.
+ * -1 젖힘(오른쪽 위, 머리가 오른쪽으로 젖혀짐) → 0 때림(조준 표시 바로 아래) → 1, 2 왼쪽 아래로 빠져나가며 느려짐 →
+ * 3~5 화면 아래로 내려가 오른쪽으로 → 6 올라옴 → 7 제자리. 크게 휘두르는 동안은 팔을 뻗어 채가 크게 보인다 */
+#define SWING_REST 78.2f, 76.1f, 0.42f, 1.0f
+static const float SWING_KEY[][4] = {
+    { 300.0f, 60.0f, -0.50f, 1.45f },
+    { 185.0f, 28.0f, -0.15f, 1.45f },
+    { 0.0f, 38.0f, 0.35f, 1.45f },
+    { -125.0f, 80.0f, 0.85f, 1.35f },
+    { -162.0f, 102.0f, 1.05f, 1.25f },
+    { -150.0f, 128.0f, 0.95f, 1.15f },
+    { -70.0f, 142.0f, 0.60f, 1.05f },
+    { 10.0f, 134.0f, 0.42f, 1.0f },
+    { 62.0f, 104.0f, 0.42f, 1.0f },
+    { SWING_REST },
+    { SWING_REST },
+};
+#define SWING_FIRST (-2)
+#define SWING_KEYS  ((int)(sizeof SWING_KEY / sizeof SWING_KEY[0]))
+
+void boss_view_swing_pose(float t, boss_swing_pose_t *o)
+{
+    static const boss_swing_pose_t rest = { SWING_REST };
+    if (t >= (float)BOSS_SWING_TICKS) { *o = rest; return; }
+    if (t < -1.0f) t = -1.0f;
+    /* 열쇠 자세 사이를 매끈한 곡선(Catmull-Rom)으로 잇는다 */
+    float f = t - (float)SWING_FIRST;
+    int i = (int)floorf(f);
+    if (i > SWING_KEYS - 3) i = SWING_KEYS - 3;
+    float u = f - (float)i, u2 = u * u, u3 = u2 * u, v[4];
+    for (int q = 0; q < 4; q++) {
+        float p0 = SWING_KEY[i - 1][q], p1 = SWING_KEY[i][q], p2 = SWING_KEY[i + 1][q], p3 = SWING_KEY[i + 2][q];
+        v[q] = 0.5f * (2.0f * p1 + (p2 - p0) * u + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * u2 + (3.0f * p1 - p0 - 3.0f * p2 + p3) * u3);
+    }
+    *o = (boss_swing_pose_t){ v[0], v[1], v[2], v[3] };
+}
+
+void boss_view_swing(int k, boss_swing_t *o)
+{
+    memset(o, 0, sizeof *o);
+    boss_view_swing_pose(k < 0 ? (float)BOSS_SWING_TICKS : (float)k, &o->at);
+    /* 빨리 지나가는 틱에는 지나온 자리에 머리의 잔상을 둘 남긴다(멀수록 옅다) */
+    static const float back[2] = { 0.67f, 0.33f }, alpha0[2] = { 0.20f, 0.36f }, alpha1[2] = { 0.13f, 0.24f };
+    if (k == 0 || k == 1) {
+        o->n_ghost = 2;
+        for (int g = 0; g < 2; g++) {
+            boss_view_swing_pose((float)k - back[g], &o->ghost[g]);
+            o->ghost_a[g] = k == 0 ? alpha0[g] : alpha1[g];
+        }
+    }
+}
+
+void boss_view_swing_hand(const boss_swing_pose_t *p, float *x, float *y)
+{
+    *x = p->x + sinf(p->th) * BOSS_SWING_REACH * p->k;
+    *y = p->y + cosf(p->th) * BOSS_SWING_REACH * p->k;
+}
+
+int boss_view_swing_tick(const boss_snap_t *b, int i, const boss_cfg_t *c)
+{
+    if (i < 0 || i >= BOSS_PLAYERS || !b->p[i].alive || b->p[i].item != BOSS_SWATTER || b->p[i].cool == 0) return -1;
+    int cd = c ? c->swat_cooldown : 8, k = cd - (int)b->p[i].cool;
+    return k < 0 ? 0 : k;
+}
+
 int boss_view_eye(const boss_snap_t *b, const boss_view_t *v)
 {
     int n = b->n_players < BOSS_PLAYERS ? b->n_players : BOSS_PLAYERS, watch;
@@ -453,17 +518,29 @@ static void draw_things(canvas_t *c, const boss_snap_t *b, int eye, float px, fl
 }
 
 /* ---- 손에 든 무기, 작은 지도 ---------------------------------------------------------- */
-static void draw_weapon(canvas_t *c, const boss_snap_t *b, int me)
+static void draw_weapon(canvas_t *c, const boss_snap_t *b, const boss_view_t *v, int me)
 {
     const int k = BIG;
     int item = b->p[me].item, used = b->p[me].cool >= 6;         /* 방금 썼다 */
     int bx = VW / 2 + 50 * k, by = VY + VH - (used ? 44 : 30) * k;
     if (item == BOSS_SWATTER) {
         /* 파리채(HD 화면과 같은 색): 빨간 머리는 끝 쪽이 넓고 모서리가 둥글며, 테두리 안쪽에 구멍이 촘촘해서 뒤가 비친다.
-         * 그 밑에 두 갈래의 목, 가는 연두색 자루, 가로 홈이 있는 굵은 손잡이. 화면 밖으로 나가는 곳은 그리지 않는다 */
+         * 그 밑에 두 갈래의 목, 가는 연두색 자루, 가로 홈이 있는 굵은 손잡이. 화면 밖으로 나가는 곳은 그리지 않는다.
+         * 휘두르면 HD 화면과 같은 시간표(boss_view_swing)로 오른쪽에서 왼쪽으로 지나간다: 머리가 가로로 옮겨 간 만큼
+         * 옮기고(0틱에 조준 표시), 자루가 기운 만큼 줄마다 옆으로 민다(머리의 가운데 줄이 축). 왼쪽 아래에는 늘 키 안내가
+         * 있으므로 휘두르는 틱(0~2)에는 머리를 그 위로 올리고, 그 뒤로는 내려갔다가 제자리로 올라온다 */
+        boss_swing_t sw, rest;
+        int st = boss_view_swing_tick(b, me, v->cfg);
+        boss_view_swing(st, &sw);
+        boss_view_swing(-1, &rest);
+        float f = 60.0f * (float)k / rest.at.x, lean = tanf(sw.at.th - rest.at.th);
+        int hx = VW / 2 + 60 * k + (int)lroundf((sw.at.x - rest.at.x) * f);
+        bx = (hx < 12 * k ? 12 * k : hx) - 10 * k;
+        by = VY + VH - 30 * k + (st >= 0 && st <= 2 ? -26 * k : (int)lroundf((sw.at.y - rest.at.y) * 0.4f * (float)k));
         for (int y = 0; y < 40 * k; y++)
-            for (int x = 0; x < 20 * k; x++) {
-                int gy = y / k, gx = x / k, dx = gx - 10, ax = dx < 0 ? -dx - 1 : dx;   /* 가운데에서 몇째 칸 */
+            for (int x0 = 0; x0 < 20 * k; x0++) {
+                int x = x0 + (int)lroundf((float)(y - 9 * k) * lean);
+                int gy = y / k, gx = x0 / k, dx = gx - 10, ax = dx < 0 ? -dx - 1 : dx;   /* 가운데에서 몇째 칸 */
                 color_t col = C_NONE;
                 if (gy < 18) {                                   /* 머리: 반너비가 끝 10칸, 밑 8칸. 네 귀는 깎는다 */
                     int half = 10 - gy * 3 / 18;
@@ -807,7 +884,7 @@ static void draw_overlay(canvas_t *c, const boss_snap_t *b, const boss_view_t *v
         /* 가운데 표시. 방금 맞혔으면 빨갛고, 살금살금이 켜져 있으면 하늘색이다 */
         const int a = 3 * BIG, cx = VW / 2, cy = VY + VH / 2;
         color_t col = v->hit_ms >= 0 && v->hit_ms < 250 ? C_RED : (b->p[eye].sneak ? C_CYAN : C_WHITE);
-        draw_weapon(c, b, eye);
+        draw_weapon(c, b, v, eye);
         ui_rect(c, cx - a, cy, 2 * a + BIG, BIG, col);
         ui_rect(c, cx, cy - a, BIG, 2 * a + BIG, col);
     }

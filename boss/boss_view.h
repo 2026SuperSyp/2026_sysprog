@@ -83,6 +83,28 @@ int boss_view_eye(const boss_snap_t *b, const boss_view_t *v);
 #define BOSS_LOSE_SETTLE 1000
 int boss_view_lose_rise(int ms);
 
+/* 파리채 휘두름: 화면 오른쪽에서 왼쪽으로 크게 가로지르는 한 번. 1인칭(손의 파리채), 다른 참가자가 쥔 것, 글자 화면이
+ * 같은 시간표를 쓴다. 서버는 휘두르는 키를 받은 그 틱에 맞힘을 정하고, 그 틱의 상태에 맞힘(빗나감) 사건과 cool =
+ * swat_cooldown이 같이 온다. 그래서 그 틱을 0틱("때리는 순간")으로 두고 머리가 조준 표시 바로 아래를 지나게 한다.
+ * 그 앞의 젖힌 자세(-1틱, 오른쪽 위)는 0틱 그림에 잔상으로 남는다. 1~2틱에 왼쪽 아래로 빠져나가며 느려지고(처음이
+ * 빠르고 끝이 느리다), 그 뒤 화면 아래로 내려갔다가 오른쪽 아래의 제자리로 올라온다(조준 표시와 초파리를 다시 가리지
+ * 않게). 자리는 화면 너비를 480으로 나눈 단위(G)로 조준 표시(화면 가운데)에서 잰다. 오른쪽과 아래가 +이고, 화면은
+ * 가로 -240~240, 세로 -134~134다 */
+#define BOSS_SWING_TICKS 7               /* 0틱부터 이 틱에 제자리다. swat_cooldown(8틱) 안이라 연달아 휘둘러도 이어진다 */
+#define BOSS_SWING_REACH 76.0f           /* 크기 1에서 머리의 가운데부터 손잡이 끝까지(G) */
+typedef struct { float x, y, th, k; } boss_swing_pose_t;   /* 머리의 가운데, 자루의 기울기(머리가 왼쪽으로 +, 라디안), 크기 */
+typedef struct {
+    boss_swing_pose_t at;
+    int n_ghost;                         /* 잔상(같은 머리를 옅게). 빨리 지나가는 틱에만 있다 */
+    boss_swing_pose_t ghost[2];
+    float ghost_a[2];                    /* 잔상의 진하기(0~1) */
+} boss_swing_t;
+void boss_view_swing_pose(float t, boss_swing_pose_t *o);    /* t: 0틱부터 지난 틱(소수). -1이 젖힌 자세 */
+void boss_view_swing(int k, boss_swing_t *o);                /* k틱째의 그림. k가 음수이거나 끝났으면 제자리 */
+void boss_view_swing_hand(const boss_swing_pose_t *p, float *x, float *y);    /* 손잡이 끝의 자리 */
+/* i번 참가자가 파리채를 휘두른 지 몇 틱째인가(상태의 cool로 센다). 휘두르는 중이 아니면 -1. c가 NULL이면 기본값 */
+int boss_view_swing_tick(const boss_snap_t *b, int i, const boss_cfg_t *c);
+
 /* full은 240x134이거나 그것을 배율 N으로 키운 크기(240N x 134N)다. 키운 화면이면 3D는 그 크기에 맞춰
  * 촘촘하게 그리고, 글자와 상태 줄은 화면에 비해 작게 그려서 3D 화면이 넓어진다. */
 void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v);

@@ -7,7 +7,9 @@
  *   - 모두 쓰러졌을 때 볼 눈: 내가 참가자였으면 내 눈, 관전자면 마지막에 쓰러진 사람의 눈
  *   - 졌을 때의 큰 글자: 처음 잠깐은 화면만 어두워지고, 그 뒤 위에서 내려와 제자리에 앉는다(빨리 내려오다 천천히,
  *     되튀지 않는다). 앉은 뒤에는 그림이 바뀌지 않는다(시간 초과와 모두 쓰러짐 둘 다)
- *   - 보스전에 들어갈 때의 넘김: 단계마다 화면이 가운데로 줄어들고 끝에는 다 검다. 바깥은 검고 가운데는 원래 그림이다 */
+ *   - 보스전에 들어갈 때의 넘김: 단계마다 화면이 가운데로 줄어들고 끝에는 다 검다. 바깥은 검고 가운데는 원래 그림이다
+ *   - 파리채 휘두름: 오른쪽 위에서 시작해 왼쪽으로만 가며 왼쪽 아래를 지난 뒤 제자리로 돌아온다. 가운데를 지나는 틱은
+ *     서버가 맞힘을 정해 보내는 틱(0틱) 하나이고, 전체가 쿨다운 안이며, 손잡이 끝은 화면 밖에 있다 */
 #include "boss/boss_view.h"
 #include "ui/fx_wipe.h"
 #include "ui/hd.h"
@@ -249,6 +251,98 @@ static void shrink(void)
     canvas_free(c);
 }
 
+static int same_pose(const boss_swing_pose_t *a, const boss_swing_pose_t *b)
+{
+    return fabsf(a->x - b->x) < 1e-3f && fabsf(a->y - b->y) < 1e-3f && fabsf(a->th - b->th) < 1e-4f && fabsf(a->k - b->k) < 1e-4f;
+}
+
+static void swing(void)
+{
+    boss_swing_t s;
+    boss_swing_pose_t rest, up, p;
+    boss_cfg_default(&C);
+    T_CHECK(BOSS_SWING_TICKS <= C.swat_cooldown);                 /* 다음 휘두름 전에 제자리에 온다 */
+    boss_view_swing(-1, &s);
+    rest = s.at;
+    T_EQ_INT(s.n_ghost, 0);
+    T_CHECK(rest.x > 40.0f && rest.y > 40.0f);                    /* 가만히: 오른쪽 아래 */
+
+    boss_view_swing_pose(-1.0f, &up);                             /* 젖힌 자세: 오른쪽 위 */
+    T_CHECK(up.x > 120.0f && up.y < rest.y);
+    /* 휘두르는 동안(-1~2틱) 머리는 왼쪽으로만 가고 기울기도 한쪽으로만 돈다. 끝은 왼쪽 아래 */
+    float px = 1e9f, pth = -1e9f;
+    for (int n = 0; n <= 30; n++) {
+        boss_view_swing_pose(-1.0f + (float)n * 0.1f, &p);
+        T_CHECK(p.x < px);
+        T_CHECK(p.th > pth);
+        px = p.x;
+        pth = p.th;
+    }
+    boss_view_swing_pose(2.0f, &p);
+    T_CHECK(p.x < -120.0f && p.y > up.y);
+    /* 처음이 빠르고 끝이 느리다 */
+    boss_swing_pose_t a, b;
+    boss_view_swing_pose(0.0f, &a);
+    boss_view_swing_pose(1.0f, &b);
+    T_CHECK(up.x - a.x > a.x - b.x && a.x - b.x > b.x - p.x);
+
+    /* 가운데(조준 표시)를 지나는 틱은 0틱이고, 머리가 조준 표시 둘레에 있는 틱은 그것 하나다 */
+    boss_view_swing(0, &s);
+    T_CHECK(fabsf(s.at.x) < 8.0f);
+    int center = 0;
+    for (int k = 0; k <= BOSS_SWING_TICKS + 1; k++) {
+        boss_view_swing(k, &s);
+        center += fabsf(s.at.x) < 48.0f && s.at.y < 80.0f;
+    }
+    T_EQ_INT(center, 1);
+    /* 잔상: 빨리 지나가는 0틱에 있고 지나온 쪽(오른쪽)에 남는다. 느려진 뒤로는 없다 */
+    boss_view_swing(0, &s);
+    T_CHECK(s.n_ghost >= 1 && s.n_ghost <= 2);
+    for (int g = 0; g < s.n_ghost; g++) T_CHECK(s.ghost[g].x > s.at.x && s.ghost_a[g] > 0.0f && s.ghost_a[g] < 0.6f);
+    for (int k = 2; k <= BOSS_SWING_TICKS; k++) {
+        boss_view_swing(k, &s);
+        T_EQ_INT(s.n_ghost, 0);
+    }
+    /* 끝나면 제자리로 돌아와 그대로다 */
+    for (int k = BOSS_SWING_TICKS; k <= C.swat_cooldown + 2; k++) {
+        boss_view_swing(k, &s);
+        T_CHECK(same_pose(&s.at, &rest));
+    }
+    /* 손잡이 끝은 늘 화면 밖(아래나 옆)이다: 허공에 뜨지 않는다 */
+    for (int n = 0; n <= 180; n++) {
+        float hx, hy;
+        boss_view_swing_pose(-1.0f + (float)n * 0.05f, &p);
+        boss_view_swing_hand(&p, &hx, &hy);
+        T_CHECK(hy >= 134.0f || fabsf(hx) >= 240.0f);
+    }
+
+    /* 서버와 맞춤: 휘두른 틱의 상태에 맞힘(빗나감) 사건과 함께 0틱이 오고, 그 뒤로 한 틱에 하나씩 센다 */
+    boss_snap_t sn;
+    float rate[BRAIN_GROUP_COUNT];
+    memset(rate, 0, sizeof rate);
+    fresh(&sn, 1);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C), -1);
+    boss_input(&S, 0, SK_ACT);
+    boss_tick(&S, rate);
+    boss_snapshot(&S, &sn);
+    int ev = 0;
+    for (int e = 0; e < sn.n_ev; e++)
+        ev += sn.ev[e].who == 0 && (sn.ev[e].kind == BOSS_EV_SWAT_HIT || sn.ev[e].kind == BOSS_EV_SWAT_MISS);
+    T_EQ_INT(ev, 1);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C), 0);
+    for (int k = 1; k < C.swat_cooldown; k++) {
+        boss_tick(&S, rate);
+        boss_snapshot(&S, &sn);
+        T_EQ_INT(boss_view_swing_tick(&sn, 0, &C), k);
+    }
+    boss_tick(&S, rate);
+    boss_snapshot(&S, &sn);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C), -1);
+    sn.p[0].cool = (uint8_t)C.swat_cooldown;                     /* 다른 무기를 쥐었으면 휘두르지 않는다 */
+    sn.p[0].item = BOSS_SPRAY;
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C), -1);
+}
+
 int main(void)
 {
     charge();
@@ -258,5 +352,6 @@ int main(void)
     eye();
     lose_drop();
     shrink();
+    swing();
     T_DONE();
 }

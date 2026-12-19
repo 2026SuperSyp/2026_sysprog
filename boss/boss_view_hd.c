@@ -1745,7 +1745,7 @@ static void man_post(const void *ctx, int x, int y, acc_t *o)
     if (f->blink) { o->r *= 0.35f; o->g *= 0.35f; o->b *= 0.35f; o->a *= 0.35f; }     /* 맞았다: 반쯤 비친다 */
 }
 
-static void draw_player(image_t *im, const boss_snap_t *b, const thing_t *t, float eye_x, float eye_y)
+static void draw_player(image_t *im, const boss_snap_t *b, const boss_cfg_t *cfg, const thing_t *t, float eye_x, float eye_y)
 {
     static rmodel_t model;
     float scale = UNIT / t->depth, cx = (float)VW * 0.5f * (1.0f + t->side / t->depth), fy = MID + EZ * scale;
@@ -1801,7 +1801,21 @@ static void draw_player(image_t *im, const boss_snap_t *b, const thing_t *t, flo
     const float shl[3] = { 0.0f, -0.16f, 0.45f * k }, shr[3] = { 0.0f, 0.16f, 0.45f * k };
     const float hl[3] = { 0.07f * sw, -0.225f, 0.27f * k };
     float hr[3] = { 0.02f, 0.245f, 0.34f * k };
-    if (swing) { hr[0] = 0.24f; hr[1] = 0.16f; hr[2] = 0.42f * k; }
+    /* 파리채를 휘두르면 1인칭과 같은 시간표로 그 사람의 오른쪽에서 왼쪽으로 가로로 크게 돈다. 자세의 가로 자리를 채가
+     * 가리키는 방향(오른쪽 +)으로, 높이를 채의 들린 정도로 옮긴다. sw_w는 휘두르는 자세의 몫이다(되돌아오며 0이 된다) */
+    float sw_up[3] = { 0.0f, 0.0f, 1.0f }, sw_w = 0.0f;
+    int sk = item == BOSS_SWATTER ? boss_view_swing_tick(b, i, cfg) : -1;
+    if (sk >= 0 && sk < BOSS_SWING_TICKS) {
+        boss_swing_pose_t sp;
+        boss_view_swing_pose((float)sk, &sp);
+        float yaw = 1.6f * maxf(-1.0f, minf(1.0f, sp.x / 185.0f)), el = 0.55f - 0.0075f * sp.y;
+        sw_w = 1.0f - smooth(2.5f, 6.0f, (float)sk);
+        sw_up[0] = cosf(el) * cosf(yaw); sw_up[1] = cosf(el) * sinf(yaw); sw_up[2] = sinf(el);
+        float ya = 0.8f * yaw, ea = 0.6f * el - 0.1f, arm[3] = { shr[0] + 0.26f * cosf(ea) * cosf(ya), shr[1] + 0.26f * cosf(ea) * sinf(ya), shr[2] + 0.26f * sinf(ea) };
+        for (int q = 0; q < 3; q++) hr[q] += (arm[q] - hr[q]) * sw_w;
+    } else if (swing && item != BOSS_SWATTER) {
+        hr[0] = 0.24f; hr[1] = 0.16f; hr[2] = 0.42f * k;
+    }
     rm_cap(m, PM_LIMB, -1, 0, shl, hl, 0.05f);
     rm_cap(m, PM_LIMB, 1, 0, shr, hr, 0.05f);
     r[0] = r[1] = r[2] = 0.058f;
@@ -1809,12 +1823,13 @@ static void draw_player(image_t *im, const boss_snap_t *b, const thing_t *t, flo
     rm_ell0(m, PM_HAND, 1, 0, hr, r);
     if (item == BOSS_SWATTER) {                      /* 파리채: 어깨에 메듯 뒤로 기울여 쥐어서, 옆에서 볼 때 얼굴을 가리지 않는다 */
         float up_[3] = { -0.50f, 0.22f, 0.84f };
-        if (swing) { up_[0] = 0.9f; up_[1] = -0.05f; up_[2] = 0.45f; }
         float l = sqrtf(dot3(up_, up_));
+        for (int q = 0; q < 3; q++) up_[q] = up_[q] / l + (sw_up[q] - up_[q] / l) * sw_w;
+        l = sqrtf(dot3(up_, up_));
         for (int q = 0; q < 3; q++) up_[q] /= l;
-        /* 머리는 앞쪽으로 40도 돌려 세워서 앞에서도 옆에서도 보인다 */
-        float e2[3] = { 0.55f, 0.84f, 0.0f };
-        if (swing) { e2[0] = 0.0f; e2[1] = 1.0f; }
+        /* 머리는 앞쪽으로 40도 돌려 세워서 앞에서도 옆에서도 보인다. 휘두를 때는 넓은 면이 가는 쪽을 보게 세운다
+         * (오른쪽이나 왼쪽으로 뻗은 순간에는 앞에서 넓은 면이 보인다) */
+        float e2[3] = { 0.55f * (1.0f - sw_w), 0.84f * (1.0f - sw_w), sw_w };
         float dd = dot3(e2, up_);
         for (int q = 0; q < 3; q++) e2[q] -= up_[q] * dd;
         l = sqrtf(dot3(e2, e2));
@@ -1933,7 +1948,7 @@ static void draw_things(image_t *im, const boss_snap_t *b, const boss_view_t *v,
     for (int i = 0; i < n; i++) {
         if (list[i].depth < 0.2f) continue;          /* 등 뒤에 있다 */
         if (list[i].kind == 0) draw_fly(im, b, v, &list[i], px, py);
-        else if (list[i].kind == 1) draw_player(im, b, &list[i], px, py);
+        else if (list[i].kind == 1) draw_player(im, b, v->cfg, &list[i], px, py);
         else if (list[i].kind == 2) draw_trap(im, &list[i]);
         else draw_bait(im, b, &list[i]);
     }
@@ -1961,18 +1976,19 @@ static int tilt_span(float dy, float ax, float ay, float bx, float by, float s0,
 
 /* 1인칭의 파리채: 흔한 플라스틱 파리채. 빨간 머리(둥근 모서리의 사다리꼴, 구멍이 촘촘하고 테두리는 막혔다), 연두색의 가늘고
  * 긴 자루(머리 밑에서 두 갈래로 갈라져 머리를 잡는다), 가로 홈이 촘촘한 굵은 손잡이와 그 끝의 걸이 구멍.
- * (ox, oy)는 머리의 밑 가운데, th는 자루가 기운 각도(머리가 왼쪽으로), hl은
- * 머리의 길이, rt는 머리 끝의 반너비, sl은 머리 밑에서 손잡이까지, gl은 손잡이의 길이다(픽셀).
+ * (ox, oy)는 머리의 밑 가운데, th는 자루가 기운 각도(머리가 왼쪽으로), scale은 크기(1이면 머리의 길이 48G, 끝의 반너비 26G,
+ * 머리 밑에서 손잡이까지 18G, 손잡이 34G)다. alpha는 진하기, head_only가 1이면 머리만 그린다(휘두를 때의 잔상).
  * 한 번 훑으며 픽셀마다 자루 쪽 좌표 (s, u)를 구해 거리로 칠하고 무늬는 좌표로 정한다(덩어리를 늘리지 않는다).
  * 손에 든 그림이라 방의 조명을 받지 않는다. 색을 밝게 두어 어두운 방에서도 빨강과 연두가 또렷하고, 구멍으로 뒤가 비친다 */
-static void fp_swatter(image_t *im, float ox, float oy, float th, float hl, float rt, float sl, float gl)
+static void fp_swatter(image_t *im, float ox, float oy, float th, float scale, float alpha, int head_only)
 {
     static const col_t red = { 226, 40, 34 }, red_rim = { 248, 92, 72 }, red_ink = { 118, 12, 14 };
     static const col_t green = { 126, 228, 74 }, green_dk = { 40, 124, 30 }, green_hi = { 222, 255, 196 };
+    const float g = G * scale, hl = 48.0f * g, rt = 26.0f * g, sl = 18.0f * g, gl = 34.0f * g;
     const float ax = -sinf(th), ay = -cosf(th), bx = cosf(th), by = -sinf(th);    /* 자루를 따라 머리 쪽, 그에 수직인 오른쪽 */
     const float rb = rt * SWAT_BOT, rad = rt * SWAT_RAD, he = hl * 0.5f;
-    const float rs = 1.7f * G, rg = 2.9f * G, rf = 1.1f * G, fk = 7.5f * G, pitch = 2.3f * G, rim_w = 2.6f * G;
-    const float end = -(sl + gl), hang = end + 1.4f * rg;      /* 손잡이의 끝, 걸이 구멍의 가운데 */
+    const float rs = 1.7f * g, rg = 2.9f * g, rf = 1.1f * g, fk = 7.5f * g, pitch = 2.3f * g, rim_w = 2.6f * g;
+    const float end = head_only ? 0.0f : -(sl + gl), hang = end + 1.4f * rg;      /* 손잡이의 끝, 걸이 구멍의 가운데 */
     float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
     for (int k = 0; k < 6; k++) {                    /* 그리는 네모: 머리의 네 귀와 손잡이의 끝 */
         float s = k < 2 ? hl : (k < 4 ? 0.0f : end - rg), u = ((k & 1) ? 1.0f : -1.0f) * (k < 4 ? rt : rg);
@@ -1986,20 +2002,20 @@ static void fp_swatter(image_t *im, float ox, float oy, float th, float hl, floa
         /* 이 줄에서 머리와 자루를 덮는 기울인 네모 둘에 드는 곳만 본다(둘러싼 네모를 다 훑지 않는다) */
         float dy = (float)y + 0.5f - oy, ha, hb, ga, gb;
         int on_h = tilt_span(dy, ax, ay, bx, by, -1.0f, hl + 1.0f, -rt - 1.0f, rt + 1.0f, &ha, &hb);
-        int on_g = tilt_span(dy, ax, ay, bx, by, end - rg - 1.0f, rim_w + 1.0f, -wg, wg, &ga, &gb);
+        int on_g = !head_only && tilt_span(dy, ax, ay, bx, by, end - rg - 1.0f, rim_w + 1.0f, -wg, wg, &ga, &gb);
         if (!on_h && !on_g) continue;
         float lo = on_h ? (on_g ? minf(ha, ga) : ha) : ga, hi = on_h ? (on_g ? maxf(hb, gb) : hb) : gb;
         int xa = (int)maxf(floorf(ox + lo), (float)ix0), xb = (int)minf(ceilf(ox + hi) + 1.0f, (float)ix1);
         for (int x = xa; x < xb; x++) {
             float dx = (float)x + 0.5f - ox, s = dx * ax + dy * ay, u = dx * bx + dy * by;
             /* 연두: 자루와 손잡이는 한 막대(손잡이 쪽이 굵다), 목의 두 갈래 */
-            if (s < rim_w + 1.0f && fabsf(u) < wg) {
+            if (!head_only && s < rim_w + 1.0f && fabsf(u) < wg) {
                 float sc = s < end ? end : (s > -fk ? -fk : s), groove = 0.0f;
-                if (sc < -sl - 3.0f * G && sc > hang + rg) {
+                if (sc < -sl - 3.0f * g && sc > hang + rg) {
                     float ph = (s + sl) / pitch;
                     groove = clamp01(0.5f + (0.22f - fabsf(ph - floorf(ph) - 0.5f)) * pitch);
                 }
-                float r = rs + (rg - rs) * smooth(-sl, -sl - 3.0f * G, sc) - 0.35f * G * groove;
+                float r = rs + (rg - rs) * smooth(-sl, -sl - 3.0f * g, sc) - 0.35f * g * groove;
                 float d = sqrtf(u * u + (s - sc) * (s - sc)), dg = d - r, lat = u / r;
                 if (s > -fk - rf - 1.0f)
                     for (int k = -1; k <= 1; k += 2) {
@@ -2007,38 +2023,53 @@ static void fp_swatter(image_t *im, float ox, float oy, float th, float hl, floa
                         if (df < dg) { dg = df; lat = 0.0f; }
                     }
                 float cg = clamp01(0.5f - dg);
-                if (s < hang + 2.0f * G) cg *= 1.0f - clamp01(0.5f + 0.95f * G - sqrtf(u * u + (s - hang) * (s - hang)));
+                if (s < hang + 2.0f * g) cg *= 1.0f - clamp01(0.5f + 0.95f * g - sqrtf(u * u + (s - hang) * (s - hang)));
                 if (cg > 0.0f) {
                     float l = clamp01(fabsf(lat)), sh = sqrtf(1.0f - 0.9f * l * l), e = (lat + 0.35f) / 0.22f;
                     e = maxf(0.0f, 1.0f - 0.5f * e * e);            /* 하이라이트: 가운데가 1인 좁은 띠 */
                     col_t c = cmix(green_dk, green, 0.3f + 0.7f * sh);
                     c = cmix(c, green_hi, 0.5f * e * e);
-                    px_mix(im, x, y, cmix(c, green_dk, groove * 0.75f), cg);
+                    px_mix(im, x, y, cmix(c, green_dk, groove * 0.75f), cg * alpha);
                 }
             }
             if (s < -1.0f) continue;
             /* 빨강: 머리. 테두리는 밝고 막혔으며, 그 안쪽에 가는 골이 있고, 안은 구멍이 촘촘하다 */
             float sd = swat_head_sd(u, s - he, rb, rt, he, rad), ch = clamp01(0.5f - sd);
             if (ch <= 0.0f) continue;
-            float rim = clamp01(0.5f + sd + rim_w), line = clamp01(0.5f + 0.45f * G - fabsf(sd + rim_w));
-            float hole = swat_hole(s, u, 2.5f * G, 0.8f * G, 1.0f) * (1.0f - rim);
+            float rim = clamp01(0.5f + sd + rim_w);
+            if (head_only) {                         /* 잔상: 구멍 무늬 없이 테두리만 밝은 옅은 머리(빨리 지나가 흐릿하다) */
+                px_mix(im, x, y, cmix(red, red_rim, rim * 0.8f), ch * (0.6f + 0.4f * rim) * alpha);
+                continue;
+            }
+            float line = clamp01(0.5f + 0.45f * g - fabsf(sd + rim_w));
+            float hole = swat_hole(s, u, 2.5f * g, 0.8f * g, 1.0f) * (1.0f - rim);
             col_t c = cmix(red, red_rim, rim * 0.6f);
-            c = cmix(c, red_ink, maxf(line * 0.55f, clamp01(0.5f + sd + 0.9f * G) * 0.5f));
+            c = cmix(c, red_ink, maxf(line * 0.55f, clamp01(0.5f + sd + 0.9f * g) * 0.5f));
             c = cmix(c, red_ink, hole * 0.6f);
-            px_mix(im, x, y, c, ch * (1.0f - 0.72f * hole));
+            px_mix(im, x, y, c, ch * (1.0f - 0.72f * hole) * alpha);
         }
     }
 }
 
+/* 휘두름의 한 자세(boss_view_swing_pose)로 파리채를 그린다. 자세의 자리는 머리의 가운데라서 머리의 밑으로 옮겨 넘긴다 */
+static void fp_swatter_at(image_t *im, const boss_swing_pose_t *p, float alpha, int head_only)
+{
+    float he = 24.0f * G * p->k, cx = (float)VW * 0.5f + p->x * G, cy = MID + p->y * G;
+    fp_swatter(im, cx + sinf(p->th) * he, cy + cosf(p->th) * he, p->th, p->k, alpha, head_only);
+}
+
 /* 무기는 3D 화면의 일부라서 크게 그린다. 자리는 화면 너비를 480으로 나눈 단위(G)로 적는다 */
-static void draw_weapon(image_t *im, const boss_snap_t *b, int me)
+static void draw_weapon(image_t *im, const boss_snap_t *b, const boss_view_t *v, int me)
 {
     int item = b->p[me].item, used = b->p[me].cool >= 6;         /* 방금 썼다 */
     float bx = (float)VW * 0.5f + 92.0f * G, by = (float)(VY + VH) + 2.0f * G;      /* 손이 있는 자리(화면 아래 오른쪽) */
     if (item == BOSS_SWATTER) {
-        /* 쥐고 있을 때는 오른쪽 아래에서 비스듬히 세우고, 휘두르면 앞으로 내밀어 머리가 크고 높아진다(조준 표시보다는 아래) */
-        if (used) fp_swatter(im, bx - 36.0f * G, by - 66.0f * G, 0.18f, 56.0f * G, 30.0f * G, 30.0f * G, 34.0f * G);
-        else      fp_swatter(im, bx - 4.0f * G, by - 38.0f * G, 0.42f, 48.0f * G, 26.0f * G, 18.0f * G, 34.0f * G);
+        /* 쥐고 있을 때는 오른쪽 아래에서 비스듬히 세운다. 휘두르면 오른쪽 위에서 조준 표시 바로 아래를 지나 왼쪽 아래로
+         * 크게 가로지르고(빨리 지나가는 틱에는 지나온 자리에 머리의 잔상), 화면 아래로 내려갔다가 제자리로 올라온다 */
+        boss_swing_t sw;
+        boss_view_swing(boss_view_swing_tick(b, me, v->cfg), &sw);
+        for (int g = 0; g < sw.n_ghost; g++) fp_swatter_at(im, &sw.ghost[g], sw.ghost_a[g], 1);
+        fp_swatter_at(im, &sw.at, 1.0f, 0);
     } else if (item == BOSS_SPRAY) {
         float x = bx - 22.0f * G, y = by - (used ? 62.0f : 54.0f) * G;
         hd_vgrad(im, x, y + 10.0f * G, 26.0f * G, 60.0f * G, 5.0f * G, hd_rgb(84, 212, 232), hd_rgb(36, 128, 160), 1.0f);
@@ -2374,7 +2405,7 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
         /* 가운데 표시. 방금 맞혔으면 빨갛고, 살금살금이 켜져 있으면 하늘색이다 */
         int hit = v->hit_ms >= 0 && v->hit_ms < 250;
         rgb_t c = hit ? hd_rgb(255, 80, 70) : (b->p[eye].sneak ? SKY : hd_rgb(255, 255, 255));
-        draw_weapon(im, b, eye);
+        draw_weapon(im, b, v, eye);
         for (int k = 0; k < 4; k++) {
             float ax = (float)((k == 0) - (k == 1)), ay = (float)((k == 2) - (k == 3));
             hd_line(im, mid_x + ax * 5.0f * U, MID + ay * 5.0f * U, mid_x + ax * 11.0f * U, MID + ay * 11.0f * U, 1.6f * U, c, 0.95f);
