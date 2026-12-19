@@ -14,6 +14,8 @@
  * 급류: 강의 한 구간(rapid_at부터 rapid_len)은 물살이 빠르다. 보트가 저절로 앞으로 흘러가서 초파리와 벌어지지만,
  * 한쪽 강둑으로도 밀린다(어느 쪽인지는 씨앗이 정한다). 밀리는 반대쪽 노를 한 번 더 저어야 강둑을 피한다.
  * 차례의 제한 시간도 짧아진다. 초파리는 날아오므로 물살을 타지 않는다.
+ * 시작: 초파리는 처음 fly_wait_ticks 동안 제자리에 있고 뇌에 자극도 주지 않는다. 처음 하는 사람이 할 일을 알아채기도
+ * 전에 잡히지 않게 하려는 것이다(아무도 젓지 않으면 전에는 2초 만에 잡혀 판이 끝났다).
  *
  *  - 놀라기: 차례에 W를 누르면 젓는 대신 노로 물을 뒤로 튀긴다(splash_ticks 동안 다가옴 자극). 뇌의 달아남 반응이
  *          켜지면 초파리가 뒤로 튄다. 왼쪽 노로 튀기면 왼쪽에서 다가오는 것이라 초파리는 오른쪽으로 꺾인다.
@@ -73,7 +75,7 @@ static int   n_rocks;
 static float stroke_power, stroke_turn, drag_keep, early_keep, wrong_keep, start_gap, gap_far;
 static float safe_base, safe_far, fly_miss_max;
 static float fly_speed, fly_turn, pursue_turn, see_level, center_band, rock_radius, rock_keep, bank_keep;
-static int   cooldown_ticks, wrong_gap_ticks, turn_limit_ticks;
+static int   cooldown_ticks, wrong_gap_ticks, turn_limit_ticks, fly_wait_ticks;
 static float contact_dist, sugar_level, feed_level, bitter_level, bitter_push;
 static float splash_range, splash_level, escape_push, escape_turn;
 static int   bitter_count, bitter_ticks, spit_ticks, splash_ticks, splash_cooldown, hop_cooldown;
@@ -115,6 +117,7 @@ void stage_start(const stage_ctx_t *ctx)
     wrong_gap_ticks  = (int)cfg_get("wrong_gap_ticks", 4.0f);
     turn_limit_ticks = (int)cfg_get("turn_limit_ticks", 24.0f);
     start_gap        = cfg_get("start_gap", 34.0f);
+    fly_wait_ticks   = (int)cfg_get("fly_wait_ticks", 60.0f);
     gap_far          = cfg_get("gap_far", 70.0f);
     safe_base        = cfg_get("safe_base", 80.0f);
     safe_far         = cfg_get("safe_far", 20.0f);
@@ -420,7 +423,7 @@ void stage_tick(double dt)
             }
         }
 
-        fly_think();
+        if (tick_no >= fly_wait_ticks) fly_think();   /* 처음 fly_wait_ticks 동안 초파리는 기다린다 */
     }
     tick_no++;
 }
