@@ -216,6 +216,12 @@ void snd_cue_beat(int tick, int v)
     if (tick < last_tick) last_v = 0;
     if (tick == last_tick) return;
     last_tick = tick;
+    if (v == 5) {                                            /* 추격: "멀어졌다!" 띵 한 번(세던 단계는 그대로 둔다) */
+        static int away_tick = -100;
+        if (tick - away_tick > 4) cue(SND_STAMP_GOOD, 0.0f, 0.7f, 0, 0);
+        away_tick = tick;
+        return;
+    }
     if (v != last_v && v >= 1 && v <= 4) {
         if (v == 4) cue(SND_COUNT, 0.0f, 0.85f, 12, 0);          /* 지금: 한 옥타브 높게 */
         else cue(SND_COUNT, 0.0f, 0.6f, 0, 0);                    /* 3, 2, 1: 같은 음 */
