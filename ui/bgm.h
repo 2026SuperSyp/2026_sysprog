@@ -1,9 +1,10 @@
 /* bgm.h : 배경 음악 (클라이언트 전용, ui/bgm.c)
  *
- * 녹음한 파일 없이 C 코드 안의 음표 표로 곡을 적고 효과음과 같은 방식(사각파, 삼각파, 잡음)으로 연주한다.
- * 연주기는 네 갈래(가락: 사각파, 화음이나 대선율: 다른 폭의 사각파나 삼각파, 베이스: 삼각파, 타악: 잡음과 낮은 사인)와
- * 세기를 올리면 더하는 한 겹(가락을 한 칸 늦게 한 옥타브 위로 따라가는 얇은 사각파와 16분 하이햇)을 박자에 맞춰 돌린다.
- * 곡은 끝나면 처음으로 돌아가 끊김 없이 이어진다. 가락은 모두 이 게임을 위해 지은 것이다.
+ * 녹음한 파일 없이 C 코드 안의 음표 표로 곡을 적고 칩 음원 방식(펄스파, 삼각파, 잡음)으로 연주한다.
+ * 연주기는 다섯 갈래(가락: 펄스 폭이 천천히 바뀌고 조금 어긋난 두 발진기, 반주: 화음을 분산화음이나 끊어 치기로,
+ * 베이스: 삼각파와 걸러낸 펄스, 타악: 잡음과 내려가는 사인, 대선율: 가락 아래의 둘째 줄)와 가락의 짧은 메아리,
+ * 세기를 올리면 더하는 한 겹(가락을 한 칸 늦게 한 옥타브 위로 따라가는 얇은 펄스와 16분 하이햇)을 박자에 맞춰 돌린다.
+ * 곡은 A, B 두 구간(구간 끝마다 필인)이고 끝나면 처음으로 돌아가 끊김 없이 이어진다. 가락은 모두 이 게임을 위해 지은 것이다.
  *
  * 스레드: 게임 쪽은 bgm_play로 "이 곡을 이렇게"를 원자 값 하나에 적기만 한다(막히지 않는다). 소리 스레드는 효과음을 섞은
  * 다음 bgm_add로 음악을 더한다. 곡이 바뀌면 0.12초에 걸쳐 줄이고 새 곡을 0.15초에 걸쳐 키운다. 같은 곡에서 바꿔 연주하기,
@@ -45,7 +46,7 @@ enum {
 /* 바꿔 연주하기 */
 enum {
     BGM_V_FULL = 0,    /* 그대로 */
-    BGM_V_SOFT,        /* 가락과 베이스만 조금 느리게(규칙 카드, 보스전 키 안내) */
+    BGM_V_SOFT,        /* 가락과 베이스 위주로 여리게, 0.95배 빠르기(규칙 카드) */
     BGM_V_PULSE,       /* 베이스와 화음만, 타악 없음(카운트다운: 3, 2, 1과 박자가 부딪치지 않게) */
     BGM_V_N
 };
@@ -106,24 +107,27 @@ bgm_info_t bgm_info(int track);
 const char *bgm_key_name(int key);
 /* 곡 표를 읽는다(처음 한 번). 표가 틀렸으면(마디의 칸 수가 박자와 다름, 모르는 음 이름) 그 곡과 까닭을 why에 적고 -1 */
 int bgm_load(char *why, int cap);
-/* 곡의 갈래(0 가락, 1 화음, 2 베이스, 3 타악)가 몇 칸이고 칸마다 무엇인지(검사용). 음이면 MIDI 번호(12 이상),
- * 0은 앞의 음을 잇기, 1은 쉼. 타악은 비트(1 킥, 2 스네어, 4 닫힌 하이햇, 8 열린 하이햇) */
+/* 곡의 갈래(BGM_L_*)가 몇 칸이고 칸마다 무엇인지(검사용). 음이면 MIDI 번호(12 이상), 0은 앞의 음을 잇기, 1은 쉼.
+ * 반주 갈래의 음은 화음의 밑음이다(화음의 꼴은 따로 적는다). 타악은 비트(BGM_D_*) */
 int bgm_lane(int track, int lane, const uint8_t **steps);
 float bgm_freq(int midi);                            /* MIDI 번호 -> Hz(69 = 라 = 440Hz) */
 
 /* ---- 연주기(소리 스레드가 하나를 쓰고 검사는 따로 만든다) ---- */
-#define BGM_LANES 4
+enum { BGM_L_LEAD, BGM_L_COMP, BGM_L_BASS, BGM_L_DRUM, BGM_L_COUNTER, BGM_LANES };
+enum { BGM_MIX_OCT = BGM_LANES, BGM_MIX_HATS, BGM_MIX_N };          /* 세기 1에서 더하는 두 겹 */
+enum { BGM_D_KICK = 1, BGM_D_SNARE = 2, BGM_D_HAT = 4, BGM_D_OPEN = 8, BGM_D_SOFT = 16, BGM_D_GHOST = 32, BGM_D_CRASH = 64 };
+#define BGM_ECHO 16384               /* 짧은 메아리의 길이 상한(표본, 0.37초) */
 typedef struct {
-    double ph, lfo;                  /* 위상(0~1), 떨림의 위상 */
+    double ph, ph2, lfo;             /* 위상(0~1), 조금 어긋난 둘째 발진기의 위상, 떨림의 위상 */
     float f;                         /* 지금 주파수 */
-    float env;                       /* 지금 음량 변화 값 */
+    float env, lp;                   /* 지금 음량 변화 값, 베이스의 거르개 */
     int age, gate;                   /* 음이 나온 뒤의 표본, 떼는 때(표본). gate가 0이면 떼었다 */
     int on;
 } bgm_voice_t;
 typedef struct {
-    float env;                       /* 타악 하나의 남은 음량 */
+    float env, amp;                  /* 타악 하나의 남은 음량 */
     double ph;
-    float f, lp;
+    float lp, lp2;
     int age;
 } bgm_drum_t;
 typedef struct {
@@ -133,10 +137,14 @@ typedef struct {
     int want;                        /* 바꾸려는 곡(줄이는 중이면 다 줄인 뒤 바꾼다) */
     double pos;                      /* 곡 안의 자리(칸, 소수) */
     int step;                        /* 지금 칸 */
-    float mix[BGM_LANES + 2], mix_to[BGM_LANES + 2];     /* 갈래마다의 음량. 4: 따라가는 가락, 5: 16분 하이햇 */
+    float mix[BGM_MIX_N], mix_to[BGM_MIX_N];         /* 갈래마다의 음량과 세기 1의 두 겹(BGM_MIX_OCT, BGM_MIX_HATS) */
     float tempo, tempo_to;
-    bgm_voice_t v[BGM_LANES + 1];    /* 3은 쓰지 않는다(타악은 d) */
-    bgm_drum_t d[4];                 /* 킥, 스네어, 닫힌 하이햇, 열린 하이햇 */
+    bgm_voice_t lead, cnt, bass, oct, comp[4];       /* 가락, 대선율, 베이스, 옥타브 위로 따라가는 가락, 반주(화음 4음까지) */
+    int chord[5], chord_n, arp;      /* 지금 반주 화음의 음들과 분산화음의 차례 */
+    bgm_drum_t d[5];                 /* 킥, 스네어, 닫힌 하이햇, 열린 하이햇, 심벌 */
+    float echo[BGM_ECHO];            /* 가락과 대선율의 짧은 메아리 */
+    int echo_i, echo_len;
+    double lfo;                      /* 펄스 폭을 천천히 바꾸는 떨림 */
     uint32_t rnd;
     uint64_t frames;                 /* 만든 표본 쌍(검사가 본다) */
 } bgm_t;
