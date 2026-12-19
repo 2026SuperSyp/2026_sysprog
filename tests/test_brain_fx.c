@@ -6,6 +6,8 @@
  *     붉은 덩어리 둘, 겹눈으로 가득 찬 1인칭 화면에서는 찾지 않는다
  *   - 발화 판정과 묶기: 값이 기준을 넘어선 틱이 발화이고, 이어지는 동안과 3틱 안에 다른 명령이 넘어선 것은 따로 치지 않는다.
  *     같은 틱을 다시 주면 아무것도 하지 않고, 틱이 되돌아가거나 라운드가 바뀌면 기록을 지운다. 건너뛴 틱은 앞 틱의 값으로 채운다
+ *   - 카운트다운(판의 길이가 0인 화면): 지난 판의 기록을 지우고 선과 받아 둔 뇌 지도의 발화를 그리지 않는다
+ *   - 행동의 원인 한 줄: 명령이 기준을 넘은 틱에 0.6초, 떠 있는 동안 다음 것은 기다리고 같은 행동은 1초에 한 번. 뉴런과 행동의 짝
  *   - 띠에 올릴 종류: 켜진 적 있는 것 가운데 최근에 많이 켜진 것, 감각은 둘까지(명령이 셋 이상이면 하나), 감각 다음 명령 */
 #include "ui/brain_fx.h"
 #include "brain.h"
@@ -215,6 +217,120 @@ static void bursts(void)
     T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 0);
 }
 
+/* 카운트다운(판의 길이를 아직 몰라 n_ticks가 0인 화면): 지난 판의 기록을 지우고, 선은 그리지 않는다.
+ * 전에는 둘째 판부터 카운트다운의 빈 초파리 칸에 지난 판의 선(초파리가 있던 자리까지)과 뇌 칸의 발화가 먼저 떴다 */
+static void countdown(void)
+{
+    brain_fx_reset();
+    memset(stim, 0, sizeof stim); memset(rate, 0, sizeof rate);
+    for (int t = 0; t < 30; t++) { rate[BR_ESCAPE] = t == 25 ? 0.9f : 0.0f; tick(t, 1); }
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 4);
+    hud_t h = { .n_ticks = 0, .round = 2, .brain_stim = stim, .brain_rate = rate };
+    brain_fx_step(&h, NULL);
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), -1);
+    image_t *im = image_new(1440, 804);
+    T_CHECK(im != NULL);
+    if (!im) return;
+    memset(im->px, 0x5a, (size_t)im->w * (size_t)im->h * 3);
+    px_t p = px_begin(im);
+    brain_fx_geo_t g = { .fx = 120, .fy = 30, .fw = PANE_W, .fh = PANE_H, .t = 5, .bx = 231, .by = 104, .bw = 47, .bh = 54,
+                         .lane_x = 222 };
+    brain_fx_wire(&p, &g);
+    size_t changed = 0, n = (size_t)im->w * (size_t)im->h * 3;
+    for (size_t i = 0; i < n; i++) changed += im->px[i] != 0x5a;
+    T_EQ_INT((int)changed, 0);
+    /* 뇌 칸: 받아 둔 뇌 지도(지난 판의 마지막 것)의 발화는 그리지 않는다. 지도가 없을 때와 같다 */
+    static uint16_t dens[BRAIN_MAP_W * BRAIN_MAP_H];
+    static float heat[BRAIN_MAP_W * BRAIN_MAP_H];
+    static uint8_t mark[BRAIN_MAP_W * BRAIN_MAP_H];
+    for (int i = 0; i < BRAIN_MAP_W * BRAIN_MAP_H; i++) { dens[i] = 9; heat[i] = 50.0f; }
+    brain_map_t map = { BRAIN_MAP_W, BRAIN_MAP_H, dens, heat, mark };
+    uint8_t *a = malloc(n);
+    T_CHECK(a != NULL);
+    if (a) {
+        h.brain_map = &map;
+        brain_fx_panel(&p, &g, &h);
+        memcpy(a, im->px, n);
+        h.brain_map = NULL;
+        brain_fx_panel(&p, &g, &h);
+        T_CHECK(memcmp(a, im->px, n) == 0);
+        free(a);
+    }
+    image_free(im);
+}
+
+/* 행동의 원인 한 줄: 명령 뉴런이 기준을 넘어 행동이 일어난 틱에 띄우고 12틱(0.6초) 둔다. 같은 행동은 20틱(1초)에 한 번,
+ * 한 줄이 떠 있는 동안은 다른 행동도 띄우지 않는다(번쩍임이 초당 2번을 넘지 않는다). 뉴런과 행동의 짝은 brain/brain_groups.h */
+static void cause(void)
+{
+    int age = 99;
+    brain_fx_reset();
+    T_EQ_INT(brain_fx_cause(&age), -1);
+    memset(stim, 0, sizeof stim); memset(rate, 0, sizeof rate);
+    tick(0, 1); tick(1, 1);
+    stim[BR_LOOM_L] = 0.8f; tick(2, 1);                      /* 감각은 원인 줄을 띄우지 않는다 */
+    T_EQ_INT(brain_fx_cause(&age), -1);
+    rate[BR_ESCAPE] = 0.9f; tick(3, 1);                      /* 도약 */
+    T_EQ_INT(brain_fx_cause(&age), BFX_ESCAPE); T_EQ_INT(age, 0);
+    rate[BR_ESCAPE] = 0.0f; stim[BR_LOOM_L] = 0.0f;
+    for (int t = 4; t <= 14; t++) tick(t, 1);
+    T_EQ_INT(brain_fx_cause(&age), BFX_ESCAPE); T_EQ_INT(age, 11);
+    tick(15, 1);
+    T_EQ_INT(brain_fx_cause(&age), -1);                      /* 12틱이 지나면 없다 */
+    for (int t = 16; t < 18; t++) tick(t, 1);
+    rate[BR_ESCAPE] = 0.9f; tick(18, 1);                     /* 앞의 도약(3틱) 뒤 1초가 안 됐다: 띄우지 않는다 */
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 0);
+    T_EQ_INT(brain_fx_cause(&age), -1);
+    rate[BR_ESCAPE] = 0.0f;
+    for (int t = 19; t < 23; t++) tick(t, 1);
+    rate[BR_STEER_L] = 0.7f; tick(23, 1);                    /* 다른 행동은 바로 띄운다 */
+    T_EQ_INT(brain_fx_cause(&age), BFX_TURN); T_EQ_INT(age, 0);
+    rate[BR_STEER_L] = 0.0f;
+    for (int t = 24; t < 40; t++) tick(t, 1);
+    rate[BR_ESCAPE] = 0.9f; tick(40, 1);                     /* 앞의 도약 뒤 1초가 지났다 */
+    T_EQ_INT(brain_fx_cause(&age), BFX_ESCAPE); T_EQ_INT(age, 0);
+    rate[BR_ESCAPE] = 0.0f;
+    for (int t = 41; t < 45; t++) tick(t, 1);
+    rate[BR_FEED] = 0.9f; tick(45, 1);                       /* 한 줄이 떠 있는 동안: 다른 행동도 기다린다 */
+    T_EQ_INT(brain_fx_burst_age(BFX_FEED), 0);
+    T_EQ_INT(brain_fx_cause(&age), BFX_ESCAPE); T_EQ_INT(age, 5);
+    rate[BR_FEED] = 0.0f;
+    /* 새 판(틱이 되돌아감)이면 지운다 */
+    tick(5, 1);
+    T_EQ_INT(brain_fx_cause(&age), -1);
+    /* 이름: 명령 뉴런과 행동. 감각에는 없다 */
+    T_CHECK(strcmp(brain_fx_neuron(BFX_ESCAPE), "DNp01") == 0 && strcmp(brain_fx_act(BFX_ESCAPE), "도약") == 0);
+    T_CHECK(strcmp(brain_fx_neuron(BFX_TURN), "DNa02") == 0 && strcmp(brain_fx_act(BFX_TURN), "방향 전환") == 0);
+    T_CHECK(strcmp(brain_fx_neuron(BFX_WALK), "DNp09") == 0 && strcmp(brain_fx_act(BFX_WALK), "걷기") == 0);
+    T_CHECK(strcmp(brain_fx_neuron(BFX_FEED), "MN9") == 0 && strcmp(brain_fx_act(BFX_FEED), "먹기") == 0);
+    T_CHECK(brain_fx_neuron(BFX_LOOM)[0] == 0 && brain_fx_act(BFX_LOOM)[0] == 0);
+}
+
+/* 발화 줄의 흐름: 가장 새 칸이 오른쪽 끝이고, 세 틱마다 한 칸씩 왼쪽으로 간다. 칸의 값은 그 세 틱 가운데 큰 반응 */
+static void strip(void)
+{
+    float v;
+    int b, cols = 30;
+    brain_fx_reset();
+    memset(stim, 0, sizeof stim); memset(rate, 0, sizeof rate);
+    T_CHECK(!brain_fx_strip_at(BFX_ESCAPE, cols - 1, cols, &v, &b));      /* 기록이 없다 */
+    for (int t = 0; t < 9; t++) { rate[BR_ESCAPE] = t == 7 ? 0.9f : (t == 4 ? 0.3f : 0.0f); tick(t, 1); }
+    /* 틱 0~8: 칸 0(0~2), 칸 1(3~5, 0.3), 칸 2(6~8, 발화 0.9). 칸 2가 오른쪽 끝 */
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 1, cols, &v, &b)); T_CHECK(fabsf(v - 0.9f) < 1e-6f); T_EQ_INT(b, 1);
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 2, cols, &v, &b)); T_CHECK(fabsf(v - 0.3f) < 1e-6f); T_EQ_INT(b, 0);
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 3, cols, &v, &b)); T_CHECK(v == 0.0f); T_EQ_INT(b, 0);
+    T_CHECK(!brain_fx_strip_at(BFX_ESCAPE, cols - 4, cols, &v, &b));      /* 그 앞은 기록 전 */
+    rate[BR_ESCAPE] = 0.0f;
+    tick(9, 1); tick(10, 1);                                 /* 칸 3이 아직 다 차지 않았다: 그대로 */
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 1, cols, &v, &b)); T_EQ_INT(b, 1);
+    tick(11, 1);                                             /* 칸 3이 찼다: 한 칸 흐른다 */
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 1, cols, &v, &b)); T_EQ_INT(b, 0); T_CHECK(v == 0.0f);
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 2, cols, &v, &b)); T_EQ_INT(b, 1);
+    for (int t = 12; t < 12 + 3 * 10; t++) tick(t, 1);      /* 열 칸 더 */
+    T_CHECK(brain_fx_strip_at(BFX_ESCAPE, cols - 12, cols, &v, &b)); T_EQ_INT(b, 1);
+    T_CHECK(!brain_fx_strip_at(BFX_ESCAPE, cols, cols, &v, &b) && !brain_fx_strip_at(BFX_ESCAPE, -1, cols, &v, &b));
+}
+
 static void pick(void)
 {
     float busy[BFX_KINDS] = { 0 };
@@ -254,6 +370,9 @@ int main(void)
     cells();
     find_fly();
     bursts();
+    countdown();
+    cause();
+    strip();
     pick();
     T_DONE();
 }

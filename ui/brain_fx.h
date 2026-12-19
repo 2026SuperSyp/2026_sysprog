@@ -4,8 +4,10 @@
  *            걸어라, 먹어라)은 뇌에서 초파리로 빛 알갱이가 간다. 알갱이의 색이 신호의 종류다. 선은 초파리 칸 틀의 소켓을
  *            지나 칸 안에서 초파리 몸까지 가고 초파리를 따라다닌다. 초파리를 못 찾으면 소켓에서 멈추고 틀이 빛난다
  *   뇌 칸    진짜 뉴런의 자리(앞에서 본 모습)로 그린 뇌 위에, 서버가 보내는 뇌 지도의 발화와 게임이 읽는 뉴런의 실제 자리
- *   발화 띠  뇌 칸 아래쪽에 종류마다 한 줄. 심전도 모니터처럼 쓰는 자리가 왼쪽에서 오른쪽으로 가며 그린다. 이름표의 색이
- *            선의 색 안내다
+ *   원인     명령 뉴런의 반응이 기준을 넘어 초파리가 행동한 틱에 명령 가닥이 굵고 밝게 한 번 번쩍이고, 뇌 칸 이름표 자리에
+ *            0.6초 동안 "DNp01 발화 → 도약!"처럼 그 뉴런과 행동이 뜬다
+ *   발화 줄  뇌 칸 아래쪽에 이번 판에 켜진 명령 뉴런마다 한 줄(앞에 뉴런 이름). 심전도처럼 새 반응이 오른쪽 끝에 나타나
+ *            왼쪽으로 흘러간다. 기준을 넘은 칸은 끝까지 솟고 끝이 희다. 그 위에 뉴런 수와, 진짜 뇌일 때 뇌 지도의 최근 발화 합
  *
  * 받는 값은 화면 메시지에 이미 실려 오는 것뿐이다(집단별 자극과 반응, 진짜 뇌일 때의 뇌 지도). 서버와 통신 규약은 그대로다.
  * 초파리의 자리는 받지 않으므로 초파리 칸의 그림에서 겹눈 두 덩어리를 찾아 어림한다.
@@ -40,12 +42,18 @@ int  brain_fx_find_fly(const canvas_t *c, int *x, int *y);
 int  brain_fx_pick(const float *busy, const int *seen, int max, int *out);
 
 /* 틱마다: 진행 화면(art_play)이 한 장에 한 번 부른다. 같은 틱을 다시 주면 아무것도 하지 않는다. 틱이 되돌아가거나
- * 라운드가 바뀌면 새 라운드로 보고 기록을 지운다. fly는 초파리 칸의 그림(없으면 NULL) */
+ * 라운드가 바뀌면 새 라운드로 보고 기록을 지운다. 판의 길이(n_ticks)가 0인 화면(카운트다운)에서도 지운다: 그동안 선은
+ * 그리지 않고 뇌 칸은 쉬는 모습이다. fly는 초파리 칸의 그림(없으면 NULL) */
 void brain_fx_step(const hud_t *h, const canvas_t *fly);
 void brain_fx_reset(void);
 /* 그 종류의 마지막 발화(값이 기준을 넘어선 틱) 뒤 지난 틱. 기록 안에 없으면 -1. 명령은 다른 명령의 발화 뒤 3틱 안에 넘어선
  * 것을 따로 치지 않는다(달아남 바로 뒤에 오는 방향 전환이 두 번 번쩍이지 않게) */
 int  brain_fx_burst_age(int kind);
+/* 행동의 원인 한 줄: 명령이 기준을 넘어 초파리가 행동한 틱부터 0.6초(12틱) 동안 그 종류를 준다(없으면 -1). age는 띄운 뒤
+ * 지난 틱. 한 줄이 떠 있는 동안은 다음 것을 띄우지 않고, 같은 행동은 1초에 한 번이다 */
+int  brain_fx_cause(int *age);
+const char *brain_fx_neuron(int kind);   /* 명령 종류의 반응을 읽는 뉴런("DNp01"). 감각이면 "" */
+const char *brain_fx_act(int kind);      /* 그 뉴런이 일으키는 행동("도약"). 감각이면 "" */
 
 /* 그리는 자리(격자 칸). 진행 화면이 채운다 */
 typedef struct {
@@ -55,6 +63,13 @@ typedef struct {
 } brain_fx_geo_t;
 
 void brain_fx_panel(px_t *p, const brain_fx_geo_t *g, const hud_t *h);   /* 뇌 칸의 안쪽 전체(틀과 이름표는 부르는 쪽) */
+/* 뇌 칸 안의 뇌 그림 한 덩어리((x, y)부터 w x h칸). brain_fx_panel이 위 28줄에 부른다 */
+void brain_fx_picture(px_t *p, int x, int y, int w, int h, const hud_t *hud);
+/* 발화 줄의 칸 col(0이 왼쪽 끝, cols - 1이 오른쪽 끝, 오른쪽 끝이 가장 새 것)의 값. 한 칸이 3틱(그 가운데 큰 반응)이고
+ * 세 틱마다 한 칸씩 왼쪽으로 흐른다. 그 칸에 기준을 넘은 틱(발화)이 있으면 burst. 기록이 없는 칸이면 0 */
+int  brain_fx_strip_at(int kind, int col, int cols, float *v, int *burst);
 void brain_fx_wire(px_t *p, const brain_fx_geo_t *g);                    /* 선. 다른 것을 다 그린 뒤 맨 위에 */
+/* 행동의 원인 한 줄을 뇌 칸 이름표 자리(뇌 칸 위 10칸)에 쓴다. 떠 있지 않으면 아무것도 하지 않고 0. 쓰는 동안 이름표는 쉰다 */
+int  brain_fx_cause_line(px_t *p, const brain_fx_geo_t *g, float size);
 
 #endif

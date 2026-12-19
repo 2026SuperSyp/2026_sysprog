@@ -496,7 +496,8 @@ static void brain(px_t *p, const hud_t *h)
     int bx = g.bx;
     px_frame(p, bx, BRAIN_Y, BRAIN_PANEL_W, BRAIN_PANEL_H, 2, BEZEL, INK, BEZEL);
     brain_fx_panel(p, &g, h);
-    /* 이름표. 초파리의 한 마디가 있으면 그 자리에 */
+    /* 이름표. 행동의 원인 한 줄("DNp01 발화 → 도약!")이 떠 있으면 그것, 초파리의 한 마디가 있으면 그 자리에 */
+    if (!settling(h) && brain_fx_cause_line(p, &g, 5.6f)) return;   /* 이름표보다 조금 작게: 선이 지나는 빈 띠를 덜 덮는다 */
     const char *say = h->fly_say && h->fly_say[0] ? h->fly_say : NULL;
     px_tag(p, bx - 2, BRAIN_Y - 10, 10, TS_T, say ? say : "초파리 뇌", say ? INK : FLY_DARK, say ? ACC : PAPER, 1);
 }

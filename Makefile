@@ -110,7 +110,7 @@ TOOL_BIN   += $(B)/braintable
 endif
 TOOL_BIN   += $(B)/brain_groups $(B)/sound_test
 # 혼자 링크하는 작은 도구들(tools/이름.c 하나가 실행 파일 하나). 다른 프로그램을 띄우는 일은 tools/spawn.h로 한다
-SOLO_TOOLS := brain_data stagecheck syscalls botcheck brain_compare play
+SOLO_TOOLS := brain_data stagecheck syscalls botcheck brain_compare play brain_points
 TOOL_BIN   += $(addprefix $(B)/,$(SOLO_TOOLS))
 
 ALL_SRC := $(KIT_SRC) $(HOST_SRC) $(NET_SRC) $(SCREEN_SRC) $(TEST_SRC) $(STAGE_SRC) $(wildcard tools/*.c)
