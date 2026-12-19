@@ -80,6 +80,7 @@
     N(at, dur, w, ADSR, atk, 0, f0, f1, vol, .dec_ms = dec, .sus = s, .rel_ms = rel, __VA_ARGS__)
 #define V0 .var = 1                  /* 변형 0에서만 */
 #define V1 .var = 2                  /* 변형 1에서만 */
+#define V2 .var = 4                  /* 변형 2에서만 */
 
 /* ================= 공통 ================= */
 static const snd_note_t K_MENU[]   = { PING(0, 25, SQ12, G6, G6, 0.35f, V0), PING(0, 25, SQ12, A6, A6, 0.32f, V1) };
@@ -180,15 +181,29 @@ static const snd_note_t K_TALLY[] = { PING(0, 18, SQ12, 1800.0f, 1800.0f, 0.30f)
 static const snd_note_t K_TALLY_END[] = { BELL(0, 520, C7, 1.41f, 2.5f, 0.36f), PING(0, 90, SQ25, C6, C6, 0.28f),
                                           HISS(0, 30, PERC, 0, 7000.0f, 7000.0f, 0.25f) };
 /* 도장: 쿵 하고 찍히고 그 도장의 성격대로 */
-#define STAMP_THUD PING(0, 100, SINE, 150.0f, 65.0f, 0.70f), THUD(0, 60, PERC, 0, 900.0f, 300.0f, 0.40f)
-static const snd_note_t K_STAMP_GOOD[] = { STAMP_THUD, PING(30, 110, SQ25, E6, E6, 0.30f, .ratio2 = 1.335f) };
+/* 판정 도장은 연속 판정마다 부르는 쪽이 음계를 한 단계씩 올리고(쿵은 그대로), 세 모양을 번갈아 낸다. 매번 나는 것은 짧고,
+ * 5, 10, 20번째 같은 고비(세기 1, 2)에만 반짝임과 종과 메아리가 붙는다 */
+#define STAMP_THUD PING(0, 70, SINE, 150.0f, 70.0f, 0.55f, .fixed = 1), THUD(0, 45, PERC, 0, 900.0f, 300.0f, 0.30f, .fixed = 1)
+static const snd_note_t K_STAMP_GOOD[] = { STAMP_THUD, PING(25, 90, SQ25, E6, E6, 0.28f, .ratio2 = 1.335f, V0),
+                                           PING(25, 70, SQ12, E6, E6, 0.30f, .ratio2 = 1.26f, V1),
+                                           PING(25, 100, TRI, E6, E6, 0.34f, .ratio2 = 1.5f, V2) };
 static const snd_note_t K_STAMP_PERFECT[] = { STAMP_THUD,
-                                              N(30, 260, PULSE, LINE, 2, 0, C6, C6, 0.30f, .pw0 = 0.5f, .pw1 = 0.1f,
-                                                .arp_ms = 25, .arp = { 4, 7, 12 }),
-                                              HISS(30, 220, PERC, 2, 8000.0f, 8000.0f, 0.22f),
-                                              BELL(260, 400, C7, 2.0f, 1.5f, 0.22f, .echo_n = 1, .echo_ms = 110) };
-static const snd_note_t K_STAMP_CLOSE[] = { STAMP_THUD, PING(30, 70, SQ50, F5, F5, 0.22f, .vib_hz = 14.0f, .vib_dep = 0.02f),
-                                            PING(100, 110, SQ50, B5, B5, 0.22f, .vib_hz = 14.0f, .vib_dep = 0.02f) };
+                                              N(25, 150, PULSE, PERC, 2, 0, C6, C6, 0.28f, .pw0 = 0.5f, .pw1 = 0.12f,
+                                                .arp_ms = 25, .arp = { 4, 7, 12 }, V0),
+                                              N(25, 130, SQ25, PERC, 2, 0, C6, C6, 0.28f, .arp_ms = 22, .arp = { 7, 12, 16 }, V1),
+                                              N(25, 140, PULSE, PERC, 2, 0, C6, C6, 0.26f, .pw0 = 0.2f, .pw1 = 0.5f, .ratio2 = 1.5f,
+                                                .vib_hz = 9.0f, .vib_dep = 0.01f, V2),
+                                              HISS(25, 50, PERC, 1, 8000.0f, 8000.0f, 0.14f),
+                                              /* 고비: 긴 분산 화음, 반짝임, 종과 메아리 */
+                                              N(140, 220, PULSE, LINE, 2, 0, C7, C7, 0.24f, .pw0 = 0.5f, .pw1 = 0.1f,
+                                                .arp_ms = 25, .arp = { 4, 7, 12 }, .lvl = 1),
+                                              HISS(140, 220, PERC, 2, 8000.0f, 8000.0f, 0.20f, .lvl = 1),
+                                              BELL(300, 400, C7, 2.0f, 1.5f, 0.22f, .echo_n = 1, .echo_ms = 110, .lvl = 1),
+                                              BELL(300, 500, E7, 3.0f, 1.2f, 0.14f, .echo_n = 2, .echo_ms = 120, .lvl = 2),
+                                              TONE(140, 520, TRI, C5, 0.30f, .lvl = 2, .fixed = 1) };
+static const snd_note_t K_STAMP_CLOSE[] = { STAMP_THUD, PING(25, 60, SQ50, F5, F5, 0.22f, .vib_hz = 14.0f, .vib_dep = 0.02f),
+                                            PING(90, 100, SQ50, B5, B5, 0.22f, .vib_hz = 14.0f, .vib_dep = 0.02f, V0),
+                                            PING(90, 90, SQ25, A5, B5, 0.24f, .vib_hz = 18.0f, .vib_dep = 0.03f, V1) };
 static const snd_note_t K_STREAK[] = { TONE(0, 80, SQ25, F5, 0.34f), TONE(90, 80, SQ25, A5, 0.34f), TONE(180, 80, SQ25, C6, 0.34f),
                                        ADSR(270, 420, PULSE, F6, F6, 0.34f, 2, 80, 0.7f, 140, .pw0 = 0.25f, .pw1 = 0.1f, .ratio2 = 0.8409f),
                                        TONE(0, 690, TRI, F4, 0.38f), HISS(270, 100, PERC, 1, 7000.0f, 7000.0f, 0.20f) };
@@ -283,7 +298,8 @@ static const snd_note_t K_CHASE_CAUGHT[] = { TONE(0, 120, SQ25, G5, 0.30f), TONE
 /* ================= 조작(0.15초 안, 작게) ================= */
 static const snd_note_t K_STEP[]  = { THUD(0, 28, PERC, 0, 900.0f, 600.0f, 0.60f, V0), PING(0, 22, TRI, 230.0f, 180.0f, 0.30f, V0),
                                       THUD(0, 28, PERC, 0, 800.0f, 520.0f, 0.60f, V1), PING(0, 22, TRI, 205.0f, 160.0f, 0.30f, V1) };
-static const snd_note_t K_WING[]  = { N(0, 75, NOISE, LINE, 10, 0, 600.0f, 2600.0f, 0.60f), PING(0, 45, TRI, 300.0f, 520.0f, 0.25f),
+static const snd_note_t K_WING[]  = { N(0, 75, NOISE, LINE, 10, 0, 600.0f, 2600.0f, 0.60f, V0), N(0, 65, NOISE, LINE, 8, 0, 800.0f, 3200.0f, 0.60f, V1),
+                                      PING(0, 45, TRI, 300.0f, 520.0f, 0.25f),
                                       HISS(30, 25, PERC, 0, 5000.0f, 5000.0f, 0.15f) };
 static const snd_note_t K_OAR[]   = { THUD(0, 110, PERC, 2, 1800.0f, 600.0f, 0.70f), PING(0, 70, TRI, 260.0f, 170.0f, 0.30f),
                                       PING(20, 35, SINE, 900.0f, 500.0f, 0.30f, V0), PING(25, 35, SINE, 1000.0f, 560.0f, 0.30f, V1) };
@@ -406,9 +422,9 @@ static const struct {
     KIND(SND_READY, "다른 사람 준비", K_READY, COMMON, UI, 1, 0.0f),
     KIND(SND_TALLY, "점수 세기 드르륵", K_TALLY, COMMON, UI, 1, 0.02f),
     KIND(SND_TALLY_END, "점수 세기 멈춤 땡", K_TALLY_END, COMMON, EVT, 1, 0.0f),
-    KIND(SND_STAMP_GOOD, "도장: 좋아", K_STAMP_GOOD, COMMON, EVT, 1, 0.02f),
-    KIND(SND_STAMP_PERFECT, "도장: PERFECT", K_STAMP_PERFECT, COMMON, EVT, 1, 0.0f),
-    KIND(SND_STAMP_CLOSE, "도장: 아슬, 접전", K_STAMP_CLOSE, COMMON, EVT, 1, 0.02f),
+    KIND(SND_STAMP_GOOD, "도장: 좋아", K_STAMP_GOOD, COMMON, EVT, 3, 0.01f),
+    KIND(SND_STAMP_PERFECT, "도장: PERFECT", K_STAMP_PERFECT, COMMON, EVT, 3, 0.01f),
+    KIND(SND_STAMP_CLOSE, "도장: 아슬, 접전", K_STAMP_CLOSE, COMMON, EVT, 2, 0.02f),
     KIND(SND_STREAK, "연승", K_STREAK, COMMON, RES, 1, 0.0f),
     KIND(SND_LIFE_LOST, "기회를 잃음", K_LIFE_LOST, COMMON, EVT, 1, 0.0f),
     KIND(SND_LIFE_BACK, "부활", K_LIFE_BACK, COMMON, RES, 1, 0.0f),
@@ -440,7 +456,7 @@ static const struct {
     KIND(SND_CHASE_CAUGHT, "추격 판정: 물렸음", K_CHASE_CAUGHT, GAME, RES, 1, 0.0f),
 
     KIND(SND_STEP, "발소리", K_STEP, CTRL, ACT, 2, 0.08f),
-    KIND(SND_WING, "날갯짓", K_WING, CTRL, ACT, 1, 0.08f),
+    KIND(SND_WING, "날갯짓", K_WING, CTRL, ACT, 2, 0.08f),
     KIND(SND_OAR, "노 젓기", K_OAR, CTRL, ACT, 2, 0.06f),
     KIND(SND_OAR_MISS, "노 엇박", K_OAR_MISS, CTRL, ACT, 1, 0.06f),
     KIND(SND_SPLASH, "물 튀김", K_SPLASH, CTRL, ACT, 1, 0.06f),
@@ -672,8 +688,9 @@ int snd_mix_play(snd_mix_t *m, int kind, float pan, float gain, int step, int lv
         snd_note_t n = KINDS[kind].notes[i];
         if (n.var && !((n.var >> var) & 1)) continue;
         if (n.lvl > lvl) continue;
-        n.f0 *= mul;
-        n.f1 *= mul;
+        float mn = n.fixed ? 1.0f : mul;
+        n.f0 *= mn;
+        n.f1 *= mn;
         note_echo(m, &n, pan, g, sid, prio);
     }
     return 1;

@@ -43,6 +43,8 @@ int  snd_cue_gain_kind(int pal, int delta);
 int  snd_cue_loss_kind(int pal);
 /* 이어서 n번째로 얻은 점수의 음 높이(반음): 장음계를 타고 오른다(도 레 미 파 솔 라 시 도, 그 위 레 미 파에서 멈춘다) */
 int  snd_cue_run_step(int n);
+/* 이어서 n번째 PERFECT의 세기: 5의 배수에서만 1(10의 배수는 2), 그 밖은 0. 세기가 있을 때만 "Perfect!" 목소리 */
+int  snd_cue_judge_lvl(int n);
 /* 역전(dir 1)이나 추월당함(-1)을 알린 틱 */
 void snd_cue_flip(int tick, int dir);
 /* 단계: 그리는 장마다(core/client.c). phase는 PH_*, at은 그 단계를 받은 때(ms, 같은 단계를 가린다), t는 그 뒤 흐른 초,
