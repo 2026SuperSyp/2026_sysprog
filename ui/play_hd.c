@@ -195,7 +195,7 @@ static int combo_chip(px_t *p, const juice_view_t *j, int x, int y)
     return 0;
 }
 
-/* 남은 시간 판: 초시계, 남은 초(소수 한 자리), 라운드("2/4" 밑에 "판", 2페이즈는 "보스" 밑에 "전").
+/* 남은 시간 판: 초시계, 남은 초(소수 한 자리), 라운드("2/4" 밑에 "판", 보스전 추격은 "보스전" 한 줄).
  * 너비는 숫자가 바뀌어도 그대로 둔다(옆의 것이 움직이지 않게): 숫자는 "88.8", 라운드는 "판 수/판 수"의 너비로 잰다 */
 #define TIMER_NUM_X 14                                     /* 판의 왼쪽 끝에서 숫자까지 */
 #define TIMER_CLOCK_W(nw) (TIMER_NUM_X + (nw) + 3)         /* 판의 초시계와 숫자 몫의 너비(가로지르는 큰 글자가 이 뒤로 지난다) */
@@ -205,7 +205,7 @@ static int timer_w(int n_rounds, int phase2, int *num_w, int *round_w)
     char buf[16];
     pf_ink_t k = ink_num(PAPER, PAPER);
     snprintf(buf, sizeof buf, "%d/%d", n_rounds, n_rounds);
-    int nw = px_num(NULL, 0, 0, "88.8", &k), rw = (int)ceilf(tx_w(TS_S, phase2 ? "보스" : buf));
+    int nw = px_num(NULL, 0, 0, "88.8", &k), rw = (int)ceilf(tx_w(TS_S, phase2 ? "보스전" : buf));   /* 보스전은 한 줄로 */
     if (rw < (int)ceilf(tx_w(TS_S, "보스"))) rw = (int)ceilf(tx_w(TS_S, "보스"));
     if (!phase2 && rw < (int)ceilf(tx_w(TS_S, LATE_TEXT))) rw = (int)ceilf(tx_w(TS_S, LATE_TEXT));   /* 마지막 10초의 "x1.2" */
     if (num_w) *num_w = nw;
@@ -244,9 +244,8 @@ static void timer(px_t *p, const hud_t *h, int n_rounds, int phase2, int part)
     if (part != TIMER_ALL) return;
     tx_ink_t lk = tink(L.flash ? INK : PAPER);
     float cx = (float)(x0 + pw - 3) - (float)rw * 0.5f;
-    if (phase2) {                                          /* 보스전 2페이즈: 판 수 대신 */
-        tx_c(p, cx, 2.0f, TS_S, "보스", &lk);
-        tx_c(p, cx, 10.0f, TS_S, "전", &lk);
+    if (phase2) {                                          /* 보스전(추격): 판 수 대신 "보스전" 한 줄(두 줄로 끊지 않는다) */
+        tx_c(p, cx, 6.0f, TS_S, "보스전", &lk);
         return;
     }
     snprintf(buf, sizeof buf, "%d/%d", h->round, n_rounds > 0 ? n_rounds : h->round);
