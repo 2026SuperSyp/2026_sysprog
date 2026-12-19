@@ -9,7 +9,9 @@
  *     되튀지 않는다). 앉은 뒤에는 그림이 바뀌지 않는다(시간 초과와 모두 쓰러짐 둘 다)
  *   - 보스전에 들어갈 때의 넘김: 단계마다 화면이 가운데로 줄어들고 끝에는 다 검다. 바깥은 검고 가운데는 원래 그림이다
  *   - 파리채 휘두름: 오른쪽 위에서 시작해 왼쪽으로만 가며 왼쪽 아래를 지난 뒤 제자리로 돌아온다. 가운데를 지나는 틱은
- *     서버가 맞힘을 정해 보내는 틱(0틱) 하나이고, 전체가 쿨다운 안이며, 손잡이 끝은 화면 밖에 있다 */
+ *     서버가 맞힘을 정해 보내는 틱(0틱) 하나이고, 전체가 쿨다운 안이며, 손잡이 끝은 화면 밖에 있다
+ *   - 초파리가 쓰러지는 모션: 처음엔 서 있고 끝엔 배를 위로 뒤집혀 다리를 오므린 채 멈춘다. 끝난 뒤로는 값이 그대로이고,
+ *     높이는 바닥 아래로 내려가지 않는다. 결정타로 이겼을 때만 있다(지면 없다) */
 #include "boss/boss_view.h"
 #include "ui/fx_wipe.h"
 #include "ui/hd.h"
@@ -321,7 +323,7 @@ static void swing(void)
     float rate[BRAIN_GROUP_COUNT];
     memset(rate, 0, sizeof rate);
     fresh(&sn, 1);
-    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C), -1);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C, -1), -1);
     boss_input(&S, 0, SK_ACT);
     boss_tick(&S, rate);
     boss_snapshot(&S, &sn);
@@ -329,18 +331,92 @@ static void swing(void)
     for (int e = 0; e < sn.n_ev; e++)
         ev += sn.ev[e].who == 0 && (sn.ev[e].kind == BOSS_EV_SWAT_HIT || sn.ev[e].kind == BOSS_EV_SWAT_MISS);
     T_EQ_INT(ev, 1);
-    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C), 0);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C, -1), 0);
     for (int k = 1; k < C.swat_cooldown; k++) {
         boss_tick(&S, rate);
         boss_snapshot(&S, &sn);
-        T_EQ_INT(boss_view_swing_tick(&sn, 0, &C), k);
+        T_EQ_INT(boss_view_swing_tick(&sn, 0, &C, -1), k);
     }
     boss_tick(&S, rate);
     boss_snapshot(&S, &sn);
-    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C), -1);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C, -1), -1);
     sn.p[0].cool = (uint8_t)C.swat_cooldown;                     /* 다른 무기를 쥐었으면 휘두르지 않는다 */
     sn.p[0].item = BOSS_SPRAY;
-    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C), -1);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C, -1), -1);
+    /* 승패가 나면 cool이 멈춘다: 결정타 정지 동안은 때리는 순간 그대로, 그 뒤로 50ms에 한 틱씩 가서 제자리로 */
+    sn.p[0].item = BOSS_SWATTER;
+    sn.outcome = BOSS_PLAYERS_WIN;
+    sn.fly.hp = 0;
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C, 0), 0);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C, BOSS_FINISH_MS), 0);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C, BOSS_FINISH_MS + 150), 3);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C, BOSS_FINISH_MS + 50 * BOSS_SWING_TICKS), -1);
+    T_EQ_INT(boss_view_swing_tick(&sn, 0, &C, 3000), -1);
+}
+
+static int same_die(const boss_die_t *a, const boss_die_t *b)
+{
+    return a->roll == b->roll && a->pitch == b->pitch && a->fall == b->fall && a->sink == b->sink && a->spread == b->spread &&
+           a->curl == b->curl && a->wing == b->wing && a->flap == b->flap && a->eye == b->eye;
+}
+
+static void die(void)
+{
+    boss_die_t d, end, e2;
+    for (int f = 0; f < 2; f++) {                                 /* 바닥에서, 떠 있다가 */
+        float h0 = f ? 1.2f : 0.0f;
+        int last = BOSS_DIE_MS + (f ? BOSS_DIE_FALL_MS : 0);
+        /* 처음(정지 중과 풀린 순간)엔 서 있다 */
+        for (int ms = -400; ms <= 0; ms += 200) {
+            boss_view_die(ms, h0, &d);
+            T_CHECK(fabsf(d.roll) < 1e-4f && d.sink < 1e-4f && d.curl < 1e-4f && d.spread < 1e-4f && d.eye > 0.999f);
+            T_CHECK(fabsf(d.fall - h0) < 1e-4f);
+        }
+        /* 끝엔 배를 위로 뒤집혀 바닥에 누워 다리를 오므리고 날개를 펼친 채 멈춘다. 눈의 빛은 꺼졌다 */
+        boss_view_die(last, h0, &end);
+        T_CHECK(fabsf(end.roll - 3.14159265f) < 1e-3f && end.sink > 0.999f && end.fall < 1e-4f);
+        T_CHECK(end.curl > 0.999f && end.wing > 0.999f && fabsf(end.flap) < 1e-4f && fabsf(end.pitch) < 1e-4f && end.eye < 1e-4f);
+        for (int ms = last; ms <= 5000; ms += 37) {               /* 끝난 뒤로는 그대로 */
+            boss_view_die(ms, h0, &e2);
+            T_CHECK(same_die(&e2, &end));
+        }
+        /* 높이는 바닥 아래로 내려가지 않고, 누운 정도와 다리는 0~1 안이다. 뒤집히는 것은 한 번(되돌아 서지 않는다) */
+        float prev_roll = 0.0f;
+        int flipped = 0, mid = 0;
+        for (int ms = 0; ms <= last; ms += 10) {
+            boss_view_die(ms, h0, &d);
+            T_CHECK(d.fall >= 0.0f && d.sink >= 0.0f && d.sink <= 1.0f && d.curl >= 0.0f && d.curl <= 1.0f);
+            T_CHECK(d.spread >= 0.0f && d.spread <= 1.0f && d.eye >= 0.0f && d.eye <= 1.0f);
+            T_CHECK(d.roll >= -0.6f && d.roll <= 3.1416f);
+            if (d.roll > 3.0f) flipped = 1;
+            if (flipped) T_CHECK(d.roll > 2.6f);
+            if (d.roll > 1.2f && d.roll < 2.0f) mid++;
+            prev_roll = d.roll;
+        }
+        (void)prev_roll;
+        T_CHECK(flipped && mid > 0);                               /* 옆으로 누운 때를 거쳐 뒤집힌다 */
+        /* 큰 움직임(뒤집힘)은 결과 띠가 뜨기 전(정지가 풀린 뒤 1초 + 떨어지는 시간 안)에 끝난다 */
+        boss_view_die(1000 + (f ? BOSS_DIE_FALL_MS : 0), h0, &d);
+        T_CHECK(d.roll > 3.0f && d.sink > 0.95f);
+    }
+    /* 떠 있다가 죽으면 먼저 떨어진다: 처음엔 그 높이, 떨어지는 동안 낮아지고 그 사이엔 뒤집히지 않는다 */
+    boss_view_die(BOSS_DIE_FALL_MS / 2, 1.2f, &d);
+    T_CHECK(d.fall > 0.0f && d.fall < 1.2f && d.roll < 0.7f);
+
+    /* 결정타로 이겼을 때만: 정지가 풀린 뒤로 센다 */
+    boss_snap_t b;
+    fresh(&b, 2);
+    T_EQ_INT(boss_view_die_ms(&b, 500), -1);
+    b.outcome = BOSS_PLAYERS_WIN;
+    b.fly.hp = 0;
+    T_EQ_INT(boss_view_die_ms(&b, -1), -1);
+    T_EQ_INT(boss_view_die_ms(&b, 100), -BOSS_FINISH_MS + 100);
+    T_EQ_INT(boss_view_die_ms(&b, BOSS_FINISH_MS + 250), 250);
+    b.outcome = BOSS_FLY_WINS;                                    /* 졌다: 초파리는 죽지 않는다 */
+    b.fly.hp = 30;
+    T_EQ_INT(boss_view_die_ms(&b, 900), -1);
+    b.p[0].alive = b.p[1].alive = 0;
+    T_EQ_INT(boss_view_die_ms(&b, 900), -1);
 }
 
 int main(void)
@@ -353,5 +429,6 @@ int main(void)
     lose_drop();
     shrink();
     swing();
+    die();
     T_DONE();
 }

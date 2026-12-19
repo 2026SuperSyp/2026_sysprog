@@ -102,8 +102,38 @@ typedef struct {
 void boss_view_swing_pose(float t, boss_swing_pose_t *o);    /* t: 0틱부터 지난 틱(소수). -1이 젖힌 자세 */
 void boss_view_swing(int k, boss_swing_t *o);                /* k틱째의 그림. k가 음수이거나 끝났으면 제자리 */
 void boss_view_swing_hand(const boss_swing_pose_t *p, float *x, float *y);    /* 손잡이 끝의 자리 */
-/* i번 참가자가 파리채를 휘두른 지 몇 틱째인가(상태의 cool로 센다). 휘두르는 중이 아니면 -1. c가 NULL이면 기본값 */
-int boss_view_swing_tick(const boss_snap_t *b, int i, const boss_cfg_t *c);
+/* i번 참가자가 파리채를 휘두른 지 몇 틱째인가(상태의 cool로 센다). 휘두르는 중이 아니면 -1. c가 NULL이면 기본값.
+ * 승패가 나면 서버는 마지막 상태를 더 보내지 않아 cool이 멈춘다. 그때는 end_ms(boss_view_t의 것)로 이어 센다:
+ * 결정타 정지(BOSS_FINISH_MS) 동안은 때리는 순간에 멈춰 있고, 그 뒤 한 틱(50ms)에 하나씩 가서 제자리로 돌아온다
+ * (끝 연출 내내 채가 조준점과 초파리를 가리지 않게). 아직 싸우는 중이면 end_ms는 음수다 */
+int boss_view_swing_tick(const boss_snap_t *b, int i, const boss_cfg_t *c, int end_ms);
+
+/* 초파리가 쓰러지는 모션(그리기만). 결정타로 이겼을 때 결정타 정지(BOSS_FINISH_MS)가 풀린 순간부터 결과가 떠 있는
+ * 동안 초파리 모형이 쓰러진다. 큰 움직임은 결과 띠가 뜨기 전(처음 1초쯤)에 끝난다. 떠 있다가 죽었으면 바닥으로
+ * 떨어지는 것(BOSS_DIE_FALL_MS)부터 하고, 그 뒤의 시간표는 그만큼 밀린다.
+ *   0~200ms     맞은 쪽 반대로 휘청하며 몸이 젖혀지고 날개가 한 번 크게 떤다
+ *   200~550ms   비틀거림: 다리 여섯이 힘이 풀려 벌어지고 몸이 두 번 흔들린다
+ *   550~850ms   옆으로 기울다 배를 위로 뒤집혀 바닥에 떨어진다(날개는 펼쳐진 채 바닥에 붙는다)
+ *   850~1000ms  떨어지며 살짝 튕긴다
+ *   1000~1400ms 다리를 몸 쪽으로 오므린다. 눈의 빛이 꺼진다
+ *   1300~BOSS_DIE_MS 바르르 두 번 떨고 멈춘다. 그 뒤로는 값이 바뀌지 않는다 */
+#define BOSS_DIE_MS      1700
+#define BOSS_DIE_FALL_MS 300
+typedef struct {
+    float roll;                          /* 옆으로 기운 각(라디안, 0~π). π면 배가 위다. 기우는 쪽은 그리는 쪽이 정한다 */
+    float pitch;                         /* 머리를 든 각(라디안). 휘청할 때 젖혀진다 */
+    float fall;                          /* 바닥에서 들린 높이(칸, 0 이상): 떨어지는 중이거나 튕긴 것 */
+    float sink;                          /* 몸이 바닥에 누운 정도(0~1). 1이면 서 있는 높이 대신 등이 바닥에 닿는 높이 */
+    float spread;                        /* 다리가 힘이 풀려 벌어진 정도(0~1) */
+    float curl;                          /* 다리를 몸 쪽으로 오므린 정도(0~1) */
+    float wing;                          /* 날개를 펼쳐 바닥에 붙인 정도(0~1) */
+    float flap;                          /* 날개의 떨림(라디안, 들어 올리는 각에 더한다) */
+    float eye;                           /* 눈의 빛(1이면 살아 있을 때 그대로, 0이면 꺼짐) */
+} boss_die_t;
+/* ms: 결정타 정지가 풀린 뒤 지난 시간(음수면 아직: 서 있는 그대로). h0: 죽을 때 떠 있던 높이(칸) */
+void boss_view_die(int ms, float h0, boss_die_t *o);
+/* 이 상태와 결과가 뜬 뒤 지난 시간(boss_view_t의 end_ms)으로 본 쓰러짐의 ms. 결정타로 이긴 것이 아니면 -1 */
+int boss_view_die_ms(const boss_snap_t *b, int end_ms);
 
 /* full은 240x134이거나 그것을 배율 N으로 키운 크기(240N x 134N)다. 키운 화면이면 3D는 그 크기에 맞춰
  * 촘촘하게 그리고, 글자와 상태 줄은 화면에 비해 작게 그려서 3D 화면이 넓어진다. */

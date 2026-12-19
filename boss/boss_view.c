@@ -208,11 +208,83 @@ void boss_view_swing_hand(const boss_swing_pose_t *p, float *x, float *y)
     *y = p->y + cosf(p->th) * BOSS_SWING_REACH * p->k;
 }
 
-int boss_view_swing_tick(const boss_snap_t *b, int i, const boss_cfg_t *c)
+int boss_view_swing_tick(const boss_snap_t *b, int i, const boss_cfg_t *c, int end_ms)
 {
     if (i < 0 || i >= BOSS_PLAYERS || !b->p[i].alive || b->p[i].item != BOSS_SWATTER || b->p[i].cool == 0) return -1;
     int cd = c ? c->swat_cooldown : 8, k = cd - (int)b->p[i].cool;
-    return k < 0 ? 0 : k;
+    if (k < 0) k = 0;
+    if (b->outcome != BOSS_GOING && end_ms >= 0) {
+        int hold = boss_view_finisher(b) != BOSS_FINISH_NONE ? BOSS_FINISH_MS : 0;
+        if (end_ms > hold) k += (end_ms - hold) / 50;
+        if (k >= BOSS_SWING_TICKS) return -1;
+    }
+    return k;
+}
+
+static float die_smooth(float a, float b, float v)
+{
+    float t = (v - a) / (b - a);
+    t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+void boss_view_die(int ms, float h0, boss_die_t *o)
+{
+    const float PI = 3.14159265f;
+    memset(o, 0, sizeof *o);
+    o->eye = 1.0f;
+    o->fall = h0 > 0.0f ? h0 : 0.0f;
+    if (ms < 0) return;                              /* 결정타 정지: 그 자리에 그대로 */
+    int fall_ms = h0 > 0.02f ? BOSS_DIE_FALL_MS : 0;
+    if (ms < fall_ms) {                              /* 떠 있다가: 날개가 멎고 바닥으로 떨어진다(빨라진다) */
+        float u = (float)ms / (float)fall_ms;
+        o->fall = h0 * (1.0f - u * u);
+        o->pitch = 0.25f * u;
+        o->flap = 0.5f * sinf(PI * u);
+        return;
+    }
+    float t = (float)(ms - fall_ms);
+    o->fall = 0.0f;
+    if (t >= (float)BOSS_DIE_MS) {                   /* 끝: 배를 위로, 다리를 오므린 채 멈춤 */
+        o->roll = PI; o->sink = 1.0f; o->spread = 1.0f; o->curl = 1.0f; o->wing = 1.0f; o->eye = 0.0f;
+        return;
+    }
+    if (t < 200.0f) {                                /* 휘청: 젖혀지고 날개가 한 번 크게 떤다 */
+        float s = sinf(PI * t / 200.0f);
+        o->pitch = 0.45f * s;
+        o->roll = 0.30f * s;
+        o->flap = 0.9f * s;
+    } else if (t < 550.0f) {                         /* 비틀거림: 다리가 벌어지고 몸이 두 번 흔들린다 */
+        float u = (t - 200.0f) / 350.0f;
+        o->roll = 0.22f * sinf(2.0f * PI * (t - 200.0f) / 175.0f) * (1.0f - u);
+    } else if (t < 850.0f) {                         /* 뒤집힘: 옆으로 기울다 점점 빨리 넘어간다 */
+        float u = (t - 550.0f) / 300.0f;
+        o->roll = PI * u * u;
+    } else if (t < 1000.0f) {                        /* 떨어지며 살짝 튕긴다 */
+        float s = sinf(PI * (t - 850.0f) / 150.0f);
+        o->roll = PI - 0.12f * s;
+        o->fall = 0.10f * s;
+    } else {
+        o->roll = PI;
+    }
+    o->spread = die_smooth(200.0f, 420.0f, t);
+    o->sink = (1.0f - cosf(o->roll < 0.0f ? 0.0f : o->roll)) * 0.5f;
+    if (t >= 850.0f) o->sink = 1.0f;
+    o->wing = die_smooth(550.0f, 850.0f, t);
+    o->curl = die_smooth(1000.0f, 1400.0f, t);
+    o->eye = 1.0f - die_smooth(1000.0f, 1400.0f, t);
+    if (t >= 1300.0f) {                              /* 바르르 두 번 떨고 멈춘다 */
+        float e = sinf(2.0f * PI * (t - 1300.0f) / 400.0f), tr = 0.07f * e * e * sinf(2.0f * PI * (t - 1300.0f) / 60.0f);
+        o->roll = PI - fabsf(tr);
+        o->curl -= fabsf(tr) * 1.5f;
+        o->flap = tr * 2.0f;
+    }
+}
+
+int boss_view_die_ms(const boss_snap_t *b, int end_ms)
+{
+    if (end_ms < 0 || boss_view_finisher(b) != BOSS_FINISH_BLOW) return -1;
+    return end_ms - BOSS_FINISH_MS;
 }
 
 int boss_view_eye(const boss_snap_t *b, const boss_view_t *v)
@@ -326,6 +398,8 @@ static color_t fly_pixel(float u, float v, int face, int turn, color_t body, int
     return C_NONE;
 }
 
+static int fly_die_ms = -1;          /* 결정타로 쓰러진 뒤 지난 시간(boss_view_die_ms). 그리기 전에 boss_view_draw가 적는다 */
+
 static void draw_fly(canvas_t *c, const boss_snap_t *b, const thing_t *t, float eye_x, float eye_y)
 {
     float scale = UNIT / t->depth;                                /* 한 칸이 화면에서 몇 픽셀인가 */
@@ -333,6 +407,15 @@ static void draw_fly(canvas_t *c, const boss_snap_t *b, const thing_t *t, float 
     int floor_y = VY + VH / 2 + (int)(EZ * scale), cy = floor_y - (int)(0.55f * scale);
     if (half < 2) half = 2;
     float lift = boss_view_fly_lift(b);
+    /* 쓰러짐(HD 화면과 같은 시간표): 그림을 기운 만큼 돌리고, 누운 만큼 바닥으로 내린다. 끝에는 뒤집힌 채 멈춘다 */
+    boss_die_t dd;
+    boss_view_die(fly_die_ms, lift, &dd);
+    float rc = 1.0f, rs = 0.0f;
+    if (fly_die_ms >= 0) {
+        lift = dd.fall;
+        rc = cosf(dd.roll); rs = sinf(dd.roll);
+        cy = floor_y - (int)((0.55f - 0.22f * dd.sink) * scale);
+    }
     if (lift > 0.08f) {                                           /* 떠 있다: 바닥에 그림자를 남기고 위로 올린다 */
         int thick = (int)(UNIT / 52.0f) > 1 ? (int)(UNIT / 52.0f) : 1;
         for (int x = cx - half * 2 / 3; x <= cx + half * 2 / 3; x++)
@@ -350,7 +433,8 @@ static void draw_fly(canvas_t *c, const boss_snap_t *b, const thing_t *t, float 
     for (int x = cx - half; x <= cx + half; x++) {
         if (x < 0 || x >= VW || t->depth >= zbuf[x]) continue;
         for (int y = cy - half; y <= cy + half; y++) {
-            color_t col = fly_pixel((float)(x - cx) / (float)half, (float)(y - cy) / (float)half, face, turn, body, b->fly.stun > 0);
+            float u = (float)(x - cx) / (float)half, w = (float)(y - cy) / (float)half;
+            color_t col = fly_pixel(rc * u + rs * w, -rs * u + rc * w, face, turn, body, b->fly.stun > 0);
             if (col != C_NONE) px_view(c, x, y, col);
         }
     }
@@ -530,7 +614,7 @@ static void draw_weapon(canvas_t *c, const boss_snap_t *b, const boss_view_t *v,
          * 옮기고(0틱에 조준 표시), 자루가 기운 만큼 줄마다 옆으로 민다(머리의 가운데 줄이 축). 왼쪽 아래에는 늘 키 안내가
          * 있으므로 휘두르는 틱(0~2)에는 머리를 그 위로 올리고, 그 뒤로는 내려갔다가 제자리로 올라온다 */
         boss_swing_t sw, rest;
-        int st = boss_view_swing_tick(b, me, v->cfg);
+        int st = boss_view_swing_tick(b, me, v->cfg, v->end_ms);
         boss_view_swing(st, &sw);
         boss_view_swing(-1, &rest);
         float f = 60.0f * (float)k / rest.at.x, lean = tanf(sw.at.th - rest.at.th);
@@ -969,6 +1053,7 @@ void boss_view_draw(canvas_t *full, const boss_snap_t *b, const boss_view_t *v)
     if (scale > PRESENT_MAX_SCALE) scale = PRESENT_MAX_SCALE;
     int hud = scale >= 3 ? 2 : 1;
     if (!have_map) load_map();
+    fly_die_ms = boss_view_die_ms(b, v->end_ms);
 
     /* 시프봇의 키 안내는 다른 장면들처럼 240x134 한 장을 화면 크기로 키워 보여 준다. tick 0: 아직 시작하지 않았다 */
     if (b->outcome == BOSS_GOING && (v->help || b->tick == 0)) {
