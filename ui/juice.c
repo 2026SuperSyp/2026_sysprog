@@ -18,6 +18,7 @@
 static struct {
     combo_t c;
     int fly_have, fly_last;      /* 초파리의 지난 점수 */
+    int my_have, my_last;        /* 보는 칸의 지난 점수(효과음이 점수가 바뀐 양으로 사건을 가린다) */
     int fly_tick;                /* 초파리 칸의 테두리를 마지막으로 깜빡인 틱 */
     int fever_tick;              /* 피버가 시작된 틱 */
     int judge, judge_tick;       /* 마지막 판정 한 마디와 그 틱 */
@@ -30,6 +31,8 @@ void juice_reset(void)
     combo_reset(&J.c);
     J.fly_have = 0;
     J.fly_last = 0;
+    J.my_have = 0;
+    J.my_last = 0;
     J.fly_tick = J.fever_tick = J.judge_tick = COMBO_NEVER;
     J.judge = JUDGE_NONE;
     J.gain_sum = 0;
@@ -60,7 +63,12 @@ void juice_step(int tick, int my_score, int fly_score, int state)
     int ev = combo_step(&J.c, tick, my_score, fly_score, state);
     if (!was_fever && combo_fever(&J.c)) J.fever_tick = tick;
     if ((ev & COMBO_EV_STEP) && J.c.step_gain > 0) judge_gain(tick, J.c.step_gain, my_score, fly_score);
-    snd_cue_juice(tick, ev, J.c.combo, !was_fever && combo_fever(&J.c), state);     /* 효과음(ui/snd_cue.h) */
+    snd_juice_t sj = { .tick = tick, .ev = ev, .combo = J.c.combo, .fever = !was_fever && combo_fever(&J.c), .state = state,
+                       .score = my_score, .delta = J.my_have ? my_score - J.my_last : 0,
+                       .fly_delta = J.fly_have ? fly_score - J.fly_last : 0, .judge = J.judge_tick == tick ? J.judge : JUDGE_NONE };
+    snd_cue_juice(&sj);                              /* 효과음(ui/snd_cue.h) */
+    J.my_have = 1;
+    J.my_last = my_score;
 
     if (J.fly_have && fly_score > J.fly_last && tick - J.fly_tick >= FLY_GAP) J.fly_tick = tick;
     J.fly_have = 1;

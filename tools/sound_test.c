@@ -1,7 +1,9 @@
 /* 효과음을 차례로 들어 본다(make sound-test).
- *   build/dev/sound_test            무엇으로 소리를 내는지 한 줄로 알리고, 소리마다 이름을 찍으며 낸다.
+ *   build/dev/sound_test            무엇으로 소리를 내는지 한 줄로 알리고, 묶음(공통, 게임별, 조작, 보스전)마다 소리의 이름을
+ *                                   찍으며 낸다. 소리마다 세 번 이어 내어 변형(번갈아 고르는 모양, 높이의 흔들림)이 들리게 하고,
+ *                                   연속 득점처럼 음계를 오르는 소리는 한 단계씩 올려 낸다.
  *                                   마지막에 초파리 날갯소리를 왼쪽에서 오른쪽으로 옮긴다
- *   build/dev/sound_test 이름...    그 소리만(예: build/dev/sound_test 우승 북)
+ *   build/dev/sound_test 이름...    이름의 일부가 맞는 소리만(예: build/dev/sound_test 음식 우승 북), 묶음 이름이면 그 묶음 전부
  * 끝에 내보낸 양(PulseAudio면 서버가 달라고 한 바이트와 보낸 바이트, 바닥남 수)을 찍는다. 자세한 것은 build/logs/sound.log */
 #include "ui/snd.h"
 
@@ -15,12 +17,13 @@ static void nap_ms(int ms)
     while (nanosleep(&ts, &ts) != 0) {}
 }
 
-static int kind_ms(int k)                    /* 소리의 길이: 가장 늦게 끝나는 음 */
+static const char *const GROUP[SND_G_N] = { "공통", "게임별", "조작", "보스전" };
+
+/* 게임에서 이어 낼 때 음계를 오르는 소리(ui/snd_cue.c): 세 번을 한 단계씩 올려 낸다 */
+static int climbs(int k)
 {
-    const snd_note_t *ns;
-    int n = snd_kind_notes(k, &ns), end = 0;
-    for (int i = 0; i < n; i++) if (ns[i].at_ms + ns[i].dur_ms > end) end = ns[i].at_ms + ns[i].dur_ms;
-    return end;
+    return k == SND_GAIN || k == SND_FOOD_YUM || k == SND_FLAP_PASS || k == SND_WEB_CLIMB || k == SND_BONUS || k == SND_RANK_ROW ||
+           k == SND_TALLY;
 }
 
 int main(int argc, char **argv)
@@ -36,13 +39,23 @@ int main(int argc, char **argv)
         return 1;
     }
     nap_ms(300);
-    for (int k = 0; k < SND_N; k++) {
-        int pick = argc < 2;
-        for (int a = 1; a < argc; a++) if (strstr(snd_kind_name(k), argv[a])) pick = 1;
-        if (!pick) continue;
-        printf("%2d. %s\n", k + 1, snd_kind_name(k));
-        snd_play(k, 0.0f, 1.0f);
-        nap_ms(kind_ms(k) + 400);
+    int no = 0;
+    for (int g = 0; g < SND_G_N; g++) {
+        int head = 0;
+        for (int k = 0; k < SND_N; k++) {
+            if (snd_kind_group(k) != g) continue;
+            int pick = argc < 2;
+            for (int a = 1; a < argc; a++) if (strstr(snd_kind_name(k), argv[a]) || strcmp(GROUP[g], argv[a]) == 0) pick = 1;
+            if (!pick) continue;
+            if (!head) { printf("---- %s ----\n", GROUP[g]); head = 1; }
+            printf("%3d. %s (%dms)\n", ++no, snd_kind_name(k), snd_kind_ms(k));
+            int gap = snd_kind_ms(k) < 300 ? 180 : 0;    /* 짧은 소리는 붙여서, 긴 소리는 끝난 뒤에 다시 */
+            for (int r = 0; r < 3; r++) {
+                snd_play_ex(k, 0.0f, 1.0f, climbs(k) ? r * 2 : 0, climbs(k) ? r : 0);
+                nap_ms(gap ? gap : snd_kind_ms(k) + 150);
+            }
+            nap_ms(snd_kind_ms(k) + 300);
+        }
     }
     if (argc < 2 || strstr("날갯소리", argv[1])) {
         printf("초파리 날갯소리: 왼쪽에서 오른쪽으로 (4초)\n");

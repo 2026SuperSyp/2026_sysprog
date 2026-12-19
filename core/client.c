@@ -66,6 +66,7 @@
 #include "ui/ui_internal.h"
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -261,6 +262,11 @@ static int rejoin(void)
 {
     if (my_token == 0) return -1;                    /* 자리를 받기도 전에 끊겼다 */
     pthread_mutex_lock(&S.mu);
+    int quitting = S.quit;
+    pthread_mutex_unlock(&S.mu);
+    if (quitting) return -1;                         /* 끝내는 중이라 끊긴 것이다 */
+    snd_cue_net(1);                                  /* 끊김(ui/snd_cue.h) */
+    pthread_mutex_lock(&S.mu);
     S.rejoining = 1;
     S.dirty = 1;
     pthread_cond_broadcast(&S.cv);
@@ -292,6 +298,7 @@ static int rejoin(void)
     S.dirty = 1;
     pthread_cond_broadcast(&S.cv);
     pthread_mutex_unlock(&S.mu);
+    if (ok == 0) snd_cue_net(0);                     /* 다시 붙음 */
     return ok;
 }
 
@@ -329,6 +336,8 @@ static void bg_key_note(void)
         S.bg_block = block;
     }
 }
+
+static boss_cfg_t boss_cfg;          /* 보스전 규칙의 수치(boss/config.ini). 아래 "뛰어오르기"에서 읽는다 */
 
 /* ---- 수신 스레드 ------------------------------------------------------------- */
 static void *recv_main(void *arg)
@@ -451,7 +460,7 @@ static void *recv_main(void *arg)
                 if (kind == BOSS_EV_DODGE && who == me) S.boss_dodge_at = now_ms();
                 if (kind == BOSS_EV_WAVE) S.boss_wave_at = now_ms();
             }
-            snd_cue_boss(&S.boss, me, S.look_ang);           /* 이 틱의 사건과 승패의 효과음(ui/snd_cue.h) */
+            snd_cue_boss(&S.boss, me, S.look_ang, boss_cfg.wave_radius);   /* 이 틱의 사건과 상태 변화, 승패의 효과음(ui/snd_cue.h) */
             S.dirty = 1;
             pthread_cond_broadcast(&S.cv);
             pthread_mutex_unlock(&S.mu);
@@ -722,6 +731,30 @@ static int send_boss_key(uint16_t code)
 #define HELD_MS 30
 static struct { int on[4], shift; int64_t next_at; } held;      /* on: w, a, s, d */
 
+/* 보스전에서 내가 걸을 수 있는가(발소리를 낼까). *sneak은 살금살금을 켜 두었는가. S.mu를 잡지 않은 채로 부른다 */
+static int boss_can_walk(int *sneak)
+{
+    pthread_mutex_lock(&S.mu);
+    int me = (S.have_phase && S.ph.me >= 0 && S.ph.me < PROTO_SEATS) ? S.ph.pane_of[S.ph.me] : -1;
+    int ok = S.have_phase && S.ph.phase == PH_BOSS && S.have_boss && !S.boss_help && S.boss.tick > 0 &&
+             S.boss.outcome == BOSS_GOING && !S.boss.hold && me >= 0 && me < S.boss.n_players && me < BOSS_PLAYERS &&
+             S.boss.p[me].alive;
+    *sneak = ok && S.boss.p[me].sneak;
+    pthread_mutex_unlock(&S.mu);
+    return ok;
+}
+
+/* 미니게임에서 내가 뛰는 중인가(조작음을 낼까). S.mu를 잡지 않은 채로 부른다 */
+static int play_can_act(void)
+{
+    pthread_mutex_lock(&S.mu);
+    int pane = (S.have_phase && S.ph.me >= 0 && S.ph.me < PROTO_SEATS) ? S.ph.pane_of[S.ph.me] : -1;
+    int ok = S.have_phase && S.ph.phase == PH_PLAY && S.have_frame && pane >= 0 && pane < S.head.n_panes &&
+             (S.head.state[pane] & FRAME_STATE_MASK) == STAGE_PLAYING && !S.frame_fast;
+    pthread_mutex_unlock(&S.mu);
+    return ok;
+}
+
 /* 이동 키이면 눌렸는지를 적고 1을 돌려준다 */
 static int held_set(uint16_t code, int on, int shift)
 {
@@ -743,6 +776,8 @@ static int held_send(void)
     if (now < held.next_at || !(held.on[0] | held.on[1] | held.on[2] | held.on[3])) return 0;
     held.next_at = now + HELD_MS;
     if (look_send(1) != 0) return -1;
+    int sneak;
+    if (boss_can_walk(&sneak)) snd_cue_boss_step(sneak || held.shift);   /* 걷는 발소리(걸음의 박자에 한 번) */
     for (int i = 0; i < 4; i++) {
         if (!held.on[i]) continue;
         input_msg_t m = { .kind = IN_KEY, .flags = (uint8_t)(held.shift ? IN_F_SHIFT : 0),
@@ -1114,7 +1149,17 @@ static void *input_main(void *arg)
             }
             if (boss && look_send(1) != 0) { quit_with("서버와의 접속이 끊겼습니다"); return NULL; }
             if (boss && ev.kind == IN_KEY && ev.code == ' ') jump_predict();     /* 뛰어오르기는 누른 순간부터 그린다 */
+            int sneak;
+            if (boss && ev.kind == IN_KEY && !(ev.flags & IN_F_HELD) && ev.code > 0 && ev.code < 128 && strchr("wasdWASD", ev.code) &&
+                boss_can_walk(&sneak))
+                snd_cue_boss_step(sneak || (ev.flags & IN_F_SHIFT));   /* 누름과 뗌을 알려 주지 않는 터미널의 걸음 */
             if (!boss && (ev.kind == IN_KEY || ev.kind == IN_POINTER)) note_input();
+            if (play && ev.kind == IN_KEY && play_can_act()) {
+                /* 내가 누른 키에 바로 그 게임의 동작 소리(ui/snd_cue.h). 방향키는 같은 일을 하는 W A S D로 친다 */
+                int c = ev.code == IN_K_LEFT ? 'a' : ev.code == IN_K_RIGHT ? 'd' : ev.code == IN_K_UP ? 'w'
+                      : ev.code == IN_K_DOWN ? 's' : (ev.code < 128 ? tolower(ev.code) : 0);
+                if (c) snd_cue_key(c);
+            }
             input_msg_t m = { .kind = ev.kind, .flags = (uint8_t)(ev.flags & 0x3f), .code = ev.code };
             if (ev.kind == IN_POINTER) {
                 /* 터미널 글자 칸을 전체 화면의 픽셀로 바꿔서 올린다 */
@@ -1143,7 +1188,6 @@ static int ms_since(int64_t at) { return at ? (int)(now_ms() - at) : -1; }
  * 규칙의 수치(떠 있는 시간, 높이, 키를 기억하는 시간)는 서버와 같은 boss/config.ini에서 읽는다 */
 #define LAND_MS   120                /* 내려선 뒤 눈이 살짝 주저앉았다 돌아오는 시간 */
 #define LAND_DIP  0.06f              /* 주저앉는 깊이(칸) */
-static boss_cfg_t boss_cfg;
 
 /* 뛰어오르는 키를 눌렀다. 서 있으면 바로 뛰고, 아직 떠 있으면 내려서기 직전일 때만 기억해 둔다(서버와 같은 규칙).
  * 입력 스레드가 부른다 */
@@ -1154,7 +1198,7 @@ static void jump_predict(void)
     int64_t now = now_ms(), dur = (int64_t)boss_cfg.jump_ticks * 50;
     if (S.have_boss && !S.boss_help && S.boss.tick > 0 && S.boss.outcome == BOSS_GOING && !S.boss.hold && me >= 0 && me < S.boss.n_players &&
         me < BOSS_PLAYERS && S.boss.p[me].alive && dur > 0) {
-        if (!S.jump_at) S.jump_at = now;
+        if (!S.jump_at) { S.jump_at = now; snd_cue_boss_jump(); }     /* 뛰어오름 소리도 누른 순간에 */
         else if (now - S.jump_at >= dur - (int64_t)boss_cfg.jump_buffer * 50) S.jump_queued = 1;
         S.dirty = 1;
         pthread_cond_broadcast(&S.cv);
@@ -1175,6 +1219,8 @@ static float shown_jump(int *on)
         *on = 1;
         S.dirty = 1;                                 /* 움직이는 중이다. 곧바로 다시 그린다 */
         if (age < dur) return boss_cfg.jump_height * boss_jump_curve((float)age / (float)dur);
+        static int64_t landed_for;                   /* 내려섬 소리를 낸 뜀(S.jump_at) */
+        if (landed_for != S.jump_at) { landed_for = S.jump_at; snd_cue_boss_land(); }
         if (S.jump_queued) { S.jump_queued = 0; S.jump_at = now; return 0.0f; }
         if (age < dur + LAND_MS) return -LAND_DIP * sinf(3.14159265f * (float)(age - dur) / (float)LAND_MS);
         S.jump_at = 0;
@@ -1352,8 +1398,13 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
     /* 콤보와 손맛 효과: 지금 보는 칸의 점수와 상태로 센다(새 틱일 때만 일한다). 관전 중이면 보고 있는 칸의 것이다.
      * 그리는 스레드가 그린 화면만 세므로 화면을 건너뛰면 서버가 센 콤보(보너스는 이것으로 준다)와 조금 다를 수 있다 */
     /* 점수가 시간에 따라 저절로 오르는 판(INFO_SCORE_BY_TIME, 보트 탈출)은 세지 않는다. 라운드마다 지웠으므로 아무것도 없다 */
-    if (!(ph->flags & INFO_SCORE_BY_TIME))
+    if (!(ph->flags & INFO_SCORE_BY_TIME)) {
         juice_step(S.head.tick, hud->my_score, hud->fly_score, S.head.state[view] & FRAME_STATE_MASK);
+    } else {                                         /* 효과음만: 물림, 탈락, 되살아남(ui/snd_cue.h) */
+        snd_juice_t sj = { .tick = S.head.tick, .state = S.head.state[view] & FRAME_STATE_MASK, .score = hud->my_score };
+        snd_cue_juice(&sj);
+    }
+    if (note.flip_tick == S.head.tick) snd_cue_flip(S.head.tick, note.flip);      /* 역전!, 추월당함 */
     hud->juice = juice_view();
     if (S.head.tick - note.flip_tick < FLIP_TICKS) hud->flip = note.flip;
     if (note.say >= 0 && S.head.tick - note.say_tick < SAY_TICKS) hud->fly_say = say_text[note.say];
@@ -1419,6 +1470,17 @@ static void sound_cues(void)
     const phase_msg_t *ph = &S.ph;
     double t = (double)(now_ms() - S.phase_at) / 1000.0;
     int me = ph->me >= 0 && ph->me < PROTO_SEATS ? ph->me : -1;
+    snd_cue_stage(ph->title, (ph->flags & PHASE_F_CHASE) != 0);   /* 이번 스테이지의 소리 묶음 */
+    snd_cue_watching(me < 0 || ((ph->phase == PH_PLAY || ph->phase == PH_BOSS) && ph->pane_of[me] < 0));   /* 관전 중이면 작게 */
+    snd_cue_fly_pan(atomic_load(&hd_play_art) ? 0.16f : -0.6f);   /* 초파리 칸의 자리(ui/play_hd.c, ui/compose.c) */
+    snd_cue_seats(ph);                                           /* 로비: 들어옴, 다른 사람의 준비 */
+    if (gate_on()) snd_cue_gate(S.phase_at, S.gate == 2 || (me >= 0 && ph->pane_of[me] < 0));
+    if (ph->phase == PH_CARD && !gate_on()) snd_cue_card(S.phase_at, (double)(now_ms() - S.phase_at - gate_shift()) / 1000.0);
+    if (ph->phase == PH_READY && S.overtime) snd_cue_overtime(S.phase_at);
+    if (ph->phase == PH_BOSS && !gate_on() && S.have_boss && S.boss.outcome == BOSS_GOING && S.boss.tick == 0 && !S.boss_help) {
+        int64_t age = now_ms() - S.phase_at - gate_shift();     /* 등장 컷(boss/boss_intro_hd.c)의 시간 */
+        if (age >= 0 && age < BOSS_VIEW_WARN_MS) snd_cue_warning(S.phase_at, (int)age);
+    }
     snd_cue_phase(ph->phase, S.phase_at, t, me >= 0 ? ph->ready[me] != 0 : -1);
     if (ph->phase == PH_VERDICT) {
         round_result_t rr;
@@ -1560,6 +1622,10 @@ static void draw(canvas_t *full)
             rk.total[i] = ph->total[order[i]];
         }
         rk.n = n;
+        int record = 0;                                              /* 새 기록에 내 이름이 있다 */
+        for (int i = 0; i < S.top.n && i < PROTO_TOP_N && ph->me >= 0; i++)
+            record |= S.top.fresh[i] && strncmp(S.top.name[i], ph->name[ph->me], PROTO_NAME_LEN) == 0;
+        snd_cue_rank(S.phase_at, rk.t, n, record);                   /* 줄이 들어올 때와 새 기록(ui/snd_cue.h) */
         ui_clear(full, C_BG);
         default_screen_drew();
         screen_ranking(full, &rk);

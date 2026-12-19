@@ -1,39 +1,171 @@
-/* 게임의 사건을 효과음으로(ui/snd_cue.h). 무엇을 언제 내는지는 여기 한 곳에 모은다. */
+/* 게임의 사건을 효과음으로(ui/snd_cue.h). 무엇을 언제 내는지는 여기 한 곳에 모은다.
+ *
+ * 게임별 소리 묶음과 점수가 바뀐 양의 뜻(stages/이름/config.ini)
+ *   돌 피하기       +2 돌이 떨어져 피함(쿵), +4 아슬하게 피함(스침). 맞으면 점수가 바뀌지 않아 소리도 없다
+ *   파리채 피하기   +6.5 피함(파리채가 바닥을 탁!), +8.5 바로 옆에서 피함(휙), -4.5 맞음(찰싹), 되살아남 -5
+ *   음식 골라 먹기  +8 좋은 음식(냠, 연속이면 음계를 오른다), +12 연속 보너스(더 화려하게), +4 나쁜 음식을 피함, -10 웩
+ *   플래핑 플라이   +7~10 기둥 통과(딩, 이어서 통과할수록 높게), -4 부딪힘
+ *   거미줄 탈출     오르면 점수가 조금씩 오름(줄을 튕기는 음이 높이를 따라 오른다), -3.5 거미줄에 걸림, 크게 뛰면 도착
+ *   보트 탈출, 초파리 추격   점수가 시간에 따라 오른다. 조작음(노, 점프...)과 물림(초파리 추격, 판이 끝난 상태로 바뀜)만
+ *   그 밖            어느 게임에도 맞는 삑과 퍽 */
 #include "ui/snd_cue.h"
 #include "ui/snd.h"
 #include "ui/fx_big.h"
 #include "ui/fx_end.h"
 #include "ui/fx_hud.h"
 #include "ui/hd.h"
+#include "ui/ui_internal.h"
 #include "core/combo.h"
-#include "protocol.h"
 #include "stage.h"
 
 #include <math.h>
+#include <stdatomic.h>
+#include <string.h>
+#include <time.h>
 
 #define TWO_PI_F 6.2831853f
 
-/* ---- 미니게임 ---- */
-void snd_cue_juice(int tick, int ev, int combo, int fever, int state)
+static atomic_int g_pal, g_watch, g_fly_pan = 60;     /* g_fly_pan: 100배 */
+
+static int64_t mono_ms(void)
 {
-    static int last_tick = -1, last_state = STAGE_PLAYING, loss_tick = -1000;
-    if (!snd_on()) return;
-    if (tick < last_tick) { last_state = STAGE_PLAYING; loss_tick = -1000; }      /* 새 판 */
-    last_tick = tick;
-    if (fever) {
-        snd_play(SND_FEVER, 0.0f, 0.9f);
-    } else if (ev & COMBO_EV_STEP) {
-        int mark = fxh_mark(combo - 1, combo);
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* 모든 소리는 여기로: 관전 중이면 작게 */
+static void cue(int kind, float pan, float gain, int step, int lvl)
+{
+    if (atomic_load_explicit(&g_watch, memory_order_relaxed)) gain *= 0.45f;
+    snd_play_ex(kind, pan, gain, step, lvl);
+}
+
+int snd_pal_of(const char *title)
+{
+    static const struct { const char *key; int pal; } T[] = {
+        { "돌 피하기", SND_PAL_ROCK }, { "파리채", SND_PAL_SWAT }, { "음식", SND_PAL_FOOD }, { "플래핑", SND_PAL_FLAP },
+        { "거미줄", SND_PAL_WEB }, { "보트", SND_PAL_BOAT }, { "추격", SND_PAL_RUN },
+    };
+    if (!title) return SND_PAL_NONE;
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (strstr(title, T[i].key)) return T[i].pal;
+    return SND_PAL_NONE;
+}
+
+void snd_cue_stage(const char *title, int chase) { atomic_store(&g_pal, chase ? SND_PAL_RUN : snd_pal_of(title)); }
+void snd_cue_watching(int on) { atomic_store(&g_watch, on != 0); }
+void snd_cue_fly_pan(float pan) { atomic_store(&g_fly_pan, (int)lrintf(pan * 100.0f)); }
+
+int snd_cue_run_step(int n)
+{
+    static const int S[7] = { 0, 2, 4, 5, 7, 9, 11 };
+    int i = n < 1 ? 0 : (n - 1 > 10 ? 10 : n - 1);
+    return S[i % 7] + 12 * (i / 7);
+}
+
+/* ---- 미니게임 ---- */
+int snd_cue_gain_kind(int pal, int delta)
+{
+    if (delta <= 0) return -1;
+    switch (pal) {
+    case SND_PAL_ROCK: return delta >= 4 ? SND_ROCK_GRAZE : SND_ROCK_LAND;
+    case SND_PAL_SWAT: return delta >= 8 ? SND_SWAT_NEAR : SND_SWAT_SLAM;
+    case SND_PAL_FOOD: return delta >= 6 ? SND_FOOD_YUM : SND_FOOD_SKIP;
+    case SND_PAL_FLAP: return SND_FLAP_PASS;
+    case SND_PAL_WEB:  return delta >= 5 ? SND_WEB_GOAL : SND_WEB_CLIMB;
+    case SND_PAL_BOAT: case SND_PAL_RUN: return -1;     /* 점수가 시간에 따라 오른다 */
+    default: return SND_GAIN;
+    }
+}
+
+int snd_cue_loss_kind(int pal)
+{
+    switch (pal) {
+    case SND_PAL_SWAT: return SND_SWAT_SMACK;
+    case SND_PAL_FOOD: return SND_FOOD_YUCK;
+    case SND_PAL_FLAP: return SND_FLAP_CRASH;
+    case SND_PAL_WEB:  return SND_WEB_STUCK;
+    default: return SND_LOSS;
+    }
+}
+
+void snd_cue_juice(const snd_juice_t *j)
+{
+    static int last_tick = -1, last_state = STAGE_PLAYING, loss_tick = -1000, fly_tick = -1000, climb_tick = -1000;
+    static int run = 0, run_tick = -1000;
+    if (!snd_on() || !j) return;
+    if (j->tick < last_tick) {                       /* 새 판 */
+        last_state = STAGE_PLAYING;
+        loss_tick = fly_tick = climb_tick = run_tick = -1000;
+        run = 0;
+    }
+    last_tick = j->tick;
+    int pal = atomic_load(&g_pal);
+    int revived = last_state == STAGE_DOWN && j->state == STAGE_PLAYING;
+
+    /* 점수를 얻음: 그 게임의 음색으로. 이어서 얻으면(3초 안) 음계를 오른다 */
+    if (j->delta > 0) {
+        if (j->tick - run_tick > 60) run = 0;
+        run++;
+        run_tick = j->tick;
+        int kind = snd_cue_gain_kind(pal, j->delta);
+        int up = snd_cue_run_step(run);
+        if (pal == SND_PAL_WEB) {
+            run = 0;
+            if (kind == SND_WEB_GOAL) cue(kind, 0.0f, 1.0f, 0, 0);
+            else if (j->tick - climb_tick >= 3) {    /* 줄을 튕기는 음이 높이를 따라 오른다(0~70점) */
+                int h = j->score * 14 / 70;
+                cue(kind, 0.0f, 0.5f, h > 14 ? 14 : h, 0);
+                climb_tick = j->tick;
+            }
+        } else if (kind == SND_FOOD_YUM || kind == SND_FLAP_PASS) {
+            cue(kind, 0.0f, 0.85f, up, j->delta >= 10);          /* 이어서 얻으면 음계를 오르고, 큰 점수는 화려하게 */
+        } else if (kind == SND_GAIN) {
+            cue(kind, 0.0f, 0.75f, up, j->delta >= 10 ? 2 : j->delta >= 5);
+        } else if (kind >= 0) {
+            cue(kind, 0.0f, 0.8f, 0, 0);
+        }
+    }
+    /* 콤보 마디와 피버 */
+    if (j->fever) {
+        cue(SND_FEVER, 0.0f, 0.9f, 0, 0);
+    } else if (j->ev & COMBO_EV_STEP) {
+        int mark = fxh_mark(j->combo - 1, j->combo);
         int kind = mark == 30 ? SND_COMBO30 : mark == 20 ? SND_COMBO20 : mark == 10 ? SND_COMBO10 : mark == 5 ? SND_COMBO5
-                 : mark == 3 ? SND_COMBO3 : SND_GAIN;
-        snd_play(kind, 0.0f, mark ? 0.9f : 0.6f);
+                 : mark == 3 ? SND_COMBO3 : -1;
+        if (kind >= 0) cue(kind, 0.0f, 0.85f, 0, 0);
     }
-    if ((ev & COMBO_EV_LOSS) && tick - loss_tick >= 6) {          /* 실점이 이어지면 0.3초에 한 번만 */
-        snd_play(SND_LOSS, 0.0f, 0.8f);
-        loss_tick = tick;
+    /* 판정 도장(좋아!, 아슬!, PERFECT) */
+    if (j->judge == JUDGE_PERFECT) cue(SND_STAMP_PERFECT, 0.0f, 0.7f, 0, 0);
+    else if (j->judge == JUDGE_CLOSE) cue(SND_STAMP_CLOSE, 0.0f, 0.55f, 0, 0);
+    else if (j->judge == JUDGE_GOOD) cue(SND_STAMP_GOOD, 0.0f, 0.4f, 0, 0);
+
+    /* 되살아남, 실점(이어지면 0.3초에 한 번만), 탈락, 물림 */
+    if (revived) {
+        cue(SND_REVIVE, 0.0f, 0.9f, 0, 0);
+    } else if (j->delta < 0 && j->tick - loss_tick >= 6) {
+        cue(snd_cue_loss_kind(pal), 0.0f, 0.85f, 0, j->delta <= -5);
+        loss_tick = j->tick;
     }
-    if (state == STAGE_DOWN && last_state != STAGE_DOWN) snd_play(SND_OUT, 0.0f, 0.9f);
-    last_state = state;
+    if (j->delta < 0) run = 0;
+    if (j->state == STAGE_DOWN && last_state != STAGE_DOWN) cue(SND_OUT, 0.0f, 0.9f, 0, 0);
+    if (j->state == STAGE_DONE && last_state == STAGE_PLAYING && pal == SND_PAL_RUN) cue(SND_RUN_BITTEN, 0.0f, 1.0f, 0, 0);
+    last_state = j->state;
+
+    /* 초파리 칸의 득점: 그 칸 쪽에서 작게(점수가 매 틱 조금씩 오르는 거미줄 탈출은 빼고, 0.4초에 한 번까지) */
+    if (j->fly_delta > 0 && pal != SND_PAL_WEB && j->tick - fly_tick >= 8) {
+        cue(SND_FLY_GAIN, (float)atomic_load(&g_fly_pan) / 100.0f, 0.3f, 0, 0);
+        fly_tick = j->tick;
+    }
+}
+
+void snd_cue_flip(int tick, int dir)
+{
+    static int last = -1;
+    if (!snd_on() || tick == last || dir == 0) return;
+    last = tick;
+    if (dir > 0) cue(SND_FLIP, 0.0f, 0.8f, 0, 0);
+    else cue(SND_FLIP, 0.0f, 0.55f, -5, 0);          /* 추월당함: 같은 모양을 낮게 */
 }
 
 void snd_cue_clock(int tick, int ticks_left, int n_ticks, int fast)
@@ -43,9 +175,12 @@ void snd_cue_clock(int tick, int ticks_left, int n_ticks, int fast)
     if (tick < last_tick) last_sec = -1;
     if (tick == last_tick) return;
     last_tick = tick;
-    if (n_ticks <= FXH_TEN || ticks_left > FXH_TEN || ticks_left <= 0) return;      /* 10초보다 짧은 판에는 없다 */
-    int sec = (ticks_left + 19) / 20;                /* 남은 초(올림): 10, 9, ... 1 */
-    if (sec != last_sec && !fast) snd_play(SND_CLOCK, 0.0f, sec <= 3 ? 1.0f : 0.6f);
+    if (n_ticks <= FXH_TEN || ticks_left >= FXH_TEN || ticks_left <= 0) return;   /* 10초보다 짧은 판에는 없다 */
+    int sec = ticks_left / 20 + 1;                   /* 화면의 큰 숫자와 같은 때에 바뀐다(10, 9, ... 1) */
+    if (sec != last_sec && !fast) {
+        if (sec <= 3) cue(SND_CLOCK_HI, 0.0f, 0.95f, 0, 0);
+        else cue(SND_CLOCK, 0.0f, 0.55f, 0, 0);
+    }
     last_sec = sec;
 }
 
@@ -58,6 +193,8 @@ void snd_cue_phase(int phase, int64_t at, double t, int ready)
     if (at != cur_at || phase != cur) {              /* 새 단계 */
         if (phase == PH_VERDICT && cur == PH_PLAY) snd_play(SND_TIMEUP, 0.0f, 0.9f);
         if (phase == PH_PLAY && cur == PH_READY && !go_done) snd_play(SND_GO, 0.0f, 1.0f);
+        if (phase == PH_READY && cur == PH_CARD) snd_play(SND_CARD_OUT, 0.0f, 0.7f);      /* 규칙 카드가 넘어간다 */
+        if ((phase == PH_VERDICT || phase == PH_RANK) && cur >= 0) snd_play(SND_WIPE, 0.0f, 0.55f);   /* 화면 쓸림 */
         if (phase == PH_READY) { beat = -1; go_done = 0; }
         cur = phase;
         cur_at = at;
@@ -79,6 +216,93 @@ void snd_cue_phase(int phase, int64_t at, double t, int ready)
     }
 }
 
+void snd_cue_card(int64_t at, double tc)
+{
+    static int64_t done = -1;
+    if (!snd_on() || at == done || tc < 0.0) return;
+    done = at;
+    if (tc < 1.0) cue(SND_CARD_IN, 0.0f, 0.8f, 0, 0);   /* 도중에 봤으면 내지 않는다 */
+}
+
+void snd_cue_seats(const phase_msg_t *ph)
+{
+    static int have;
+    static uint8_t seated[PROTO_SEATS], ready[PROTO_SEATS];
+    if (!snd_on() || !ph) return;
+    if (ph->phase != PH_LOBBY && ph->phase != PH_CARD) { have = 0; return; }
+    if (have) {
+        for (int s = 0; s < PROTO_SEATS; s++) {
+            if (s == ph->me) continue;
+            float pan = (float)(s - 1) * 0.4f;
+            if (ph->seated[s] && !seated[s]) cue(SND_JOIN, pan, 0.75f, 0, 0);
+            else if (ph->seated[s] && ph->ready[s] && !ready[s]) cue(SND_READY, pan, 0.6f, 0, 0);
+        }
+    }
+    memcpy(seated, ph->seated, sizeof seated);
+    memcpy(ready, ph->ready, sizeof ready);
+    have = 1;
+}
+
+void snd_cue_overtime(int64_t at)
+{
+    static int64_t done = -1;
+    if (!snd_on() || at == done) return;
+    done = at;
+    cue(SND_OVERTIME, 0.0f, 1.0f, 0, 0);
+}
+
+void snd_cue_gate(int64_t at, int fail)
+{
+    static int64_t done = -1;
+    if (!snd_on() || at == done) return;
+    done = at;
+    cue(fail ? SND_GATE_FAIL : SND_GATE_GO, 0.0f, 1.0f, 0, 0);
+}
+
+void snd_cue_warning(int64_t at, int age_ms)
+{
+    static int64_t done = -1;
+    if (!snd_on() || at == done || age_ms < 250) return;      /* WARNING 글자가 박히는 때(boss/boss_intro_hd.c) */
+    done = at;
+    if (age_ms < 1500) cue(SND_WARNING, 0.0f, 1.0f, 0, 0);
+}
+
+/* 랭킹 표: 글자 칸 화면(core/default_screens.c의 screen_ranking)은 아래 줄부터 RANK_START 뒤 gap 간격으로 들어와
+ * RANK_SLIDE에 자리를 잡는다. 픽셀 그림은 1등 발표 뒤 표가 다 들어온 모습으로 시작하므로(t가 1.4부터) 줄 소리는 나지 않는다 */
+#define RANK_START 0.25
+#define RANK_SLIDE 0.3
+void snd_cue_rank(int64_t at, double t, int n, int record)
+{
+    static int64_t cur = -1;
+    static unsigned done;
+    static int rec_done;
+    if (!snd_on() || n <= 0) return;
+    if (n > 8) n = 8;
+    double gap = n <= 4 ? 0.4 : 1.6 / n;
+    if (at != cur) {                                 /* 새 표. 이미 들어온 줄은 내지 않는다 */
+        cur = at;
+        done = 0;
+        rec_done = 0;
+        for (int i = 0; i < n; i++) if (t >= RANK_START + (n - 1 - i) * gap + RANK_SLIDE + 0.1) done |= 1u << i;
+    }
+    for (int i = n - 1; i >= 0; i--) {
+        if ((done >> i) & 1) continue;
+        if (t < RANK_START + (n - 1 - i) * gap + RANK_SLIDE) continue;
+        done |= 1u << i;
+        cue(SND_RANK_ROW, 0.0f, i == 0 ? 0.9f : 0.65f, (n - 1 - i) * 3 + (i == 0 ? 2 : 0), 0);
+    }
+    if (record && !rec_done && t >= RANK_START + (n - 1) * gap + RANK_SLIDE + 0.3) {
+        cue(SND_RECORD, 0.0f, 0.9f, 0, 0);
+        rec_done = 1;
+    }
+}
+
+void snd_cue_net(int lost)
+{
+    if (!snd_on()) return;
+    snd_play(lost ? SND_DISCONNECT : SND_RECONNECT, 0.0f, 0.9f);
+}
+
 /* ---- 판정 ---- */
 static int bonus_lines(const round_result_t *r)      /* 줄마다의 보너스 가지 수 가운데 가장 큰 것(ui/result_hd.c와 같다) */
 {
@@ -93,18 +317,37 @@ static int bonus_lines(const round_result_t *r)      /* 줄마다의 보너스 �
 void snd_cue_verdict(const round_result_t *r)
 {
     static double last_t = 1e9, last_te = -1.0;
+    static int tick_k = -1;
     if (!snd_on() || !r) return;
     double te = fx_end_time(r->t, r->dur);
-    if (r->t < last_t) last_te = te > 0.1 ? te - 0.06 : -1.0;     /* 새 판정. 도중에 봤으면 지난 것은 내지 않는다 */
+    if (r->t < last_t) { last_te = te > 0.1 ? te - 0.06 : -1.0; tick_k = -1; }   /* 새 판정. 도중에 봤으면 지난 것은 내지 않는다 */
     last_t = r->t;
-    int nb = bonus_lines(r);
-    if (fx_end_bonus_shown(te, nb) > fx_end_bonus_shown(last_te, nb)) snd_play(SND_BONUS, 0.0f, 0.8f);
+    int nb = bonus_lines(r), any = 0;
+    for (int i = 0; i < r->n && i < 8; i++) any |= r->score[i] != 0.0f;
+    /* 점수 세기: 숫자가 구르는 동안 드르륵(한 알마다 높아진다), 멈추면 땡 */
+    double c0 = fx_end_count(last_te, nb), c1 = fx_end_count(te, nb);
+    if (any && c1 > 0.0 && c1 < 1.0) {
+        int k = (int)((te - FX_END_COUNT_AT) / 0.05);
+        if (k > tick_k) { cue(SND_TALLY, 0.0f, 0.5f, (int)(c1 * 12.0), 0); tick_k = k; }
+    }
+    if (any && c0 < 1.0 && c1 >= 1.0) cue(SND_TALLY_END, 0.0f, 0.8f, 0, 0);
+    int shown0 = fx_end_bonus_shown(last_te, nb), shown1 = fx_end_bonus_shown(te, nb);
+    if (shown1 > shown0) cue(SND_BONUS, 0.0f, 0.8f, (shown1 - 1) * 2, 0);      /* 줄마다 한 음씩 높게 */
+    int me = r->me >= 0 && r->me < r->n ? r->me : -1, chase = fx_end_chase(r);
     if (last_te < FX_END_REVEAL && te >= FX_END_REVEAL) {
-        int me = r->me >= 0 && r->me < r->n ? r->me : -1;
         if (me < 0) snd_play(SND_PASS, 0.0f, 0.5f);                /* 관전 */
+        else if (chase) snd_play(r->passed[me] ? SND_CHASE_SAFE : SND_CHASE_CAUGHT, 0.0f, 1.0f);
         else if (fxb_win_on(r)) snd_play(SND_WIN, 0.0f, 1.0f);
         else if (!r->passed[me]) snd_play(SND_LOSE, 0.0f, 0.9f);
         else snd_play(SND_PASS, 0.0f, 0.9f);                       /* 비겨서 통과 */
+    }
+    /* 이유 한 줄의 때: 부활, 연승, 아슬하게 이김, 기회를 잃음 가운데 하나 */
+    if (me >= 0 && !chase && last_te < FX_END_REASON && te >= FX_END_REASON) {
+        float margin = r->score[me] - r->fly_score;
+        if (r->revived[me]) cue(SND_LIFE_BACK, 0.0f, 0.85f, 0, 0);
+        else if (r->passed[me] && r->streak[me] >= 2) cue(SND_STREAK, 0.0f, 0.8f, 0, 0);
+        else if (r->passed[me] && margin > 0.0f && margin <= 3.0f) cue(SND_STAMP_CLOSE, 0.0f, 0.7f, 0, 0);
+        else if (!r->passed[me]) cue(SND_LIFE_LOST, 0.0f, 0.75f, 0, 0);
     }
     last_te = te;
 }
@@ -140,40 +383,143 @@ void snd_cue_champ(int c)
     last = c;
 }
 
+/* ---- 내 조작 ---- */
+/* 키를 꾹 누르고 있으면 터미널이 1초에 30번쯤 되풀이한다. 같은 자리의 소리는 gap_ms에 한 번까지만 */
+static int act_ok(int slot, int gap_ms)
+{
+    static int64_t at[8];
+    int64_t now = mono_ms();
+    if (now - at[slot] < gap_ms) return 0;
+    at[slot] = now;
+    return 1;
+}
+
+#define OAR_EARLY_MS 250             /* 보트: 앞 노질에서 이만큼(config.ini의 cooldown_ticks 5틱) 안에 저으면 엇박 */
+void snd_cue_key(int code)
+{
+    static int64_t oar_at;
+    if (!snd_on()) return;
+    int left = code == 'a', right = code == 'd';
+    switch (atomic_load(&g_pal)) {
+    case SND_PAL_ROCK: case SND_PAL_SWAT: case SND_PAL_FOOD:
+        if ((left || right) && act_ok(0, 110)) cue(SND_STEP, left ? -0.25f : 0.25f, 0.55f, 0, 0);
+        break;
+    case SND_PAL_FLAP:
+        if ((code == ' ' || code == 'w') && act_ok(1, 80)) cue(SND_WING, 0.0f, 0.7f, 0, 0);
+        break;
+    case SND_PAL_WEB:
+        if ((left || right || code == 'w' || code == 's') && act_ok(2, 90))
+            cue(SND_WEB_STEP, left ? -0.3f : right ? 0.3f : 0.0f, 0.6f, code == 'w' ? 2 : code == 's' ? -2 : 0, 0);
+        break;
+    case SND_PAL_BOAT:
+        if (left || right) {                         /* 왼쪽 노는 왼쪽에서, 오른쪽 노는 오른쪽에서 */
+            int64_t now = mono_ms();
+            if (act_ok(3, 60)) cue(now - oar_at < OAR_EARLY_MS ? SND_OAR_MISS : SND_OAR, left ? -0.7f : 0.7f, 0.8f, 0, 0);
+            oar_at = now;
+        } else if (code == 'w' && act_ok(4, 200)) cue(SND_SPLASH, 0.0f, 0.8f, 0, 0);
+        else if (code == 'f' && act_ok(5, 200)) cue(SND_FRUIT, 0.0f, 0.8f, 0, 0);
+        break;
+    case SND_PAL_RUN:
+        if ((left || right) && act_ok(0, 120)) cue(SND_LANE, left ? -0.5f : 0.5f, 0.7f, 0, 0);
+        else if ((code == 'w' || code == ' ') && act_ok(1, 200)) cue(SND_JUMP, 0.0f, 0.75f, 0, 0);
+        else if (code == 's' && act_ok(2, 200)) cue(SND_SLIDE, 0.0f, 0.75f, 0, 0);
+        break;
+    default: break;
+    }
+}
+
+void snd_cue_boss_step(int sneak)
+{
+    static int foot;
+    if (!snd_on() || !act_ok(6, sneak ? 420 : 280)) return;
+    foot = !foot;
+    cue(SND_BOSS_STEP, foot ? -0.12f : 0.12f, sneak ? 0.3f : 0.55f, 0, 0);
+}
+
+void snd_cue_boss_jump(void) { if (snd_on()) cue(SND_BOSS_JUMP, 0.0f, 0.75f, 0, 0); }
+void snd_cue_boss_land(void) { if (snd_on()) cue(SND_BOSS_LAND, 0.0f, 0.75f, 0, 0); }
+
 /* ---- 보스전 ---- */
-void snd_cue_boss(const boss_snap_t *b, int me, uint16_t look)
+void snd_cue_boss(const boss_snap_t *b, int me, uint16_t look, float wave_r)
 {
     static int last_tick = -1, last_outcome = BOSS_GOING;
+    static int fly_hp, fly_stun, stun_cause, wave_warned, my_hp, my_item, my_sneak, low_tick;
     if (!snd_on() || !b) return;
     int fresh = b->tick != last_tick;
-    if (b->tick < last_tick || last_tick < 0) last_outcome = b->outcome;  /* 새 싸움(또는 처음 봄): 이미 난 승패는 내지 않는다 */
-    last_tick = b->tick;
     int n = b->n_players < BOSS_PLAYERS ? b->n_players : BOSS_PLAYERS;
     int have = me >= 0 && me < n;
+    if (b->tick < last_tick || last_tick < 0) {      /* 새 싸움(또는 처음 봄): 이미 난 승패와 상태는 내지 않는다 */
+        last_outcome = b->outcome;
+        fly_hp = b->fly.hp;
+        fly_stun = b->fly.stun;
+        stun_cause = 0;
+        wave_warned = boss_view_wave_warn(b) >= 0;
+        my_hp = have ? b->p[me].hp : 0;
+        my_item = have ? b->p[me].item : 0;
+        my_sneak = have ? b->p[me].sneak : 0;
+        low_tick = -1000;
+    }
+    last_tick = b->tick;
+    if (!fresh) return;
     float mx = have ? (float)b->p[me].x / BOSS_FIX : 0.0f, my = have ? (float)b->p[me].y / BOSS_FIX : 0.0f;
     float ang = (float)look * TWO_PI_F / 65536.0f;
-    for (int k = 0; fresh && k < b->n_ev && k < BOSS_EVENTS; k++) {
+    float fdx = (float)b->fly.x / BOSS_FIX - mx, fdy = (float)b->fly.y / BOSS_FIX - my;
+    float fpan = have ? snd_pan_toward(fdx, fdy, ang) : 0.0f;
+    for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++) {
         const boss_event_t *e = &b->ev[k];
         int mine = have && e->who == me;
         float pan = have ? snd_pan_toward((float)e->x / BOSS_FIX - mx, (float)e->y / BOSS_FIX - my, ang) : 0.0f;
         switch (e->kind) {
         case BOSS_EV_SWAT_HIT:
-            snd_play(SND_SWING, mine ? 0.0f : pan, mine ? 0.8f : 0.3f);
-            snd_play(SND_SWAT, pan, mine ? 1.0f : 0.45f);
+            cue(SND_SWING, mine ? 0.0f : pan, mine ? 0.8f : 0.3f, 0, 0);
+            cue(SND_SWAT, pan, mine ? 1.0f : 0.45f, 0, mine);
             break;
-        case BOSS_EV_SWAT_MISS: snd_play(SND_SWING, mine ? 0.0f : pan, mine ? 0.8f : 0.3f); break;
+        case BOSS_EV_SWAT_MISS: cue(SND_SWING, mine ? 0.0f : pan, mine ? 0.8f : 0.3f, 0, 0); break;
         case BOSS_EV_SPRAY_HIT:
-        case BOSS_EV_SPRAY_MISS: snd_play(SND_SPRAY, mine ? 0.0f : pan, mine ? 0.8f : 0.3f); break;
-        case BOSS_EV_TRAP_THROW: snd_play(SND_TRAP, mine ? 0.0f : pan, mine ? 0.8f : 0.3f); break;
-        case BOSS_EV_STUCK: snd_play(SND_STUCK, pan, 0.9f); break;
-        case BOSS_EV_CHARGE: snd_play(SND_CHARGE, pan, mine ? 1.0f : 0.4f); break;    /* 겨누기 시작: 0.6초 뒤 달린다 */
-        case BOSS_EV_HIT_PLAYER: snd_play(SND_HURT, mine ? 0.0f : pan, mine ? 1.0f : 0.35f); break;
-        case BOSS_EV_BLOCK: snd_play(SND_BLOCK, mine ? 0.0f : pan, mine ? 1.0f : 0.4f); break;
-        case BOSS_EV_DODGE: if (mine) snd_play(SND_SWING, 0.0f, 0.5f); break;
-        case BOSS_EV_WAVE: snd_play(SND_SWING, pan, 0.45f); break;              /* 날갯짓의 바람 */
-        case BOSS_EV_DEATH: snd_play(mine ? SND_OUT : SND_LOSS, mine ? 0.0f : pan, mine ? 1.0f : 0.4f); break;
+        case BOSS_EV_SPRAY_MISS: cue(SND_SPRAY, mine ? 0.0f : pan, mine ? 0.8f : 0.3f, 0, 0); break;
+        case BOSS_EV_TRAP_THROW: cue(SND_TRAP, mine ? 0.0f : pan, mine ? 0.8f : 0.3f, 0, 0); break;
+        case BOSS_EV_STUCK: cue(SND_STUCK, pan, 0.9f, 0, 0); stun_cause = 1; break;
+        case BOSS_EV_CHARGE: cue(SND_CHARGE, pan, mine ? 1.0f : 0.4f, 0, 0); break;    /* 겨누기 시작: 0.6초 뒤 달린다 */
+        case BOSS_EV_HIT_PLAYER: cue(SND_HURT, mine ? 0.0f : pan, mine ? 1.0f : 0.35f, 0, 0); break;
+        case BOSS_EV_BLOCK: cue(SND_BLOCK, mine ? 0.0f : pan, mine ? 1.0f : 0.4f, 0, 0); stun_cause = 2; break;
+        case BOSS_EV_DODGE: if (mine) cue(SND_SWING, 0.0f, 0.5f, 0, 0); break;
+        case BOSS_EV_WAVE: {                         /* 날갯짓: 바람이 닿는 거리에 있으면 밀려난다 */
+            int hit = have && b->p[me].alive && sqrtf(fdx * fdx + fdy * fdy) <= wave_r + 0.5f;
+            cue(SND_PUSHED, hit ? 0.0f : fpan, hit ? 0.9f : 0.35f, 0, 0);
+            break;
+        }
+        case BOSS_EV_DEATH: if (mine) cue(SND_DOWNED, 0.0f, 1.0f, 0, 0); else cue(SND_LOSS, pan, 0.4f, 0, 0); break;
+        case BOSS_EV_FLY_DOWN: cue(SND_FINISH, fpan, 1.0f, 0, 0); break;           /* 결정타: 멈춘 순간 */
+        case BOSS_EV_BAIT: cue(SND_BAIT, mine ? 0.0f : pan, mine ? 0.8f : 0.35f, 0, 0); break;
+        case BOSS_EV_EAT: cue(SND_FLY_EAT, fpan, 0.7f, 0, 0); break;
         default: break;
         }
+    }
+    /* 초파리가 맞아 체력이 줄었다: 줄수록 높고, 3분의 1 아래면 떨림이 붙는다 */
+    if (b->fly.hp < fly_hp && b->fly.hp > 0) {
+        int hmax = b->fly.hp_max > 0 ? b->fly.hp_max : 1;
+        cue(SND_FLY_PAIN, fpan, 0.7f, (hmax - b->fly.hp) * 12 / hmax, b->fly.hp * 3 <= hmax);
+    }
+    fly_hp = b->fly.hp;
+    /* 끈끈이에서 벗어났다(막기에 멈춘 것은 빼고) */
+    if (fly_stun > 0 && b->fly.stun == 0 && stun_cause == 1 && b->fly.hp > 0) cue(SND_UNSTUCK, fpan, 0.7f, 0, 0);
+    if (b->fly.stun == 0) stun_cause = 0;
+    fly_stun = b->fly.stun;
+    /* 날갯짓 예고: 화면의 예고(boss_view_wave_warn)가 시작될 때 한 번 */
+    int ww = boss_view_wave_warn(b);
+    if (ww >= 0 && !wave_warned && b->outcome == BOSS_GOING) cue(SND_WAVE_WARN, fpan, 0.8f, 0, 0);
+    wave_warned = ww >= 0;
+    if (have) {
+        /* 체력이 하나 남았다: 그때 두근, 그 뒤로도 1.5초마다 작게 */
+        if (b->p[me].alive && b->p[me].hp == 1 && b->outcome == BOSS_GOING && (my_hp != 1 || b->tick - low_tick >= 30)) {
+            cue(SND_HP_LOW, 0.0f, my_hp != 1 ? 1.0f : 0.45f, 0, 0);
+            low_tick = b->tick;
+        }
+        if (b->p[me].item != my_item && b->p[me].alive) cue(SND_WEAPON, 0.0f, 0.7f, 0, 0);
+        if (b->p[me].sneak != my_sneak && b->p[me].alive) cue(b->p[me].sneak ? SND_SNEAK_ON : SND_SNEAK_OFF, 0.0f, 0.7f, 0, 0);
+        my_hp = b->p[me].hp;
+        my_item = b->p[me].item;
+        my_sneak = b->p[me].sneak;
     }
     if (b->outcome != last_outcome) {
         if (b->outcome == BOSS_PLAYERS_WIN) snd_play(SND_KO, 0.0f, 1.0f);     /* 결정타 정지 뒤 쾅, 이어서 팡파르 */

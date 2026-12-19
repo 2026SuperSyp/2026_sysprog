@@ -45,7 +45,11 @@ static struct {
     int64_t t0;
     atomic_ullong asked, sent;
     atomic_uint requests, underflows, tlength, minreq, proto, played, dropped;
+    atomic_uint thinned;             /* 같은 때에 몰려 줄이거나 버린 소리 */
+    atomic_llong mute_at;            /* 음소거가 실제로 걸리는 때(켬 소리를 마저 낸 뒤) */
+    atomic_uint kinds_seen[(SND_N + 31) / 32];   /* 이번에 낸 소리의 종류(로그에 몇 종류인지 적는다) */
 } G = { .log_fd = -1, .out_mu = PTHREAD_MUTEX_INITIALIZER };
+static int kinds_count(void);
 
 static int64_t now_ms(void)
 {
@@ -58,7 +62,7 @@ static int64_t now_ms(void)
 static void slog(const char *fmt, ...)
 {
     if (G.log_fd < 0) return;
-    char line[600];
+    char line[2048];
     int64_t t = now_ms() - G.t0;
     int n = snprintf(line, sizeof line, "[%3lld.%03lld] ", (long long)(t / 1000), (long long)(t % 1000));
     va_list ap;
@@ -135,12 +139,18 @@ int snd_ring_pop(snd_ring_t *q, snd_req_t *r)
 /* 고리에 들어온 소리를 섞기 시작하고 날갯소리의 목표를 맞춘다. 음소거이면 들어온 것을 버리고 나던 소리도 멈춘다 */
 static void pump(snd_mix_t *m)
 {
-    snd_req_t q;
-    int muted = atomic_load(&G.muted);
-    while (snd_ring_pop(&G.ring, &q)) {
+    snd_req_t q[SND_RING];
+    int n = 0;
+    /* 음소거를 켠 직후 MUTE_AT_MS 동안은 "음소거 켬" 소리를 마저 낸다 */
+    int muted = atomic_load(&G.muted) && now_ms() >= atomic_load(&G.mute_at);
+    while (n < SND_RING && snd_ring_pop(&G.ring, &q[n])) {
         if (muted) continue;
-        snd_mix_start(m, q.kind, (float)q.pan / 100.0f, (float)q.gain / 255.0f);
-        atomic_fetch_add(&G.played, 1);
+        n++;
+    }
+    if (n > 0) {
+        int started = snd_mix_batch(m, q, n);        /* 한꺼번에 몰린 것은 중요한 차례로 줄인다 */
+        atomic_fetch_add(&G.played, (unsigned)started);
+        if (started < n) atomic_fetch_add(&G.thinned, (unsigned)(n - started));
     }
     if (muted) for (int i = 0; i < SND_VOICES; i++) m->v[i].on = 0;
     int stale = now_ms() - atomic_load(&G.bz_at) > BUZZ_STALE;
@@ -353,6 +363,9 @@ void snd_init(int on)
     atomic_store(&G.underflows, 0);
     atomic_store(&G.played, 0);
     atomic_store(&G.dropped, 0);
+    atomic_store(&G.thinned, 0);
+    atomic_store(&G.mute_at, 0);
+    for (int i = 0; i < (SND_N + 31) / 32; i++) atomic_store(&G.kinds_seen[i], 0);
     atomic_store(&G.proto, 0);
     G.pid = getpid();
     G.t0 = now_ms();
@@ -377,6 +390,13 @@ void snd_shutdown(void)
     atomic_store(&G.stop, 1);
     pthread_join(G.th, NULL);
     atomic_store(&G.inited, 0);
+    char names[1500] = "";
+    size_t at = 0;
+    for (int k = 0; k < SND_N && at + 64 < sizeof names; k++)
+        if (atomic_load(&G.kinds_seen[k / 32]) & (1u << (k % 32)))
+            at += (size_t)snprintf(names + at, sizeof names - at, "%s%s", at ? ", " : "", snd_kind_name(k));
+    slog("낸 소리 %u개, 종류 %d가지 (%s). 몰려서 줄이거나 버린 것 %u개, 고리가 차서 버린 것 %u개",
+         (unsigned)atomic_load(&G.played), kinds_count(), names, (unsigned)atomic_load(&G.thinned), (unsigned)atomic_load(&G.dropped));
     slog("---- 소리 끔 ----");
     if (G.log_fd >= 0) close(G.log_fd);
     G.log_fd = -1;
@@ -388,15 +408,39 @@ int snd_on(void)
            atomic_load_explicit(&G.backend, memory_order_acquire) != SND_OUT_NONE;
 }
 
-void snd_play(int kind, float pan, float gain)
+static void push(int kind, float pan, float gain, int step, int lvl)
 {
-    if (kind < 0 || kind >= SND_N || !snd_on() || atomic_load(&G.muted)) return;
     if (!(pan >= -1.0f)) pan = -1.0f;
     if (pan > 1.0f) pan = 1.0f;
     if (!(gain >= 0.0f)) gain = 0.0f;
     if (gain > 1.0f) gain = 1.0f;
-    snd_req_t r = { (uint8_t)kind, (int8_t)lrintf(pan * 100.0f), (uint8_t)lrintf(gain * 255.0f), 0 };
-    if (!snd_ring_push(&G.ring, r)) atomic_fetch_add(&G.dropped, 1);
+    if (step < -24) step = -24;
+    if (step > 24) step = 24;
+    if (lvl < 0) lvl = 0;
+    if (lvl > 3) lvl = 3;
+    snd_req_t r = { .kind = (uint8_t)kind, .pan = (int8_t)lrintf(pan * 100.0f), .gain = (uint8_t)lrintf(gain * 255.0f),
+                    .step = (int8_t)step, .lvl = (uint8_t)lvl };
+    if (!snd_ring_push(&G.ring, r)) { atomic_fetch_add(&G.dropped, 1); return; }
+    atomic_fetch_or(&G.kinds_seen[kind / 32], 1u << (kind % 32));
+}
+
+void snd_play_ex(int kind, float pan, float gain, int step, int lvl)
+{
+    if (kind < 0 || kind >= SND_N || !snd_on() || atomic_load(&G.muted)) return;
+    push(kind, pan, gain, step, lvl);
+}
+
+void snd_play(int kind, float pan, float gain)
+{
+    snd_play_ex(kind, pan, gain, 0, 0);
+}
+
+/* 이번에 낸 소리의 종류 수 */
+static int kinds_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < (SND_N + 31) / 32; i++) n += __builtin_popcount(atomic_load(&G.kinds_seen[i]));
+    return n;
 }
 
 void snd_buzz(float pan, float gain, float pitch)
@@ -412,10 +456,21 @@ void snd_buzz(float pan, float gain, float pitch)
     atomic_store(&G.bz_at, (long long)now_ms());
 }
 
+/* 켜고 끄는 것도 소리로 알린다: 켤 때는 "음소거 켬"을 낸 뒤(MUTE_AT_MS) 조용해지고, 끌 때는 "음소거 끔"이 난다 */
+#define MUTE_AT_MS 160
 int snd_mute_toggle(void)
 {
     if (!atomic_load(&G.inited)) return 0;
-    return !atomic_fetch_xor(&G.muted, 1);
+    int now_muted = !atomic_load(&G.muted);
+    if (now_muted) {
+        atomic_store(&G.mute_at, (long long)now_ms() + MUTE_AT_MS);
+        if (snd_on()) push(SND_MUTE_ON, 0.0f, 0.8f, 0, 0);
+        atomic_store(&G.muted, 1);
+    } else {
+        atomic_store(&G.muted, 0);
+        if (snd_on()) push(SND_MUTE_OFF, 0.0f, 0.8f, 0, 0);
+    }
+    return now_muted;
 }
 
 const char *snd_output(int wait_ms)
