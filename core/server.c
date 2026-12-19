@@ -1840,7 +1840,8 @@ static void on_input(const event_t *e)
         (void)msg_send_once(st.to, MSG_INPUT, 0, 0, &out, sizeof out);
     } else if (phase == PH_BOSS && seats[s].pane >= 0 && ie.kind == IN_KEY) {
         /* 보스전의 키. A와 D는 옆걸음이고 방향키 좌우는 도는 키다(마우스가 없을 때와 봇이 쓴다).
-         * C는 살금살금을 켜고 끈다. R은 막기, 스페이스는 뛰어오르기, E는 무기 쓰기다(마우스 왼쪽 버튼도 E로 온다).
+         * C는 살금살금을 켜고 끈다(사람이 누르는 키가 아니다: 클라이언트가 Shift를 누른 채 걷는 동안만 켜지게 맞춰 보낸다,
+         * boss/sneak_want.h). R은 막기, 스페이스는 뛰어오르기, E는 무기 쓰기다(마우스 왼쪽 버튼도 E로 온다).
          * Shift와 함께 누른 이동은 그 걸음만 살금살금이다 */
         int key;
         switch (ie.code) {

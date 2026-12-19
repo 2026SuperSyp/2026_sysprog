@@ -18,7 +18,8 @@
  *                        빨리 걷지 못한다
  *   SK_LEFT / SK_RIGHT 에 BOSS_STRAFE를 더하면   시선은 그대로 두고 왼쪽 / 오른쪽으로 한 걸음(옆걸음)
  *   이동 키에 BOSS_SLOW를 더하면                 그 걸음은 살금살금이다(걸음이 짧다, slow_step)
- *   BOSS_SNEAK           살금살금을 켜고 끈다. 켜져 있으면 모든 걸음이 살금살금이다
+ *   BOSS_SNEAK           살금살금을 켜고 끈다. 켜져 있으면 모든 걸음이 살금살금이다. 클라이언트가 Shift를 누른 채
+ *                        걷는 동안만 켜지게 맞춰 보낸다(boss/sneak_want.h)
  *   BOSS_GUARD           막기. 잠깐(guard_ticks) 막는 자세를 한다. 그동안 돌진에 닿으면 다치지 않고 초파리가 잠깐 멈춘다.
  *                        한 번 쓰면 guard_cooldown 동안 다시 못 쓴다
  *   BOSS_JUMP            뛰어오른다(jump_ticks 동안, 높이는 boss_jump_curve). 돌진이 닿는 순간에 jump_clear보다 높이

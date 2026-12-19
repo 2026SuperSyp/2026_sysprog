@@ -122,6 +122,20 @@ static void draw_brain(canvas_t *c, int x, int y, const float *stim, const float
     }
 }
 
+/* 뇌 표시 아래쪽(위에서 27줄부터)의 반응 막대 다섯: L, R 방향 전환, E 도주, B 후진, F 먹기 */
+static void brain_bars(canvas_t *c, int x, int y, const float *rate)
+{
+    static const struct { int group; const char *label; } bars[] = {
+        { BR_TURN_L, "L" }, { BR_ESCAPE, "E" }, { BR_BACKWARD, "B" }, { BR_FEED, "F" }, { BR_TURN_R, "R" },
+    };
+    for (int i = 0; i < 5; i++) {
+        int bx = x + i * 10, lit = (int)(rate[bars[i].group] * 16.0f + 0.5f);
+        ui_rect(c, bx, y + 27, 7, 16, CX_SLATE);
+        ui_rect(c, bx, y + 27 + 16 - lit, 7, lit, rate[bars[i].group] >= 0.5f ? C_CYAN : CX_TEAL);
+        ui_text(c, bx + 1, y + 45, bars[i].label, C_GRAY3);
+    }
+}
+
 /* 진짜 뇌일 때의 뇌 표시(47x54).
  *   위: 뇌 지도. 뉴런을 실제 위치(앞에서 본 모습)에 놓았고, 발화가 많은 칸일수록 밝다.
  *       노란 칸은 게임이 읽는 출력 뉴런이 방금 발화한 자리다.
@@ -144,15 +158,15 @@ static void draw_brain_map(canvas_t *c, int x, int y, const brain_map_t *m, cons
         }
     }
 
-    static const struct { int group; const char *label; } bars[] = {
-        { BR_TURN_L, "L" }, { BR_ESCAPE, "E" }, { BR_BACKWARD, "B" }, { BR_FEED, "F" }, { BR_TURN_R, "R" },
-    };
-    for (int i = 0; i < 5; i++) {
-        int bx = x + i * 10, lit = (int)(rate[bars[i].group] * 16.0f + 0.5f);
-        ui_rect(c, bx, y + 27, 7, 16, CX_SLATE);
-        ui_rect(c, bx, y + 27 + 16 - lit, 7, lit, rate[bars[i].group] >= 0.5f ? C_CYAN : CX_TEAL);
-        ui_text(c, bx + 1, y + 45, bars[i].label, C_GRAY3);
-    }
+    brain_bars(c, x, y, rate);
+}
+
+void compose_brain_frame(canvas_t *c, int x, int y, const float *rate)
+{
+    static const float zero[BRAIN_GROUP_COUNT];
+    ui_rect(c, x, y, OTHER_W, OTHER_H, C_BG);
+    frame_rect(c, x - 1, y - 1, OTHER_W + 1, OTHER_H + 1, C_GRAY2);
+    brain_bars(c, x, y, rate ? rate : zero);
 }
 
 void compose_brain_panel(canvas_t *c, int x, int y, const float *stim, const float *rate,

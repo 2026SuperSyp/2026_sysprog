@@ -154,6 +154,10 @@ int  compose_pane_to_screen(int pane_x, int pane_y, int *screen_x, int *screen_y
 #define BRAIN_PANEL_H (PANE_H / 2)
 void compose_brain_panel(canvas_t *c, int x, int y, const float *stim, const float *rate,
                          const struct brain_map *map, int frame);
+/* 그 뇌 표시의 바탕과 테두리, 아래쪽의 반응 막대 다섯(L E B F R)만. 위쪽 BRAIN_PANEL_GRAPH_H줄은 비워 둔다
+ * (보스전 화면이 그 자리에 입체 뇌를 그린다, ui/brain3d.h) */
+#define BRAIN_PANEL_GRAPH_H 26
+void compose_brain_frame(canvas_t *c, int x, int y, const float *rate);
 /* 글자열을 scale배로 키워 (x, y)에 놓는다. 둘레에 검은 테두리를 둘러 그림 위에서도 읽힌다. 작은 캔버스에 그려 키우므로
  * 픽셀 그림으로 보낼 때도 받아 두지 않고 키운 그대로 나온다. 차지하는 크기는 compose_big_w, compose_big_h로 얻는다 */
 void compose_big_text(canvas_t *c, int x, int y, const char *s, color_t col, int scale);

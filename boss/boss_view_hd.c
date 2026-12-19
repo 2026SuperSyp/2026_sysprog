@@ -20,6 +20,7 @@
 #include "boss/boss_view.h"
 #include "brain.h"
 #include "ui/arcade.h"
+#include "ui/brain3d.h"
 #include "ui/fx_big.h"
 #include "ui/hd.h"
 
@@ -2067,7 +2068,8 @@ static void bar(image_t *im, float x, float y, float w, float h, float v, float 
     if (mark > 0.0f) hd_rrect(im, (x + w * clamp01(mark) - 0.5f) * U, (y - 2.0f) * U, 1.0f * U, (h + 4.0f) * U, 0.5f * U, hd_rgb(255, 255, 255), 1.0f);
 }
 
-/* 초파리 뇌: 왼쪽 위. 그림은 미니게임 화면의 뇌 표시(ui/compose.c)를 그대로 쓰고 그 안의 글자만 다시 그린다.
+/* 초파리 뇌: 왼쪽 위. 그림은 미니게임 화면의 뇌 표시 자리와 크기 그대로, 위에 입체 뇌(ui/brain3d.h)를, 아래에 반응 막대
+ * (ui/compose.c)를 그리고 그 안의 글자만 다시 그린다.
  * "자극"은 참가자가 다가가서 초파리에게 주는 다가옴 자극이고 "도약"은 뇌의 달아남 반응이다. 도약 막대가 세로줄
  * (뛰는 기준)을 넘으면 초파리가 뛰어올라 달아난다. "단맛"은 먹이에 닿았을 때 들어가는 맛 자극이고 "먹기"는 뇌의 먹기
  * 반응(진짜 뇌에서는 주둥이를 내미는 운동 뉴런)이다. 먹기 막대가 세로줄을 넘으면 먹는다. 맨 아래에 초파리가 지금
@@ -2084,14 +2086,26 @@ static float draw_brain(image_t *im, const boss_snap_t *b, const boss_view_t *v)
     float pw = (float)((BRAIN_PANEL_W + 2) * n) / U, ph = (float)((BRAIN_PANEL_H + 2) * n) / U, x = 10.0f, y = 10.0f, w = pw + 10.0f;
     plate(im, x, y, w, 13.0f + ph + 84.0f, 0.72f);
     text(im, x + 5.0f, y + 3.0f, "초파리 뇌", SKY, 0.8f, 1.0f);
+    /* 진짜 뇌인가(뇌 지도가 왔다). 그림이 같은 입체 뇌라 이름 곁에 적어 가린다 */
+    const char *kind = v->brain_map ? "진짜 뇌" : "가짜 뇌";
+    text(im, x + w - 5.0f - (float)ui_text_w(kind) * 0.7f, y + 4.0f, kind, v->brain_map ? KEY : DIM, 0.7f, 1.0f);
 
+    /* 그림: 위는 미니게임 화면과 같은 천천히 도는 입체 뇌(ui/brain3d.h), 아래는 반응 막대 다섯(L E B F R).
+     * 점 자료가 없으면 전의 평면 그림(진짜 뇌이면 뇌 지도, 아니면 점 격자) */
     const ui_text_item_t *items;
     int ox = (int)((x + 5.0f) * U), oy = (int)((y + 13.0f) * U);
+    int solid = brain3d_load(B3_PATH) > 0;
     ui_clear(small, C_BLACK);
     ui_text_capture_begin(small);
-    compose_brain_panel(small, 1, 1, stim, rate, v->brain_map, b->tick / 2);
+    if (solid) compose_brain_frame(small, 1, 1, rate);
+    else compose_brain_panel(small, 1, 1, stim, rate, v->brain_map, b->tick / 2);
     int k = ui_text_capture_end(&items);
     hd_canvas(im, ox, oy, small, n);
+    if (solid) {
+        px_t p = { im, n, ox, oy };
+        brain3d_draw(&p, 1, 1, BRAIN_PANEL_W - 1, BRAIN_PANEL_GRAPH_H, b->tick,      /* 오른쪽 테두리는 남긴다 */
+                     &(brain3d_act_t){ stim, rate, v->brain_map });
+    }
     for (int i = 0; i < k; i++)
         if (items[i].kind == UI_HD_TEXT)
             hd_text(im, (float)(ox + items[i].x * n), (float)(oy + items[i].y * n), items[i].s, hd_color(items[i].col), (float)(UI_KFONT_H * n), 1.0f);
@@ -2241,7 +2255,7 @@ static void draw_status(image_t *im, const boss_snap_t *b, const boss_view_t *v,
 static void draw_hint(image_t *im)
 {
     static const char *const part[][2] = { { "WASD", "이동" }, { "마우스", "시선" }, { "클릭", "쓰기" }, { "SPACE", "점프" },
-                                           { "R", "막기" }, { "C", "살금살금" }, { "H", "안내" } };
+                                           { "R", "막기" }, { "SHIFT", "살금살금" }, { "H", "안내" } };
     const int n = (int)(sizeof part / sizeof part[0]);
     float w = 0.0f, k = 0.7f;
     for (int i = 0; i < n; i++) w += (float)(ui_text_w(part[i][0]) + ui_text_w(part[i][1])) * k + 3.0f + (i + 1 < n ? 10.0f : 0.0f);
@@ -2388,9 +2402,9 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
     else if (v->block_ms >= 0 && v->block_ms < 700) { note = "막았다!"; note_col = hd_rgb(85, 200, 120); }
     else if (v->dodge_ms >= 0 && v->dodge_ms < 700) { note = "뛰어넘었다!"; note_col = hd_rgb(85, 200, 120); }
     else if (v->wave_ms >= 0 && v->wave_ms < 500) note = "날갯짓!";
-    else if (b->fly.feeding) { note = "먹고 있다!  C 살금살금 다가가라"; note_col = hd_rgb(85, 200, 120); }
+    else if (b->fly.feeding) { note = "먹고 있다!  SHIFT 누른 채 살금살금 다가가라"; note_col = hd_rgb(85, 200, 120); }
     else if (b->fly.stun) note = "멈췄다! 지금이다";
-    else if (b->fly.air) note = "달아난다!  C 살금살금";
+    else if (b->fly.air) note = "달아난다!  SHIFT 살금살금";
     else if (b->fly.lured) note = "먹이를 보고 다가간다";
     if (note && eye >= 0 && b->outcome == BOSS_GOING) {
         float w = (float)ui_text_w(note) * 1.1f, x = (HW - w) * 0.5f;
