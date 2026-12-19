@@ -1074,6 +1074,7 @@ typedef struct {
     float fw, charge, flash, vis, lamp;      /* 픽셀 하나의 크기(칸), 돌진의 붉은 기운, 맞은 번쩍임, 안개에 묻히지 않은 몫, 손전등 */
     int   stun;
     float eye_lit;                           /* 겹눈의 빛(1이 살아 있을 때, 0이면 꺼짐: 쓰러진 뒤) */
+    float brain, brain_flash, brain_l, brain_r;   /* 머리 속 뇌의 빛(0이면 없다), 번쩍임, 왼쪽과 오른쪽 반의 배율 */
     float abd_z;                             /* 배의 가운데 높이(띠가 등과 옆에만 있게) */
     float gx, gy, gr;                        /* 붉은 기운의 가운데와 반지름(픽셀) */
 } fly_ctx_t;
@@ -1211,8 +1212,8 @@ static acc_t fly_shade(const void *ctx, const rhit_t *h0)
         const rprim_t *P = &m->p[h->id];
         const float *q = h->q, *n = h->n;
         float fw = f->fw, fq = P->kind == RP_ELL ? fw / P->rad : fw;     /* 픽셀 하나가 덩어리 안의 좌표로 얼마인가 */
-        float gloss = 0.12f, rim_k = 0.32f;
-        col_t c;
+        float gloss = 0.12f, rim_k = 0.32f, emit_k = 0.0f;
+        col_t c, emit = { 0, 0, 0 };
         switch (P->mat) {
         case FM_HEAD: {
             /* 두 눈 사이의 앞쪽은 옅은 얼굴. 정수리에 홑눈 셋(작고 검붉은 점) */
@@ -1228,6 +1229,27 @@ static acc_t fly_shade(const void *ctx, const rhit_t *h0)
             }
             if (lk->angry && q[0] > 0.0f)                /* 두 눈썹을 잇는 V: 가운데가 낮고 바깥으로 올라간다(찡그린 얼굴) */
                 c = cmix(c, lk->brow, in_band(q[2], 0.18f + 0.95f * fabsf(q[1]), 0.075f, fq) * smooth(0.55f, 0.35f, fabsf(q[1])) * smooth(0.1f, 0.4f, q[0]));
+            if (f->brain > 0.0f) {
+                /* 머리 속의 뇌: 두 눈 사이 위쪽으로 좌우 두 덩이가 비쳐 보이고 스스로 빛난다(방의 조명을 받지 않는다).
+                 * 가까이서는 주름(구불구불한 골)이 보이고, 멀리서는 머리에 작은 빛이다. 평소에는 청록,
+                 * 명령 뉴런이 발화한 틱에는 주황에서 밝은 노랑으로 번쩍인다. 겹눈의 빨강과 섞이지 않는 색이다 */
+                float lobe = 0.0f, side_k = 0.0f;
+                for (int sd = -1; sd <= 1; sd += 2) {
+                    float dy = (q[1] - (float)sd * 0.24f) / 0.27f, dz = (q[2] - 0.40f) / 0.40f;
+                    float l = smooth(1.0f, 0.5f, dy * dy + dz * dz);
+                    lobe = maxf(lobe, l);
+                    side_k = maxf(side_k, l * (sd < 0 ? f->brain_l : f->brain_r));
+                }
+                if (lobe > 0.0f) {
+                    float show = clamp01(0.045f / fq - 1.0f);                 /* 머리가 크게 보일 때만 주름 */
+                    float gy = 0.5f + 0.5f * sinf(64.0f * q[1] + 38.0f * q[2] + 3.0f * sinf(40.0f * q[0] + 21.0f * q[2] - 17.0f * q[1]));
+                    float wr = 1.0f - 0.6f * show * (1.0f - gy);
+                    c = cmix(c, (col_t){ 34, 30, 52 }, 0.55f * lobe);          /* 비쳐 보이는 머리 속(조금 어둡다) */
+                    const col_t teal = { 70, 230, 215 }, orange = { 255, 140, 40 }, yellow = { 255, 244, 150 };
+                    emit = cmix(teal, cmix(orange, yellow, f->brain_flash), minf(1.0f, f->brain_flash * 1.5f));
+                    emit_k = side_k * wr * (f->brain * 0.5f + f->brain_flash * 1.0f);
+                }
+            }
             break;
         }
         case FM_EYE: {
@@ -1325,6 +1347,7 @@ static acc_t fly_shade(const void *ctx, const rhit_t *h0)
         c = light_round(c, n, gloss, lk->rim, rim_k);
         if (P->mat == FM_EYE && f->charge > 0.0f) c = cmix(c, (col_t){ 255, 140, 90 }, f->charge * 0.5f);   /* 돌진하려 할 때는 눈이 빛난다 */
         c = cmul(c, f->lamp);
+        if (emit_k > 0.0f) { c.r += emit.r * emit_k; c.g += emit.g * emit_k; c.b += emit.b * emit_k; }
         if (P->mat == FM_EYE && !f->stun) {          /* 겹눈은 어둠 속에서도 조금 붉게 빛난다(멀리서도 눈이 먼저 보이게) */
             float glow = 0.14f * f->eye_lit;
             c.r += lk->eye.r * glow; c.g += lk->eye.g * glow; c.b += lk->eye.b * glow;
@@ -1403,11 +1426,28 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     int stun = b->fly.stun, tick = b->tick;
     stun_full = stun > stun_full ? stun : (stun == 0 ? 0 : stun_full);
     float lift = boss_view_fly_lift(b);              /* 떠 있는 높이 */
-    /* 결정타로 쓰러졌다: 정지가 풀린 뒤 쓰러지는 모션(boss_view_die). 떠 있었으면 그 높이에서 떨어진다 */
+    /* 결정타로 쓰러졌다: 정지가 풀린 뒤 쓰러지는 모션(boss_view_die). 튀어 올라 반 바퀴 돌며 배를 위로 떨어진다.
+     * 떠 있었으면 그 높이에서 튀어 오른다. 때린 사람(모르면 보는 눈)의 반대쪽으로 조금 밀리고 그쪽으로 돈다 */
     int die_ms = boss_view_die_ms(b, v->end_ms), dying = die_ms >= 0;
     boss_die_t dd;
-    boss_view_die(die_ms, lift, &dd);
-    if (dying) lift = dd.fall;
+    float jump = 0.0f, ax_ = eye_x, ay_ = eye_y;
+    if (dying) {
+        /* 뛰는 높이 1칸(몸 높이의 1.2배쯤). 끈끈이에 붙어 있었으면 낮게. 옆으로 누운 몸과 펼친 날개(1.3칸쯤)가 화면 위로
+         * 잘리지 않게 줄인다 */
+        float room = (fy - 0.06f * (float)VH) / scale - 1.3f - lift;
+        jump = minf(stun ? 0.35f : 1.0f, maxf(room, 0.25f));
+        for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
+            if ((b->ev[k].kind == BOSS_EV_SWAT_HIT || b->ev[k].kind == BOSS_EV_SPRAY_HIT) && b->ev[k].who < BOSS_PLAYERS) {
+                ax_ = (float)b->p[b->ev[k].who].x / BOSS_FIX;
+                ay_ = (float)b->p[b->ev[k].who].y / BOSS_FIX;
+            }
+    }
+    boss_view_die(die_ms, lift, jump, &dd);
+    if (dying) {
+        lift = dd.fall;
+        float ex = t->x - eye_x, ey = t->y - eye_y, el = sqrtf(ex * ex + ey * ey), px_ = t->x - ax_, py_ = t->y - ay_, pl = sqrtf(px_ * px_ + py_ * py_);
+        if (el > 1e-4f && pl > 1e-4f) cx += (-px_ * ey + py_ * ex) / (pl * el) * dd.push * scale;     /* 밀린 만큼 화면에서 옆으로 */
+    }
     fly_sx = cx;
     fly_sy = fy - (bz + lift) * S;
     int perched = !dying && (b->fly.pose & BOSS_POSE_PERCH) != 0;
@@ -1454,6 +1494,10 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
         floor_shadow(im, t, cx, fy, S, sinf(FLY_TILT + atan2f(EZ - BOSS_VIEW_EYE_H, t->depth)), dvx, dvy, 0.62f + 0.25f * l, 0.36f + 0.25f * l,
                      -0.10f, 0.55f - 0.3f * l, (const float (*)[2])spots, ns);
     }
+    if (dd.dust > 0.0f)                              /* 등으로 떨어진 자리: 옅은 먼지 셋이 바닥을 따라 퍼지며 사라진다 */
+        for (int k = -1; k <= 1; k++)
+            blot(im, t, cx + (float)k * (0.25f + 0.45f * dd.dust) * S, fy - 0.02f * S, (0.30f + 0.35f * dd.dust) * S * (k ? 0.8f : 1.0f),
+                 (col_t){ 190, 186, 178 }, 0.45f * (1.0f - dd.dust));
     if (stun > 0 && stun_full > 30)                  /* 끈끈이에 붙었다(막혀서 멈춘 것은 짧다) */
         blot(im, t, cx, fy, scale * 0.8f, (col_t){ 240, 140, 40 }, 0.9f);
 
@@ -1470,19 +1514,13 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     if (dying) {
         /* 때린 사람의 반대쪽으로 넘어간다(그 사람을 모르면 보는 눈의 반대쪽). 앞에서 맞으면 머리가 젖혀진다.
          * 누운 만큼 몸의 가운데를 내려 기운 몸(가슴과 배)의 가장 낮은 곳이 바닥에 닿게 한다 */
-        float ax_ = eye_x, ay_ = eye_y;
-        for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
-            if ((b->ev[k].kind == BOSS_EV_SWAT_HIT || b->ev[k].kind == BOSS_EV_SPRAY_HIT) && b->ev[k].who < BOSS_PLAYERS) {
-                ax_ = (float)b->p[b->ev[k].who].x / BOSS_FIX;
-                ay_ = (float)b->p[b->ev[k].who].y / BOSS_FIX;
-            }
         float dx = t->x - ax_, dy = t->y - ay_, fwd = dx * hx + dy * hy, right = -dx * hy + dy * hx;
         pitch = (fwd < 0.0f ? 1.0f : -1.0f) * dd.pitch;
         roll_b = (right > 0.0f ? -1.0f : 1.0f) * dd.roll;
         float sr = sinf(dd.roll), cr = cosf(dd.roll);
         float ht = sqrtf(lk->tho_r[1] * lk->tho_r[1] * sr * sr + lk->tho_r[2] * lk->tho_r[2] * cr * cr) - lk->tho_c[2] * cr;
         float ha = sqrtf(lk->abd_r[1] * lk->abd_r[1] * sr * sr + lk->abd_r[2] * lk->abd_r[2] * cr * cr) - lk->abd_c[2] * cr;
-        sink = dd.sink * (bz - maxf(ht, ha));
+        sink = dd.sink * (bz - maxf(ht, ha)) + 0.10f * dd.squash;      /* 맞은 충격에 눌리면 조금 더 내려간다 */
     }
     to_body(dir0, pitch, roll_b, dir);
     to_body(rv0, pitch, roll_b, rv);
@@ -1596,6 +1634,26 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     ctx.fw = 1.0f / S;
     ctx.stun = stun > 0;
     ctx.eye_lit = dd.eye;
+    /* 머리 속 뇌의 빛: 진짜 뇌로 도는 판(뇌 지도가 왔다)에서만, 받은 자극과 반응으로(boss_view_brain_glow).
+     * 발화는 틱마다 한 번 보고, 번쩍임 사이는 BOSS_GLOW_GAP틱 넘게 둔다. 쓰러지면 눈의 빛과 함께 꺼진다 */
+    ctx.brain = ctx.brain_flash = 0.0f;
+    ctx.brain_l = ctx.brain_r = 1.0f;
+    if (v->brain_map && v->brain_rate) {
+        static float prev_rate[BRAIN_GROUP_COUNT];
+        static int glow_tick = -1, last_fire = -1000;
+        if (tick != glow_tick) {
+            if (glow_tick < 0 || tick < glow_tick) last_fire = -1000;          /* 새 판 */
+            else if (tick - last_fire >= BOSS_GLOW_GAP && boss_view_brain_fired(v->brain_rate, prev_rate, v->takeoff)) last_fire = tick;
+            memcpy(prev_rate, v->brain_rate, sizeof prev_rate);
+            glow_tick = tick;
+        }
+        boss_glow_t g;
+        boss_view_brain_glow(v->brain_stim, v->brain_rate, tick - last_fire, tick, &g);
+        ctx.brain = (0.30f + 0.70f * g.level) * g.pulse * dd.eye;
+        ctx.brain_flash = g.flash * dd.eye;
+        ctx.brain_l = g.left;
+        ctx.brain_r = g.right;
+    }
     /* 돌진하려 할 때의 붉은 기운은 8틱에 한 번 오르내린다(초당 2.5번. 같은 곳이 그보다 자주 밝아졌다 어두워지면 눈에 해롭다) */
     ctx.charge = charging ? 0.55f + 0.45f * sinf((float)tick * (TWO_PI / 8.0f)) : 0.0f;
     ctx.flash = v->hit_ms >= 0 && v->hit_ms < 160 ? 0.7f * (1.0f - (float)v->hit_ms / 160.0f) : 0.0f;

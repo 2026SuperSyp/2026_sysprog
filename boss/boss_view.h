@@ -109,31 +109,52 @@ void boss_view_swing_hand(const boss_swing_pose_t *p, float *x, float *y);    /*
 int boss_view_swing_tick(const boss_snap_t *b, int i, const boss_cfg_t *c, int end_ms);
 
 /* 초파리가 쓰러지는 모션(그리기만). 결정타로 이겼을 때 결정타 정지(BOSS_FINISH_MS)가 풀린 순간부터 결과가 떠 있는
- * 동안 초파리 모형이 쓰러진다. 큰 움직임은 결과 띠가 뜨기 전(처음 1초쯤)에 끝난다. 떠 있다가 죽었으면 바닥으로
- * 떨어지는 것(BOSS_DIE_FALL_MS)부터 하고, 그 뒤의 시간표는 그만큼 밀린다.
- *   0~200ms     맞은 쪽 반대로 휘청하며 몸이 젖혀지고 날개가 한 번 크게 떤다
- *   200~550ms   비틀거림: 다리 여섯이 힘이 풀려 벌어지고 몸이 두 번 흔들린다
- *   550~850ms   옆으로 기울다 배를 위로 뒤집혀 바닥에 떨어진다(날개는 펼쳐진 채 바닥에 붙는다)
- *   850~1000ms  떨어지며 살짝 튕긴다
- *   1000~1400ms 다리를 몸 쪽으로 오므린다. 눈의 빛이 꺼진다
- *   1300~BOSS_DIE_MS 바르르 두 번 떨고 멈춘다. 그 뒤로는 값이 바뀌지 않는다 */
-#define BOSS_DIE_MS      1700
-#define BOSS_DIE_FALL_MS 300
+ * 동안: 맞은 충격에 몸이 튀어 오르고, 공중에서 반 바퀴 돌아 배를 위로 한 채 떨어진다. 뛰어오름과 뒤집힘은 결과 띠
+ * (격파 연출 0.9초 뒤)가 덮기 전에 끝난다. 떠 있다가 맞았으면 그 높이에서 같은 식으로 튀어 오른다.
+ *   0~100ms     움찔: 몸이 눌린다
+ *   100~600ms   때린 사람의 반대쪽으로 조금 밀리며 포물선으로 뛰어오른다(꼭대기는 한 번). 오르는 동안 옆으로 돌기
+ *               시작해 꼭대기에서 반쯤(옆으로 누움), 떨어질 때 반 바퀴(배가 위). 날개는 펼쳐진 채 펄럭이고 다리는 벌어진다
+ *   600~750ms   등으로 바닥에 떨어져 한 번 작게 튕긴다(먼지가 조금 인다)
+ *   750~1050ms  다리를 몸 쪽으로 오므린다. 눈의 빛(과 머리 속 뇌의 빛)이 꺼진다
+ *   1050~BOSS_DIE_MS 바르르 두 번 떨고 멈춘다. 그 뒤로는 값이 바뀌지 않는다 */
+#define BOSS_DIE_MS      1300
+#define BOSS_DIE_LAND_MS 600
 typedef struct {
-    float roll;                          /* 옆으로 기운 각(라디안, 0~π). π면 배가 위다. 기우는 쪽은 그리는 쪽이 정한다 */
-    float pitch;                         /* 머리를 든 각(라디안). 휘청할 때 젖혀진다 */
-    float fall;                          /* 바닥에서 들린 높이(칸, 0 이상): 떨어지는 중이거나 튕긴 것 */
-    float sink;                          /* 몸이 바닥에 누운 정도(0~1). 1이면 서 있는 높이 대신 등이 바닥에 닿는 높이 */
+    float roll;                          /* 옆으로 돈 각(라디안, 0~π, 줄지 않는다). π면 배가 위다. 도는 쪽은 그리는 쪽이 정한다 */
+    float pitch;                         /* 머리를 든 각(라디안) */
+    float fall;                          /* 바닥에서 들린 높이(칸, 0 이상): 뛰어오른 것, 튕긴 것 */
+    float sink;                          /* 몸이 누운 정도(0~1). 1이면 서 있는 높이 대신 등이 바닥에 닿는 높이 */
+    float squash;                        /* 맞은 충격에 몸이 눌린 정도(0~1) */
+    float push;                          /* 때린 사람의 반대쪽으로 밀려난 거리(칸) */
+    float dust;                          /* 떨어진 자리의 먼지(0이면 없고, 0~1은 일어난 뒤 지난 몫) */
     float spread;                        /* 다리가 힘이 풀려 벌어진 정도(0~1) */
     float curl;                          /* 다리를 몸 쪽으로 오므린 정도(0~1) */
-    float wing;                          /* 날개를 펼쳐 바닥에 붙인 정도(0~1) */
-    float flap;                          /* 날개의 떨림(라디안, 들어 올리는 각에 더한다) */
+    float wing;                          /* 날개를 펼친 정도(0~1) */
+    float flap;                          /* 날개의 펄럭임(라디안, 들어 올리는 각에 더한다) */
     float eye;                           /* 눈의 빛(1이면 살아 있을 때 그대로, 0이면 꺼짐) */
 } boss_die_t;
-/* ms: 결정타 정지가 풀린 뒤 지난 시간(음수면 아직: 서 있는 그대로). h0: 죽을 때 떠 있던 높이(칸) */
-void boss_view_die(int ms, float h0, boss_die_t *o);
+/* ms: 결정타 정지가 풀린 뒤 지난 시간(음수면 아직: 서 있는 그대로). h0: 죽을 때 떠 있던 높이(칸).
+ * jump: 바닥에서 뛰어오르는 높이(칸). 끈끈이에 붙어 있었으면 낮게 준다 */
+void boss_view_die(int ms, float h0, float jump, boss_die_t *o);
 /* 이 상태와 결과가 뜬 뒤 지난 시간(boss_view_t의 end_ms)으로 본 쓰러짐의 ms. 결정타로 이긴 것이 아니면 -1 */
 int boss_view_die_ms(const boss_snap_t *b, int end_ms);
+
+/* 3D 초파리의 머리 속에서 빛나는 뇌. 진짜 뇌로 도는 판에서만 쓴다(뇌 지도가 온 판. 가짜 뇌는 빛내지 않는다).
+ * 값은 왼쪽 위 뇌 표시와 같은 것(틱마다 받은 자극 stim과 반응 rate)이다:
+ *   level   자극(다가옴, 물체, 단맛, 다가오는 벽)과 반응(도주, 걷기, 방향 전환, 후진, 먹기, 착지, 날며 꺾기)의 합을
+ *           BOSS_GLOW_FULL로 나눈 것(0~1). 클수록 밝다
+ *   left, right  좌우 반쪽의 밝기 배율. 왼쪽 자극과 반응의 합이 오른쪽보다 크면 왼쪽 반이 더 밝다(1 언저리)
+ *   flash   명령 뉴런이 발화한 틱(boss_view_brain_fired)부터 BOSS_GLOW_FLASH틱 동안 1에서 0으로 줄어드는 번쩍임
+ *   pulse   평소의 은은한 맥박(초당 1번, 0.85~1) */
+#define BOSS_GLOW_FULL  2.5f
+#define BOSS_GLOW_FLASH 6
+#define BOSS_GLOW_GAP   7                /* 번쩍임 사이의 가장 짧은 틱(초당 3번 넘게 번쩍이지 않게) */
+typedef struct { float level, left, right, flash, pulse; } boss_glow_t;
+/* since_fire: 마지막으로 발화한 틱부터 지난 틱(없었으면 큰 값) */
+void boss_view_brain_glow(const float *stim, const float *rate, int since_fire, int tick, boss_glow_t *o);
+/* 이번 틱에 명령 뉴런이 새로 발화했는가: 도주(DNp01)가 뛰는 기준(takeoff)을 넘거나, 걷기, 방향 전환, 후진, 먹기, 착지,
+ * 날며 꺾기 명령이 0.5를 넘어선 틱(지난 틱 prev에는 밑이었다) */
+int boss_view_brain_fired(const float *rate, const float *prev, float takeoff);
 
 /* full은 240x134이거나 그것을 배율 N으로 키운 크기(240N x 134N)다. 키운 화면이면 3D는 그 크기에 맞춰
  * 촘촘하게 그리고, 글자와 상태 줄은 화면에 비해 작게 그려서 3D 화면이 넓어진다. */

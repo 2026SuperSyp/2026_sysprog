@@ -228,63 +228,98 @@ static float die_smooth(float a, float b, float v)
     return t * t * (3.0f - 2.0f * t);
 }
 
-void boss_view_die(int ms, float h0, boss_die_t *o)
+void boss_view_die(int ms, float h0, float jump, boss_die_t *o)
 {
-    const float PI = 3.14159265f;
+    const float PI = 3.14159265f, PUSH = 0.30f;
     memset(o, 0, sizeof *o);
     o->eye = 1.0f;
     o->fall = h0 > 0.0f ? h0 : 0.0f;
     if (ms < 0) return;                              /* 결정타 정지: 그 자리에 그대로 */
-    int fall_ms = h0 > 0.02f ? BOSS_DIE_FALL_MS : 0;
-    if (ms < fall_ms) {                              /* 떠 있다가: 날개가 멎고 바닥으로 떨어진다(빨라진다) */
-        float u = (float)ms / (float)fall_ms;
-        o->fall = h0 * (1.0f - u * u);
-        o->pitch = 0.25f * u;
-        o->flap = 0.5f * sinf(PI * u);
+    float t = (float)ms;
+    if (t >= (float)BOSS_DIE_MS) {                   /* 끝: 바닥 위에 배를 위로, 다리를 오므린 채 멈춤 */
+        o->roll = PI; o->sink = 1.0f; o->push = PUSH; o->spread = 1.0f; o->curl = 1.0f; o->wing = 1.0f; o->eye = 0.0f;
+        o->fall = 0.0f;
         return;
     }
-    float t = (float)(ms - fall_ms);
-    o->fall = 0.0f;
-    if (t >= (float)BOSS_DIE_MS) {                   /* 끝: 배를 위로, 다리를 오므린 채 멈춤 */
-        o->roll = PI; o->sink = 1.0f; o->spread = 1.0f; o->curl = 1.0f; o->wing = 1.0f; o->eye = 0.0f;
-        return;
+    if (t < 100.0f) {                                /* 움찔: 몸이 눌린다 */
+        o->squash = sinf(PI * t / 100.0f);
+        o->pitch = -0.12f * o->squash;
+        o->spread = 0.3f * o->squash;
+    } else if (t < (float)BOSS_DIE_LAND_MS) {        /* 포물선으로 뛰어오르며 옆으로 반 바퀴 돈다 */
+        float u = (t - 100.0f) / ((float)BOSS_DIE_LAND_MS - 100.0f);
+        o->fall = o->fall * (1.0f - u) + 4.0f * jump * u * (1.0f - u);
+        o->roll = PI * u * u * (3.0f - 2.0f * u);
+        o->push = PUSH * u * (2.0f - u);
+        o->pitch = -0.25f * sinf(PI * u);
+        o->spread = die_smooth(100.0f, 300.0f, t);
+        o->wing = die_smooth(100.0f, 350.0f, t);
+        o->flap = 0.55f * sinf(2.0f * PI * (t - 100.0f) / 130.0f) * (1.0f - u);
+    } else {                                         /* 등으로 떨어져 작게 튕기고, 다리를 오므리고, 바르르 떨고 멈춘다 */
+        o->roll = PI; o->push = PUSH; o->spread = 1.0f; o->wing = 1.0f;
+        float b = t - (float)BOSS_DIE_LAND_MS;
+        if (b < 150.0f) {
+            o->fall = 0.12f * jump * sinf(PI * b / 150.0f);
+            o->dust = b / 150.0f > 0.0f ? b / 150.0f : 0.001f;
+        } else {
+            o->fall = 0.0f;
+        }
+        o->curl = die_smooth(750.0f, 1050.0f, t);
+        o->eye = 1.0f - die_smooth(750.0f, 1050.0f, t);
+        if (t >= 1050.0f) {
+            float e = sinf(2.0f * PI * (t - 1050.0f) / 250.0f), tr = 0.07f * e * e * sinf(2.0f * PI * (t - 1050.0f) / 50.0f);
+            o->curl -= fabsf(tr) * 1.5f;
+            o->flap = tr * 2.0f;
+        }
     }
-    if (t < 200.0f) {                                /* 휘청: 젖혀지고 날개가 한 번 크게 떤다 */
-        float s = sinf(PI * t / 200.0f);
-        o->pitch = 0.45f * s;
-        o->roll = 0.30f * s;
-        o->flap = 0.9f * s;
-    } else if (t < 550.0f) {                         /* 비틀거림: 다리가 벌어지고 몸이 두 번 흔들린다 */
-        float u = (t - 200.0f) / 350.0f;
-        o->roll = 0.22f * sinf(2.0f * PI * (t - 200.0f) / 175.0f) * (1.0f - u);
-    } else if (t < 850.0f) {                         /* 뒤집힘: 옆으로 기울다 점점 빨리 넘어간다 */
-        float u = (t - 550.0f) / 300.0f;
-        o->roll = PI * u * u;
-    } else if (t < 1000.0f) {                        /* 떨어지며 살짝 튕긴다 */
-        float s = sinf(PI * (t - 850.0f) / 150.0f);
-        o->roll = PI - 0.12f * s;
-        o->fall = 0.10f * s;
-    } else {
-        o->roll = PI;
-    }
-    o->spread = die_smooth(200.0f, 420.0f, t);
-    o->sink = (1.0f - cosf(o->roll < 0.0f ? 0.0f : o->roll)) * 0.5f;
-    if (t >= 850.0f) o->sink = 1.0f;
-    o->wing = die_smooth(550.0f, 850.0f, t);
-    o->curl = die_smooth(1000.0f, 1400.0f, t);
-    o->eye = 1.0f - die_smooth(1000.0f, 1400.0f, t);
-    if (t >= 1300.0f) {                              /* 바르르 두 번 떨고 멈춘다 */
-        float e = sinf(2.0f * PI * (t - 1300.0f) / 400.0f), tr = 0.07f * e * e * sinf(2.0f * PI * (t - 1300.0f) / 60.0f);
-        o->roll = PI - fabsf(tr);
-        o->curl -= fabsf(tr) * 1.5f;
-        o->flap = tr * 2.0f;
-    }
+    o->sink = t >= (float)BOSS_DIE_LAND_MS ? 1.0f : (1.0f - cosf(o->roll)) * 0.5f;
 }
 
 int boss_view_die_ms(const boss_snap_t *b, int end_ms)
 {
     if (end_ms < 0 || boss_view_finisher(b) != BOSS_FINISH_BLOW) return -1;
     return end_ms - BOSS_FINISH_MS;
+}
+
+/* 뇌의 빛에 더하는 무리: 자극 넷(좌우)과 반응. 좌우가 있는 것은 [왼쪽, 오른쪽], 없는 것은 [가운데, -1] */
+static const int GLOW_GROUPS[][2] = {
+    { BR_LOOM_L, BR_LOOM_R }, { BR_OBJECT_L, BR_OBJECT_R }, { BR_SURFACE_L, BR_SURFACE_R }, { BR_SUGAR, -1 },
+    { BR_WALK_L, BR_WALK_R }, { BR_STEER_L, BR_STEER_R }, { BR_TURN_L, BR_TURN_R }, { BR_AIRTURN_L, BR_AIRTURN_R },
+    { BR_ESCAPE, -1 }, { BR_BACKWARD, -1 }, { BR_FEED, -1 }, { BR_LAND, -1 },
+};
+
+static float clamp_unit(float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); }
+
+void boss_view_brain_glow(const float *stim, const float *rate, int since_fire, int tick, boss_glow_t *o)
+{
+    float sum = 0.0f, l = 0.0f, r = 0.0f;
+    memset(o, 0, sizeof *o);
+    o->left = o->right = 1.0f;
+    o->pulse = 0.925f + 0.075f * sinf((float)tick * (6.2831853f / 20.0f));
+    if (!rate) return;
+    for (unsigned i = 0; i < sizeof GLOW_GROUPS / sizeof GLOW_GROUPS[0]; i++) {
+        int a = GLOW_GROUPS[i][0], b = GLOW_GROUPS[i][1];
+        int is_stim = a == BR_LOOM_L || a == BR_OBJECT_L || a == BR_SURFACE_L || a == BR_SUGAR;
+        const float *src = is_stim ? stim : rate;
+        if (!src) continue;
+        float va = clamp_unit(src[a]), vb = b >= 0 ? clamp_unit(src[b]) : 0.0f;
+        sum += va + vb;
+        if (b >= 0) { l += va; r += vb; }
+    }
+    o->level = clamp_unit(sum / BOSS_GLOW_FULL);
+    float bias = (r - l) / (r + l + 0.3f);           /* -1(왼쪽이 세다) ~ 1(오른쪽) */
+    o->left = 1.0f - 0.45f * bias;
+    o->right = 1.0f + 0.45f * bias;
+    if (since_fire >= 0 && since_fire < BOSS_GLOW_FLASH) o->flash = 1.0f - (float)since_fire / (float)BOSS_GLOW_FLASH;
+}
+
+int boss_view_brain_fired(const float *rate, const float *prev, float takeoff)
+{
+    static const int cmd[] = { BR_WALK_L, BR_WALK_R, BR_STEER_L, BR_STEER_R, BR_BACKWARD, BR_FEED, BR_LAND, BR_AIRTURN_L, BR_AIRTURN_R };
+    if (!rate || !prev) return 0;
+    if (takeoff > 0.0f && rate[BR_ESCAPE] >= takeoff && prev[BR_ESCAPE] < takeoff) return 1;
+    for (unsigned i = 0; i < sizeof cmd / sizeof cmd[0]; i++)
+        if (rate[cmd[i]] >= 0.5f && prev[cmd[i]] < 0.5f) return 1;
+    return 0;
 }
 
 int boss_view_eye(const boss_snap_t *b, const boss_view_t *v)
@@ -407,9 +442,10 @@ static void draw_fly(canvas_t *c, const boss_snap_t *b, const thing_t *t, float 
     int floor_y = VY + VH / 2 + (int)(EZ * scale), cy = floor_y - (int)(0.55f * scale);
     if (half < 2) half = 2;
     float lift = boss_view_fly_lift(b);
-    /* 쓰러짐(HD 화면과 같은 시간표): 그림을 기운 만큼 돌리고, 누운 만큼 바닥으로 내린다. 끝에는 뒤집힌 채 멈춘다 */
+    /* 쓰러짐(HD 화면과 같은 시간표): 튀어 오른 만큼 올리고, 돈 만큼 그림을 돌리고, 누운 만큼 바닥으로 내린다. 끝에는 뒤집힌 채 멈춘다 */
     boss_die_t dd;
-    boss_view_die(fly_die_ms, lift, &dd);
+    float room = (float)(floor_y - VY) / scale - 1.2f - lift;          /* 뛰어도 화면 위로 잘리지 않게 */
+    boss_view_die(fly_die_ms, lift, fminf(b->fly.stun ? 0.35f : 1.0f, fmaxf(room, 0.25f)), &dd);
     float rc = 1.0f, rs = 0.0f;
     if (fly_die_ms >= 0) {
         lift = dd.fall;

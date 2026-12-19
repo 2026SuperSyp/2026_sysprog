@@ -10,8 +10,10 @@
  *   - 보스전에 들어갈 때의 넘김: 단계마다 화면이 가운데로 줄어들고 끝에는 다 검다. 바깥은 검고 가운데는 원래 그림이다
  *   - 파리채 휘두름: 오른쪽 위에서 시작해 왼쪽으로만 가며 왼쪽 아래를 지난 뒤 제자리로 돌아온다. 가운데를 지나는 틱은
  *     서버가 맞힘을 정해 보내는 틱(0틱) 하나이고, 전체가 쿨다운 안이며, 손잡이 끝은 화면 밖에 있다
- *   - 초파리가 쓰러지는 모션: 처음엔 서 있고 끝엔 배를 위로 뒤집혀 다리를 오므린 채 멈춘다. 끝난 뒤로는 값이 그대로이고,
- *     높이는 바닥 아래로 내려가지 않는다. 결정타로 이겼을 때만 있다(지면 없다) */
+ *   - 초파리가 쓰러지는 모션: 처음엔 서 있고, 한 번 높이 뛰어올라 도는 각도가 한 방향으로만 늘어 반 바퀴에서 멈추고,
+ *     끝엔 바닥 위에 배를 위로 한 채 다리를 오므리고 멈춘다. 끝난 뒤로는 값이 그대로이고, 높이는 바닥 아래로
+ *     내려가지 않는다. 끈끈이에 붙어 있었으면 낮게 뛴다. 결정타로 이겼을 때만 있다(지면 없다)
+ *   - 머리 속 뇌의 빛: 자극과 반응이 클수록 밝고, 센 쪽 반이 더 밝고, 명령 뉴런이 새로 발화한 틱에만 번쩍인다 */
 #include "boss/boss_view.h"
 #include "ui/fx_wipe.h"
 #include "ui/hd.h"
@@ -356,52 +358,68 @@ static void swing(void)
 
 static int same_die(const boss_die_t *a, const boss_die_t *b)
 {
-    return a->roll == b->roll && a->pitch == b->pitch && a->fall == b->fall && a->sink == b->sink && a->spread == b->spread &&
-           a->curl == b->curl && a->wing == b->wing && a->flap == b->flap && a->eye == b->eye;
+    return memcmp(a, b, sizeof *a) == 0;
 }
 
 static void die(void)
 {
+    const float PI = 3.14159265f;
     boss_die_t d, end, e2;
-    for (int f = 0; f < 2; f++) {                                 /* 바닥에서, 떠 있다가 */
-        float h0 = f ? 1.2f : 0.0f;
-        int last = BOSS_DIE_MS + (f ? BOSS_DIE_FALL_MS : 0);
+    for (int f = 0; f < 3; f++) {                                 /* 바닥에서, 떠 있다가, 끈끈이에 붙어서(낮게) */
+        float h0 = f == 1 ? 1.2f : 0.0f, jump = f == 2 ? 0.35f : 1.0f;
         /* 처음(정지 중과 풀린 순간)엔 서 있다 */
         for (int ms = -400; ms <= 0; ms += 200) {
-            boss_view_die(ms, h0, &d);
+            boss_view_die(ms, h0, jump, &d);
             T_CHECK(fabsf(d.roll) < 1e-4f && d.sink < 1e-4f && d.curl < 1e-4f && d.spread < 1e-4f && d.eye > 0.999f);
-            T_CHECK(fabsf(d.fall - h0) < 1e-4f);
+            T_CHECK(fabsf(d.fall - h0) < 1e-4f && d.push < 1e-4f);
         }
-        /* 끝엔 배를 위로 뒤집혀 바닥에 누워 다리를 오므리고 날개를 펼친 채 멈춘다. 눈의 빛은 꺼졌다 */
-        boss_view_die(last, h0, &end);
-        T_CHECK(fabsf(end.roll - 3.14159265f) < 1e-3f && end.sink > 0.999f && end.fall < 1e-4f);
+        /* 뛰어오름: 처음 자리보다 높이 뜨고, 꼭대기는 한 번이며, BOSS_DIE_LAND_MS에 바닥에 닿는다 */
+        float top = 0.0f, prev = h0;
+        int turns = 0, rising = 1;
+        for (int ms = 0; ms <= BOSS_DIE_LAND_MS; ms += 5) {
+            boss_view_die(ms, h0, jump, &d);
+            top = fmaxf(top, d.fall);
+            if (rising && d.fall < prev - 1e-5f) { rising = 0; turns++; }
+            if (!rising && d.fall > prev + 1e-5f) turns++;
+            prev = d.fall;
+        }
+        T_CHECK(top > h0 + 0.4f * jump);
+        T_EQ_INT(turns, 1);
+        boss_view_die(BOSS_DIE_LAND_MS, h0, jump, &d);
+        T_CHECK(d.fall < 1e-4f && fabsf(d.roll - PI) < 1e-3f && d.sink > 0.999f);
+        /* 뒤집힘: 각도는 한 방향으로만 늘어 반 바퀴에서 멈춘다. 꼭대기 언저리에서 옆으로 누운 때를 지난다 */
+        float pr = 0.0f;
+        int mid = 0;
+        for (int ms = 0; ms <= BOSS_DIE_MS + 100; ms += 5) {
+            boss_view_die(ms, h0, jump, &d);
+            T_CHECK(d.roll >= pr - 1e-6f && d.roll <= PI + 1e-4f);
+            if (d.roll > 1.2f && d.roll < 2.0f) { mid++; T_CHECK(d.fall > 0.2f * jump); }
+            pr = d.roll;
+            /* 높이는 바닥 아래로 내려가지 않고, 몫들은 0~1 안이다 */
+            T_CHECK(d.fall >= 0.0f && d.sink >= 0.0f && d.sink <= 1.0f && d.curl >= 0.0f && d.curl <= 1.0f);
+            T_CHECK(d.spread >= 0.0f && d.spread <= 1.0f && d.eye >= 0.0f && d.eye <= 1.0f && d.squash >= 0.0f && d.squash <= 1.0f);
+            T_CHECK(d.dust >= 0.0f && d.dust <= 1.0f && d.push >= 0.0f);
+        }
+        T_CHECK(mid > 0);
+        /* 뛰어오름과 뒤집힘은 결과 띠(격파 연출 0.9초 뒤)보다 먼저 끝난다 */
+        boss_view_die(800, h0, jump, &d);
+        T_CHECK(fabsf(d.roll - PI) < 1e-3f && d.fall < 1e-4f);
+        /* 끝엔 바닥 위에 배를 위로 한 채 다리를 오므리고 멈춘다. 눈의 빛은 꺼졌다. 그 뒤로는 그대로 */
+        boss_view_die(BOSS_DIE_MS, h0, jump, &end);
+        T_CHECK(fabsf(end.roll - PI) < 1e-3f && end.sink > 0.999f && end.fall < 1e-4f && end.squash < 1e-4f && end.dust < 1e-4f);
         T_CHECK(end.curl > 0.999f && end.wing > 0.999f && fabsf(end.flap) < 1e-4f && fabsf(end.pitch) < 1e-4f && end.eye < 1e-4f);
-        for (int ms = last; ms <= 5000; ms += 37) {               /* 끝난 뒤로는 그대로 */
-            boss_view_die(ms, h0, &e2);
+        for (int ms = BOSS_DIE_MS; ms <= 5000; ms += 37) {
+            boss_view_die(ms, h0, jump, &e2);
             T_CHECK(same_die(&e2, &end));
         }
-        /* 높이는 바닥 아래로 내려가지 않고, 누운 정도와 다리는 0~1 안이다. 뒤집히는 것은 한 번(되돌아 서지 않는다) */
-        float prev_roll = 0.0f;
-        int flipped = 0, mid = 0;
-        for (int ms = 0; ms <= last; ms += 10) {
-            boss_view_die(ms, h0, &d);
-            T_CHECK(d.fall >= 0.0f && d.sink >= 0.0f && d.sink <= 1.0f && d.curl >= 0.0f && d.curl <= 1.0f);
-            T_CHECK(d.spread >= 0.0f && d.spread <= 1.0f && d.eye >= 0.0f && d.eye <= 1.0f);
-            T_CHECK(d.roll >= -0.6f && d.roll <= 3.1416f);
-            if (d.roll > 3.0f) flipped = 1;
-            if (flipped) T_CHECK(d.roll > 2.6f);
-            if (d.roll > 1.2f && d.roll < 2.0f) mid++;
-            prev_roll = d.roll;
-        }
-        (void)prev_roll;
-        T_CHECK(flipped && mid > 0);                               /* 옆으로 누운 때를 거쳐 뒤집힌다 */
-        /* 큰 움직임(뒤집힘)은 결과 띠가 뜨기 전(정지가 풀린 뒤 1초 + 떨어지는 시간 안)에 끝난다 */
-        boss_view_die(1000 + (f ? BOSS_DIE_FALL_MS : 0), h0, &d);
-        T_CHECK(d.roll > 3.0f && d.sink > 0.95f);
     }
-    /* 떠 있다가 죽으면 먼저 떨어진다: 처음엔 그 높이, 떨어지는 동안 낮아지고 그 사이엔 뒤집히지 않는다 */
-    boss_view_die(BOSS_DIE_FALL_MS / 2, 1.2f, &d);
-    T_CHECK(d.fall > 0.0f && d.fall < 1.2f && d.roll < 0.7f);
+    /* 끈끈이에 붙어 있었으면 낮게 뛴다 */
+    float hi = 0.0f, lo = 0.0f;
+    for (int ms = 0; ms <= BOSS_DIE_LAND_MS; ms += 5) {
+        boss_view_die(ms, 0.0f, 1.0f, &d); hi = fmaxf(hi, d.fall);
+        boss_view_die(ms, 0.0f, 0.35f, &d); lo = fmaxf(lo, d.fall);
+    }
+    T_CHECK(lo < hi * 0.5f);
 
     /* 결정타로 이겼을 때만: 정지가 풀린 뒤로 센다 */
     boss_snap_t b;
@@ -419,6 +437,44 @@ static void die(void)
     T_EQ_INT(boss_view_die_ms(&b, 900), -1);
 }
 
+static void glow(void)
+{
+    float stim[BRAIN_GROUP_COUNT], rate[BRAIN_GROUP_COUNT], prev[BRAIN_GROUP_COUNT];
+    boss_glow_t g0, g1;
+    memset(stim, 0, sizeof stim);
+    memset(rate, 0, sizeof rate);
+    memset(prev, 0, sizeof prev);
+    boss_view_brain_glow(stim, rate, 1000, 0, &g0);              /* 조용하다: 어둡고, 번쩍임 없음, 좌우 같음 */
+    T_CHECK(g0.level < 1e-4f && g0.flash < 1e-4f && fabsf(g0.left - g0.right) < 1e-4f);
+    rate[BR_WALK_L] = 0.8f; stim[BR_LOOM_L] = 0.6f;
+    boss_view_brain_glow(stim, rate, 1000, 0, &g1);              /* 왼쪽이 세다: 밝아지고 왼쪽 반이 더 밝다 */
+    T_CHECK(g1.level > 0.4f && g1.level <= 1.0f && g1.left > g1.right);
+    for (int k = 0; k < BRAIN_GROUP_COUNT; k++) { stim[k] = 1.0f; rate[k] = 1.0f; }
+    boss_view_brain_glow(stim, rate, 1000, 0, &g1);
+    T_CHECK(g1.level <= 1.0f && g1.level > 0.99f);
+    /* 번쩍임: 발화한 틱에 1, BOSS_GLOW_FLASH틱 뒤로는 0 */
+    boss_view_brain_glow(stim, rate, 0, 0, &g1);
+    T_CHECK(g1.flash > 0.99f);
+    boss_view_brain_glow(stim, rate, BOSS_GLOW_FLASH, 0, &g1);
+    T_CHECK(g1.flash < 1e-4f);
+    T_CHECK(BOSS_GLOW_GAP >= 7);                                 /* 20틱(1초)에 세 번 이하 */
+    /* 맥박은 은은하다: 0.85~1 */
+    for (int t = 0; t < 40; t++) {
+        boss_view_brain_glow(stim, rate, 1000, t, &g1);
+        T_CHECK(g1.pulse >= 0.85f - 1e-4f && g1.pulse <= 1.0f + 1e-4f);
+    }
+    /* 발화: 넘어선 틱에만(이미 넘어 있으면 아니다) */
+    memset(rate, 0, sizeof rate);
+    T_EQ_INT(boss_view_brain_fired(rate, prev, 0.6f), 0);
+    rate[BR_ESCAPE] = 0.7f;
+    T_EQ_INT(boss_view_brain_fired(rate, prev, 0.6f), 1);
+    prev[BR_ESCAPE] = 0.7f;
+    T_EQ_INT(boss_view_brain_fired(rate, prev, 0.6f), 0);
+    rate[BR_STEER_R] = 0.55f;
+    T_EQ_INT(boss_view_brain_fired(rate, prev, 0.6f), 1);
+    T_EQ_INT(boss_view_brain_fired(NULL, prev, 0.6f), 0);
+}
+
 int main(void)
 {
     charge();
@@ -430,5 +486,6 @@ int main(void)
     shrink();
     swing();
     die();
+    glow();
     T_DONE();
 }
