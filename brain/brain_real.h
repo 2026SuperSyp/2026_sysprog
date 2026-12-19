@@ -13,6 +13,12 @@ void brain_real_reset(uint32_t seed);
 /* 한 틱을 계산한다. stim은 이번 틱의 자극, rate는 다음 틱에 보여 줄 반응이다(각각 BRAIN_GROUP_COUNT개). */
 void brain_real_tick(const float *stim, float *rate);
 
-const brain_map_t *brain_real_map(void);      /* 위치 자료(brain_map.bin)가 없으면 NULL */
+const brain_map_t *brain_real_map(void);
+
+/* 자발적 좌우 움직임(우리가 더한 것. 논문 모델은 자극이 없으면 조용하다). 방향 전환 명령 뉴런(DNa02)에 흥분성 시냅스를
+ * 가장 많이 보내는 뉴런 다섯(좌우 따로, 게임 집단 밖)에, 평균으로 돌아오는 무작위 걸음 x(시간 상수 tau_s초, 표준 편차 1)에
+ * 따라 x > 0이면 왼쪽에 hz * x, x < 0이면 오른쪽에 hz * (-x)로 초당 발화를 넣는다. 방향 명령은 뇌가 계산해서 나온다.
+ * hz가 0이면 논문 모델 그대로다. 난수는 brain_real_reset의 씨앗에서 나온다 */
+void brain_real_wander(float hz, float tau_s);      /* 위치 자료(brain_map.bin)가 없으면 NULL */
 
 #endif

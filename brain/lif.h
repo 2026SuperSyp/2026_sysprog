@@ -35,6 +35,10 @@ void   lif_bg_set(lif_t *l, float mean_hz);
 float  lif_bg_hz(const lif_t *l, uint32_t idx);          /* 이 뉴런의 배경 발화율(Hz). 대상이 아니면 0 */
 uint64_t lif_bg_spikes(const lif_t *l);                  /* lif_reset 뒤로 배경으로 넣은 발화 수 */
 
+/* 뉴런들(tg)에 흥분성 시냅스를 가장 많이 보내는 뉴런 k개를 out에 많은 차례로 넣는다(집단 파일의 뉴런과 tg는 뺀다).
+ * 찾은 수를 돌려준다. 연결표 전체를 한 번 훑는다(수십 ms) */
+int    lif_top_inputs(const lif_t *l, const uint32_t *tg, int ntg, int k, uint32_t *out);
+
 /* steps만큼 시간을 진행한다. */
 void   lif_run(lif_t *l, int steps);
 

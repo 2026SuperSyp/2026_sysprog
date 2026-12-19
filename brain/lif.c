@@ -406,6 +406,31 @@ void lif_run(lif_t *l, int steps)
     for (int s = 0; s < steps; s++) step_once(l);
 }
 
+int lif_top_inputs(const lif_t *l, const uint32_t *tg, int ntg, int k, uint32_t *out)
+{
+    int32_t *score = calloc(l->n, sizeof(int32_t));
+    uint8_t *mark = calloc(l->n, 1);                 /* 1: 대상, 2: 집단(빼는 뉴런) */
+    if (!score || !mark) { free(score); free(mark); return 0; }
+    for (int g = 0; g < l->n_groups; g++)
+        for (int q = 0; q < l->groups[g].n; q++) mark[l->groups[g].idx[q]] = 2;
+    for (int q = 0; q < ntg; q++) if (tg[q] < l->n) mark[tg[q]] = 1;
+    for (uint32_t i = 0; i < l->n; i++)
+        for (uint32_t s = l->row[i]; s < l->row[i + 1]; s++)
+            if (mark[l->post[s]] == 1 && l->w[s] > 0) score[i] += l->w[s];
+    int m = 0;
+    for (; m < k; m++) {
+        int64_t best = -1;
+        for (uint32_t i = 0; i < l->n; i++)
+            if (!mark[i] && score[i] > 0 && (best < 0 || score[i] > score[best])) best = i;
+        if (best < 0) break;
+        out[m] = (uint32_t)best;
+        mark[best] = 2;
+    }
+    free(score);
+    free(mark);
+    return m;
+}
+
 uint32_t lif_neurons(const lif_t *l)                 { return l->n; }
 uint32_t lif_count(const lif_t *l, uint32_t idx)     { return idx < l->n ? l->count[idx] : 0; }
 uint64_t lif_total_spikes(const lif_t *l)            { return l->total; }
