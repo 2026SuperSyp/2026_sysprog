@@ -273,7 +273,10 @@ static int sense_group(int g) { int k = brain_fx_kind(g); return k >= 0 && k < B
 
 void brain_fx_step(const hud_t *h, const canvas_t *fly)
 {
-    if (!h || h->n_ticks <= 0) return;
+    if (!h) return;
+    /* 판의 길이를 모르는 화면(카운트다운)은 아직 판이 시작하지 않았다: 지난 판의 기록을 지워 선과 뇌 칸이 빈 초파리 칸에
+     * 먼저 뜨지 않게 한다(첫 판처럼, 진행 화면의 첫 장에 다른 것과 함께 나타난다) */
+    if (h->n_ticks <= 0) { if (S.n) brain_fx_reset(); return; }
     int tick = h->n_ticks - 1 - h->ticks_left;
     if (tick < 0) tick = 0;
     if (S.tick >= 0 && tick == S.tick && h->round == S.round) return;
@@ -625,6 +628,7 @@ static void draw_shape(px_t *p, const brain_fx_geo_t *g, const hud_t *h)
     static const rgb_t hot[4] = { { 0x1a, 0x7e, 0x86 }, { 0x3a, 0xc4, 0xd8 }, { 0xa8, 0xf0, 0xff }, { 0xff, 0xff, 0xff } };
     const brain_map_t *m = h->brain_map;
     if (m && (m->w != MW || m->h != MH)) m = NULL;
+    if (S.n == 0) m = NULL;          /* 판이 아직 시작하지 않았다(카운트다운): 받아 둔 뇌 지도는 지난 판의 마지막 것이다 */
     for (int y = 0; y < MH; y++)
         for (int x = 0; x < MW && x < g->bw; x++) {
             float heat = m ? m->heat[y * MW + x] : 0.0f;

@@ -40,7 +40,8 @@ int  brain_fx_find_fly(const canvas_t *c, int *x, int *y);
 int  brain_fx_pick(const float *busy, const int *seen, int max, int *out);
 
 /* 틱마다: 진행 화면(art_play)이 한 장에 한 번 부른다. 같은 틱을 다시 주면 아무것도 하지 않는다. 틱이 되돌아가거나
- * 라운드가 바뀌면 새 라운드로 보고 기록을 지운다. fly는 초파리 칸의 그림(없으면 NULL) */
+ * 라운드가 바뀌면 새 라운드로 보고 기록을 지운다. 판의 길이(n_ticks)가 0인 화면(카운트다운)에서도 지운다: 그동안 선은
+ * 그리지 않고 뇌 칸은 쉬는 모습이다. fly는 초파리 칸의 그림(없으면 NULL) */
 void brain_fx_step(const hud_t *h, const canvas_t *fly);
 void brain_fx_reset(void);
 /* 그 종류의 마지막 발화(값이 기준을 넘어선 틱) 뒤 지난 틱. 기록 안에 없으면 -1. 명령은 다른 명령의 발화 뒤 3틱 안에 넘어선

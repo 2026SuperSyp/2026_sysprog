@@ -6,6 +6,7 @@
  *     붉은 덩어리 둘, 겹눈으로 가득 찬 1인칭 화면에서는 찾지 않는다
  *   - 발화 판정과 묶기: 값이 기준을 넘어선 틱이 발화이고, 이어지는 동안과 3틱 안에 다른 명령이 넘어선 것은 따로 치지 않는다.
  *     같은 틱을 다시 주면 아무것도 하지 않고, 틱이 되돌아가거나 라운드가 바뀌면 기록을 지운다. 건너뛴 틱은 앞 틱의 값으로 채운다
+ *   - 카운트다운(판의 길이가 0인 화면): 지난 판의 기록을 지우고 선과 받아 둔 뇌 지도의 발화를 그리지 않는다
  *   - 띠에 올릴 종류: 켜진 적 있는 것 가운데 최근에 많이 켜진 것, 감각은 둘까지(명령이 셋 이상이면 하나), 감각 다음 명령 */
 #include "ui/brain_fx.h"
 #include "brain.h"
@@ -215,6 +216,48 @@ static void bursts(void)
     T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 0);
 }
 
+/* 카운트다운(판의 길이를 아직 몰라 n_ticks가 0인 화면): 지난 판의 기록을 지우고, 선은 그리지 않는다.
+ * 전에는 둘째 판부터 카운트다운의 빈 초파리 칸에 지난 판의 선(초파리가 있던 자리까지)과 뇌 칸의 발화가 먼저 떴다 */
+static void countdown(void)
+{
+    brain_fx_reset();
+    memset(stim, 0, sizeof stim); memset(rate, 0, sizeof rate);
+    for (int t = 0; t < 30; t++) { rate[BR_ESCAPE] = t == 25 ? 0.9f : 0.0f; tick(t, 1); }
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), 4);
+    hud_t h = { .n_ticks = 0, .round = 2, .brain_stim = stim, .brain_rate = rate };
+    brain_fx_step(&h, NULL);
+    T_EQ_INT(brain_fx_burst_age(BFX_ESCAPE), -1);
+    image_t *im = image_new(1440, 804);
+    T_CHECK(im != NULL);
+    if (!im) return;
+    memset(im->px, 0x5a, (size_t)im->w * (size_t)im->h * 3);
+    px_t p = px_begin(im);
+    brain_fx_geo_t g = { .fx = 120, .fy = 30, .fw = PANE_W, .fh = PANE_H, .t = 5, .bx = 231, .by = 104, .bw = 47, .bh = 54,
+                         .lane_x = 222 };
+    brain_fx_wire(&p, &g);
+    size_t changed = 0, n = (size_t)im->w * (size_t)im->h * 3;
+    for (size_t i = 0; i < n; i++) changed += im->px[i] != 0x5a;
+    T_EQ_INT((int)changed, 0);
+    /* 뇌 칸: 받아 둔 뇌 지도(지난 판의 마지막 것)의 발화는 그리지 않는다. 지도가 없을 때와 같다 */
+    static uint16_t dens[BRAIN_MAP_W * BRAIN_MAP_H];
+    static float heat[BRAIN_MAP_W * BRAIN_MAP_H];
+    static uint8_t mark[BRAIN_MAP_W * BRAIN_MAP_H];
+    for (int i = 0; i < BRAIN_MAP_W * BRAIN_MAP_H; i++) { dens[i] = 9; heat[i] = 50.0f; }
+    brain_map_t map = { BRAIN_MAP_W, BRAIN_MAP_H, dens, heat, mark };
+    uint8_t *a = malloc(n);
+    T_CHECK(a != NULL);
+    if (a) {
+        h.brain_map = &map;
+        brain_fx_panel(&p, &g, &h);
+        memcpy(a, im->px, n);
+        h.brain_map = NULL;
+        brain_fx_panel(&p, &g, &h);
+        T_CHECK(memcmp(a, im->px, n) == 0);
+        free(a);
+    }
+    image_free(im);
+}
+
 static void pick(void)
 {
     float busy[BFX_KINDS] = { 0 };
@@ -254,6 +297,7 @@ int main(void)
     cells();
     find_fly();
     bursts();
+    countdown();
     pick();
     T_DONE();
 }
