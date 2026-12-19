@@ -314,7 +314,7 @@ demo-local: all brain-check
 	    > build/logs/server.log 2>&1 & sv=$$!; sleep 0.5; \
 	 $(B)/client --bot --bot-sec=3600 --wait=3 --port=$(or $(PORT),4620) --name=BOT1 > build/logs/bot1.log 2>&1 & b1=$$!; \
 	 sleep 0.2; $(B)/client --bot --bot-sec=3600 --wait=3 --port=$(or $(PORT),4620) --name=BOT2 > build/logs/bot2.log 2>&1 & b2=$$!; \
-	 sleep 0.2; $(B)/client --port=$(or $(PORT),4620) --name=$(or $(NAME),YOU); st=$$?; $(RESTORE); \
+	 sleep 0.2; $(B)/client --no-title --port=$(or $(PORT),4620) --name=$(or $(NAME),YOU); st=$$?; $(RESTORE); \
 	 kill $$sv $$b1 $$b2 2>/dev/null; exit $$st
 
 # 서버와 클라이언트가 고장 상황을 버티는지 본다. 포트 4720~4730을 쓴다(tests/failrun.c).
