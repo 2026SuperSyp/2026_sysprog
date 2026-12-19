@@ -123,7 +123,8 @@ typedef struct {
     uint8_t  flags;                    /* 아래 여섯 비트는 이번 스테이지의 INFO_*(아래 info_msg_t의 flags). INFO_SCORE_AT_END이면
                                           진행 화면이 마지막 10초의 1.2배(core/late.h)를 알리지 않는다. 그 위는 PHASE_F_CHASE,
                                           맨 위 비트는 PHASE_F_NO_BOSS */
-    uint8_t  pad[2];
+    uint8_t  pause;                    /* 일시 정지(아래 PAUSE_*). 전에는 채움 바이트(늘 0)였던 자리라 모르는 쪽은 보지 않을 뿐이다 */
+    uint8_t  pad;
     char     name[PROTO_SEATS][PROTO_NAME_LEN];
     char     title[32];                /* 이번 스테이지 */
     char     rule[96];
@@ -217,6 +218,15 @@ typedef struct {
 #define PHASE_F_NO_BOSS   0x80         /* phase_msg_t의 flags 맨 위 비트: 이 판은 보스전을 건너뛴다(server --boss=0). 판정 화면의
                                           시프봇이 마지막 라운드 뒤에 "보스전 가요!"라고 하지 않는다. 이 비트를 모르는 쪽은 보지 않을
                                           뿐이라 규격 번호는 그대로다 */
+/* 일시 정지(phase_msg_t의 pause). 접속한 사람이 한 명뿐일 때(봇은 세지 않는다) 그 사람이 P로 멈추고 계속한다. 서버가 정한다.
+ * 진행 중인 단계(미니게임과 추격의 진행, 3D 싸움)에서만 된다. 멈춘 동안 서버는 스테이지에 틱을 보내지 않고 3D 싸움도
+ * 돌리지 않으므로 남은 시간(ms_left)과 틱이 그대로다. 계속하면 PAUSE_RESUME_MS 뒤에 다음 틱을 진행한다.
+ * 멈춘 동안 다른 사람이 들어오거나 멈춘 사람이 나가면 저절로 계속한다. 이 바이트를 모르는 쪽은 보지 않을 뿐이라
+ * 규격 번호는 그대로다 */
+#define PAUSE_ON          1            /* 멈춰 있다 */
+#define PAUSE_RESUME      2            /* 계속하기로 했다. PAUSE_RESUME_MS 뒤에 다시 돈다 */
+#define PAUSE_CAN         4            /* 지금 P로 멈출 수 있다(받는 사람이 혼자인 참가자이고 진행 중인 단계다) */
+#define PAUSE_RESUME_MS   800
 #define PHASE_F_CHASE     0x40         /* phase_msg_t의 flags: 지금의 규칙 설명, 진행, 판정은 보스전 1페이즈(초파리 추격)다.
                                           lives[]는 3D 싸움(2페이즈)에 들고 갈 체력이다(물리면 하나 준다). 클라이언트는 첫 규칙
                                           설명 앞에 갈림길("보스전 진출!")을 띄우고, 판정에서 다음 갈 곳을 3D 싸움으로 말한다 */

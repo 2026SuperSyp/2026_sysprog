@@ -36,7 +36,9 @@
  * chase_ticks), 0이면 추격 없이 바로 3D 싸움을 한다.
  *
  * 미니게임 라운드에서 초파리와 비긴 사람은 판정 전에 연장전("먼저 1점", 아래 "연장전", 규칙은 core/late.h)을 한다.
- * 판이 끝나면 랭킹 앞에서 숨은 보너스(core/awards.h)를 정해 누적 점수에 더하고 공개한다(give_awards). */
+ * 판이 끝나면 랭킹 앞에서 숨은 보너스(core/awards.h)를 정해 누적 점수에 더하고 공개한다(give_awards).
+ *
+ * 접속한 사람이 한 명뿐이면(봇은 세지 않는다) 그 사람이 P로 진행 중인 판을 멈추고 계속할 수 있다(아래 "일시 정지"). */
 #include "boss/boss.h"
 #include "brain/brain_host.h"
 #include "core/awards.h"
@@ -817,6 +819,42 @@ static awards_msg_t aw_msg;                  /* 이번 판의 숨은 보너스(�
 static int chase_on;                         /* 지금의 규칙 설명, 스테이지, 판정은 보스전 1페이즈(초파리 추격)다(아래 "보스전") */
 static int chase_hp[PROTO_SEATS];            /* 1페이즈에 든 자리마다 2페이즈(3D 싸움)에 들고 갈 체력. 안 든 자리는 0 */
 static void chase_abort(void);
+static int boss_over;                        /* 승패가 났다. 결과를 보여 주는 동안은 틱을 더 돌리지 않는다 */
+
+/* ---- 일시 정지 ---------------------------------------------------------------------
+ * 접속한 사람(봇이 아닌 접속, 관전자도 센다)이 한 명뿐이고 그 사람이 자리에 앉아 있으면 P로 멈추고 다시 P로 계속한다
+ * (include/protocol.h의 PAUSE_*). 진행 중인 단계에서만 된다: 미니게임과 추격이 틱을 받는 동안(PH_PLAY), 3D 싸움이
+ * 도는 동안(PH_BOSS, 첫 틱 뒤 승패가 나기 전).
+ *  - 멈추면 마감을 없앤다(deadline = 0). 그래서 스테이지에 틱을 보내지 않고 3D 싸움도 돌리지 않는다. 스테이지와 뇌는
+ *    틱이 와야 움직이므로 함께 멈춘다(뇌 프로세스의 심장 박동은 기다리는 동안에도 뛴다, core/brain_sup.c). 남은 시간은
+ *    보낸 틱 수로 정하므로(send_phase) 그대로다. 멈출 때 이미 보낸 틱의 화면은 받아서 넘긴다.
+ *  - 계속하면 PAUSE_RESUME_MS 뒤에 다음 틱을 진행한다. 스테이지가 답하지 않는지 재는 시각(st.wait_since)은 그때 새로 잡는다.
+ *  - 멈춘 동안의 입력은 P(멈춘 사람이 계속)만 쓰고 나머지는 버린다.
+ *  - 멈춘 동안 다른 사람이 들어오거나 멈춘 사람이 나가면 저절로 계속한다. 단계가 바뀌면(로비로, 관리 명령) 풀린다.
+ *  - 접속은 그대로 살아 있다: 클라이언트는 멈춘 동안에도 PING을 보내고, 서버는 PONG으로 답한다. */
+static struct { int state, seat, phase; } pz;   /* state: 0, PAUSE_ON, PAUSE_RESUME */
+
+static int humans(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_CONN; i++) n += members[i].in && !members[i].bot;
+    return n;
+}
+
+/* 자리 s의 사람이 지금 단계에서 멈출 수 있는 사람인가(혼자이고 앉아 있는 사람). 키 안내에 "P 일시 정지"를 띄우는 데도 쓴다 */
+static int pause_allowed(int s)
+{
+    return s >= 0 && s < PROTO_SEATS && seats[s].used && seats[s].connected && !seats[s].bot && seats[s].pane >= 0 &&
+           humans() == 1 && (phase == PH_PLAY || (phase == PH_BOSS && !boss_over));
+}
+
+/* 지금 틱이 돌고 있어서 멈출 것이 있는가 */
+static int pause_running(void)
+{
+    if (phase == PH_PLAY) return st.open && st.got_info && !st.fast && st.ticks_sent < st.info.n_ticks;
+    if (phase == PH_BOSS) return boss.tick > 0 && !boss_over && boss.outcome == BOSS_GOING;
+    return 0;
+}
 
 /* 그 자리에 사람이 있는 것으로 치는가. 접속해 있거나, 끊겼지만 아직 기다려 주는 중이다 */
 static int present(int s)
@@ -852,6 +890,7 @@ static void send_phase(void)
     if (phase == PH_PLAY) m.ms_left = (uint32_t)((st.info.n_ticks - st.ticks_sent) * TICK_MS);
     if (phase == PH_BOSS) m.ms_left = (uint32_t)((boss.cfg.ticks - boss.tick) * TICK_MS);
     m.host = (int8_t)host_seat();
+    if (pz.state && phase != pz.phase) pz.state = 0;    /* 단계가 바뀌었다(로비로, 관리 명령): 정지는 풀린다 */
     atomic_store(&pub_phase, phase);
     m.fly_score = fly_score;
     for (int s = 0; s < PROTO_SEATS; s++) {
@@ -886,6 +925,7 @@ static void send_phase(void)
     for (int i = 0; i < MAX_CONN; i++) {
         if (!members[i].in) continue;
         m.me = (int8_t)members[i].seat;
+        m.pause = (uint8_t)(pz.state | (pz.state == 0 && pause_allowed(members[i].seat) ? PAUSE_CAN : 0));
         conn_post(i, members[i].gen, MSG_PHASE, 0, &m, sizeof m, 0);
     }
 }
@@ -957,6 +997,7 @@ static void to_lobby(void)
     if (opt.once && game_over) exit(0);
     memset(&st.info, 0, sizeof st.info);
     chase_on = ot.on = 0;
+    pz.state = 0;
     phase = PH_LOBBY;
     deadline = 0;
     for (int s = 0; s < PROTO_SEATS; s++) {
@@ -1231,7 +1272,6 @@ static void enter_verdict(void)
  * 서버 안에서 계산한다.
  * 참가자 번호는 자리의 pane에 둔다(미니게임의 칸 번호와 같은 자리다). 추격의 칸 번호도 같은 것을 쓴다. */
 static brain_mode_t boss_brain = BRAIN_FAKE_FAST;        /* 뇌 프로세스가 없을 때 서버 안에서 쓸 모델 */
-static int boss_over;                                    /* 승패가 났다. 결과를 보여 주는 동안은 틱을 더 돌리지 않는다 */
 static boss_cfg_t boss_cfg;                              /* 이번 보스전의 수치(boss/config.ini에 옵션을 덧씌운 것) */
 static int chase_shown;                                  /* 이번 보스전에서 1페이즈의 규칙 설명을 띄웠다. 클라이언트는 그 앞에
                                                             갈림길을 보였으므로 3D 싸움 앞에는 다시 두지 않는다 */
@@ -1596,7 +1636,7 @@ static void on_stage_readable(void)
         for (int i = 0; i < MAX_CONN; i++)
             if (members[i].in) conn_post(i, members[i].gen, MSG_FRAME, flags, stage_buf, h.len, 1);
         if (have && ot.on && phase == PH_PLAY) ot_frame(&fh);    /* 이 화면을 보낸 뒤에 정한다(판정이 화면보다 뒤에 가게) */
-        if (opt.fast && !opt.tick_ms && phase == PH_PLAY) deadline = now_ms();   /* 검사용: 기다리지 않고 다음 틱 */
+        if (opt.fast && !opt.tick_ms && phase == PH_PLAY && !pz.state) deadline = now_ms();   /* 검사용: 기다리지 않고 다음 틱 */
     } else if (h.type == MSG_RESULT && h.len == sizeof st.result) {
         memcpy(&st.result, stage_buf, sizeof st.result);
         st.got_result = 1;
@@ -1619,10 +1659,38 @@ static void tick_by_timer(int64_t now)
     deadline = now + 2 * TICK_MS;
 }
 
+static void pause_start(int s)
+{
+    pz.state = PAUSE_ON;
+    pz.seat = s;
+    pz.phase = phase;
+    timer_wants = 0;
+    deadline = 0;                                    /* 틱을 진행하지 않는다 */
+    fprintf(stderr, "서버: %s 님이 일시 정지했습니다(단계 %d, %s %d틱)\n", seats[s].name, phase,
+            phase == PH_BOSS ? "보스전" : "스테이지", phase == PH_BOSS ? boss.tick : st.ticks_sent);
+    send_phase();
+}
+
+/* 계속한다: PAUSE_RESUME_MS 뒤에 다음 틱(on_deadline) */
+static void pause_resume(const char *why)
+{
+    if (pz.state != PAUSE_ON) return;
+    pz.state = PAUSE_RESUME;
+    deadline = now_ms() + (opt.fast ? 0 : PAUSE_RESUME_MS);
+    fprintf(stderr, "서버: %s\n", why);
+    send_phase();
+}
+
 static void on_deadline(void)
 {
     timer_wants = 0;
     int64_t now = now_ms();
+    if (pz.state == PAUSE_ON) { deadline = 0; return; }
+    if (pz.state == PAUSE_RESUME) {                  /* 계속할 때가 되었다. 멈춘 동안은 스테이지를 기다린 것으로 치지 않는다 */
+        pz.state = 0;
+        st.wait_since = now;
+        send_phase();
+    }
     switch (phase) {
     case PH_CARD:
         phase = PH_READY;
@@ -1727,6 +1795,7 @@ static void on_join(const event_t *e)
     if (phase == PH_LOBBY) fill_seats();
     if (phase == PH_RANK) conn_post(e->slot, e->gen, MSG_AWARDS, 0, &aw_msg, sizeof aw_msg, 0);    /* 랭킹 단계의 숨은 보너스 */
     send_top(e->slot);
+    if (pz.state == PAUSE_ON && humans() > 1) pause_resume("다른 사람이 들어와 일시 정지를 풀었습니다");
     send_phase();
 }
 
@@ -1749,6 +1818,7 @@ static void on_leave(const event_t *e)
         if (phase == PH_BOSS && seats[s].pane >= 0 && !present(s))   /* 보스전에서 나간 사람은 쓰러진 것으로 한다 */
             boss.p[seats[s].pane].alive = boss.p[seats[s].pane].hp = 0;
     }
+    if (pz.state == PAUSE_ON && s == pz.seat) pause_resume("멈춘 사람이 나가 일시 정지를 풀었습니다");
     for (int k = 0; k < PROTO_SEATS; k++) left += present(k);
     if (phase != PH_LOBBY && left == 0) { to_lobby(); return; }      /* 참가자가 모두 나갔다 */
     if (phase == PH_LOBBY) fill_seats();
@@ -1792,6 +1862,15 @@ static void on_input(const event_t *e)
     int s = members[e->slot].seat;
     if (s < 0) return;                               /* 관전자의 입력은 쓰지 않는다 */
     in_event_t ie = { .kind = e->in.kind, .flags = e->in.flags, .code = e->in.code, .x = e->in.x, .y = e->in.y };
+
+    /* 일시 정지(위 "일시 정지"). P는 멈추고 계속하는 데만 쓴다. 멈춘 동안의 다른 입력은 버린다 */
+    if (ie.kind == IN_KEY && (ie.code == 'p' || ie.code == 'P')) {
+        if (pz.state == PAUSE_ON && s == pz.seat) pause_resume("일시 정지를 풀었습니다");
+        else if (pz.state == 0 && pause_allowed(s) && pause_running()) pause_start(s);
+        else if (pz.state == 0) fprintf(stderr, "서버: 일시 정지 거절(사람 %d명, 단계 %d)\n", humans(), phase);
+        return;
+    }
+    if (pz.state) return;
 
     /* 시험과 시연용: 방장이 B를 누르면 미니게임을 건너뛰고 바로 보스전으로 간다. 로비에서도(준비를 기다리지 않는다),
      * 미니게임 도중에도 된다. 건너뛴 라운드의 점수는 없다 */

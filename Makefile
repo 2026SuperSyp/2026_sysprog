@@ -256,6 +256,7 @@ test: $(TEST_BIN) $(STAGE_BIN) $(B)/server $(B)/client $(B)/brain_proc $(B)/test
 	@SSP_BUILD=$(B) $(B)/tests/scn_rejoin
 	@SSP_BUILD=$(B) $(B)/tests/scn_verdict
 	@SSP_BUILD=$(B) $(B)/tests/scn_rules
+	@SSP_BUILD=$(B) $(B)/tests/scn_pause
 
 need-stage:
 	@if [ -z "$(STAGE)" ]; then echo "STAGE=이름 을 주세요. 있는 스테이지: $(STAGES)"; exit 2; fi
