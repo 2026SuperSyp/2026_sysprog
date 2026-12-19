@@ -66,6 +66,11 @@ static int   fly_bit_touch = -1;     /* 물었을 때의 fly_touch_at(덮치기 
 /* 물리는 장면의 시간표(그리기와 그에 맞춘 화면 흔들림에만 쓴다. 판정과 점수는 그대로다) */
 #define BITE_TICKS      6            /* 물린 화면부터 초파리가 덮쳐 내려앉기까지(0.3초) */
 #define WATCH_TICKS     24           /* 물린 사람의 칸이 자기 자리를 보여 주는 화면 수(1.2초. 초파리가 먹는 eat_ticks와 같다) */
+#define CHOMP_CYCLE     7            /* 내려앉은 뒤 "콱" 한 번의 박자(0.35초): 닿음 2, 들어올림 2, 뒤로 젖혀 입 벌림 2, 내리꽂음 1 */
+#define CHOMPS          3            /* "콱"의 횟수. 그 뒤로는 천천히 끄덕이며 먹는다 */
+
+/* 내려앉은 뒤 e번째 화면의 "콱" 박자 자리(0이 무는 순간). 다 물었으면 -1. 내려앉는 화면이 첫 번째 "콱"이다 */
+static int chomp_phase(int e) { return e >= 0 && e < CHOMP_CYCLE * CHOMPS ? e % CHOMP_CYCLE : -1; }
 static float feed_now, walk_now;
 static int   n_players, n_ticks, tick_no;
 
@@ -497,8 +502,9 @@ void stage_tick(double dt)
     fly_think();
     for (int p = 0; p < n_players; p++)                      /* 초파리가 바로 뒤에 오면 날갯짓에 화면이 떨린다 */
         if (pl[p].alive && !passed(&pl[p]) && pl[p].z - fz < warn_gap && tick_no % 4 == 0) fx_shake(p, 1, 100);
-    for (int p = 0; p < n_players; p++)                      /* 덮친 초파리가 등에 내려앉는 화면(물린 뒤 BITE_TICKS - 1)에 짧게 흔든다 */
-        if (!pl[p].alive && tick_no == pl[p].out_tick + BITE_TICKS - 1) fx_shake(p, 3, 150);
+    for (int p = 0; p < n_players; p++)                      /* 초파리가 무는 순간마다(내려앉을 때부터 0.35초 간격, 세 번) 짧게 흔든다 */
+        if (!pl[p].alive && p == fly_bit && chomp_phase(tick_no - (pl[p].out_tick + BITE_TICKS - 1)) == 0)
+            fx_shake(p, tick_no == pl[p].out_tick + BITE_TICKS - 1 ? 3 : 2, 100);
     tick_no++;
 }
 
@@ -1468,7 +1474,8 @@ static void draw_runner(canvas_t *cv, const cam_t *c, const runner_t *r, int who
  * 닿아 있는 동안(fly_touch_at부터) 초파리는 날갯짓을 빨리 하며 몸을 들어 덮칠 자세를 잡는다(예비 동작).
  * 물린 화면부터 BITE_TICKS(0.3초) 동안 그 자세에서 끊김 없이 이어서 뒤 위쪽으로 포물선을 그리며 덮치고, 내려앉는 화면에
  * 칸이 짧게 흔들리며(stage_tick) 먼지가 인다. 캐릭터는 놀라 팔을 들었다가 화면 쪽으로 앞으로 고꾸라져(숙이며 낮아지는 두 장) 납작 엎드리고,
- * 초파리는 그 등 뒤에 올라타 다리로 붙잡고 고개를 숙였다 들며 먹는다(사람은 버둥거린다). 달리던 몸은 바로 서지 않고
+ * 초파리는 그 등 뒤에 올라타 다리로 붙잡고 CHOMPS번 "콱" 문다(CHOMP_CYCLE 박자: 입을 벌려 젖혔다 내리꽂아 이빨을 등에 맞물림.
+ * 그때마다 칸이 흔들리고 별이 뜨며 사람은 움찔한다). 달리던 몸은 바로 서지 않고
  * SLIDE_TICKS(0.3초) 동안 미끄러지며 멈추고 카메라도 따라가므로 배경이 뚝 멈추지 않는다. 화면 가장자리는 조금 어두워진다.
  * 살아 있는 사람이 있어도 WATCH_TICKS(1.2초) 동안은 내가 물린 자리를 보여 주고 그 뒤에 관전으로 넘어간다.
  * 다른 사람의 칸에서도 같은 장면이 물린 사람의 자리에 보인다 */
@@ -1939,6 +1946,58 @@ static void ground_shadow(canvas_t *cv, const cam_t *c, float x, float hw, float
 #define DOWN_FEET 0.6f
 #define DOWN_HEAD 0.06f
 
+/* ---- 무는 입(만화처럼. 피나 상처는 그리지 않는다) ----
+ * 초파리 그림(앞모습)의 입은 얼굴 아래 가운데에 있다. 칸의 점 크기로 그 자리에 그린다(s: 그림 한 칸이 칸의 몇 점인가).
+ * 벌림: 검은 테의 큰 입 안이 짙은 붉은색이고 위아래 가장자리에 흰 톱니 이빨. 다묾: 입을 사람의 등까지 내리꽂아 위아래 이빨이
+ * 맞물린 흰 지그재그로 사람 위에 겹쳐 그린다 */
+enum { MOUTH_NONE, MOUTH_OPEN, MOUTH_HALF, MOUTH_CLAMP };
+
+static void draw_mouth(canvas_t *cv, int mx, int my, float s, int kind)
+{
+    if (kind == MOUTH_NONE) return;
+    /* 다문 입은 사람의 등보다 좁게(작게 볼 때도 사람이 가려지지 않게) */
+    float hw = (kind == MOUTH_CLAMP ? 5.0f : 7.5f) * s, hh = kind == MOUTH_OPEN ? 5.0f * s : (kind == MOUTH_HALF ? 2.8f * s : 1.9f * s);
+    if (hw < (kind == MOUTH_CLAMP ? 2.5f : 3.0f)) hw = kind == MOUTH_CLAMP ? 2.5f : 3.0f;
+    if (hh < 1.2f) hh = 1.2f;
+    float tw = s * 2.6f < 2.0f ? 2.0f : s * 2.6f;            /* 이빨 하나의 폭 */
+    float th = kind == MOUTH_CLAMP ? hh : (s * 1.8f < 1.0f ? 1.0f : s * 1.8f);   /* 이빨의 길이 */
+    int x0 = (int)floorf((float)mx - hw), x1 = (int)ceilf((float)mx + hw), y0 = (int)floorf((float)my - hh), y1 = (int)ceilf((float)my + hh);
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            float u = ((float)x + 0.5f - (float)mx) / hw, v = ((float)y + 0.5f - (float)my) / hh, q = u * u + v * v;
+            if (q > 1.0f) continue;
+            if (q > 0.62f) { ui_px(cv, x, y, C_BLACK); continue; }      /* 테 */
+            float k = fmodf((float)(x - x0) + 0.5f, tw) / tw;        /* 0~1: 이빨 한 개 안의 자리 */
+            float tooth = th * (1.0f - fabsf(2.0f * k - 1.0f));       /* 가운데가 뾰족한 삼각형 */
+            float top = (float)y + 0.5f - ((float)my - hh), bot = ((float)my + hh) - ((float)y + 0.5f);
+            if (kind == MOUTH_CLAMP) {                               /* 맞물린 이빨: 가운데 줄을 사이에 두고 위아래로 엇갈린다 */
+                float mid = (float)y + 0.5f - (float)my, k2 = fmodf(k + 0.5f, 1.0f);
+                float t2 = th * (1.0f - fabsf(2.0f * k2 - 1.0f));
+                ui_px(cv, x, y, (mid <= 0.0f && -mid < tooth) || (mid > 0.0f && mid < t2) ? C_WHITE : C_BLACK);
+            } else if (top < tooth + 0.6f || bot < tooth * 0.8f + 0.6f) {
+                ui_px(cv, x, y, C_WHITE);                             /* 위아래 톱니 */
+            } else {
+                ui_px(cv, x, y, v > 0.3f && fabsf(u) < 0.45f ? C_PINK : C_BLACK);   /* 입 안은 어둡고 아래 가운데에 혀 */
+            }
+        }
+}
+
+/* 무는 순간의 짧은 충격 표시: 작은 별(가운데 흰 점과 노란 네 끝)과 꺾인 짧은 선. 한 점에서 사방으로 고르게 뻗는 무늬는 쓰지 않는다 */
+static void spark(canvas_t *cv, int x, int y, int r)
+{
+    for (int i = 1; i <= r; i++) {
+        ui_px(cv, x - i, y, C_YELLOW); ui_px(cv, x + i, y, C_YELLOW);
+        ui_px(cv, x, y - i, C_YELLOW); ui_px(cv, x, y + i, C_YELLOW);
+    }
+    ui_px(cv, x, y, C_WHITE);
+}
+
+static void kink(canvas_t *cv, int x, int y, int dir)
+{
+    static const int DY[5] = { 0, -1, 0, -1, -2 };
+    for (int i = 0; i < 5; i++) ui_px(cv, x + dir * i, y + DY[i], C_WHITE);
+}
+
 /* 물린 사람(정면)과 덮치는 초파리. 내 칸이든 남의 칸이든 물린 사람의 자리에 같은 장면을 그린다 */
 static void draw_bitten_front(canvas_t *cv, const cam_t *c, const runner_t *r, int who)
 {
@@ -1955,12 +2014,26 @@ static void draw_bitten_front(canvas_t *cv, const cam_t *c, const runner_t *r, i
     fly_pose_t p0 = chaser_pose(r->out_tick, fly_bit_touch, r);
     float k = bite_reach(t), ride_z = zd + DOWN_AHEAD - RIDE_BACK;
     float x = p0.x + (r->x - p0.x) * k, z = p0.z + (ride_z - p0.z) * k, lift = p0.lift + (RIDE_LIFT - p0.lift) * k + bite_hop(t);
-    int landed = t >= BITE_TICKS - 1, e = t - (BITE_TICKS - 1), frame;
+    int landed = t >= BITE_TICKS - 1, e = t - (BITE_TICKS - 1), frame, mouth = MOUTH_NONE;
+    int cp = landed ? chomp_phase(e) : -1;
     if (!landed) {
         static const int GLIDE[BITE_TICKS - 1] = { 2, 0, 0, 0, 1 };   /* 박차고 날개를 펴 활공하다 내려앉기 직전에 접는다 */
         frame = GLIDE[t < 0 ? 0 : t];
+        if (t >= BITE_TICKS - 3) mouth = MOUTH_OPEN;                  /* 내려앉기 직전: 입을 크게 벌린다 */
+    } else if (cp >= 0) {
+        /* "콱": 닿은 채 멈춤(0, 1) -> 들어올림(2, 3) -> 뒤로 젖혀 입을 벌림(4, 5) -> 내리꽂음(6, 날개가 파르르) -> 다시 닿음.
+         * 머리와 몸이 함께 쏠린다. 멀리서(남의 칸) 볼수록 움직임을 크게 해 작은 그림에서도 읽히게 한다 */
+        static const int CF[CHOMP_CYCLE] = { 4, 4, 3, 3, 3, 3, 2 };
+        static const int CM[CHOMP_CYCLE] = { MOUTH_CLAMP, MOUTH_CLAMP, MOUTH_NONE, MOUTH_HALF, MOUTH_OPEN, MOUTH_OPEN, MOUTH_HALF };
+        static const float CL[CHOMP_CYCLE] = { -0.12f, -0.10f, 0.03f, 0.10f, 0.18f, 0.20f, 0.0f };
+        static const float CZ[CHOMP_CYCLE] = { 0.10f, 0.08f, 0.0f, -0.04f, -0.08f, -0.08f, 0.06f };
+        float amp = clampf(dep(c, z) / 3.8f, 1.0f, 2.2f);
+        frame = CF[cp];
+        mouth = CM[cp];
+        lift = RIDE_LIFT + CL[cp] * (CL[cp] > 0.0f ? amp : 1.0f);   /* 키우는 것은 젖히는 쪽만(내리꽂는 쪽을 키우면 작은 사람을 덮는다) */
+        z += CZ[cp] * (CZ[cp] < 0.0f ? amp : 1.0f);
     } else {
-        /* 먹기: 고개를 숙였다 들고(3, 4), 한 번씩 날개를 떤다(2). 몸통은 조금 오르내리며 좌우로 흔들린다 */
+        /* 다 문 뒤(혼자 남아 그 자리에 머물 때): 고개를 숙였다 들고(3, 4), 한 번씩 날개를 떤다(2) */
         static const int FR[10] = { 3, 3, 4, 4, 4, 4, 3, 2, 3, 3 };
         static const float LF[10] = { 0.02f, 0.01f, -0.04f, -0.07f, -0.07f, -0.05f, 0.0f, 0.04f, 0.02f, 0.01f };
         static const float SW[10] = { 0.0f, 0.02f, 0.03f, 0.02f, 0.0f, -0.02f, -0.03f, -0.02f, 0.0f, 0.0f };
@@ -1969,6 +2042,11 @@ static void draw_bitten_front(canvas_t *cv, const cam_t *c, const runner_t *r, i
         x += SW[e % 10];
     }
     draw_chaser(cv, c, x, z, lift, frame);
+    /* 입의 자리: 초파리 그림의 얼굴 아래 가운데(고개를 숙인 그림 4는 두 줄 아래) */
+    float dzm = dep(c, z) > CHASER_FAR ? CHASER_FAR : dep(c, z);
+    float um = CHASER_U * (dzm > CHASER_BIG ? dzm / CHASER_BIG : 1.0f), sm = FOCAL * um / (dzm > 0.6f ? dzm : 0.6f);
+    int mx = px_of(c, x, dzm), my = py_of(c, lift + (36.0f - 1.5f - (frame == 4 ? 23.0f : 21.0f)) * um, dzm);
+    if (mouth != MOUTH_CLAMP) draw_mouth(cv, mx, my + (int)lroundf(4.0f * sm), sm, mouth);    /* 겹눈 바로 아래 */
     /* 사람: 놀라 팔을 들었다가(SURPRISE_TICKS) 화면 쪽으로 앞으로 고꾸라지며(두 장: 숙이며 낮아지고 넓어진다) 납작 엎드리고,
      * 엎드린 뒤에는 벌린 손과 발끝을 좌우로 까딱이며 버둥거린다(두 장을 0.15초마다 바꾼다) */
     if (t < SURPRISE_TICKS) {
@@ -1977,14 +2055,35 @@ static void draw_bitten_front(canvas_t *cv, const cam_t *c, const runner_t *r, i
         float f = (float)(t - SURPRISE_TICKS + 1) / 3.0f;   /* 1/3, 2/3 */
         blit_spr(cv, c, spr_runner, t == SURPRISE_TICKS ? RF_FALL1 : RF_FALL2, RUN_U, r->x, 0.0f, dep(c, zd + DOWN_AHEAD * f), seat, 0);
     } else {
+        /* 물리는 순간 움찔 눌렸다(0) 튀어 오르고(1) 팔다리를 쭉 편다(그림 21). 다 문 뒤에는 0.15초마다 까딱인다 */
         int s = t - (SURPRISE_TICKS + 2);
-        blit_spr(cv, c, spr_runner, landed && (s / 3) % 2 ? RF_DOWN2 : RF_DOWN, RUN_U, r->x, 0.0f, dep(c, zb), seat, 0);
+        int fr = cp == 0 || cp == 1 ? RF_DOWN2 : (cp >= 0 ? RF_DOWN : (landed && (s / 3) % 2 ? RF_DOWN2 : RF_DOWN));
+        blit_ex(cv, c, spr_runner, fr, RUN_U, r->x, 0.0f, dep(c, zb), seat, 0, cp == 0 ? 0.8f : (cp == 1 ? 1.08f : 1.0f), NULL);
     }
     if (!landed) return;
     /* 다리로 붙잡는다: 초파리 다리를 사람 위에 덧그린다 */
-    float dzf = dep(c, z);
-    if (dzf > CHASER_FAR) dzf = CHASER_FAR;
-    blit_ex(cv, c, spr_chaser, frame, CHASER_U * (dzf > CHASER_BIG ? dzf / CHASER_BIG : 1.0f), x, lift, dzf, -1, 0, 1.0f, fly_legs);
+    blit_ex(cv, c, spr_chaser, frame, um, x, lift, dzm, -1, 0, 1.0f, fly_legs);
+    if (mouth == MOUTH_CLAMP) {                              /* 콱: 입을 사람의 등까지 내리꽂아 이빨이 맞물린 채 사람 위에 겹친다 */
+        /* 이빨은 엎드린 사람의 등 윗가장자리를 물고 걸친다(그림 12의 몸은 위에서 15줄째부터). 몸 대부분은 그대로 보인다 */
+        float dzb = dep(c, zb), top = (float)HZ(c) + FOCAL * (c->h - 27.0f * RUN_U) / dzb, bot = (float)HZ(c) + FOCAL * (c->h + RUN_U) / dzb;
+        int back_y = (int)lroundf(top + (bot - top) * 15.0f / 28.0f - 1.2f * sm);
+        int bite_y = back_y < my + (int)lroundf(2.0f * sm) ? my + (int)lroundf(2.0f * sm) : back_y;
+        draw_mouth(cv, mx, bite_y, sm, MOUTH_CLAMP);
+        int ox = (int)lroundf(8.5f * sm) + 2;
+        if (cp == 0) {                                       /* 무는 순간: 양옆에 작은 별 둘과 꺾인 선, 셋째 별은 조금 아래 */
+            spark(cv, mx - ox, bite_y - 1, sm > 1.2f ? 2 : 1);
+            spark(cv, mx + ox, bite_y - 2, sm > 1.2f ? 2 : 1);
+            spark(cv, mx + ox / 2, bite_y + (int)lroundf(3.0f * sm) + 1, 1);
+            kink(cv, mx - ox - 3, bite_y + 2, -1);
+            kink(cv, mx + ox + 3, bite_y + 1, 1);
+        } else {                                             /* 그다음 화면: 별이 바깥으로 조금 밀려나고 작은 조각이 튄다 */
+            spark(cv, mx - ox - 2, bite_y - 3, 1);
+            spark(cv, mx + ox + 2, bite_y - 4, 1);
+            ui_px(cv, mx - ox + 1, bite_y - 5, C_GRAY3);
+            ui_px(cv, mx + ox - 1, bite_y - 6, C_WHITE);
+            ui_px(cv, mx + 2, bite_y - (int)lroundf(4.0f * sm) - 2, C_GRAY3);
+        }
+    }
     if (e < 5)                                               /* 내려앉을 때 양옆으로 이는 먼지 */
         for (int s = -1; s <= 1; s += 2)
             for (int j = 0; j < 2; j++)
@@ -2085,6 +2184,8 @@ void stage_draw(int player, canvas_t *fly_canvas, canvas_t *me)
     cue_t q;
     int near7 = r->alive ? (int)lroundf(nearness(r) * 7.0f) : 7;
     int beat = view == player ? (self->alive && tick_no - self->away_at < 3 && self->away_at > 0 ? 5 : cue_phase(self, &q)) : 0;
+    if (view == player && !self->alive && player == fly_bit && fly_rides(player) && chomp_phase(since_bite(self) - (BITE_TICKS - 1)) == 0)
+        beat = 6;                                            /* 6은 초파리가 무는 순간(콱) */
     ui_beat_mark(me, beat | (near7 << 3));                   /* 5는 "멀어졌다!"(띵 한 번) */
 }
 

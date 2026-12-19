@@ -246,6 +246,11 @@ void snd_cue_beat(int tick, int v)
     if (tick < last_tick) last_v = 0;
     if (tick == last_tick) return;
     last_tick = tick;
+    if (v == 6) {                                            /* 추격: 초파리가 무는 순간마다 콱(물린 순간의 소리 뒤 0.35초 간격) */
+        if (last_v != 6) cue(SND_RUN_CHOMP, 0.0f, 0.9f, 0, 0);
+        last_v = 6;
+        return;
+    }
     if (v == 5) {                                            /* 추격: "멀어졌다!" 띵 한 번(세던 단계는 그대로 둔다) */
         static int away_tick = -100;
         if (tick - away_tick > 4) cue(SND_STAMP_GOOD, 0.0f, 0.7f, 0, 0);
