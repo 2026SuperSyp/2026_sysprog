@@ -1,6 +1,7 @@
 /* 초파리 추격(stages/run)에서 물리는 장면을 본다. 그리기만 보고 판정과 점수는 보지 않는다.
  *   - 덮치는 초파리는 물린 화면부터 조금씩 다가가 BITE_TICKS째 화면에 올라탈 자리에 닿고, 그때 뛰어오른 높이는 0이다
  *   - 물린 사람의 칸은 WATCH_TICKS 동안 자기 자리를 보여 주고, 그 뒤에 살아 있는 사람을 따라간다(아무도 없으면 자기)
+ *   - 가까이 있는 다른 사람의 칸에도 물린 사람이 먹히는 장면이 보인다
  *   - 물린 뒤에도 내 칸에 내 캐릭터(옷 색)와 초파리의 몸이 보인다(캐릭터가 사라지지 않는다). 배경 셋 모두
  *   - 정면 구도의 좌우는 화면 기준이다: 왼쪽 차선(A로 가는 쪽)의 장애물 표시는 화면 왼쪽에 칠해진다 */
 #pragma GCC diagnostic push
@@ -72,6 +73,19 @@ int main(void)
             T_CHECK(fly >= 60);
             T_CHECK(count(eye, cloth, cloth) >= 20);         /* 초파리의 눈에도 먹고 있는 사람이 보인다 */
         }
+
+    /* 남의 칸: 1번이 0번의 조금 앞(오른쪽 차선)을 달리면 1번의 칸에도 0번이 먹히는 장면(초파리 몸, 0번의 옷)이 보인다 */
+    look = 1;
+    n_players = 2;
+    pl[1] = (runner_t){ .z = 52.0f, .x = 1.0f, .lane = 1, .from_lane = 1, .alive = 1, .lane_at = -1000, .jump_at = -1000, .slide_at = -1000, .stumble_until = -1, .goo_until = -1 };
+    fly_target = 1;
+    for (tick_no = 101; tick_no <= 121; tick_no += 10) {
+        stage_draw(1, eye, me);
+        int other = count(me, seat_col[0][1], seat_col[0][1]), fly = count(me, C_FLY_BODY, C_FLY_BODY);
+        if (other < 10 || fly < 60) printf("  남의 칸 화면 %d: 물린 사람 %d칸, 초파리 몸 %d칸\n", tick_no - 101, other, fly);
+        T_CHECK(other >= 10);
+        T_CHECK(fly >= 60);
+    }
 
     /* 좌우: 왼쪽 차선을 달리는 사람 앞 6에 그 차선만 막는 기둥이 있으면 그 바닥 표시(빨강)는 화면 왼쪽 절반에 있다 */
     look = 1;
