@@ -1030,11 +1030,12 @@ static double rms_dbfs(const int16_t *x, int from, int to)
 
 static void test_river(void)
 {
-    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_PLAY, 0), 1);
-    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_READY, 0), 0);      /* 카운트다운 동안은 아직 */
-    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_VERDICT, 0), 0);    /* 판정이면 멈춘다 */
-    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_PLAY, 1), 0);       /* 빨리 감기 */
-    T_EQ_INT(snd_cue_river_on(SND_PAL_FOOD, PH_PLAY, 0), 0);       /* 다른 게임 */
+    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_PLAY, 0, 0), 1);
+    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_READY, 0, 0), 0);      /* 카운트다운 동안은 아직 */
+    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_VERDICT, 0, 0), 0);    /* 판정이면 멈춘다 */
+    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_PLAY, 1, 0), 0);       /* 빨리 감기 */
+    T_EQ_INT(snd_cue_river_on(SND_PAL_FOOD, PH_PLAY, 0, 0), 0);       /* 다른 게임 */
+    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_PLAY, 0, 1), 0);       /* 일시 정지 */
     snd_mix_t m;
     snd_mix_init(&m);
     snd_mix_render(&m, buf, SND_RATE / 10);
