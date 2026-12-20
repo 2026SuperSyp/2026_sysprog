@@ -2149,7 +2149,16 @@ int main(int argc, char **argv)
     struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons((uint16_t)opt.port),
                                 .sin_addr = { htonl(INADDR_ANY) } };
     if (evfd < 0 || lfd < 0 || bind(lfd, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(lfd, 16) != 0) {
-        start_fail("서버를 열 수 없습니다", errno);
+        int err = errno;
+        if (err == EADDRINUSE) {                     /* 흔한 경우: 다른 서버가 이미 그 포트에 떠 있다 */
+            char what[480];
+            snprintf(what, sizeof what, "서버를 열 수 없습니다: 포트 %d번을 이미 다른 프로그램(먼저 띄운 서버일 수 있습니다)이 "
+                     "쓰고 있습니다. 그 서버를 끄거나 다른 포트로 띄우세요: --port=N (make server PORT=N). "
+                     "접속하는 쪽도 같은 --port=N (make client PORT=N)", opt.port);
+            start_fail(what, 0);
+        } else {
+            start_fail("서버를 열 수 없습니다", err);
+        }
         return 1;
     }
 
