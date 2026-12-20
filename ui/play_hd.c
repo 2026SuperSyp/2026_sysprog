@@ -23,6 +23,7 @@
 #include "ui/fx_big.h"
 #include "ui/fx_hud.h"
 #include "ui/fx_pane.h"
+#include "ui/snd_cue.h"
 #include "core/combo.h"
 #include "brain.h"
 #include "brain/brain_host.h"
@@ -596,6 +597,38 @@ static void lead_badge(px_t *p, const hud_t *h, int x0, int y)
     px_tag(p, x0, y, 10, TS_T, buf, INK, c, 1);
 }
 
+/* ---- 연장전(hud->overtime): 바탕을 한 단계 어둡게, 위 띠에 두 점수를 크게 ----
+ * 바탕(하늘과 원)만 어둡게 하고 칸과 띠는 그대로 그 위에 그린다 */
+static void ot_dim(image_t *im)
+{
+    size_t n = (size_t)im->w * (size_t)im->h * 3;
+    for (size_t i = 0; i < n; i++) im->px[i] = (uint8_t)((im->px[i] * 168u) >> 8);
+}
+
+/* 점수 차이 딱지와 콤보 딱지 자리([x0, x1))에 "나 3 : 3 초파리". 연장전은 한쪽이 1점 앞서는 순간 끝나므로 보이는 동안 두 점수는
+ * 늘 같다. 숫자는 연장전의 두근 소리(ui/snd_cue.c의 SND_HEART_TICKS)와 같은 박자에 한 칸 뛴다 */
+static void ot_board(px_t *p, const hud_t *h, int x0, int x1, rgb_t seat)
+{
+    char a[16], b[16];
+    snprintf(a, sizeof a, "%d", h->my_score);
+    snprintf(b, sizeof b, "%d", h->fly_score);
+    int tick = h->n_ticks - h->ticks_left - 1, jump = tick >= 0 && tick % SND_HEART_TICKS < 2;
+    pf_ink_t ka = ink_num(PAPER, lighten(seat, 0.45f)), kb = ink_num(PAPER, FLY_HI);
+    int aw = px_num(NULL, 0, 0, a, &ka), bw = px_num(NULL, 0, 0, b, &kb);
+    int la = (int)ceilf(tx_w(TS_S, "나")), lb = (int)ceilf(tx_w(TS_S, "초파리"));
+    int core = aw + 8 + bw, all = la + 2 + core + 2 + lb, labels = all <= x1 - x0;   /* 넓지 않으면 이름은 빼고 색으로 */
+    int left = x0 + ((x1 - x0) - (labels ? all : core)) / 2 + (labels ? la + 2 : 0);
+    int cx = left + aw + 4, y = 2 - jump;
+    px_num_r(p, cx - 4, y, a, &ka);
+    px_num(p, cx + 4, y, b, &kb);
+    px_rect(p, cx - 2, y + 3, 4, 4, INK); px_rect(p, cx - 1, y + 4, 2, 2, PAPER);       /* 가운데의 ":" */
+    px_rect(p, cx - 2, y + 9, 4, 4, INK); px_rect(p, cx - 1, y + 10, 2, 2, PAPER);
+    if (!labels) return;
+    tx_ink_t lk = { lighten(seat, 0.45f), INK, 1, 1, 0 }, fk = { FLY_HI, INK, 1, 1, 0 };
+    tx_r(p, (float)(cx - 4 - aw - 2), 6.0f, TS_S, "나", &lk);
+    tx(p, (float)(cx + 4 + bw + 2), 6.0f, TS_S, "초파리", &fk);
+}
+
 void art_play_host_xy(int *x, int *y)
 {
     int sw, sh;
@@ -618,7 +651,10 @@ void art_play(image_t *im, const art_play_t *v)
                                { g.bx - 2, BRAIN_Y - 2, BRAIN_PANEL_W + 4, BRAIN_PANEL_H + 4 } };
         px_t B = px_begin(im);
         fxb_chase_backdrop(&B, danger, h->n_ticks - h->ticks_left, fr, 3);
-    } else background(im);
+    } else {
+        background(im);
+        if (h->overtime) ot_dim(im);                       /* 연장전: 바탕을 한 단계 어둡게 */
+    }
     px_t P = px_begin(im), *p = &P;
     {                                                      /* 콤보 단계 하늘의 움직이는 것(다 바뀐 뒤, 칸들 아래) */
         int from;
@@ -654,8 +690,12 @@ void art_play(image_t *im, const art_play_t *v)
     int round_hid = banner && bx0 < timer_x0 + tw && bx1 > timer_x0 + TIMER_CLOCK_W(nw);
     timer(p, h, v->n_rounds, v->phase2, round_hid ? TIMER_PLAIN : TIMER_ALL);
     int busy = !settling(h) && fx_hud_busy();              /* 알림 자리에 큰 글자가 떠 있으면 두 딱지는 쉰다 */
-    if (!busy) lead_badge(p, h, mid, 1);
-    if (h->juice.on && !h->flip && !busy) combo_chip(p, &h->juice, mid, 12);
+    if (h->overtime && !v->phase2) {                       /* 연장전: 두 딱지 대신 두 점수를 크게 */
+        if (!busy) ot_board(p, h, mid, CX - 2, seat);
+    } else {
+        if (!busy) lead_badge(p, h, mid, 1);
+        if (h->juice.on && !h->flip && !busy) combo_chip(p, &h->juice, mid, 12);
+    }
 
     my_pane(p, v, seat);
     fly_pane(p, v);

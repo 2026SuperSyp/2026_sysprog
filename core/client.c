@@ -1507,6 +1507,8 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
         fresh = 1;
     }
     blind_hud(hud, fresh);                       /* 마지막 5초: 초파리의 점수를 멈춰 둔다(core/late.h) */
+    hud->overtime = S.overtime;
+    if (S.overtime) snd_cue_heart(S.head.tick, S.frame_fast);    /* 연장전: 고른 두근 소리 */
     note_update(&S.head, hud->my_score, hud->fly_score);
     /* 콤보와 손맛 효과: 지금 보는 칸의 점수와 상태로 센다(새 틱일 때만 일한다). 관전 중이면 보고 있는 칸의 것이다.
      * 그리는 스레드가 그린 화면만 세므로 화면을 건너뛰면 서버가 센 콤보(보너스는 이것으로 준다)와 조금 다를 수 있다 */
