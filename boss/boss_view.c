@@ -168,6 +168,8 @@ void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b)
         j->have = 1;
         j->tick = b->tick;
         j->hp = b->fly.hp;
+        j->esc = -1.0f;
+        j->flee_tick = -100000;
         return;
     }
     if (b->fly.hp < j->hp) {                         /* 맞았다: 준 만큼 숫자 하나, 맞힌 수만큼 연타 */
@@ -184,6 +186,20 @@ void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b)
     }
     j->tick = b->tick;
     j->hp = b->fly.hp;
+}
+
+int boss_flee_level(float esc, float takeoff)
+{
+    if (takeoff <= 0.0f || esc < takeoff * BOSS_FLEE_SHOW) return BOSS_FLEE_CALM;
+    if (esc >= takeoff) return BOSS_FLEE_OVER;
+    return esc >= takeoff * BOSS_FLEE_NEAR ? BOSS_FLEE_EDGE : BOSS_FLEE_UP;
+}
+
+void boss_juice_brain(boss_juice_t *j, int tick, float esc, float takeoff)
+{
+    if (!j || !j->have) return;
+    if (esc >= 0.0f && j->esc >= 0.0f && takeoff > 0.0f && j->esc < takeoff && esc >= takeoff) j->flee_tick = tick;
+    j->esc = esc;
 }
 
 int boss_view_lose_rise(int ms)

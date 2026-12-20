@@ -177,11 +177,26 @@ typedef struct boss_juice {
     boss_pop_t pop[BOSS_POPS];           /* 피해 숫자(돌려 쓴다) */
     int n_pop;                           /* 지금까지 띄운 수(다음 칸은 n_pop % BOSS_POPS) */
     int chain, chain_tick;               /* 팀 연타 수와 마지막 맞힘의 틱 */
+    float esc;                           /* 마지막으로 먹인 뇌의 달아남 반응(모르면 -1) */
+    int flee_tick;                       /* 달아남 반응이 뛰는 기준을 넘어선 틱(없었으면 아주 작은 값) */
 } boss_juice_t;
 /* 새 상태 하나. 틱이 거꾸로 가면 새 싸움으로 보고 처음부터 센다(그 상태에서 이미 준 체력은 숫자로 띄우지 않는다) */
 void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b);
 int  boss_chain_next(int chain, int last_tick, int tick);   /* last_tick에 chain이었고 tick에 맞혔을 때의 연타 수 */
 int  boss_juice_chain(const boss_juice_t *j, int tick);     /* tick에 이어지고 있는 연타 수. 끊겼으면 0 */
+
+/* 초파리 망설임 게이지: 머리 위의 짧은 막대가 뇌의 달아남 반응(도약, 왼쪽 위 뇌 표시의 그 값)을 뛰는 기준(takeoff)과 견준다.
+ * 막대의 BOSS_FLEE_MARK 자리에 기준선이 있다. 돌진을 겨누는 동안과, 반응이 기준의 BOSS_FLEE_SHOW배를 넘은 동안 보인다.
+ * 기준의 BOSS_FLEE_NEAR배를 넘으면(아슬아슬) 막대가 1픽셀씩 떨리고 땀방울이 맺힌다. 기준을 넘어서는 틱에 "도망!"이
+ * BOSS_FLEE_TICKS틱 동안 찍힌다(그 틱에 초파리가 실제로 뛰어오른다). 값은 서버가 그 틱에 보낸 뇌의 반응 그대로다 */
+#define BOSS_FLEE_MARK  0.8f
+#define BOSS_FLEE_SHOW  0.6f
+#define BOSS_FLEE_NEAR  0.85f
+#define BOSS_FLEE_TICKS 16
+enum { BOSS_FLEE_CALM = 0, BOSS_FLEE_UP, BOSS_FLEE_EDGE, BOSS_FLEE_OVER };
+int  boss_flee_level(float esc, float takeoff);             /* BOSS_FLEE_*. takeoff가 0 이하면 CALM */
+/* 뇌의 값을 받을 때마다(boss_juice_feed 뒤에). esc가 음수면 모른다 */
+void boss_juice_brain(boss_juice_t *j, int tick, float esc, float takeoff);
 
 /* full은 240x134이거나 그것을 배율 N으로 키운 크기(240N x 134N)다. 키운 화면이면 3D는 그 크기에 맞춰
  * 촘촘하게 그리고, 글자와 상태 줄은 화면에 비해 작게 그려서 3D 화면이 넓어진다. */

@@ -468,6 +468,8 @@ static void *recv_main(void *arg)
                 if (kind == BOSS_EV_WAVE) S.boss_wave_at = now_ms();
             }
             boss_juice_feed(&S.boss_juice, &S.boss);         /* 피해 숫자와 팀 연타(boss/boss_view.h) */
+            if (S.have_boss_brain)                           /* 망설임 게이지의 "도망!"(뇌의 달아남 반응이 기준을 넘은 틱) */
+                boss_juice_brain(&S.boss_juice, S.boss.tick, S.boss_rate[BR_ESCAPE], S.boss_takeoff);
             snd_cue_boss(&S.boss, me, S.look_ang, boss_cfg.wave_radius);   /* 이 틱의 사건과 상태 변화, 승패의 효과음(ui/snd_cue.h) */
             S.dirty = 1;
             pthread_cond_broadcast(&S.cv);

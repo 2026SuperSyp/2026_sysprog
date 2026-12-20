@@ -563,9 +563,42 @@ static void juice_chain(void)
     T_EQ_INT(boss_juice_chain(&j, 3), 0);
 }
 
+/* 망설임 게이지: 기준의 0.6배부터 보이고 0.85배부터 아슬아슬, 기준 이상이면 넘었다. "도망!"은 밑에서 기준을 넘어서는 틱에만 */
+static void flee(void)
+{
+    T_EQ_INT(boss_flee_level(0.20f, 0.5f), BOSS_FLEE_CALM);
+    T_EQ_INT(boss_flee_level(0.31f, 0.5f), BOSS_FLEE_UP);
+    T_EQ_INT(boss_flee_level(0.43f, 0.5f), BOSS_FLEE_EDGE);
+    T_EQ_INT(boss_flee_level(0.50f, 0.5f), BOSS_FLEE_OVER);
+    T_EQ_INT(boss_flee_level(0.90f, 0.0f), BOSS_FLEE_CALM);         /* 기준을 모른다 */
+
+    boss_snap_t b;
+    boss_juice_t j;
+    memset(&j, 0, sizeof j);
+    fresh(&b, 1);
+    b.tick = 10;
+    boss_juice_brain(&j, 10, 0.9f, 0.5f);                         /* 아직 상태를 먹이지 않았다 */
+    boss_juice_feed(&j, &b);
+    int none = j.flee_tick;
+    boss_juice_brain(&j, 10, 0.9f, 0.5f);                         /* 처음 본 값이 이미 넘어 있으면 넘어선 것이 아니다 */
+    T_EQ_INT(j.flee_tick, none);
+    boss_juice_brain(&j, 11, 0.30f, 0.5f);
+    boss_juice_brain(&j, 12, 0.49f, 0.5f);
+    T_EQ_INT(j.flee_tick, none);
+    boss_juice_brain(&j, 13, 0.55f, 0.5f);                        /* 넘어섰다 */
+    T_EQ_INT(j.flee_tick, 13);
+    boss_juice_brain(&j, 14, 0.70f, 0.5f);                        /* 넘은 채로는 다시 찍지 않는다 */
+    T_EQ_INT(j.flee_tick, 13);
+    boss_juice_brain(&j, 15, -1.0f, 0.5f);                        /* 모르는 틱 뒤의 값은 견주지 않는다 */
+    boss_juice_brain(&j, 16, 0.80f, 0.5f);
+    T_EQ_INT(j.flee_tick, 13);
+    T_CHECK(none < 13 - BOSS_FLEE_TICKS);
+}
+
 int main(void)
 {
     juice_chain();
+    flee();
     charge();
     wave();
     warning_phase2();

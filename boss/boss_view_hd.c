@@ -2419,12 +2419,58 @@ static void draw_chain(image_t *im, const boss_snap_t *b, const boss_juice_t *j)
     juice_text(im, x, y, size, buf, col);
 }
 
+/* 땀방울: 위가 뾰족하고 아래가 둥근 물방울(가운데 (x, y), 높이 h). 짙은 테를 먼저 깔고 하늘색, 작은 하얀 빛 */
+static void sweat(image_t *im, float x, float y, float h)
+{
+    float o = maxf(h * 0.09f, 1.0f);
+    hd_capsule(im, x, y - h * 0.5f, x, y + h * 0.18f, o * 0.6f, h * 0.30f + o, J_LINE, 1.0f);
+    hd_capsule(im, x, y - h * 0.5f + o, x, y + h * 0.18f, h * 0.02f, h * 0.30f, hd_rgb(130, 205, 255), 1.0f);
+    hd_ellipse(im, x - h * 0.09f, y + h * 0.10f, h * 0.06f, h * 0.09f, hd_rgb(240, 250, 255), 0.9f);
+}
+
+/* 초파리 망설임 게이지(boss_view.h의 boss_flee_level): 머리 위(돌진 예고의 "!"가 있으면 그 위)에 짧은 막대. 막대는 뇌의
+ * 달아남 반응을 기준의 1/BOSS_FLEE_MARK배까지 담고, 기준 자리에 하얀 세로줄이 있다. 기준에 가까우면 막대가 주황으로
+ * 바뀌며 한 틱마다 1픽셀씩 좌우로 떨리고 오른쪽에 땀방울이 맺혀 8틱마다 흘러내린다. 넘어서면 빨강, 그 틱부터 "도망!" */
+static void draw_flee(image_t *im, const boss_snap_t *b, const boss_view_t *v, const boss_juice_t *j)
+{
+    if (!fly_seen || fly_top < 0.0f || !v->brain_rate || v->takeoff <= 0.0f || b->fly.hp <= 0) return;
+    float esc = v->brain_rate[BR_ESCAPE], th = v->takeoff;
+    int lvl = boss_flee_level(esc, th), stamp = (int)b->tick - j->flee_tick;
+    int windup = b->fly.windup && !b->fly.stun;
+    float top = fly_top - 10.0f * U;
+    if (windup) top -= minf(maxf(0.62f * fly_px, 26.0f * U), 74.0f * U);     /* 돌진 예고의 "!" 위로 */
+    if (windup || lvl != BOSS_FLEE_CALM) {
+        float w = 76.0f * U, h = 7.0f * U, x = fly_sx - w * 0.5f, y = top - h;
+        if (lvl >= BOSS_FLEE_EDGE) x += ((b->tick & 1) ? 1.0f : -1.0f) * maxf(1.0f, U);
+        float fill = clamp01(esc / th * BOSS_FLEE_MARK);
+        rgb_t c = lvl == BOSS_FLEE_OVER ? hd_rgb(240, 64, 56) : (lvl == BOSS_FLEE_EDGE ? hd_rgb(255, 150, 50) : SKY);
+        hd_rrect(im, x - 1.5f * U, y - 1.5f * U, w + 3.0f * U, h + 3.0f * U, (h + 3.0f * U) * 0.5f, J_LINE, 0.9f);
+        hd_rrect(im, x, y, w, h, h * 0.5f, hd_rgb(48, 52, 70), 1.0f);
+        if (fill > 0.01f) hd_rrect(im, x, y, maxf(w * fill, h), h, h * 0.5f, c, 1.0f);
+        float mx = x + w * BOSS_FLEE_MARK;
+        hd_rect(im, mx - 1.2f * U, y - 3.5f * U, 2.4f * U, h + 7.0f * U, J_LINE, 1.0f);
+        hd_rect(im, mx - 0.6f * U, y - 3.0f * U, 1.2f * U, h + 6.0f * U, hd_rgb(255, 255, 255), 1.0f);
+        juice_text(im, x - 22.0f * U, y + h * 0.5f - 7.0f * U, 14.0f * U, "도약", hd_rgb(225, 232, 245));
+        if (lvl >= BOSS_FLEE_EDGE) {
+            float drip = (float)(b->tick % 8) / 8.0f;
+            sweat(im, x + w + 13.0f * U, y - 5.0f * U + drip * 9.0f * U, 17.0f * U);
+        }
+    }
+    if (stamp >= 0 && stamp < BOSS_FLEE_TICKS) {
+        float size = 34.0f * U * (stamp == 0 ? 1.3f : (stamp == 1 ? 1.12f : 1.0f));
+        rgb_t c = stamp == 0 ? hd_rgb(255, 255, 255) : hd_rgb(255, 110, 70);
+        if (stamp >= BOSS_FLEE_TICKS - 3) c = hd_mix(c, J_LINE, 0.25f * (float)(stamp - (BOSS_FLEE_TICKS - 4)));
+        juice_text(im, fly_sx, top - 14.0f * U - size - (float)stamp * 1.5f * U, size, "도망!", c);
+    }
+}
+
 static void draw_juice(image_t *im, const boss_snap_t *b, const boss_view_t *v, int eye)
 {
     const boss_juice_t *j = v->juice;
     if (!j || !j->have || eye < 0) return;
     /* 싸우는 동안과 결정타 정지 동안만(정지 동안은 멈춘 그대로 남는다). 결과가 뜬 뒤에는 그리지 않는다 */
     if (b->outcome != BOSS_GOING && (boss_view_finisher(b) == BOSS_FINISH_NONE || v->end_ms >= BOSS_FINISH_MS)) return;
+    if (b->outcome == BOSS_GOING) draw_flee(im, b, v, j);
     draw_pops(im, b, j);
     draw_chain(im, b, j);
 }
