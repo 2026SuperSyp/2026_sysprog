@@ -56,7 +56,7 @@ static int   move_gap, hop_cooldown, ramp_rocks;
 static const stage_info_t info = {
     .title    = "돌 피하기",
     .rule     = "+ 떨어지는 [돌] 피하기\n! [아슬하게] 피하면 점수 더",
-    .controls = "A D 또는 마우스",
+    .controls = "A D 또는 마우스 이동",   /* "좌우 이동"이면 혼자일 때 붙는 "ESC 일시 정지"가 위 띠 두 줄에 들지 않는다 */
     .verb     = "피해!",
 };
 

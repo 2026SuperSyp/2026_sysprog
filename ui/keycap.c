@@ -34,7 +34,9 @@ int keycap_parse(const char *controls, const char *verb, keycap_group_t g[KEYCAP
     for (char *save = NULL, *t = strtok_r(buf, " ", &save); t; t = strtok_r(NULL, " ", &save)) {
         if (!strcmp(t, "또는")) continue;
         if (key_token(t)) {
-            if (n == 0 || g[n - 1].what[0]) {                    /* 하는 일까지 적힌 묶음 뒤의 키: 새 묶음 */
+            /* 하는 일까지 적힌 묶음 뒤의 키: 새 묶음. ESC는 늘 따로 묶는다: 진행 화면이 혼자일 때 끝에 "ESC 일시 정지"를 붙이는데,
+             * 하는 일을 적지 않은 조작("스페이스 또는 W", "A D")이면 앞의 키와 한 묶음이 되어 "SPACE W ESC 일시 정지"로 읽혔다 */
+            if (n == 0 || g[n - 1].what[0] || !strcmp(t, "ESC")) {
                 if (n == KEYCAP_GROUPS) break;
                 n++;
             }
