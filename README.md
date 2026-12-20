@@ -77,6 +77,10 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 에어팟 프로의 머리 움직임 센서를 **블루투스 소켓으로 직접 읽어** 보스전의 시선과 미니게임의 키로 씁니다. 마우스는 **장치 파일 `/dev/input/eventN`**에서 직접 읽습니다.
 
+<p align="center"><img src="docs/img/airpods_look.gif" width="720" alt="에어팟을 낀 머리가 좌우로 고개를 돌리면 3D 싸움 화면의 시선이 같은 방향으로 도는 모습"></p>
+
+<p align="center"><sub>고개를 좌우로 돌리면 3D 싸움의 시선이 같은 방향으로 돕니다(기본 3배: 고개 약 34도 → 시선 약 102도). 고개 방향과 화면의 관계를 보여 주는 설명 그림이며, 오른쪽 화면은 같은 시선 입력을 넣어 녹화한 것입니다.</sub></p>
+
 <p align="center"><img src="docs/img/fig_input.png" width="900" alt="조작 장치를 직접 읽기. 센서와 장치 → 커널의 소켓과 장치 파일 → 게임의 시선과 키. 에어팟 프로(머리 움직임 센서, 1초에 50번 표본) → 블루투스 L2CAP 소켓(블루투스 라이브러리 없이 커널의 소켓만, socket(AF_BLUETOOTH) setsockopt connect poll recv) → 보스전의 시선(고개를 돌린 만큼), 미니게임의 키(고개로 W A S D). 마우스(리눅스로 부팅한 컴퓨터에서) → 장치 파일 /dev/input/eventN(마우스가 보낸 그대로의 input_event, open ioctl(EVIOCGNAME) read) → 보스전의 시선(가로로 움직인 양), 보스전의 도구(왼쪽 버튼으로 쓰기). 클라이언트의 입력 스레드가 키보드 · 마우스 장치 · 에어팟 소켓을 poll 하나로 같이 지켜봄"></p>
 
 - **에어팟 소켓 열기** `socket(AF_BLUETOOTH, SOCK_SEQPACKET, L2CAP)`, 기다리지 않는 `connect`(`EINPROGRESS`), 열렸는지는 `poll`(`POLLOUT`)로 확인
