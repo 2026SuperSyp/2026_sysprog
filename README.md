@@ -1008,7 +1008,7 @@ $ make syscalls
 | 비행 중 회피 뉴런과 착지 뉴런 | 날 때만 반응 | 이 뇌 모델은 날고 있는지를 모름<br>떠 있을 때만 그 뉴런을 읽는 것은 게임 쪽이 함 |
 | 돌진, 날갯짓으로 밀어내기, 가장 오래 떠 있는 시간 | — | 연구가 아니라 게임 규칙 |
 | 자발적 좌우 움직임 (우리가 더한 것) | 논문의 모델은 기저 발화가 0이라 자극이 없으면 뇌가 조용함 | 방향 전환 명령 뉴런 DNa02에 흥분성 시냅스를 가장 많이 보내는 뉴런 좌우 다섯씩에만 평균으로 돌아오는 작은 무작위 입력(시간 상수 1초)을 넣음<br>방향 명령은 넣지 않고 뇌가 계산해서 냄<br>설정 파일의 `brain_wander`: 보트 탈출과 3D 싸움은 1.0, 나머지는 0 (0이면 논문의 모델 그대로)<br>잰 결과(봇, 같은 씨앗): 폭주 0번, 점수와 승률은 거의 같음 (`docs/brain-notes.md` 6절) |
-| 헛것 다가옴 (우리가 더한 것) | 감각 입력은 실험에서 준 자극뿐 | 파리채 피하기와 음식 골라 먹기에서 무작위한 때에 한쪽에서 무언가 다가오는 것으로 쳐서, 진짜 물체와 같은 다가옴 자극으로 뇌에 넣음 (바람이나 지나가는 그림자처럼)<br>초파리가 피하는 것은 그 자극에 대한 뇌의 반응 그대로, 진짜로 다가오는 것이 있거나 곧 올 때는 쉼<br>설정 `phantom_rate` 2.0(초당), `phantom_gain` 0.6, 0이면 끔 (`stages/phantom.h`) |
+| 헛것 다가옴 (우리가 더한 것) | 감각 입력은 실험에서 준 자극뿐 | 파리채 피하기와 음식 골라 먹기에서 무작위한 때에 한쪽에서 무언가 다가오는 것으로 쳐서, 진짜 물체와 같은 다가옴 자극으로 뇌에 넣음 (바람이나 지나가는 그림자처럼)<br>뇌가 반응하면 초파리가 0.3초 움찔만 함 (쿨다운 없음, 점수와 진짜 회피에는 영향 없음), 진짜 자극이 들어가는 틱에는 쉼<br>설정 `phantom_rate` 2.0(초당), `phantom_gain` 0.6, 0이면 끔 (`stages/phantom.h`) |
 | 배경 발화 | 기저 발화 0 | 기능은 있으나 기본은 끔 (`SSP_BRAIN_BG_HZ`)<br>뉴런당 0.001~0.01Hz만 넣어도 몇 초 안에 폭주해서 게임에서는 쓰지 않음 (brain-notes 2절) |
 | 폭주 | 다루지 않음 | 틱 도중에 끊고 뇌를 처음 상태로 되돌림 ([C-7](#c-7-인용-2-뉴런의-발화-계산)) |
 
@@ -1145,7 +1145,7 @@ $ make syscalls
 - **뇌 칸과 초파리 칸을 잇는 선** 감각 신호(초파리 → 뇌)와 명령 신호(뇌 → 초파리)
 - **뇌 칸 아래** 뉴런 138,639개와 "초당 발화 N회"(진짜 뇌일 때 이번 틱의 발화 수를 초당으로), 명령 뉴런별 발화 줄이 오른쪽에서 왼쪽으로 흐름
 - **초파리가 행동한 순간** "DNp01 발화 → 도약!" 같은 원인 한 줄
-- **헛것 다가옴** 파리채 피하기와 음식 골라 먹기에서 무작위한 때에 초파리 뇌에 한쪽에서 다가오는 자극이 들어가고, 초파리 칸에 그쪽에서 밀려오는 바람 줄 셋이 6틱 보임 (초파리가 피하는 것은 뇌의 반응)
+- **헛것 다가옴** 파리채 피하기와 음식 골라 먹기에서 무작위한 때에 초파리 뇌에 한쪽에서 다가오는 자극이 들어가고, 초파리 칸에 그쪽에서 밀려오는 바람 줄 셋이 6틱 보임 (뇌가 반응하면 초파리가 0.3초 움찔함, 점수에는 영향 없음)
 - **맨 위** 조작 키, 남은 시간 (혼자일 때는 끝에 "ESC 일시 정지")
 - **맨 아래** 내 하트와 점수, 초파리의 점수
 
@@ -1702,7 +1702,7 @@ cd 2026_sysprog && git pull && make release
   - Uncertainty until the reveal: a random 3-second golden time (double points) in every mini-game round, a photo finish on the verdict screen when a player is within 3 points of the fly, a +30 comeback chance for the last-placed player in the final round, and +30 for the player who lands the last blow in the 3D fight
   - Sound: a client thread mixes sound effects, music and an English announcer voice and streams them to PulseAudio over a UNIX domain socket using its native protocol (WSLg on Windows); a single player can pause and resume with ESC (mini-games, chase, 3D fight)
   - AirPods Pro head tracking over a raw Bluetooth L2CAP socket; on WSL the game takes over the Windows Bluetooth adapter only after the player confirms with ENTER (Bluetooth headset audio stops meanwhile and is given back on exit)
-- Our addition to the published brain model: optional spontaneous left/right turning (small mean-reverting noise on the five strongest excitatory inputs to the DNa02 steering neurons on each side), turned on only for the boat game and the 3D fight (`brain_wander = 1.0`); 0 is the paper's model as is. Also our addition: in the swatter and food games a random "phantom approach" feeds the brain a looming stimulus from one side through the same sensory path as real objects (`phantom_rate`, `phantom_gain`; 0 = off), and the fly's dodge is the brain's response.
+- Our addition to the published brain model: optional spontaneous left/right turning (small mean-reverting noise on the five strongest excitatory inputs to the DNa02 steering neurons on each side), turned on only for the boat game and the 3D fight (`brain_wander = 1.0`); 0 is the paper's model as is. Also our addition: in the swatter and food games a random "phantom approach" feeds the brain a looming stimulus from one side through the same sensory path as real objects (`phantom_rate`, `phantom_gain`; 0 = off), and when the brain responds the fly only flinches for 0.3 s (no cooldown, no effect on score).
 - Credits: music from OpenGameArt.org (CC0 and CC-BY 3.0, Matthew Pablo, bart, celestialghost8, Zane Little Music), voice from Kenney's Voiceover Pack: Fighter (CC0) and the Kokoro-82M speech model (Apache 2.0), fonts Freesentation and Galmuri (SIL OFL 1.1). Details and the changes made are in section G-4.
 - On Windows, install WSL with Ubuntu 24.04 (`wsl --install -d Ubuntu-24.04`), then install `gcc`, `make` and `git` in Ubuntu, clone the repository, build with `make release` and run `build/release/client` from the repository root (the programs read `data/`, `build/logs/`, `ui/assets/` and `stages/` relative to it). In the game one player picks "방 만들기" (make a room) and reads out the room number; the others pick "방 참가" (join) and type it.
 - To build, use Ubuntu 24.04 (WSL2 works) with `gcc` and `make`:
