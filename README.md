@@ -179,24 +179,26 @@ ioctl
 
 <img src="docs/img/screen_lobby.png" align="right" width="40%" alt="로비: 세 사람 모두 준비, R 시작, B 미니게임 건너뛰고 보스전으로, M 소리, 역대 순위">
 
-**한 컴퓨터에서 서버, 봇 2명, 나까지 띄워 바로 해 볼 수 있습니다. 윈도우에서는 WSL의 우분투에서 같은 명령으로 실행합니다.**
+**한 컴퓨터에서 서버, 봇 2명, 나까지 띄워 바로 해 볼 수 있습니다. 윈도우에서는 WSL의 우분투에서 같은 명령으로 실행합니다. 명령은 모두 저장소 맨 위 폴더(`2026_sysprog`)에서 칩니다. 프로그램이 `data/`, `build/logs/`, `ui/assets/`, `stages/`를 그 폴더 기준의 상대 경로로 읽습니다.**
 
 **빌드**: Ubuntu 24.04(리눅스 · WSL2) + `gcc` + `make` (명령 목록은 `make help`)
 
 ```sh
-make                      # 전부 빌드
+make                      # 전부 빌드 (메모리 검사를 켠 build/dev)
 ```
 
 **실행**
 
 ```sh
-make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
+make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나 (build/dev)
 ```
 
-- **진짜 초파리 뇌** 처음 실행할 때 뇌 자료(약 126MB)를 한 번 받고 시작 (`BRAIN=fast`를 붙이면 받지 않고 가짜 뇌로 실행)
+- **진짜 초파리 뇌** 처음 실행할 때 뇌 자료(약 126MB)를 진행 막대를 보이며 한 번 받고 시작 (`BRAIN=fast`를 붙이면 받지 않고 가짜 뇌로 실행)
+- **빌드 방식** `make`와 `make demo-local`은 메모리 검사(ASan, UBSan)를 켠 `build/dev`, 이 빌드도 `-O2`로 컴파일되어 진짜 뇌로 50ms 틱을 지킴<br>`make release`, `make play`, `make demo-local MODE=release`는 검사 없이 최적화한 `build/release`
 - **윈도우** WSL 설치 → 우분투에서 `gcc`, `make`, `git` 설치와 코드 받기 → 같은 명령 ([F-1](#f-1-설치와-실행))
-- **여러 명** 각자 `build/dev/client` → 한 명이 <kbd>1</kbd> 방 만들기 → 나머지가 <kbd>2</kbd> 방 참가에 방 번호 입력
-- **게임 창 열기** `make play` → WSL의 Windows Terminal이면 글자 크기를 맞춘 전체 화면 창을 새로 열어 게임 실행
+- **여러 명 (다른 컴퓨터와)** 각자 `make release` 뒤 `build/release/client` → 한 명이 <kbd>1</kbd> 방 만들기 → 나머지가 <kbd>2</kbd> 방 참가에 방 번호 입력 ([F-2](#f-2-여러-명이-같이-하기))
+- **게임 창 열기** `make play` → 발표용 빌드를 만들고, WSL의 Windows Terminal이면 글자 크기를 맞춘 전체 화면 창을 새로 열어 게임 실행
+- **옵션 목록** `build/dev/server --help`, `build/dev/client --help` (받는 옵션을 한국어로 한 줄씩)
 
 **사용**
 
@@ -219,7 +221,7 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 **`make test`, `make test-fail`은 기본으로 메모리 검사(ASan, UBSan)를 켠 빌드에서 실행합니다.**
 
-- `make test`: 단위 검사 프로그램 44개(`tests/test_*.c`), 실제 서버와 봇을 띄운 시나리오 9개
+- `make test`: 단위 검사 프로그램 45개(`tests/test_*.c`), 실제 서버와 봇을 띄운 시나리오 9개
 - `make test-fail`: 고장 상황 12가지 (프로세스 강제 종료, 접속 끊김, 데몬 등)
 
 아래는 `make test`와 `make syscalls`를 실제로 돌린 출력의 일부입니다(… 는 줄임).
@@ -228,7 +230,7 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 $ make test
 …
 통과 test_wslbt
-검사 44개 중 44개 통과
+검사 45개 중 45개 통과
 …
 통과 rejoin 전부
 통과 verdict (판정 화면 3001ms)
@@ -571,7 +573,7 @@ $ make syscalls
 
 ### A-9. 코드에서 찾는 곳
 
-**위에 나온 기능마다 구현한 파일과 함수입니다 (서버, 뇌, 랭킹, 클라이언트, 방, 연출, 규칙, 설정, 에어팟, 보스전, 일시 정지, 소리의 83개 항목).**
+**위에 나온 기능마다 구현한 파일과 함수입니다 (서버, 뇌, 랭킹, 클라이언트, 방, 연출, 규칙, 설정, 에어팟, 보스전, 일시 정지, 소리의 84개 항목).**
 
 <table>
 <tr><th width="96">분야</th><th>무엇</th><th>파일과 함수</th><th>검사</th></tr>
@@ -583,10 +585,11 @@ $ make syscalls
 <tr><td>재접속 (서버)</td><td><code>core/server.c</code>의 <code>on_join</code>, <code>away_check</code></td><td></td></tr>
 <tr><td>서버 찾기 (UDP, 서버)</td><td><code>core/server.c</code>의 <code>find_main</code></td><td></td></tr>
 <tr><td>관리 창구 (FIFO), 데몬, 자원 사용량</td><td><code>core/server.c</code>의 <code>ctl_main</code>, <code>daemonize</code>, <code>log_rusage</code></td><td></td></tr>
-<tr><td rowspan="6" width="96"><b>뇌</b></td><td>뇌 프로세스 띄우기, 감시, 다시 띄우기</td><td><code>core/brain_sup.c</code></td><td></td></tr>
+<tr><td rowspan="7" width="96"><b>뇌</b></td><td>뇌 프로세스 띄우기, 감시, 다시 띄우기</td><td><code>core/brain_sup.c</code></td><td></td></tr>
 <tr><td>공유 메모리와 세마포어, seqlock</td><td><code>brain/brain_shm.c</code>, <code>brain/brain_shm.h</code></td><td></td></tr>
 <tr><td>뉴런 발화 계산</td><td><code>brain/lif.c</code></td><td></td></tr>
 <tr><td>폭주를 틱 도중에 끊고 뇌 되돌리기, 배경 발화(기본 끔)</td><td><code>brain/lif.c</code>의 <code>lif_run_capped</code>, <code>lif_bg_set</code>, <code>brain/brain_real.c</code></td><td><code>tests/test_lif_bg.c</code></td></tr>
+<tr><td>헛것 다가옴 (<code>phantom_rate</code>, <code>phantom_gain</code>)</td><td><code>stages/phantom.h</code>의 <code>phantom_step</code>, 쓰는 곳 <code>stages/swat/swat.c</code>, <code>stages/food/food.c</code></td><td><code>tests/test_phantom.c</code></td></tr>
 <tr><td>자발적 좌우 움직임 (<code>brain_wander</code>)</td><td><code>brain/brain_real.c</code>의 <code>brain_real_wander</code>, 입구 뉴런 찾기 <code>brain/lif.c</code>의 <code>lif_top_inputs</code></td><td><code>tests/test_brain_wander.c</code></td></tr>
 <tr><td>뇌 자료 받기, 뉴런 집단과 위치 만들기</td><td><code>tools/brain_data.c</code>, <code>tools/brain_groups.c</code>, 집단 표 <code>brain/brain_groups.h</code></td><td><code>tests/test_brain_groups.c</code>, <code>tests/test_brain_data.c</code></td></tr>
 <tr><td width="96"><b>랭킹</b></td><td>랭킹 파일 (잠금, fsync, rename)</td><td><code>core/ranking.c</code>의 <code>ranking_append</code>, <code>compact</code>, <code>open_locked</code></td><td></td></tr>
@@ -674,9 +677,9 @@ $ make syscalls
 
 ### B-1. make test
 
-**단위 검사 프로그램 44개와 서버·봇을 실제로 띄우는 시나리오 아홉 개로 이루어집니다.**
+**단위 검사 프로그램 45개와 서버·봇을 실제로 띄우는 시나리오 아홉 개로 이루어집니다.**
 
-1. 단위 검사 44개(`tests/test_*.c`) → `tests/run_units.c`가 차례로 실행
+1. 단위 검사 45개(`tests/test_*.c`) → `tests/run_units.c`가 차례로 실행
 2. 시나리오 아홉 → 아래 표
 
 <table>
@@ -705,7 +708,7 @@ $ make syscalls
 </table>
 
 <details>
-<summary>단위 검사 44개가 보는 것 (파일별 목록)</summary>
+<summary>단위 검사 45개가 보는 것 (파일별 목록)</summary>
 
 - **`test_airpods.c`** 에어팟 요청 패킷이 공개 문서의 패킷과 바이트까지 같은가, 켤 때 다섯 패킷을 순서대로 보내는가
 - **`test_arcade.c`** 진행 화면과 판정 화면의 픽셀 그림: 판정 바탕의 차례, 진행 화면의 마우스 좌표, 이름 줄이기
@@ -738,6 +741,7 @@ $ make syscalls
 - **`test_late.c`** 마지막 10초 1.2배: 구간, 반올림, 사람과 초파리, 잃은 점수, 보이는 점수가 늘 느는가. 연장전의 승패. 골든 타임(때가 판의 20% 뒤이고 마지막 10초와 겹치지 않는가, 두 배 더하기)
 - **`test_lif_bg.c`** 배경 발화: 0이면 논문 모델과 발화가 같은가, 같은 씨앗이면 같은 결과인가, 폭주를 틱 도중에 끊는가(`lif_run_capped`) (배선 자료가 있을 때)
 - **`test_play.c`** 게임 창을 여는 도구(`make play`): 실행 파일 찾기, Windows Terminal 설정 폴더 알아내기, 프로필 넣기, 새 창 명령의 차례
+- **`test_phantom.c`** 헛것 다가옴: 0이면 없음, 같은 씨앗이면 같은 때, 진짜로 다가오는 것이 있으면 쉼, 세기가 다가오는 물체처럼 오름
 - **`test_pods_setup.c`** 에어팟 설정의 순서, 어댑터가 윈도우에 있을 때 먼저 묻는 안내. `tests/fake_bluetoothctl.c`와 socketpair로 만든 에어팟으로 봄
 - **`test_prefs.c`** 설정 화면: 마우스 감도의 배율, 설정 파일
 - **`test_ranking.c`** 역대 기록 파일: 붙이고 읽기, 정렬, 틀린 줄, 잠금, 쓰다 막혔을 때 되돌리기, 여러 프로세스가 같이 쓰기, 새 기록 줄이 맨 아래에서 4틱마다 한 줄씩 오르는가
@@ -811,7 +815,7 @@ $ make syscalls
 - **뇌가 정하는 것** 언제 뛰어오를지, 어느 쪽으로 걸을지, 먹을지<br>날면서 어느 쪽으로 꺾을지, 언제 벽에 내려앉을지
 - **몸** 뇌 자료에는 몸의 신경계가 없음<br>다리 여섯의 걸음 → 공개된 초파리 몸 모형 연구의 식으로 만든 생성기가 냄<br>딛는 다리가 용수철로 몸을 밂
 - **한계** 날갯짓과 공기의 힘은 계산하지 않음<br>돌진 같은 보스의 공격은 게임 규칙
-- **우리가 더한 것** 자극이 없을 때의 자발적 좌우 움직임 (보트 탈출과 3D 싸움에서만 켬, [C-10](#c-10-인용한-연구와-다른-점))
+- **우리가 더한 것** 자극이 없을 때의 자발적 좌우 움직임 (보트 탈출과 3D 싸움에서만 켬), 무작위한 헛것 다가옴 (파리채 피하기와 음식 골라 먹기) ([C-10](#c-10-인용한-연구와-다른-점))
 - **화면에서 보이는 것** 실제 뉴런 위치로 찍은 입체 뇌가 2.5초에 한 바퀴 돌며 발화한 곳이 빛남, 옆에 뇌 전체의 초당 발화 수
 - **잰 값과 가정의 구분** [`docs/brain-notes.md`](docs/brain-notes.md)에 항목마다
 
@@ -1004,6 +1008,7 @@ $ make syscalls
 | 비행 중 회피 뉴런과 착지 뉴런 | 날 때만 반응 | 이 뇌 모델은 날고 있는지를 모름<br>떠 있을 때만 그 뉴런을 읽는 것은 게임 쪽이 함 |
 | 돌진, 날갯짓으로 밀어내기, 가장 오래 떠 있는 시간 | — | 연구가 아니라 게임 규칙 |
 | 자발적 좌우 움직임 (우리가 더한 것) | 논문의 모델은 기저 발화가 0이라 자극이 없으면 뇌가 조용함 | 방향 전환 명령 뉴런 DNa02에 흥분성 시냅스를 가장 많이 보내는 뉴런 좌우 다섯씩에만 평균으로 돌아오는 작은 무작위 입력(시간 상수 1초)을 넣음<br>방향 명령은 넣지 않고 뇌가 계산해서 냄<br>설정 파일의 `brain_wander`: 보트 탈출과 3D 싸움은 1.0, 나머지는 0 (0이면 논문의 모델 그대로)<br>잰 결과(봇, 같은 씨앗): 폭주 0번, 점수와 승률은 거의 같음 (`docs/brain-notes.md` 6절) |
+| 헛것 다가옴 (우리가 더한 것) | 감각 입력은 실험에서 준 자극뿐 | 파리채 피하기와 음식 골라 먹기에서 무작위한 때에 한쪽에서 무언가 다가오는 것으로 쳐서, 진짜 물체와 같은 다가옴 자극으로 뇌에 넣음 (바람이나 지나가는 그림자처럼)<br>초파리가 피하는 것은 그 자극에 대한 뇌의 반응 그대로, 진짜로 다가오는 것이 있거나 곧 올 때는 쉼<br>설정 `phantom_rate` 1.0(초당), `phantom_gain` 0.6 → 실제로는 20초에 3~8번, 0이면 끔 (`stages/phantom.h`) |
 | 배경 발화 | 기저 발화 0 | 기능은 있으나 기본은 끔 (`SSP_BRAIN_BG_HZ`)<br>뉴런당 0.001~0.01Hz만 넣어도 몇 초 안에 폭주해서 게임에서는 쓰지 않음 (brain-notes 2절) |
 | 폭주 | 다루지 않음 | 틱 도중에 끊고 뇌를 처음 상태로 되돌림 ([C-7](#c-7-인용-2-뉴런의-발화-계산)) |
 
@@ -1140,6 +1145,7 @@ $ make syscalls
 - **뇌 칸과 초파리 칸을 잇는 선** 감각 신호(초파리 → 뇌)와 명령 신호(뇌 → 초파리)
 - **뇌 칸 아래** 뉴런 138,639개와 "초당 발화 N회"(진짜 뇌일 때 이번 틱의 발화 수를 초당으로), 명령 뉴런별 발화 줄이 오른쪽에서 왼쪽으로 흐름
 - **초파리가 행동한 순간** "DNp01 발화 → 도약!" 같은 원인 한 줄
+- **헛것 다가옴** 파리채 피하기와 음식 골라 먹기에서 무작위한 때에 초파리 뇌에 한쪽에서 다가오는 자극이 들어가고, 초파리 칸에 그쪽에서 밀려오는 바람 줄 셋이 6틱 보임 (초파리가 피하는 것은 뇌의 반응)
 - **맨 위** 조작 키, 남은 시간 (혼자일 때는 끝에 "ESC 일시 정지")
 - **맨 아래** 내 하트와 점수, 초파리의 점수
 
@@ -1212,7 +1218,7 @@ $ make syscalls
 | 피버 | 테두리에 무지개가 돎 | 피버 동안 |
 | 콤보 단계의 하늘 (픽셀 그림) | 5(피버) → 하늘이 분홍과 주황으로 달아오름, 그 라운드의 첫 피버에 "FEVER!"가 위 띠를 가로지름<br>10 → 속도선: 짙은 파랑 하늘에 흰 속도선과 작은 구름이 오른쪽에서 왼쪽으로, 알림 자리에 "10콤보!"<br>20 → 밤하늘과 별똥별: 달, 잔별, 반짝이는 큰 별, 오른쪽 위에서 왼쪽 아래로 지나가는 별똥별, 위 띠를 가로지르는 "20콤보!"<br>30 → 네온 전광판: 짙은 보라 하늘, 화면 가장자리(분홍)와 두 칸 둘레(하늘색)의 전구가 0.2초마다 한 칸씩 돎, 위 띠를 가로지르는 "30콤보!"<br>어두운 하늘(20, 30) → 두 칸과 뇌 칸의 틀 바깥에 밝은 테 | 단계가 오름 → 아래에서 위로 세 걸음(0.3초)에 바뀜<br>콤보가 끊김 → 바로 보통 하늘<br>큰 글자는 1.4초 |
 | 판이 끝남 | 화면이 멈추고 "TIME UP!"(또는 "FINISH!") → 판정 화면으로 넘어감 | 판정 화면은 3초 |
-| 판정 화면 (픽셀 그림) | 점수를 세어 올리며 받은 보너스를 한 줄씩 더함<br>뜸을 들인 뒤 승패와, 왜 이겼는지 또는 졌는지를 숫자 한 줄로 | 판정 화면의 3초 안 |
+| 판정 화면 (픽셀 그림) | 점수를 세어 올리며 받은 보너스를 한 줄씩 더함<br>뜸을 들인 뒤 승패와, 왜 이겼는지 또는 졌는지를 숫자 한 줄로<br>단상 위 순위: 같은 점수는 같은 순위, 아무도 초파리를 넘지 못한 판은 순위 없이 X만 | 판정 화면의 3초 안 |
 | 사진 판정 | 초파리와 3점 이하(동점 포함)로 붙은 판에서만<br>붙은 사람의 단상과 초파리 선이 같은 높이로 함께 오르다 세기의 마지막 10틱에 갈라짐<br>공개 앞 8틱 동안 점수가 멈추고 단상 꼭대기와 초파리 선을 돋보기로 두 배 확대, 두구두구의 마지막 한 번이 공개 순간에 울림 | 판정 3초와 공개 때는 그대로 |
 | 이긴 판정 (픽셀 그림) | 뜸: 바탕 조명이 두 단계 낮아짐 (이기든 지든 같음)<br>공개: 흰 화면 한 장 뒤 금빛 바탕, 무지개 고리, 위에서 내려오는 빛 기둥, 한 글자씩 박히는 "이겼어요!", 쏟아지는 별과 메달<br>진 판, 비긴 판, 관전 → 조용히 | 뜸 1.5~1.9초, 1.9초에 흰 화면, 2.9초에 멈춤 |
 | 판정 화면 (글자 칸) | 점수를 세어 올린 뒤 승패를 크게, 받은 보너스를 한 줄씩 | 판정 화면의 3초 안 |
@@ -1364,7 +1370,7 @@ $ make syscalls
 | 가장 큰 순간 (픽셀 그림) | 이긴 판정 → 금빛 바탕과 "이겼어요!" ([E-4](#e-4-콤보-피버-보너스))<br>1등 발표 → 숨은 보너스 공개 뒤 2.6초(뜸 0.5초), 조명 둘이 1등 자리로 모이고 1등이 단상에 내려앉음, 왕관, 큰 이름, 트로피<br>1등 발표 뒤 → 랭킹 표가 3초 넘게 남음 (서버의 랭킹 단계 길이는 그대로)<br>보스 격파 → 결정타 정지 0.4초 뒤 흰 화면 한 장, 큰 "격파!"와 금빛 쏟아짐, 0.9초 뒤 결과 띠<br>코드 `ui/fx_big.c`, 검사 `tests/test_fx_big.c` | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면)의 "가장 큰 순간" |
 | 뇌 그림 자료 | 저장소에 넣은 작은 자료(`ui/assets/brain_front.bin`, 입체 뇌는 `ui/assets/brain_points.bin`) → 모든 클라이언트가 실제 뇌 모양을 그림<br>통신 규격은 바꾸지 않음<br>없거나 틀림 → 식으로 그린 뇌로 대신<br>파일 형식 → `ui/brain_art.c`의 주석 | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
 | 결전 장소 뽑기 | 3D 싸움의 등장 컷 앞 2.5초 → "결전 장소는?" 돌림판, 세 맵 카드가 돌다 서버가 정한 맵에 멈춤<br>맵: IT대학 강의실, 일청담 광장, 밤의 실습실 (교표와 KNU 글자) | [보스전 조작](docs/guide.md#보스전-조작) |
-| 효과음 | 녹음 파일 없이 코드로 합성, 게임마다 다른 음색, 내 조작에 바로 나는 소리, 같은 소리도 매번 조금씩 다르게<br>판정 도장은 이어질수록 음계가 오름 | [소리](docs/guide.md#소리) |
+| 효과음 | 녹음 파일 없이 코드로 합성, 게임마다 다른 음색, 내 조작에 바로 나는 소리, 같은 소리도 매번 조금씩 다르게<br>1등 발표의 두구두구 → "두"와 "구" 두 음색을 번갈아 치는 스네어 롤이 0.11초에서 0.033초 간격으로 매끄럽게 빨라지며 커지고 높아짐, 쾅 바로 앞에 짧은 숨, 그동안 배경 음악을 낮춤<br>보트 탈출 → 코드로 합성한 강물 소리를 배경 음악 밑에 깖 (일시 정지 동안 잦아듦)<br>판정 도장은 이어질수록 음계가 오름 | [소리](docs/guide.md#소리) |
 | 배경 음악 | 화면마다 그 화면의 곡: 코드로 지은 합성 곡과 받은 곡 다섯(로비, 음식 골라 먹기, 거미줄 탈출, 추격, 3D 싸움, [G-4](#g-4-출처와-라이선스))<br>고조(피버, 마지막 10초, 보스 체력)에 겹이나 음량을 더함 | [배경 음악](docs/guide.md#배경-음악) |
 | 안내 음성 | 영어 남자 아나운서의 외침 20가지: 카운트다운 "Three! Two! One! Go!!", 이어서 5번째 PERFECT마다 "Perfect!", 격파 "K.O.!", 판정의 "You win!"과 "You lose"<br>화면 사건의 순간에 맞춰 출력 지연(60ms)만큼 미리 넣음 | [소리](docs/guide.md#소리) |
 | 일시 정지 | 혼자 할 때 <kbd>ESC</kbd> → 그림을 어둡게 하고 "일시 정지", 남은 시간은 그대로, 다시 <kbd>ESC</kbd> → 0.8초 뒤 계속<br>다른 사람이 들어오면 저절로 계속 | [일시 정지](docs/guide.md#일시-정지) |
@@ -1382,28 +1388,31 @@ $ make syscalls
 
 ### F-1. 설치와 실행
 
-**리눅스와 WSL2에서는 Ubuntu 24.04에 `gcc`와 `make`만 있으면 됩니다. 윈도우에서는 WSL 안의 우분투에서 빌드하고 실행합니다.** 명령 세 줄: 앞면 [9. 실행](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로)
+**리눅스와 WSL2에서는 Ubuntu 24.04에 `gcc`와 `make`만 있으면 됩니다. 윈도우에서는 WSL 안의 우분투에서 빌드하고 실행합니다. 명령은 모두 저장소 맨 위 폴더에서 칩니다.** 한 컴퓨터에서 바로 해 보는 명령 두 줄: 앞면 [9. 실행](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로)
 
 윈도우에서는 처음 한 번 차례로 다음을 합니다. 1~2의 명령은 [F-3](#f-3-손으로-실행하기)의 "1. 설치와 빌드"에 있습니다.
 
 1. WSL과 우분투 설치 (`wsl --install -d Ubuntu-24.04`)
-2. 우분투에서 `gcc`, `make`, `git`을 깔고 코드를 받아 빌드 (`make release`)
+2. 우분투에서 `gcc`, `make`, `git`을 깔고 코드를 받음 (`git clone` 뒤 `cd 2026_sysprog`)
 3. 터미널 프로필 넣기 (`tools/wt_profile.json`, 넣는 법은 [`docs/guide.md`의 "화면을 좋게 보기"](docs/guide.md#화면을-좋게-보기))
-4. 우분투 창을 전체 화면으로 하고 실행: `make demo-local`(한 컴퓨터에서 서버 + 봇 2명 + 나) 또는 `build/release/client`(입장 화면에서 방 만들기, 방 참가)<br>또는 `make play`: Windows Terminal에 글자 크기를 맞춘 프로필(`tools/wt_profile.json`)을 넣고 그 프로필의 전체 화면 창을 새로 열어 게임 실행 (발표용 빌드)
+4. 우분투 창을 전체 화면으로 하고 저장소 폴더에서 실행 (셋 가운데 하나)
+    - **한 컴퓨터에서 혼자** `make` → `make demo-local` (서버 + 봇 2명 + 나, `build/dev`)
+    - **방 만들기, 방 참가** `make release` → `build/release/client` (입장 화면에서 <kbd>1</kbd> 방 만들기 또는 <kbd>2</kbd> 방 참가)
+    - **게임 창 열기** `make play` (발표용 빌드를 만들고, Windows Terminal에 글자 크기를 맞춘 프로필 `tools/wt_profile.json`을 넣어 그 프로필의 전체 화면 창을 새로 열어 실행)
 - **소리** WSL에서는 WSLg의 PulseAudio로 나옴 (게임 중 <kbd>M</kbd> 켜고 끄기, 클라이언트의 `--no-sound`, 음악만 `--no-music`, 목소리만 `--no-voice`)
 - **창이 240칸 x 67줄보다 작음** 게임 대신 지금 몇 칸인지와 글자를 줄이라는 안내 (창을 키우면 바로 이어짐)
 - **`make`** 메모리 검사를 켠 빌드를 `build/dev`에 생성 (검사 도구가 없으면 저절로 검사 없이 빌드)
-- **진짜 뇌**(기본) `make demo-local`과 `make server`가 처음 실행 때 자료(약 126MB)를 `curl`로 받아 `data/`에 준비 (미리 받으려면 `make brain-data`)<br>파이썬 불필요, 받는 시간 말고는 몇 초
+- **진짜 뇌**(기본) `make demo-local`과 `make server`가 처음 실행 때 자료(약 126MB)를 `curl`로 받아 `data/`에 준비, 터미널에서는 진행 막대가 보임 (미리 받으려면 `make brain-data`)<br>파이썬 불필요, 받는 시간 말고는 몇 초
 - **가짜 뇌** `BRAIN=fast`를 붙였거나 자료를 받지 못함 → 규칙으로 만든 가짜 뇌로 실행 ([F-6](#f-6-뇌-자료가-없을-때))
 - **여러 명이 할 때** 한 사람이 입장 화면에서 <kbd>1</kbd> 방 만들기 후 방 번호를 불러 줌<br>나머지는 <kbd>2</kbd> 방 참가에서 그 번호 입력 ([F-2](#f-2-여러-명이-같이-하기))
-- **명령의 전체 목록** `make help` (`Makefile` 맨 위에도 있음)
+- **명령의 전체 목록** `make help` (`Makefile` 맨 위에도 있음), 서버와 클라이언트의 옵션은 `--help`
 
 ### F-2. 여러 명이 같이 하기
 
 **한 사람이 방을 만들고(서버) 나머지는 그 방에 들어갑니다. 참가자 자리는 3개이고, 그 뒤로 들어온 사람은 관전합니다.**
 
 0. **모두** 같은 Wi-Fi(또는 같은 휴대폰 핫스팟)에 붙음
-1. **모두** 우분투에서 `build/release/client` 실행 (처음이면 [F-1](#f-1-설치와-실행)의 설치와 빌드부터)
+1. **모두** 우분투의 저장소 폴더에서 `make release` 뒤 `build/release/client` 실행 (처음이면 [F-1](#f-1-설치와-실행)의 설치부터)
 2. **방을 만드는 사람** 입장 화면에서 <kbd>1</kbd> 방 만들기<br>크게 뜨는 방 번호(예: `0.12`)를 불러 주고 <kbd>ENTER</kbd>로 로비에 들어감
 3. **들어가는 사람** 입장 화면에서 <kbd>2</kbd> 방 참가<br>목록에 뜬 방을 고르거나 방 번호를 치고 <kbd>ENTER</kbd>
 4. **모두** 로비에 모두 보이면 각자 <kbd>스페이스</kbd>(준비), 방장이 <kbd>R</kbd>(시작)
@@ -1427,6 +1436,7 @@ $ make syscalls
 4. **모두** 준비하고 시작
 
 - 윈도우나 맥의 터미널에서 바로 빌드할 수는 없음
+- 서버와 클라이언트가 받는 옵션: `build/release/server --help`, `build/release/client --help` (모르는 옵션을 주면 "(--help로 옵션 보기)"와 함께 끝남)
 - 손으로 넣은 방화벽 규칙("Super Syp Party")과 포트 포워딩을 방 만들기가 어떻게 다루는지: [A-6](#a-6-방-만들기와-방-참가)
 
 <details>
@@ -1464,9 +1474,9 @@ cd 2026_sysprog && git pull && make release
    New-NetFirewallRule -DisplayName "Super Syp Party" -Direction Inbound -Protocol TCP -LocalPort 4620 -Action Allow
    ```
 2. 같은 창에서 `ipconfig`를 치고 "무선 LAN 어댑터 Wi-Fi"의 IPv4 주소(예: 192.168.0.12)를 적어 둠 ("vEthernet (WSL)"의 주소는 쓰지 않음)
-3. 우분투 창 하나에 서버를 띄움 (이 창은 끄지 않고 둠)
+3. 우분투 창 하나에 서버를 띄움 (이 창은 끄지 않고 둠, 다른 포트는 `PORT=N`)
    ```sh
-   cd 2026_sysprog && make server MODE=release
+   cd 2026_sysprog && make server MODE=release PORT=4620
    ```
 4. 우분투 창을 하나 더 열어 <kbd>F11</kbd>로 전체 화면을 만들고 자기도 입장 (입장 화면에서 <kbd>2</kbd> 방 참가를 고르면 이 컴퓨터의 서버가 목록에 뜸)
    ```sh
@@ -1479,8 +1489,9 @@ cd 2026_sysprog && git pull && make release
 1. 우분투 창을 <kbd>F11</kbd>로 전체 화면으로 만듦
 2. 받은 주소를 `HOST=`에 넣어 띄움 (입장 화면에서 <kbd>2</kbd> 방 참가를 고르면 그 주소가 목록의 맨 위에 있음)
    ```sh
-   cd 2026_sysprog && make client MODE=release HOST=192.168.0.12 NAME=이름
+   cd 2026_sysprog && make client MODE=release HOST=192.168.0.12 PORT=4620 NAME=이름
    ```
+   입장 화면 없이 바로 접속하려면 `build/release/client --no-title --host=192.168.0.12 --port=4620 --name=이름`
 
 **4. 시작과 끝내기.** 로비에서 각자 <kbd>스페이스</kbd>를, 방장이 <kbd>R</kbd>을 누릅니다. 다 끝나면 서버를 띄운 사람이 연 포트를 닫습니다.
 
@@ -1503,6 +1514,9 @@ cd 2026_sysprog && git pull && make release
 |---|---|---|
 | 접속이 안 됨 | 다른 Wi-Fi에 있거나, 학교·카페의 Wi-Fi가 기기끼리의 접속을 막음 | 모두 같은 휴대폰 핫스팟에 붙임<br>서버 쪽은 `ipconfig`로 주소를 다시 확인해 알려 줌 |
 | "버전이 다릅니다" | 받은 코드가 서버와 다름 | `git pull && make release` |
+| "포트 4620번을 이미 다른 프로그램이 쓰고 있습니다" | 먼저 띄운 서버가 그 포트에 떠 있음 | 그 서버를 끄거나 다른 포트로: `--port=N` (`make server PORT=N`), 접속하는 쪽도 같은 번호 |
+| "모르는 옵션" | 서버나 클라이언트가 받지 않는 옵션 | `--help`로 받는 옵션 확인 |
+| `data/`나 `ui/assets/`를 찾지 못함 | 저장소 맨 위가 아닌 폴더에서 실행함 | `cd 2026_sysprog` 뒤 다시 실행 |
 | 창이 작다는 안내가 뜸 | 터미널이 240칸 x 67줄보다 작음 | <kbd>F11</kbd>로 전체 화면을 만들고 <kbd>Ctrl</kbd> + <kbd>-</kbd>로 글자를 줄임 |
 | 로비와 보스전이 다른 사람 화면보다 거칠고 단순함 | 터미널이 픽셀 그림(Sixel)을 받지 못해 글자 칸으로 그림 (게임 진행과 판정은 같음) | [F-5](#f-5-터미널-화면-방식)의 그림을 받는 터미널 |
 | 소리가 나지 않음 | WSLg가 꺼져 있어 PulseAudio 서버(`/mnt/wslg/PulseServer`)가 없음, 또는 <kbd>M</kbd>으로 꺼 둠 | `build/logs/sound.log`에서 붙은 곳과 끊긴 까닭 확인, <kbd>M</kbd>으로 다시 켬 |
@@ -1536,7 +1550,7 @@ cd 2026_sysprog && git pull && make release
 - **`make demo-local`, `make server`** 자료가 없으면 먼저 받고 진짜 뇌로 시작 (`BRAIN=fast` → 받지 않고 가짜 뇌)
 - **자료를 받지 못했거나 뇌가 뜨지 못함** 서버가 알리고 가짜 뇌로 바꿔 진행
 - **진짜 뇌가 아니면 띄우지 않게 하려면** `server --brain-strict`
-- **받는 자료** 저장소에 들어 있지 않음 (`data/`는 올리지 않음)
+- **받는 자료** 저장소에 들어 있지 않음 (`data/`는 올리지 않음)<br>터미널에서 받으면 `curl`의 진행 막대, 뉴런 집단은 한 줄 요약 (집단마다 보려면 `BRAIN_GROUPS_VERBOSE=1`)
 - **자료가 없는 컴퓨터에서 방 만들기** 클라이언트가 자료를 뒤에서 받기 시작 (몇 분 걸림)<br>그 방은 가짜 뇌로 돌고, 다 받은 뒤에 만드는 방부터 진짜 뇌를 씀
 
 ### F-7. 조작 키
@@ -1679,7 +1693,7 @@ cd 2026_sysprog && git pull && make release
 
 **Super Syp Party** is the ELEC462 System Programming team project of Team 5: a multiplayer party game that runs entirely in the terminal. Up to three players join one server and play four 20-second mini-games against a fruit fly driven by a whole-brain simulation (FlyWire v783 wiring data, 138,639 neurons, a leaky integrate-and-fire simulator we wrote ourselves). The survivors then face the boss in two phases: phase 1 is a 30-second chase in which a giant fly runs after the players from behind (players who get bitten lose one heart but keep playing), then a slot picks one of three campus maps and phase 2 is a 3-minute 3D fight against the fly.
 
-- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 60,000 lines without comments and blank lines (about 17,500 of them tests). It uses 64 distinct system calls, counted from the built object files by `make syscalls`. `make test` runs 44 unit test programs and 9 scenarios; `make test-fail` runs 12 failure cases.
+- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 60,000 lines without comments and blank lines (about 17,500 of them tests). It uses 64 distinct system calls, counted from the built object files by `make syscalls`. `make test` runs 45 unit test programs and 9 scenarios; `make test-fail` runs 12 failure cases.
 - Key features and the system programming behind them:
   - Multi-client lobby over TCP with spectators and reconnection (`socket`, `accept4`, `poll`, `eventfd`, threads, mutexes, condition variables); spectator views rotate every 3 seconds, and TAB switches at once
   - Each mini-game and the boss chase run as their own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)
@@ -1688,15 +1702,16 @@ cd 2026_sysprog && git pull && make release
   - Uncertainty until the reveal: a random 3-second golden time (double points) in every mini-game round, a photo finish on the verdict screen when a player is within 3 points of the fly, a +30 comeback chance for the last-placed player in the final round, and +30 for the player who lands the last blow in the 3D fight
   - Sound: a client thread mixes sound effects, music and an English announcer voice and streams them to PulseAudio over a UNIX domain socket using its native protocol (WSLg on Windows); a single player can pause and resume with ESC (mini-games, chase, 3D fight)
   - AirPods Pro head tracking over a raw Bluetooth L2CAP socket; on WSL the game takes over the Windows Bluetooth adapter only after the player confirms with ENTER (Bluetooth headset audio stops meanwhile and is given back on exit)
-- Our addition to the published brain model: optional spontaneous left/right turning (small mean-reverting noise on the five strongest excitatory inputs to the DNa02 steering neurons on each side), turned on only for the boat game and the 3D fight (`brain_wander = 1.0`); 0 is the paper's model as is.
+- Our addition to the published brain model: optional spontaneous left/right turning (small mean-reverting noise on the five strongest excitatory inputs to the DNa02 steering neurons on each side), turned on only for the boat game and the 3D fight (`brain_wander = 1.0`); 0 is the paper's model as is. Also our addition: in the swatter and food games a random "phantom approach" feeds the brain a looming stimulus from one side through the same sensory path as real objects (`phantom_rate`, `phantom_gain`; 0 = off), and the fly's dodge is the brain's response.
 - Credits: music from OpenGameArt.org (CC0 and CC-BY 3.0, Matthew Pablo, bart, celestialghost8, Zane Little Music), voice from Kenney's Voiceover Pack: Fighter (CC0) and the Kokoro-82M speech model (Apache 2.0), fonts Freesentation and Galmuri (SIL OFL 1.1). Details and the changes made are in section G-4.
-- On Windows, install WSL with Ubuntu 24.04 (`wsl --install -d Ubuntu-24.04`), then install `gcc`, `make` and `git` in Ubuntu, clone the repository, build with `make release` and run `build/release/client`. In the game one player picks "방 만들기" (make a room) and reads out the room number; the others pick "방 참가" (join) and type it.
+- On Windows, install WSL with Ubuntu 24.04 (`wsl --install -d Ubuntu-24.04`), then install `gcc`, `make` and `git` in Ubuntu, clone the repository, build with `make release` and run `build/release/client` from the repository root (the programs read `data/`, `build/logs/`, `ui/assets/` and `stages/` relative to it). In the game one player picks "방 만들기" (make a room) and reads out the room number; the others pick "방 참가" (join) and type it.
 - To build, use Ubuntu 24.04 (WSL2 works) with `gcc` and `make`:
 
 ```sh
 make                      # build everything
 make test                 # automated tests
-make demo-local           # server + 2 bots + you, on one machine
+make demo-local           # server + 2 bots + you, on one machine (dev build)
+make release              # optimised build for hosting or joining a room: build/release/client
 make play                 # open a full-screen game window (Windows Terminal on WSL)
 make syscalls             # list the system calls the game really calls
 ```
