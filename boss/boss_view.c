@@ -169,7 +169,7 @@ void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b)
         j->tick = b->tick;
         j->hp = b->fly.hp;
         j->esc = -1.0f;
-        j->flee_tick = j->rage_tick = j->hold_tick = -100000;
+        j->flee_tick = j->rage_tick = j->hold_tick = j->block_tick = -100000;
         j->rage = boss_rage_hp(b->fly.hp, b->fly.hp_max);
         return;
     }
@@ -178,6 +178,16 @@ void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b)
         j->rage_tick = j->hold_tick = b->tick;
         j->held = *b;
     }
+    for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++) {
+        if (b->ev[k].kind == BOSS_EV_BLOCK) {        /* 막아 냈다: 그 틱의 자세로 멈춘다 */
+            j->block_tick = j->hold_tick = b->tick;
+            j->block_stun = 1;
+            j->held = *b;
+        } else if (b->ev[k].kind == BOSS_EV_STUCK) {
+            j->block_stun = 0;
+        }
+    }
+    if (!b->fly.stun && b->tick != j->block_tick) j->block_stun = 0;
     if (b->fly.hp < j->hp) {                         /* 맞았다: 준 만큼 숫자 하나, 맞힌 수만큼 연타 */
         int hits = 0;
         for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
@@ -197,6 +207,11 @@ void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b)
 int boss_rage_hp(int hp, int hp_max)
 {
     return hp_max > 0 && hp * 100 < hp_max * BOSS_RAGE_PCT;
+}
+
+int boss_juice_dazed(const boss_juice_t *j, const boss_snap_t *b)
+{
+    return j && j->have && b && j->block_stun && b->fly.stun > 0 && b->fly.hp > 0;
 }
 
 const boss_snap_t *boss_juice_held(const boss_juice_t *j, int tick)

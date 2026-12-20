@@ -636,11 +636,43 @@ static void rage(void)
     T_CHECK(boss_juice_held(&j, 2) == NULL);
 }
 
+/* 막기 성공: 누가 막았든 그 틱의 자세로 4틱 멈추고, 막혀서 멈춘 동안만 별이 돈다(끈끈이에 붙어 멈춘 것은 아니다) */
+static void block(void)
+{
+    boss_snap_t b;
+    boss_juice_t j;
+    memset(&j, 0, sizeof j);
+    fresh(&b, 2);
+    b.tick = 10;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_dazed(&j, &b), 0);
+    b.tick = 20; b.fly.stun = (uint8_t)C.guard_stun; b.fly.x = 777;
+    b.n_ev = 1; b.ev[0] = (boss_event_t){ BOSS_EV_BLOCK, 1, 0, 0 };
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.block_tick, 20);
+    T_EQ_INT(boss_juice_dazed(&j, &b), 1);
+    const boss_snap_t *h = boss_juice_held(&j, 20 + BOSS_HOLD_TICKS - 1);
+    T_CHECK(h != NULL && h->fly.x == 777);
+    T_CHECK(boss_juice_held(&j, 20 + BOSS_HOLD_TICKS) == NULL);
+    b.tick = 30; b.fly.stun = 14; b.n_ev = 0; b.fly.x = 700;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_dazed(&j, &b), 1);
+    b.tick = 44; b.fly.stun = 0;                                  /* 풀렸다 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_dazed(&j, &b), 0);
+    b.tick = 50; b.fly.stun = 60;                                 /* 끈끈이에 붙었다: 별이 없다 */
+    b.n_ev = 1; b.ev[0] = (boss_event_t){ BOSS_EV_STUCK, 0, 0, 0 };
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_dazed(&j, &b), 0);
+    T_CHECK(BOSS_BLOCK_TICKS <= C.guard_stun);                    /* "지금 때려!"는 멈춘 동안만 뜬다 */
+}
+
 int main(void)
 {
     juice_chain();
     flee();
     rage();
+    block();
     charge();
     wave();
     warning_phase2();

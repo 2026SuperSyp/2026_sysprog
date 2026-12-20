@@ -180,6 +180,7 @@ typedef struct boss_juice {
     float esc;                           /* 마지막으로 먹인 뇌의 달아남 반응(모르면 -1) */
     int flee_tick;                       /* 달아남 반응이 뛰는 기준을 넘어선 틱(없었으면 아주 작은 값) */
     int rage, rage_tick;                 /* 화났다(이번 싸움에서 한 번), 화가 난 틱(처음 볼 때 이미 화나 있었으면 아주 작은 값) */
+    int block_tick, block_stun;          /* 누군가 돌진을 막아 낸 틱, 지금의 멈춤이 막기 때문인가(끈끈이에 붙으면 0) */
     int hold_tick;                       /* 초파리의 자세를 멈춰 그리기 시작한 틱(BOSS_HOLD_TICKS 동안) */
     boss_snap_t held;                    /* 멈춰 그릴 자세(그 틱의 상태) */
 } boss_juice_t;
@@ -208,6 +209,10 @@ void boss_juice_brain(boss_juice_t *j, int tick, float esc, float takeoff);
 #define BOSS_HOLD_TICKS 4
 #define BOSS_RAGE_TICKS 30
 int  boss_rage_hp(int hp, int hp_max);                      /* 그 체력이 화난 체력인가 */
+/* 막기 성공: 누군가 돌진을 막아 내면(BOSS_EV_BLOCK) 그 틱의 자세로 BOSS_HOLD_TICKS틱 멈춰 그리고, 막혀서 멈춘 동안 머리 둘레를
+ * 작은 별이 돌며, "지금 때려!"가 BOSS_BLOCK_TICKS틱 뜬다(막은 사람만이 아니라 모두에게). 막는 소리는 한 음 높다 */
+#define BOSS_BLOCK_TICKS 24
+int  boss_juice_dazed(const boss_juice_t *j, const boss_snap_t *b);   /* 막혀서 멈춰 있다(별이 돈다) */
 /* tick에 초파리를 멈춘 자세로 그려야 하면 그 자세의 상태, 아니면 NULL */
 const boss_snap_t *boss_juice_held(const boss_juice_t *j, int tick);
 

@@ -636,7 +636,10 @@ void snd_cue_boss(const boss_snap_t *b, int me, uint16_t look, float wave_r)
         case BOSS_EV_STUCK: cue(SND_STUCK, pan, 0.9f, 0, 0); stun_cause = 1; break;
         case BOSS_EV_CHARGE: cue(SND_CHARGE, pan, mine ? 1.0f : 0.4f, 0, 0); break;    /* 겨누기 시작: 0.6초 뒤 달린다 */
         case BOSS_EV_HIT_PLAYER: cue(SND_HURT, mine ? 0.0f : pan, mine ? 1.0f : 0.35f, 0, 0); break;
-        case BOSS_EV_BLOCK: cue(SND_BLOCK, mine ? 0.0f : pan, mine ? 1.0f : 0.4f, 0, 0); stun_cause = 2; break;
+        case BOSS_EV_BLOCK:                          /* 막아 냈다: 장음계로 한 음 높게(화면의 "지금 때려!"와 같이) */
+            cue(SND_BLOCK, mine ? 0.0f : pan, mine ? 1.0f : 0.4f, snd_cue_run_step(2), 0);
+            stun_cause = 2;
+            break;
         case BOSS_EV_DODGE: if (mine) cue(SND_SWING, 0.0f, 0.5f, 0, 0); break;
         case BOSS_EV_WAVE: {                         /* 날갯짓: 바람이 닿는 거리에 있으면 밀려난다 */
             int hit = have && b->p[me].alive && sqrtf(fdx * fdx + fdy * fdy) <= wave_r + 0.5f;

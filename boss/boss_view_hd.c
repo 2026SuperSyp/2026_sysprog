@@ -2480,6 +2480,35 @@ static void draw_flee(image_t *im, const boss_snap_t *b, const boss_view_t *v, c
     }
 }
 
+/* 꼭짓점 다섯의 별(가운데 (cx, cy), 바깥 반지름 r, 위로 한 꼭짓점). 가장자리는 반 픽셀 부드럽게 */
+static void star(image_t *im, float cx, float cy, float r, float spin, rgb_t c, float a)
+{
+    const float seg = TWO_PI / 5.0f;
+    for (int y = (int)(cy - r - 1.0f); y <= (int)(cy + r + 1.0f); y++)
+        for (int x = (int)(cx - r - 1.0f); x <= (int)(cx + r + 1.0f); x++) {
+            float dx = (float)x + 0.5f - cx, dy = (float)y + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
+            float t = atan2f(dx, -dy) - spin;                 /* 위에서 시계 방향 */
+            t -= floorf(t / seg) * seg;
+            float u = fabsf(t / seg * 2.0f - 1.0f);           /* 꼭짓점에서 1, 두 꼭짓점 사이에서 0 */
+            float edge = r * (0.45f + 0.55f * u * u);
+            hd_blend(im, x, y, c, a * clamp01(0.5f + edge - d));
+        }
+}
+
+/* 막혀서 멈춘 동안 머리 둘레를 도는 별 셋: 머리 위의 납작한 고리를 따라 돈다. 뒤쪽을 지나는 별은 작고 옅다 */
+static void draw_dazed(image_t *im, const boss_snap_t *b)
+{
+    if (!fly_seen || fly_top < 0.0f) return;
+    float rx = minf(maxf(0.34f * fly_px, 26.0f * U), 110.0f * U), ry = rx * 0.28f, cy = fly_top + 0.06f * fly_px;
+    float sz = minf(maxf(0.07f * fly_px, 7.0f * U), 18.0f * U);
+    for (int k = 0; k < 3; k++) {
+        float a = (float)b->tick * 0.45f + (float)k * (TWO_PI / 3.0f), front = 0.5f + 0.5f * sinf(a);
+        float x = fly_sx + cosf(a) * rx, y = cy + sinf(a) * ry, r = sz * (0.7f + 0.3f * front);
+        star(im, x, y, r + maxf(1.2f, 0.16f * r), (float)b->tick * 0.3f, J_LINE, 0.55f + 0.45f * front);
+        star(im, x, y, r, (float)b->tick * 0.3f, hd_rgb(255, 226, 80), 0.55f + 0.45f * front);
+    }
+}
+
 /* 화면 가운데의 큰 알림 한 줄(분노 전환, 막기 성공, 막타 찬스). y는 글의 위 끝(U), age는 뜬 뒤 지난 틱, life는 길이(틱).
  * 처음 한 틱은 흰 글자로 1.3배, 다음 틱 1.12배, 그 뒤로는 8틱에 한 번 숨쉬듯 4%만큼 커졌다 작아지고(번쩍이지 않는다),
  * 끝 네 틱은 어두워진다 */
@@ -2503,7 +2532,9 @@ static void draw_juice(image_t *im, const boss_snap_t *b, const boss_view_t *v, 
     draw_pops(im, b, j);
     draw_chain(im, b, j);
     if (b->outcome == BOSS_GOING) {
+        if (boss_juice_dazed(j, b)) draw_dazed(im, b);
         juice_stamp(im, 62.0f, "초파리가 화났다!", hd_rgb(240, 64, 52), (int)b->tick - j->rage_tick, BOSS_RAGE_TICKS, 38.0f);
+        juice_stamp(im, 146.0f, "지금 때려!", hd_rgb(110, 230, 140), (int)b->tick - j->block_tick, BOSS_BLOCK_TICKS, 36.0f);
     }
 }
 
@@ -2553,7 +2584,8 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
     else if (v->dodge_ms >= 0 && v->dodge_ms < 700) { note = "뛰어넘었다!"; note_col = hd_rgb(85, 200, 120); }
     else if (v->wave_ms >= 0 && v->wave_ms < 500) note = "날갯짓!";
     else if (b->fly.feeding) { note = "먹고 있다!  SHIFT 누른 채 살금살금 다가가라"; note_col = hd_rgb(85, 200, 120); }
-    else if (b->fly.stun) note = "멈췄다! 지금이다";
+    else if (b->fly.stun && !(v->juice && v->juice->have && (int)b->tick - v->juice->block_tick < BOSS_BLOCK_TICKS))
+        note = "멈췄다! 지금이다";                   /* 막아서 멈췄으면 큰 "지금 때려!"가 대신 뜬다 */
     else if (b->fly.air) note = "달아난다!  SHIFT 살금살금";
     else if (b->fly.lured) note = "먹이를 보고 다가간다";
     if (note && eye >= 0 && b->outcome == BOSS_GOING) {
