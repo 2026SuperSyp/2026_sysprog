@@ -62,6 +62,9 @@ double fx_end_count_p(double te, int n_bonus, int photo);
 int    fx_end_bonus_shown_p(double te, int n_bonus, int photo);
 double fx_end_split(double te, int photo);    /* 붙은 사람과 초파리가 갈라진 몫(0 같은 높이 ~ 1 제 점수). photo가 0이면 1 */
 int    fx_end_lens(double te, int photo);     /* 돋보기를 댄 지 몇 틱(0~7). 돋보기 때가 아니면 -1 */
+/* 판정 화면 단상 위의 순위(공개 뒤). 1 + 나보다 (반올림한) 점수가 높은 사람 수라서 같은 점수는 같은 순위다(1, 1, 3).
+ * 아무도 초파리를 넘지 못한 판(모두 X)은 순위를 매길 뜻이 없어 모두 0(순위를 쓰지 않는다)이다 */
+int fx_end_rank(const round_result_t *r, int i);
 /* 붙은 사람과 초파리가 보일 점수(세기 몫을 곱하기 전). v는 제 점수, lo는 붙은 사람들과 초파리 가운데 가장 낮은 점수 */
 double fx_end_photo_value(double v, double lo, double split);
 

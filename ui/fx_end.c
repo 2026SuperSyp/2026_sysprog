@@ -141,6 +141,16 @@ int fx_end_lens(double te, int photo)
     return k >= a && k < b ? k - a : -1;
 }
 
+int fx_end_rank(const round_result_t *r, int i)
+{
+    if (!r || i < 0 || i >= r->n || i >= 8) return 0;
+    int n = r->n < 8 ? r->n : 8, any = 0, rank = 1, s = round_n((double)r->score[i]);
+    for (int j = 0; j < n; j++) any |= r->passed[j] != 0;
+    if (!any) return 0;                                      /* 모두 졌다: 순위 대신 X만 */
+    for (int j = 0; j < n; j++) rank += round_n((double)r->score[j]) > s;
+    return rank;
+}
+
 double fx_end_photo_value(double v, double lo, double split)
 {
     if (split < 0.0) split = 0.0;
