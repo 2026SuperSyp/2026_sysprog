@@ -17,6 +17,7 @@
 
 #include "stage.h"
 #include "brain.h"
+#include "stages/phantom.h"
 
 #include <stdio.h>
 
@@ -65,6 +66,7 @@ static float head_w, body_w, step;
 static float hit_penalty, score_per_dodge, revive_penalty;
 static float near_px, near_bonus;
 static float loom_gain, warn_level, fly_hop;
+static phantom_t phantom;        /* 헛것 다가옴(stages/phantom.h): 무작위한 때에 한쪽에서 무언가 다가오는 것으로 느낀다 */
 static float wall_gain, wall_range, sense_margin;
 
 /* 초파리 칸의 뇌 표시. stage_tick에서 적고 그리기는 읽기만 한다 */
@@ -227,6 +229,10 @@ void stage_start(const stage_ctx_t *ctx)
     /* NaN도 0으로 둔다. 되살아나서 점수가 오르면 안 된다 */
     if (!(revive_penalty >= 0.0f))
         revive_penalty = 0.0f;
+
+    /* 헛것 다가옴. phantom_rate(초당 번 수)나 phantom_gain(세기)이 0이면 없다 */
+    phantom_init(&phantom, cfg_get("phantom_rate", 0.0f), cfg_get("phantom_gain", 0.0f),
+                 (int)cfg_get("phantom_ticks", 8.0f), ctx->seed);
 
     /* Generate attacks using the shared seed. */
     stage_rng_t rng;
@@ -417,6 +423,21 @@ static void fly_think(void)
         if (gap_r < wall_range) {
             from_right += wall_gain *
                 (1.0f - gap_r / wall_range);
+        }
+    }
+
+    /* 헛것 다가옴: 진짜로 다가오는 것(파리채, 벽)이 없는 틱에만, 진짜 것과 같은 다가옴 자극으로 넣는다.
+     * 뛸지와 어느 쪽으로 뛸지는 아래에서 그 자극에 대한 뇌의 반응으로 정한다 */
+    {
+        int pside = 0;
+        /* 파리채가 곧 오면(다시 뛸 수 있게 되기 전에) 쉰다: 헛것에 뛰고 나서 진짜 파리채를 못 피하지 않게 */
+        int soon = 0;
+        for (int q = 0; q < n_sw && !soon; q++)
+            soon = sw[q].start <= tick_no + 6 && sw[q].start + warn_t + sw[q].appr >= tick_no;
+        float plv = phantom_step(&phantom, from_left > 0.0f || from_right > 0.0f || soon, &pside);
+        if (plv > 0.0f) {
+            if (pside < 0) from_left = plv;
+            else from_right = plv;
         }
     }
 
@@ -879,12 +900,25 @@ static void draw_hint(canvas_t *c, const side_t *s)
     }
 }
 
+/* 헛것 다가옴이 온 때(6틱): 그쪽에서 초파리로 바람 줄 셋이 밀려온다 */
+static void draw_gust(canvas_t *c, float fx)
+{
+    int age = phantom.age;
+    if (age < 0 || age >= 6) return;
+    for (int k = 0; k < 3; k++) {
+        int len = 7 - 2 * (k % 2), y = FLOOR_Y - 8 + 5 * k;
+        int x = phantom.side < 0 ? (int)fx - 30 + 4 * age + 3 * (k % 2) : (int)fx + 23 - 4 * age - 3 * (k % 2);
+        ui_rect(c, x, y, len, 1, age < 4 ? C_WHITE : C_GRAY2);
+    }
+}
+
 static void draw_side(
     canvas_t *c,
     const side_t *s,
     int is_fly
 )
 {
+    if (is_fly) draw_gust(c, s->x);
     /* Ground */
     ui_rect(
         c,

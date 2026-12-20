@@ -19,6 +19,7 @@
  *    (docs/guide.md "가짜 뇌와 진짜 뇌의 차이"). 그래서 초파리는 단짠에 속는다. */
 #include "stage.h"
 #include "brain.h"
+#include "stages/phantom.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -169,6 +170,7 @@ static const stage_info_t info = {
 const stage_info_t *stage_info(void) { return &info; }
 
 static int lane_x(int lane) { return PANE_W / 2 + (lane - 1) * LANE_W; }
+static phantom_t phantom;        /* 헛것 다가옴: 무작위한 때에 한쪽에서 무언가 다가오는 것으로 느낀다 */
 
 void stage_start(const stage_ctx_t *ctx)
 {
@@ -197,6 +199,9 @@ void stage_start(const stage_ctx_t *ctx)
     feed_threshold = cfg_get("feed_threshold", 0.5f);
     loom_px        = cfg_get("fly_loom_px", 24.0f);
     escape_threshold = cfg_get("escape_threshold", 0.5f);
+    /* 헛것 다가옴(stages/phantom.h). phantom_rate(초당 번 수)나 phantom_gain(세기)이 0이면 없다 */
+    phantom_init(&phantom, cfg_get("phantom_rate", 0.0f), cfg_get("phantom_gain", 0.0f),
+                 (int)cfg_get("phantom_ticks", 8.0f), ctx->seed);
     near_px          = cfg_get("dodge_near_px", 16.0f);
     hint_foods       = (int)cfg_get("hint_foods", 5.0f);
     solo_ticks       = (int)cfg_get("hint_solo_ticks", 30.0f);
@@ -424,6 +429,26 @@ static void fly_think(void)
 
     float close = 0.0f;
     int obj = looming_object(&fly, &close);
+    /* 헛것 다가옴: 진짜로 다가오는 물건이 없는 틱에만, 진짜 것과 같은 다가옴 자극으로 넣고 그 자극에 대한 뇌의 반응(도망,
+     * 방향)대로 옆 줄로 옮긴다. 가장자리 줄에서는 진짜 것처럼 열린 쪽으로 돌도록 준다 */
+    int pside = 0;
+    int busy = obj >= 0;                                        /* 음식을 먹으러 가는 중에는 쉰다(헛것에 비켜 음식을 놓치지 않게) */
+    for (int i = 0; i < n_foods && !busy; i++)
+        busy = foods[i].alive && fly.dec[i] == D_NONE && !fly.dodged[i] && foods[i].y >= fly_notice_y;
+    float plv = phantom_step(&phantom, busy, &pside);
+    if (obj < 0 && plv > 0.0f) {
+        int from_left = fly.lane == 0 ? 1 : (fly.lane == N_LANES - 1 ? 0 : pside < 0);
+        brain_stimulate(from_left ? BR_LOOM_L : BR_LOOM_R, plv);
+        if (from_left) fly_loom_l = plv;
+        else           fly_loom_r = plv;
+        if (brain_rate(BR_ESCAPE) >= escape_threshold) {
+            int dir = brain_rate(BR_TURN_R) >= brain_rate(BR_TURN_L) ? +1 : -1;
+            if (fly.lane + dir < 0 || fly.lane + dir >= N_LANES) dir = -dir;
+            int before = fly.lane;
+            step(&fly, dir);
+            if (fly.lane != before) fly_react(1);
+        }
+    }
     if (obj >= 0) {
         /* 가장자리 줄에서는 열린 쪽으로 돌도록 반대편에서 다가오는 것으로 준다(L을 주면 오른쪽으로 돈다) */
         int from_left = fly.lane == 0 ? 1 : (fly.lane == N_LANES - 1 ? 0 : (obj % 2));
@@ -785,6 +810,12 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
         int bob = (tick_no / 4) % 2;
         ui_sprite(c, id, x - ui_sprite_w(id) / 2, hy + bob, tick_no / 3);
         ui_rect(c, x - 4, fy - 2, 8, 1, C_GRAY1);              /* 그림자 */
+        if (phantom.age >= 0 && phantom.age < 6)                /* 헛것 다가옴이 온 때: 그쪽에서 바람 줄 셋이 밀려온다 */
+            for (int k = 0; k < 3; k++) {
+                int len = 7 - 2 * (k % 2), y = hy + 2 + 5 * k;
+                int gx = phantom.side < 0 ? x - 30 + 4 * phantom.age + 3 * (k % 2) : x + 23 - 4 * phantom.age - 3 * (k % 2);
+                ui_rect(c, gx, y, len, 1, phantom.age < 4 ? C_WHITE : C_GRAY2);
+            }
     } else {                                                    /* 사람 (ui/assets/person.spr, 모든 미니게임이 같이 쓴다) */
         int frame = (yuck || is_out(s)) ? 2 : (chew ? 1 : (running(s) ? 3 + (tick_no / 2) % 2 : 0));
         if (s->face_left) frame += 5;
