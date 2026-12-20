@@ -61,6 +61,7 @@ static void pipe_frame(host_frontend_t *fe, int tick, const canvas_t *fly,
     head.tick = (uint16_t)tick;
     head.n_ticks = (uint16_t)p->o->n_ticks;
     head.n_panes = (uint8_t)p->o->n_players;
+    head.pad = (uint8_t)host_gold_bits();       /* 골든 타임의 알림(core/late.h) */
     for (int i = 0; i < p->o->n_players && i < PROTO_PANES; i++) {
         head.score[i] = rounded(res->score[i]);
         head.state[i] = state[i];                /* HOST_SKIP과 FRAME_SKIP, STAGE_*의 자리는 같다 */

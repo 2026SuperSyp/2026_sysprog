@@ -742,7 +742,11 @@ static int stage_spawn(const char *name, uint32_t seed, int n_players)
     int ticks = opt.ticks > 0 ? opt.ticks : spawn_ticks;
     spawn_ticks = 0;
     snprintf(a_ticks, sizeof a_ticks, "--ticks=%d", ticks);
-    char *argv[] = { path, a_pipe, a_seed, a_players, a_brain, ticks > 0 ? a_ticks : NULL, NULL };
+    /* 골든 타임(core/late.h): 틱 수를 정하지 않고 띄우는 보통 라운드에만 이 라운드의 씨앗에서 뽑은 수를 넘긴다.
+     * 연장전, 보스전 1페이즈(추격), 검사의 --ticks 판에는 없다 */
+    char a_gold[32];
+    snprintf(a_gold, sizeof a_gold, "--gold=%u", (seed ^ 0x60D1u) * 2654435761u);
+    char *argv[] = { path, a_pipe, a_seed, a_players, a_brain, ticks > 0 ? a_ticks : a_gold, NULL };
     mkdir("build/logs", 0755);
     int log_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
 

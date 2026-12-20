@@ -27,6 +27,7 @@
 #ifndef SSP_LATE_H
 #define SSP_LATE_H
 
+#include <stdint.h>
 #include "stage.h"
 
 #define LATE_TICKS 200           /* 마지막 10초의 틱 수 */
@@ -56,6 +57,67 @@ static inline int late_window(int tick, int n_ticks)
 static inline int blind_window(int ticks_left, int n_ticks)
 {
     return n_ticks > OT_TICKS && ticks_left >= 0 && ticks_left < BLIND_TICKS;
+}
+
+/* 골든 타임: 미니게임 라운드마다 한 번, 판 도중의 무작위 때에 3초(GOLD_TICKS틱) 동안 늘어난 점수를 두 배로 친다.
+ *  - 참가자와 초파리에 똑같이 붙는다. 그 3초 동안 늘어난 만큼(창 바로 앞 틱의 점수가 기준)을 한 번 더 더한다. 줄었으면
+ *    더하지도 빼지도 않는다(마지막 10초와 같은 규칙). 창이 끝나면 더한 몫은 그대로 남는다.
+ *  - 때는 서버가 뽑는다: 보통 라운드의 스테이지를 띄울 때 그 라운드의 씨앗에서 뽑은 수를 --gold=로 넘기고, 스테이지 실행기가
+ *    판 길이에 맞춰 시작 틱을 고른다(gold_pick). 창은 판의 GOLD_FROM_PCT% 뒤에 시작해 마지막 10초가 시작되기 전에 끝난다
+ *    (20초 판이면 4.0~7.0초에 시작). 그래서 마지막 10초 배율과 블라인드 막판과 겹치지 않는다(검사로 고정).
+ *  - 연장전, 보스전 1페이즈(추격), 판 길이를 정해 띄운 검사 판에는 없다(서버가 --gold를 넘기지 않는다). 점수가 판 끝에
+ *    정해지는 스테이지(score_at_end)에도 붙이지 않는다. 남은 시간을 빨리 감기 시작한 뒤로 초파리가 얻은 점수에도 붙이지 않는다.
+ *  - 스테이지 실행기(core/stage_host.c)가 마지막 10초 배율을 붙인 뒤에 더한다. 화면, 콤보, 판정, 누적 점수가 같은 값을 본다.
+ *  - 진행 화면에는 화면 메시지의 머리(frame_head_t의 pad)로 알린다: 1초 전부터 FRAME_PAD_GOLD_SOON, 창 동안 FRAME_PAD_GOLD.
+ *    1초 전에는 "?"가 뜨고, 창 동안 칸의 틀이 금빛이 되고 "골든 타임!"이 위 띠를 가로지른다(ui/play_hd.c, ui/fx_hud.c). */
+#define GOLD_TICKS    60         /* 골든 타임의 길이(3초) */
+#define GOLD_SOON     20         /* 미리 알리는 틱 수(1초) */
+#define GOLD_FROM_PCT 20         /* 판의 이 몫(%) 뒤에 시작한다 */
+
+/* 판 길이 n_ticks에서 서버가 뽑은 수 r로 고른 시작 틱. 넣을 자리가 없으면(짧은 판) -1 */
+static inline int gold_pick(uint32_t r, int n_ticks)
+{
+    int lo = n_ticks * GOLD_FROM_PCT / 100, hi = n_ticks - LATE_TICKS - GOLD_TICKS;   /* 창의 끝이 마지막 10초 앞이다 */
+    if (lo < GOLD_SOON) lo = GOLD_SOON;
+    if (hi < lo) return -1;
+    return lo + (int)(r % (uint32_t)(hi - lo + 1));
+}
+
+typedef struct {
+    int at;                                  /* 창의 첫 틱. 없으면 -1 */
+    float base[STAGE_MAX_PLAYERS], fly_base; /* 창 바로 앞 틱의 원래 점수 */
+    float extra[STAGE_MAX_PLAYERS], fly_extra;   /* 더 주는 몫 */
+} gold_t;
+
+static inline void gold_reset(gold_t *g, int at) { *g = (gold_t){ .at = at }; }
+
+/* 그 틱이 창 안이면 1 */
+static inline int gold_window(const gold_t *g, int tick) { return g->at >= 0 && tick >= g->at && tick < g->at + GOLD_TICKS; }
+
+/* 그 틱이 창 바로 앞 GOLD_SOON틱 안이면 1 */
+static inline int gold_soon(const gold_t *g, int tick) { return g->at >= 0 && tick >= g->at - GOLD_SOON && tick < g->at; }
+
+/* 틱마다 그 틱을 돈 뒤의 원래 점수(raw)로 부른다. fly_stop이면 초파리의 몫은 더 늘리지 않는다(빨리 감기 시작 뒤) */
+static inline void gold_note(gold_t *g, int tick, const stage_result_t *raw, int fly_stop)
+{
+    if (g->at < 0 || tick >= g->at + GOLD_TICKS) return;
+    if (tick < g->at) {
+        for (int p = 0; p < STAGE_MAX_PLAYERS; p++) g->base[p] = raw->score[p];
+        g->fly_base = raw->fly_score;
+        return;
+    }
+    for (int p = 0; p < STAGE_MAX_PLAYERS; p++) {
+        float d = raw->score[p] - g->base[p];
+        g->extra[p] = d > 0.0f ? d : 0.0f;
+    }
+    if (!fly_stop) { float d = raw->fly_score - g->fly_base; g->fly_extra = d > 0.0f ? d : 0.0f; }
+}
+
+/* 보내는 점수에 더 주는 몫을 더한다(마지막 10초 배율을 붙인 뒤에) */
+static inline void gold_apply(const gold_t *g, stage_result_t *r)
+{
+    for (int p = 0; p < STAGE_MAX_PLAYERS; p++) r->score[p] += g->extra[p];
+    r->fly_score += g->fly_extra;
 }
 
 /* 기준(base)보다 늘어난 만큼에 LATE_EXTRA배를 더한 점수 */

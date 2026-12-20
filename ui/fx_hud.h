@@ -51,6 +51,7 @@ typedef struct {
     int flip;                        /* 앞뒤가 바뀐 알림(hud->flip): 1 내가 앞지름, -1 따라잡힘, 0 없음 */
     int quiet;                       /* 빨리 감는 중: 새 연출을 띄우지 않는다(값만 따라간다) */
     int fever;                       /* 크게 보이는 칸이 피버 중이다(juice) */
+    int gold;                        /* 골든 타임(core/late.h, hud->gold): 0 아님, 1 곧(1초 전), 2 점수가 두 배인 3초 */
 } fxh_in_t;
 
 typedef struct { int amount, tick; } fxh_pop_t;   /* amount가 0이면 없다 */
@@ -68,6 +69,7 @@ typedef struct {
     int fever, fever_n;              /* 지난번에 본 피버, 이 라운드에서 피버에 들어간 수 */
     int sky, sky_from, sky_tick;     /* 하늘(FXH_SKY_*), 바뀌기 전의 하늘, 바뀌기 시작한 틱 */
     int banner, banner_tick;         /* 위 띠를 가로지르는 큰 글자(FXH_BANNER_*)와 뜬 틱 */
+    int gold;                        /* 지난번에 본 골든 타임(fxh_in_t의 gold) */
 } fxh_state_t;
 
 #define FXH_NEVER (-1000000)
@@ -115,7 +117,8 @@ fxh_timer_t fxh_timer(int n_ticks, int ticks_left, int ten_age);
  * 뒤로 들어가기 시작하면 앞의 숫자는 통째로 빠진다("20콤보!"가 "0콤보!"로 읽히지 않게, fxh_banner_text). 떠 있는 동안
  * 알림 자리의 작은 글자와 두 딱지, 시간 판의 판 수는 쉬고, 같은 때의 콤보 마디 글자는 띄우지 않는다(큰 글자가 대신한다) */
 enum { FXH_SKY_PLAIN, FXH_SKY_FEVER, FXH_SKY_SPEED, FXH_SKY_NIGHT, FXH_SKY_NEON, FXH_SKY_N };
-enum { FXH_BANNER_NONE, FXH_BANNER_FEVER, FXH_BANNER_20, FXH_BANNER_30 };
+/* FXH_BANNER_GOLD: 골든 타임(core/late.h)이 시작한 틱에 "골든 타임!"이 같은 길로 가로지른다(글자와 꼬리는 금빛 두 색) */
+enum { FXH_BANNER_NONE, FXH_BANNER_FEVER, FXH_BANNER_20, FXH_BANNER_30, FXH_BANNER_GOLD };
 #define FXH_BANNER_LIFE 28           /* 큰 글자가 가로지르는 틱 */
 #define FXH_SKY_STEP    2            /* 하늘이 바뀌는 한 걸음(틱). 세 걸음이다 */
 int   fxh_banner_now(const fxh_state_t *s, int *age);

@@ -3,6 +3,7 @@
 #include "core/cfg.h"
 #include "core/late.h"
 #include "core/log.h"
+#include "protocol.h"
 #include "ui/ui_internal.h"
 
 #include <stdio.h>
@@ -32,6 +33,9 @@ static int state_of(int player)
 
 static int fly_mismatch;
 int host_fly_mismatch(void) { return fly_mismatch; }
+
+static int gold_bits;            /* 이 틱의 골든 타임 알림(FRAME_PAD_GOLD_*). 앞단이 화면 머리에 싣는다 */
+int host_gold_bits(void) { return gold_bits; }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -66,6 +70,10 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
      * 모두 붙인 점수를 받는다. 점수가 판 끝에 정해지는 스테이지에는 붙이지 않는다 */
     late_t late;
     late_reset(&late, !stage_info()->score_at_end);
+    /* 골든 타임(core/late.h): 서버가 --gold=로 뽑은 수를 넘긴 보통 라운드에만. 점수가 판 끝에 정해지는 스테이지에는 없다 */
+    gold_t gold;
+    gold_reset(&gold, o->gold_on && !stage_info()->score_at_end ? gold_pick(o->gold_r, o->n_ticks) : -1);
+    gold_bits = 0;
     uint8_t skip[STAGE_MAX_PLAYERS] = {0};       /* 뛰는 중이 아닌 참가자가 "넘기기"(스페이스)를 눌렀다 */
     uint8_t state[STAGE_MAX_PLAYERS] = {0};
     for (int tick = 0; tick < o->n_ticks; tick++) {
@@ -121,7 +129,15 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
             fx_set_in_draw(0);
         }
         float fly_raw = res.fly_score;
+        if (gold.at >= 0) {                     /* 골든 타임의 몫을 센다. 빨리 감기 시작 뒤로 초파리가 얻은 것은 세지 않는다 */
+            stage_result_t raw;
+            memset(&raw, 0, sizeof raw);
+            stage_result(&raw);
+            gold_note(&gold, tick, &raw, late.cut_tick >= 0 && tick > late.cut_tick);
+        }
         late_apply(&late, tick, o->n_ticks, &res);
+        gold_apply(&gold, &res);                /* 마지막 10초 배율을 붙인 뒤에 더한다(창은 그보다 앞에서 끝난다) */
+        gold_bits = (gold_soon(&gold, tick) ? FRAME_PAD_GOLD_SOON : 0) | (gold_window(&gold, tick) ? FRAME_PAD_GOLD : 0);
         if (o->draws_per_tick > 0) {
             fx_apply(PANE_FLY, fly);
             for (int p = 0; p < n; p++) fx_apply(p, panes[p]);
@@ -147,6 +163,8 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
     memset(final, 0, sizeof *final);
     stage_result(final);
     late_apply(&late, o->n_ticks - 1, o->n_ticks, final);       /* 마지막 틱은 늘 마지막 10초 안이다 */
+    gold_apply(&gold, final);
+    gold_bits = 0;
 
     canvas_free(fly);
     canvas_free(fly_check);

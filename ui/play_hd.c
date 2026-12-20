@@ -224,6 +224,7 @@ void art_play_time_text(const hud_t *h, char *buf, size_t n)
 /* part: TIMER_ALL 다, TIMER_PLAIN 판 수 없이(가로지르는 큰 글자가 그 위를 지나거나 머무는 동안),
  * TIMER_CLOCK 초시계와 숫자 몫만 판으로(가로지르는 큰 글자 위에 얹는다) */
 enum { TIMER_ALL, TIMER_PLAIN, TIMER_CLOCK };
+static rgb_t gold_frame(const hud_t *h);                   /* 골든 타임의 금빛(아래) */
 static void timer(px_t *p, const hud_t *h, int n_rounds, int phase2, int part)
 {
     char buf[16];
@@ -254,6 +255,9 @@ static void timer(px_t *p, const hud_t *h, int n_rounds, int phase2, int part)
     if (L.last10 && h->late_bonus) {                       /* 마지막 10초에 늘어난 점수는 1.2배(core/late.h): "판" 대신 */
         tx_ink_t xk = tink(L.flash ? INK : ACC);
         tx_c(p, cx, 10.0f, TS_S, LATE_TEXT, &xk);
+    } else if (h->gold == 2) {                             /* 골든 타임: 늘어난 점수가 두 배(core/late.h) */
+        tx_ink_t xk = tink(gold_frame(h));
+        tx_c(p, cx, 10.0f, TS_S, "x2", &xk);
     } else {
         tx_c(p, cx, 10.0f, TS_S, "판", &lk);
     }
@@ -347,13 +351,27 @@ static void shout(px_t *p, const char *s)
     for (int i = 0; i < n; i++) px_text_x2(p, MX + PANE_W / 2, y + i * lh, line[i], &k);
 }
 
+/* ---- 골든 타임(core/late.h, hud->gold) ----
+ * 1초 전: 위 띠의 알림 자리(점수 차이 딱지 자리)에 금빛 "?"가 8틱에 한 번 숨 쉬듯 오르내린다.
+ * 3초 동안: 두 칸의 틀이 금빛(밝은 금빛과 짙은 금빛이 4틱씩 오간다), 시간 판의 "판" 자리에 "x2", 시작한 틱에 "골든 타임!"이
+ * 위 띠를 가로지른다(ui/fx_hud.c) */
+static const rgb_t GOLD_A = { 0xff, 0xd0, 0x3a }, GOLD_B = { 0xe8, 0xa4, 0x16 };
+
+static rgb_t gold_frame(const hud_t *h) { return ((h->n_ticks - h->ticks_left) / 4) % 2 ? GOLD_B : GOLD_A; }
+
+static void gold_soon(px_t *p, const hud_t *h, int x0, int x1)
+{
+    int t = h->n_ticks - h->ticks_left, rise = (t / 4) % 2;
+    fxb_word(p, (x0 + x1) / 2, 1 - rise, "?", 2, -1, (rgb_t){ 0xff, 0xf0, 0x9a }, GOLD_B);
+}
+
 static void my_pane(px_t *p, const art_play_t *v, rgb_t seat)
 {
     const hud_t *h = v->hud;
     const juice_view_t *j = &h->juice;
     int last = h->ticks_left < 60;
     /* 틀의 색: 앞뒤가 바뀐 순간(초록, 빨강), 마지막 3초(빨강과 노랑이 번갈아), 득점(초록)과 실점(빨강)의 깜빡임 */
-    rgb_t body = seat;
+    rgb_t body = h->gold == 2 ? gold_frame(h) : seat;      /* 골든 타임: 금빛 틀 */
     if (h->flip > 0) body = GOOD;
     else if (h->flip < 0) body = BAD;
     else if (j->on && j->loss_age < 4 && j->loss_age <= j->gain_age) body = BAD;
@@ -397,7 +415,7 @@ static void my_pane(px_t *p, const art_play_t *v, rgb_t seat)
 static void fly_pane(px_t *p, const art_play_t *v)
 {
     const juice_view_t *j = &v->hud->juice;
-    rgb_t body = FLY_DARK;
+    rgb_t body = v->hud->gold == 2 ? gold_frame(v->hud) : FLY_DARK;   /* 골든 타임: 초파리 칸도 금빛 틀 */
     if (j->on && j->fly_age < 2) body = BAD;               /* 초파리가 득점했다 */
     else if (j->on && j->fly_age < 4) body = (rgb_t){ 0x8a, 0x1e, 0x3c };
     px_frame(p, FX, PY, PANE_W, PANE_H, T, body, INK, PAPER);
@@ -692,6 +710,8 @@ void art_play(image_t *im, const art_play_t *v)
     int busy = !settling(h) && fx_hud_busy();              /* 알림 자리에 큰 글자가 떠 있으면 두 딱지는 쉰다 */
     if (h->overtime && !v->phase2) {                       /* 연장전: 두 딱지 대신 두 점수를 크게 */
         if (!busy) ot_board(p, h, mid, CX - 2, seat);
+    } else if (h->gold == 1 && !settling(h)) {             /* 골든 타임 1초 전: 두 딱지 대신 금빛 "?" */
+        if (!busy) gold_soon(p, h, mid, CX - 2);
     } else {
         if (!busy) lead_badge(p, h, mid, 1);
         if (h->juice.on && !h->flip && !busy) combo_chip(p, &h->juice, mid, 12);

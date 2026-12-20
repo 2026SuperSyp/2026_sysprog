@@ -199,6 +199,7 @@ int fxh_step(fxh_state_t *s, const fxh_in_t *in)
         s->flip = in->flip;
         s->fever = in->fever;
         s->sky = s->sky_from = sky_of(in);              /* 기준: 바뀌는 걸음 없이 지금 하늘 */
+        s->gold = in->gold;
         return FXH_EV_RESET;
     }
     if (tick == s->tick) return 0;
@@ -244,6 +245,14 @@ int fxh_step(fxh_state_t *s, const fxh_in_t *in)
     s->fever = in->fever;
     s->me = in->me;
     s->combo = in->combo;
+    /* 골든 타임(core/late.h)이 시작한 틱: "골든 타임!"이 위 띠를 가로지른다(같은 틱의 피버 글자보다 먼저) */
+    if (in->gold == 2 && s->gold != 2 && !in->quiet) {
+        ev |= FXH_EV_BANNER;
+        s->banner = FXH_BANNER_GOLD;
+        s->banner_tick = tick;
+        s->stamp = FXH_STAMP_NONE;
+    }
+    s->gold = in->gold;
     /* 역전: 앞지른 알림이 새로 뜬 틱. 따라잡힌 알림은 점수 차이 딱지가 보이게 콤보 마디 글자를 거둔다 */
     if (in->flip > 0 && s->flip <= 0 && !in->quiet && tick - s->flip_tick >= FXH_FLIP_GAP) {
         ev |= FXH_EV_FLIP;
@@ -291,7 +300,7 @@ void fx_hud_step(const art_play_t *v)
     fxh_in_t in = { .round = h->round, .n_ticks = h->n_ticks, .ticks_left = h->ticks_left, .phase2 = v->phase2,
                     .n = clampi(v->n, 0, FXH_PANES), .me = v->me, .fly = h->fly_score,
                     .combo = h->juice.on ? h->juice.combo : 0, .flip = h->flip, .quiet = h->fast,
-                    .fever = h->juice.on && h->juice.fever };
+                    .fever = h->juice.on && h->juice.fever, .gold = h->gold };
     for (int q = 0; q < in.n; q++) {
         in.score[q] = q == v->me ? h->my_score : v->score[q];
         slot_col[q] = q == v->me ? ACC : hd_mix(ARCADE_SEAT[v->color[q] % 3], PAPER, 0.55f);
@@ -329,11 +338,20 @@ int fx_hud_sky_age(void)
     return S.sky_tick > FXH_NEVER ? S.tick - S.sky_tick : S.tick;
 }
 
+/* 골든 타임의 큰 글자: 매끈한 글자(위 띠 높이 안에 드는 크기)에 금빛, 어두운 윤곽선과 그림자. 꼬리 띠도 금빛 세 가지 */
+#define GOLD_WORD "골든 타임!"
+#define GOLD_SIZE 14.0f
+static const rgb_t GOLD_FILL = { 0xff, 0xd0, 0x3a };
+
 /* 지금 떠 있는 큰 글자의 글, 뜬 뒤 지난 틱, 너비. 없으면 NULL */
 static const char *banner_word(int *age, int *w)
 {
     int kind = S.have ? fxh_banner_now(&S, age) : FXH_BANNER_NONE;
     if (kind == FXH_BANNER_NONE) return NULL;
+    if (kind == FXH_BANNER_GOLD) {
+        *w = (int)ceilf(tx_w(GOLD_SIZE, GOLD_WORD)) + 2;
+        return GOLD_WORD;
+    }
     const char *s = kind == FXH_BANNER_30 ? "30콤보!" : (kind == FXH_BANNER_20 ? "20콤보!" : "FEVER!");
     *w = fxb_word_rainbow(NULL, 0, 0, s, 2, -1, 0);
     return s;
@@ -359,11 +377,17 @@ int fx_hud_banner(px_t *p, int lo, int hi)
     int len = (int)(speed * 2.5f);
     len = len < 8 ? 8 : (len > 60 ? 60 : len);
     static const rgb_t tail[3] = { { 0xff, 0x5a, 0xa2 }, { 0xff, 0xd8, 0x2a }, { 0x2e, 0xe0, 0xf0 } };
-    int x1 = (int)(cx + (float)w * 0.5f) + 3;
+    static const rgb_t gold_tail[3] = { { 0xff, 0xf0, 0x9a }, { 0xff, 0xc8, 0x2a }, { 0xe0, 0x96, 0x10 } };
+    int gold = fxh_banner_now(&S, &age) == FXH_BANNER_GOLD, x1 = (int)(cx + (float)w * 0.5f) + 3;
     for (int i = 0; i < 3; i++) {
         int y = 6 + i * 6, l = len - (i == 1 ? 0 : len / 3);
         px_rect(p, x1 + (i == 1 ? 0 : 4), y - 1, l, 3, INK);
-        px_rect(p, x1 + (i == 1 ? 0 : 4), y, l, 1, tail[(i + age / FXB_CYCLE) % 3]);
+        px_rect(p, x1 + (i == 1 ? 0 : 4), y, l, 1, (gold ? gold_tail : tail)[(i + age / FXB_CYCLE) % 3]);
+    }
+    if (gold) {                                          /* 골든 타임: 숫자가 없어 그대로 지나간다 */
+        tx_ink_t k = { GOLD_FILL, INK, 1, 1, 1 };
+        tx_c(p, cx, 2.0f, GOLD_SIZE, s, &k);
+        return (int)cx - w / 2;
     }
     /* 나가면서 시간 판 뒤로 들어가기 시작하면 앞의 숫자를 통째로 뺀다("0콤보!"로 읽히지 않게). 남은 글자는 제자리와 제 색 */
     const char *t = fxh_banner_text(s, (int)cx - w / 2, lo);

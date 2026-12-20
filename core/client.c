@@ -1508,6 +1508,7 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
     }
     blind_hud(hud, fresh);                       /* 마지막 5초: 초파리의 점수를 멈춰 둔다(core/late.h) */
     hud->overtime = S.overtime;
+    hud->gold = (S.head.pad & FRAME_PAD_GOLD) ? 2 : ((S.head.pad & FRAME_PAD_GOLD_SOON) ? 1 : 0);   /* 골든 타임(core/late.h) */
     if (S.overtime) snd_cue_heart(S.head.tick, S.frame_fast);    /* 연장전: 고른 두근 소리 */
     note_update(&S.head, hud->my_score, hud->fly_score);
     /* 콤보와 손맛 효과: 지금 보는 칸의 점수와 상태로 센다(새 틱일 때만 일한다). 관전 중이면 보고 있는 칸의 것이다.

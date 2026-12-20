@@ -30,6 +30,98 @@ int main(void)
     T_CHECK(blind_window(50, OT_TICKS + 1));
     T_CHECK(BLIND_TICKS < LATE_TICKS);               /* 마지막 10초 안의 끝 5초다 */
 
+    /* 골든 타임의 때: 20초 판이면 시작은 80~140틱(4.0~7.0초)이고, 미리 알림부터 창의 끝까지 마지막 10초와 블라인드 막판에
+     * 한 틱도 겹치지 않는다. 뽑은 수가 무엇이든 그렇다. 양 끝이 다 나온다. 짧은 판(연장전 길이)에는 없다 */
+    T_EQ_INT(GOLD_TICKS, 60);
+    T_EQ_INT(GOLD_SOON, 20);
+    {
+        int lo = 1 << 30, hi = -1, overlap = 0;
+        for (uint32_t k = 0; k < 4000; k++) {
+            int n = k % 2 ? 400 : 600, at = gold_pick(k * 2654435761u + 7u, n);
+            if (at < 0) { overlap++; continue; }
+            if (n == 400) { lo = at < lo ? at : lo; hi = at > hi ? at : hi; }
+            if (at - GOLD_SOON < 0 || at < n * GOLD_FROM_PCT / 100) overlap++;
+            for (int t = at - GOLD_SOON; t < at + GOLD_TICKS; t++)
+                if (late_window(t, n) || blind_window(n - t - 1, n)) overlap++;
+        }
+        T_EQ_INT(overlap, 0);
+        T_EQ_INT(lo, 80);
+        T_EQ_INT(hi, 140);
+    }
+    T_EQ_INT(gold_pick(12345u, OT_TICKS), -1);
+    T_EQ_INT(gold_pick(12345u, 260), -1);           /* 창을 마지막 10초 앞에 넣을 자리가 없다 */
+    T_CHECK(gold_pick(0u, 400) == 80);
+
+    /* 골든 타임의 몫: 창 바로 앞 틱의 점수가 기준이고, 창 동안 늘어난 만큼을 한 번 더 더한다(두 배). 줄어든 것은 키우지 않는다.
+     * 창이 끝나면 더한 몫은 그대로 남는다. 참가자와 초파리에 똑같다 */
+    {
+        gold_t g;
+        gold_reset(&g, 100);
+        T_CHECK(!gold_soon(&g, 79));
+        T_CHECK(gold_soon(&g, 80));
+        T_CHECK(gold_soon(&g, 99));
+        T_CHECK(!gold_window(&g, 99));
+        T_CHECK(gold_window(&g, 100));
+        T_CHECK(gold_window(&g, 159));
+        T_CHECK(!gold_window(&g, 160));
+        T_CHECK(!gold_soon(&g, 100));
+        stage_result_t raw, out;
+        memset(&raw, 0, sizeof raw);
+        raw.score[0] = 30.0f; raw.score[1] = 12.0f; raw.fly_score = 20.0f;
+        gold_note(&g, 99, &raw, 0);                  /* 기준 */
+        raw.score[0] = 35.0f; raw.score[1] = 10.0f; raw.fly_score = 26.0f;
+        gold_note(&g, 100, &raw, 0);
+        out = raw;
+        gold_apply(&g, &out);
+        T_EQ_INT(r(out.score[0]), 40);               /* 5 늘었다: 10으로 */
+        T_EQ_INT(r(out.score[1]), 10);               /* 줄었다: 그대로 */
+        T_EQ_INT(r(out.fly_score), 32);              /* 초파리도 6이 12로 */
+        raw.score[0] = 44.0f;
+        gold_note(&g, 159, &raw, 0);                 /* 창의 마지막 틱 */
+        raw.score[0] = 60.0f; raw.fly_score = 40.0f;
+        gold_note(&g, 160, &raw, 0);                 /* 창 뒤: 몫은 그대로 */
+        out = raw;
+        gold_apply(&g, &out);
+        T_EQ_INT(r(out.score[0]), 74);               /* 60 + 14 */
+        T_EQ_INT(r(out.fly_score), 46);              /* 40 + 6 */
+
+        /* 빨리 감기 시작 뒤에 초파리가 얻은 것은 두 배로 치지 않는다 */
+        gold_reset(&g, 100);
+        raw.fly_score = 20.0f;
+        gold_note(&g, 99, &raw, 0);
+        raw.fly_score = 25.0f;
+        gold_note(&g, 110, &raw, 0);
+        raw.fly_score = 35.0f;
+        gold_note(&g, 111, &raw, 1);
+        out = raw;
+        gold_apply(&g, &out);
+        T_EQ_INT(r(out.fly_score), 40);              /* 35 + 5(빨리 감기 전 몫만) */
+
+        /* 마지막 10초 배율과 함께: 배율을 붙인 뒤에 몫을 더한다. 몫은 배율을 받지 않는다(창은 그보다 앞에서 끝났다) */
+        late_t lt;
+        late_reset(&lt, 1);
+        gold_reset(&g, 100);
+        memset(&raw, 0, sizeof raw);
+        raw.score[0] = 10.0f;
+        gold_note(&g, 99, &raw, 0);
+        raw.score[0] = 20.0f;
+        gold_note(&g, 159, &raw, 0);                 /* 몫 10 */
+        raw.score[0] = 50.0f;
+        late_note(&lt, 199, 400, &raw);              /* 마지막 10초의 기준 50 */
+        raw.score[0] = 60.0f;
+        out = raw;
+        late_apply(&lt, 399, 400, &out);
+        gold_apply(&g, &out);
+        T_EQ_INT(r(out.score[0]), 72);               /* 60 + 0.2 x 10 + 10 */
+
+        gold_reset(&g, -1);                          /* 없는 판: 아무것도 하지 않는다 */
+        T_CHECK(!gold_soon(&g, 0) && !gold_window(&g, 0));
+        gold_note(&g, 0, &raw, 0);
+        out = raw;
+        gold_apply(&g, &out);
+        T_EQ_INT(r(out.score[0]), 60);
+    }
+
     /* 늘어난 만큼의 0.2배를 더한다. 반올림은 보낼 때 한다 */
     T_EQ_INT(r(late_score(60.0f, 50.0f)), 62);       /* 10 늘었다: +2 */
     T_EQ_INT(r(late_score(63.0f, 50.0f)), 66);       /* 13 늘었다: 65.6 */
