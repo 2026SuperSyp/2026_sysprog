@@ -24,7 +24,7 @@ make              # 전부 빌드
 make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 ```
 
-윈도우에서 하는 방법과 여러 명이 같이 하는 방법은 [9. 빌드 · 실행 · 사용](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로)에 있습니다. 1~13절은 3분 요약이고, A~G장은 각 절의 상세입니다.
+윈도우에서 하는 방법과 여러 명이 같이 하는 방법은 [9. 빌드 · 실행 · 사용](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로)에 있습니다. 1절부터 13절까지는 3분 요약이고, A장부터 G장까지는 각 절의 상세입니다.
 
 <br>
 
@@ -203,7 +203,7 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나 (build/d
 ```
 
 - **진짜 초파리 뇌** 처음 실행할 때 뇌 자료(약 126MB)를 진행 막대를 보이며 한 번 받고 시작 (`BRAIN=fast`를 붙이면 받지 않고 가짜 뇌로 실행)
-- **빌드 방식** `make`와 `make demo-local`은 메모리 검사(ASan, UBSan)를 켠 `build/dev`, 이 빌드도 `-O2`로 컴파일되어 진짜 뇌로 50ms 틱을 지킴<br>`make release`, `make play`, `make demo-local MODE=release`는 검사 없이 최적화한 `build/release`
+- **빌드 방식** `make`와 `make demo-local`은 메모리 검사(ASan, UBSan)를 켠 `build/dev`, 이 빌드는 `-O1`이고 뇌 계산(`brain/lif.c`)만 `-O2`로 컴파일되어 진짜 뇌로 50ms 틱을 지킴<br>`make release`, `make play`, `make demo-local MODE=release`는 검사 없이 최적화한 `build/release`
 - **윈도우** WSL 설치 → 우분투에서 `gcc`, `make`, `git` 설치와 코드 받기 → 같은 명령 ([F-1](#f-1-설치와-실행))
 - **여러 명 (다른 컴퓨터와)** 각자 `make release` 뒤 `build/release/client` → 한 명이 <kbd>1</kbd> 방 만들기 → 나머지가 <kbd>2</kbd> 방 참가에 방 번호 입력 ([F-2](#f-2-여러-명이-같이-하기))
 - **게임 창 열기** `make play` → 발표용 빌드를 만들고, WSL의 Windows Terminal이면 글자 크기를 맞춘 전체 화면 창을 새로 열어 게임 실행
@@ -525,7 +525,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 - **픽셀 그림** 줄 단위로 잘라 워커 스레드들이 같이 그림
 - **벽** 레이캐스팅
 - **화면** 터미널에 픽셀 그림(Sixel)이나 글자 칸으로 내보냄
-- **맵** 경북대 셋 (IT대학 강의실, 일청담 광장, 밤의 실습실), 벽과 상자의 자리와 싸움의 계산은 같고 칠하는 것만 다름 (`boss/boss_arena_look.inc`)
+- **맵** 경북대 셋 (IT대학 강의실, 일청담 광장, 밤의 실습실), 벽과 상자의 자리와 싸움의 계산은 같고 칠하는 것만 다름 (`boss/boss_view_hd.c`의 맵 셋 부분)
 - **초파리** 타원체, 둥근 막대, 얇은 판을 픽셀마다 광선으로 맞혀 그림 (`boss/boss_view_hd.c`)
 - **다른 참가자** 로비의 사람을 입체로 옮긴 모형, 윗옷은 참가자 색
 - **파리채** 오른쪽에서 조준점을 지나 왼쪽으로 크게 휘두름 (1인칭과 3인칭이 같은 시간표)
@@ -630,7 +630,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 <tr><td>보스전 연출 (돌진 예고, 날갯짓 예고, 결정타 정지)</td><td><code>boss/boss_view.c</code>의 <code>boss_view_*</code>, <code>boss/boss_view_hd.c</code></td><td><code>tests/test_boss_fx.c</code></td></tr>
 <tr><td>3D 싸움의 손맛 (피해 숫자, 팀 연타, 망설임 게이지, 분노, 막기 성공, 막타 찬스)</td><td><code>boss/boss_view.c</code>의 <code>boss_juice_feed</code>, <code>boss_flee_level</code>, <code>boss_rage_hp</code>, <code>boss_juice_dazed</code></td><td><code>tests/test_boss_fx.c</code></td></tr>
 <tr><td>가장 큰 순간 (이긴 판정, 1등 발표, 숨은 보너스 +20, 보스 격파)</td><td><code>ui/fx_big.c</code></td><td><code>tests/test_fx_big.c</code></td></tr>
-<tr><td>결전 장소 돌림판 (맵 뽑기)</td><td><code>boss/boss_view.c</code>의 <code>boss_view_slot</code>, <code>boss/boss_arena_look.inc</code>의 <code>boss_view_slot_hd</code></td><td></td></tr>
+<tr><td>결전 장소 돌림판 (맵 뽑기)</td><td><code>boss/boss_view.c</code>의 <code>boss_view_slot</code>, <code>boss/boss_view_hd.c</code>의 <code>boss_view_slot_hd</code></td><td></td></tr>
 <tr><td>보스전에 들어갈 때의 넘김</td><td><code>ui/fx_wipe.c</code></td><td></td></tr>
 <tr><td>진행 화면의 뇌 연출 (뇌 칸, 신호선, 발화 줄, 초당 발화)</td><td><code>ui/brain_fx.c</code></td><td><code>tests/test_brain_fx.c</code></td></tr>
 <tr><td>도는 입체 뇌 (점 자료 <code>ui/assets/brain_points.bin</code>)</td><td><code>ui/brain3d.c</code>, 자료를 만드는 <code>tools/brain_points.c</code></td><td><code>tests/test_brain3d.c</code></td></tr>
@@ -663,7 +663,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 <tr><td>3D 싸움의 규칙, 초파리의 몸, 맵 뽑기</td><td><code>boss/boss.c</code>(<code>boss_arena_pick</code>), <code>boss/body.c</code></td><td><code>tests/test_boss.c</code>, <code>tests/test_body.c</code></td></tr>
 <tr><td>막타 +30</td><td><code>boss/boss.c</code>의 <code>boss_last_bonus</code>, 더하는 곳은 <code>core/server.c</code>의 <code>finish_boss</code></td><td><code>tests/test_boss.c</code></td></tr>
 <tr><td>살금살금 (<kbd>Shift</kbd>를 누른 채 이동)</td><td><code>boss/sneak_want.h</code></td><td><code>tests/test_sneak_want.c</code></td></tr>
-<tr><td>맵 셋의 그림</td><td><code>boss/boss_arena_look.inc</code>, <code>boss/boss_view_hd.c</code></td><td></td></tr>
+<tr><td>맵 셋의 그림</td><td><code>boss/boss_view_hd.c</code>의 맵 셋 부분</td><td></td></tr>
 <tr><td>병렬 훈련</td><td><code>tools/bossbot.c</code>의 <code>train</code></td><td></td></tr>
 <tr><td rowspan="2" width="96"><b>일시 정지</b></td><td>혼자인지, 진행 중인지 따지고 마감을 없애고 다시 잇기</td><td><code>core/server.c</code>의 <code>pause_allowed</code>, <code>pause_start</code>, <code>pause_resume</code></td><td><code>tests/scn_pause.c</code></td></tr>
 <tr><td>ESC 키 가려내기 (0x1b 뒤 40ms 동안 바이트가 없을 때만)</td><td><code>ui/input.c</code>의 <code>input_esc_alone</code></td><td><code>tests/test_input.c</code></td></tr>
@@ -1694,7 +1694,7 @@ cd 2026_sysprog && git pull && make release
 **그 밖에 참고한 것**
 
 - **에어팟 통신 규격** 공개 분석 문서의 사실만 참고, 코드는 가져오지 않음: LibrePods의 "AAP Definitions" 문서(<https://github.com/librepods-org/librepods>), MousePods의 문서(<https://github.com/starman-tech/mousepods>) (출처는 `ui/airpods.c`의 맨 위)
-- **경북대 교표와 KNU 워드마크** 학교 UI 안내(en.knu.ac.kr의 Symbols)에 실린 모양과 비율을 식으로 옮겨 3D 싸움의 맵에 그림 (`boss/boss_arena_look.inc`)
+- **경북대 교표와 KNU 워드마크** 학교 UI 안내(en.knu.ac.kr의 Symbols)에 실린 모양과 비율을 식으로 옮겨 3D 싸움의 맵에 그림 (`boss/boss_view_hd.c`의 맵 셋 부분)
 
 <p align="right"><a href="#top">↑ 맨 위로</a></p>
 
