@@ -21,6 +21,7 @@
  * Sixel로 보내는 양: 바탕(하늘과 원)은 그림 크기가 바뀔 때만 그리고, 장마다 바뀌는 곳은 미리보기 칸, 말풍선의 한 줄, 시프봇의
  * 얼굴, 깜빡이는 자판, 내 칸 밑의 준비 안내 한 줄뿐이다(sixel.c는 바뀐 가로 구간만 보낸다). */
 #include "ui/arcade.h"
+#include "core/chance.h"
 #include "ui/fx_big.h"
 #include "ui/guide.h"
 #include "ui/preview.h"
@@ -580,6 +581,31 @@ static void ready_badge(px_t *p, int cx, int cy)
     for (int r = 0; r < 6; r++) for (int i = 0; i < 7; i++) if (CK[r][i] == '#') px_dot(p, cx - 3 + i, cy - 3 + r, PAPER);
 }
 
+/* 꼴찌 역전 찬스(core/chance.h): 그 사람 이름 밑에 "역전 찬스!"가 천천히(1.2초에 한 번) 한 칸 오르내린다. 판 없이 윤곽선 글자 */
+static void chance_tag(px_t *p, int cx, double t)
+{
+    const char *s = "역전 찬스!";
+    float w = tx_w(6.5f, s), x = (float)cx - w * 0.5f;
+    if (x < (float)LINE_X0 - 2.0f) x = (float)LINE_X0 - 2.0f;
+    if (x + w > (float)(PX_GW - 2)) x = (float)(PX_GW - 2) - w;
+    int bob = (int)lround(sin(t * 2.0 * PI_D / 1.2) * 0.8);
+    tx_ink_t k = { ACC, INK, 1, 1, 1 };
+    tx(p, x, (float)(GROUND + 10 + bob), 6.5f, s, &k);
+}
+
+/* 카운트다운의 내 칸 아래쪽: 누가 찬스를 받았는지와 이기면 몇 점인지 두 줄 */
+static void chance_count(px_t *p, const art_card_t *c)
+{
+    int s = c->chance - 1;
+    if (s < 0 || s >= 3 || c->seat[s].state == ART_SEAT_EMPTY) return;
+    char nm[48], line[96];
+    tx_fit(TS_S, c->seat[s].name ? c->seat[s].name : "", 40.0f, nm, sizeof nm);
+    snprintf(line, sizeof line, "%s · 이기면 +%d", nm, BONUS_CHANCE);
+    tx_ink_t hk = { ACC, INK, 1, 1, 1 }, lk = { PAPER, INK, 1, 1, 1 };
+    tx_c(p, (float)(MX + PANE_W / 2), (float)(PY + PANE_H - 24), 9.0f, "역전 찬스!", &hk);
+    tx_c(p, (float)(MX + PANE_W / 2), (float)(PY + PANE_H - 13), TS_S, line, &lk);
+}
+
 /* 땅 위의 참가자들과 초파리. exit_t가 0 이상이면 카운트다운의 처음: 차례로 깡충 뛰어 아래로 빠진다 */
 static void lineup(px_t *p, const art_card_t *c, double t, int dx, double exit_t)
 {
@@ -619,6 +645,7 @@ static void lineup(px_t *p, const art_card_t *c, double t, int dx, double exit_t
         tx_fit(TS_S, st->name ? st->name : "", (float)(slot - 2), nm, sizeof nm);
         tx_ink_t nk = { st->me ? ACC : (out ? lighten(SKY, 0.7f) : PAPER), INK, 1, 1, 1 };
         tx_c(p, (float)cx, (float)GROUND + 3.0f, TS_S, nm, &nk);
+        if (c->chance == s + 1) chance_tag(p, cx, t);
         if (ready) { if (!jump) ready_badge(p, cx, GROUND - 2 - ph - 8); }    /* 깡충 뛰고 내려앉으면 체크(말풍선과 겹치지 않게 제자리에) */
         else if (out) { tx_ink_t ok = { lighten(SKY, 0.8f), INK, 1, 1, 1 }; tx_c(p, (float)cx, (float)top - 9.0f, TS_S, "관전", &ok); }
         else if (st->me) {                               /* 내가 아직: SPACE 자판이 깜빡인다 */
@@ -796,6 +823,7 @@ void art_count(image_t *im, const art_card_t *c, const art_play_t *play, double 
                          .exit_t = t, .still = 1, .dim = 1 };
         draw_card(im, c, &o);
         px_num_big(p, MX + PANE_W / 2, PY + PANE_H / 2 - 13 * scale / 2 - 2, d, scale, &dk);
+        chance_count(p, c);
         return;
     }
     /* 진행 화면의 나머지가 들어온다. 다 들어오기 전에는 진행 화면의 시프봇 자리를 비워 두고 뛰어오는 시프봇을 그린다 */
@@ -832,4 +860,5 @@ void art_count(image_t *im, const art_card_t *c, const art_play_t *play, double 
     if (!m.landed) px_sprite(p, "sipbot_face", 1, (int)lroundf(m.sx), (int)lroundf(m.sy), INK, INK, NULL, NULL);
     /* 내 칸은 카드의 것(어둡게 한 첫 장면)을 그대로 두고 숫자 */
     px_num_big(p, MX + PANE_W / 2, PY + PANE_H / 2 - 13 * scale / 2 - 2, d, scale, &dk);
+    chance_count(p, c);
 }

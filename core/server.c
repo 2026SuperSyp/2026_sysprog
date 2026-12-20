@@ -43,6 +43,7 @@
 #include "brain/brain_host.h"
 #include "core/awards.h"
 #include "core/brain_sup.h"
+#include "core/chance.h"
 #include "core/combo.h"
 #include "core/late.h"
 #include "core/frame.h"
@@ -1127,6 +1128,31 @@ static const char *round_stage(void)
     return opt.order[(round_no + void_count) % opt.n_order];
 }
 
+/* 꼴찌 역전 찬스(core/chance.h): 라운드를 시작할 때 누적 점수로 고른다. 클라이언트는 이 라운드의 규칙 카드가 뜰 때 받은
+ * 단계 메시지(앉은 자리 = 자리에 있고 접속해 있다, 칸, 누적 점수)로 같은 사람을 고른다 */
+static int chance_s = -1;
+static void chance_choose(void)
+{
+    int in[PROTO_SEATS], tot[PROTO_SEATS];
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        in[s] = seats[s].used && seats[s].connected && seats[s].pane >= 0;
+        tot[s] = seats[s].total;
+    }
+    chance_s = chance_pick(PROTO_SEATS, in, tot, round_no + 1 == opt.n_rounds);
+    if (chance_s >= 0) fprintf(stderr, "서버: 역전 찬스 %s 님 (누적 %d)\n", seats[chance_s].name, seats[chance_s].total);
+}
+
+/* 판정 때 찬스를 받은 사람이 이겼으면 누적 점수에 더한다. 그 판의 점수와 승패는 그대로다 */
+static void chance_award(int s)
+{
+    int b = seats[s].connected ? chance_bonus(s, chance_s, seats[s].passed) : 0;
+    if (b <= 0) return;
+    seats[s].bonus += b;
+    seats[s].bonus_flags |= BONUS_F_CHANCE;
+    seats[s].total += b;
+    fprintf(stderr, "서버: %s 님 역전 찬스 +%d, 누적 %d\n", seats[s].name, b, seats[s].total);
+}
+
 static void start_round(void)
 {
     int n = 0;
@@ -1136,6 +1162,7 @@ static void start_round(void)
         seats[s].pane = present(s) ? n++ : -1;
     }
     if (n == 0) { finish_game(); return; }
+    chance_choose();
     ot.on = 0;
     if (stage_spawn(round_stage(), game_seed + (uint32_t)round_no * 7919u + (uint32_t)void_count, n) != 0) {
         stage_failed("뜨지 않았습니다");
@@ -1252,6 +1279,7 @@ static void enter_verdict(void)
         if (!chase_on && seats[s].connected) seats[s].total += seats[s].score;
         if (!chase_on) {
             award_bonus(s);
+            chance_award(s);
             award_snap(&seats[s].aw, before, seats[s].total);
             award_note_round(&seats[s].aw, seats[s].connected, seats[s].combo.max_combo, seats[s].passed,
                              seats[s].score, rd.fly);

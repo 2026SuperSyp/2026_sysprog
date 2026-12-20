@@ -459,7 +459,8 @@ static void draw_smoke(void)
                 for (int who = -1; who < 2; who++) {                /* -1 관전자, 0 첫 자리, 1 둘째 자리 */
                     art_card_t c = { .title = titles[ti], .rule = "+ 차례대로 [노 젓기]\n- 초파리에 닿으면 물림\n! [멀리] 갈수록 고득점",
                                      .controls = "A D 젓기 W 물튀김 F 열매", .verb = "저어!", .round = 2, .n_rounds = 4,
-                                     .phase2 = who == 1 && people == 3, .overtime = ti == 0 && people == 2 };
+                                     .phase2 = who == 1 && people == 3, .overtime = ti == 0 && people == 2,
+                                     .chance = (people + ti + who + 1) % 4 };     /* 역전 찬스: 없음, 첫째~셋째 자리(빈 자리도) */
                     static const char *const names[3] = { "ABCDEFGHIJKLMNOP", "가나다라마바사아자", "지우" };
                     for (int s = 0; s < 3; s++) {
                         c.seat[s].name = names[s];

@@ -121,6 +121,8 @@ typedef struct {
     art_card_seat_t seat[3];
     uint64_t keys_down;              /* 지금 눌려 있는 키(keycap_bit의 비트). 그 자판이 눌린 모양이 된다 */
     int auto_secs;                   /* 누르지 않은 사람이 있어도 저절로 시작할 때까지 남은 초. 모르면 0(적지 않는다) */
+    int chance;                      /* 꼴찌 역전 찬스(core/chance.h)를 받은 자리 + 1. 0이면 없다. 카드에는 판 수 밑에 한 줄과
+                                        그 사람 이름 밑에 "역전 찬스!", 카운트다운에는 내 칸 아래쪽에 한 줄 */
 } art_card_t;
 int art_card(image_t *im, const art_card_t *c, double t);
 /* 넘김: 규칙 카드를 그린 im 위에 앞 화면 from(같은 크기)을 아래로 떨어뜨려 얹는다. t가 ART_CARD_DROP 이상이면 아무것도

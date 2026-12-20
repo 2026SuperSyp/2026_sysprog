@@ -42,6 +42,7 @@
  * 터미널은 마우스를 가둘 수 없어서 화면 끝에서 더 못 움직이므로, 마우스가 화면 양 끝에 있는 동안은 계속 돈다. */
 #include "core/awards.h"
 #include "core/bot_boat.h"
+#include "core/chance.h"
 #include "core/combo.h"
 #include "core/frame.h"
 #include "core/msg.h"
@@ -2042,6 +2043,28 @@ static void draw_lobby_hd(void)
  * 게임이 시작하므로(서버의 start_card) 자리마다 눌렀는지 보여 준다. 이 단계에서 ready[]는 "다 읽었다"이다. 자리에 있지만
  * 뛰지 않는 사람(기회가 없어 보스전을 관전하는 사람)은 관전으로 둔다. counting이면 카운트다운이다(뛰는 사람은 모두 준비했다).
  * S.mu를 잡은 채로 부른다 */
+/* 꼴찌 역전 찬스(core/chance.h)를 받은 자리. 서버와 같은 규칙으로, 이 라운드의 규칙 카드가 뜰 때 받은 단계 메시지(앉은 자리,
+ * 칸, 누적 점수)로 한 번 골라 두고 그 라운드의 카드, 카운트다운, 진행 동안 돌려준다. 없으면 -1. S.mu를 잡은 채로 부른다 */
+static int chance_now(void)
+{
+    static int64_t card_at = -1;
+    static int seat = -1, round = -1;
+    const phase_msg_t *ph = &S.ph;
+    if (!S.have_phase || (ph->flags & PHASE_F_CHASE)) return -1;
+    if (ph->phase == PH_CARD && card_at != S.phase_at) {
+        int in[PROTO_SEATS], tot[PROTO_SEATS];
+        for (int s = 0; s < PROTO_SEATS; s++) {
+            in[s] = ph->seated[s] && ph->pane_of[s] >= 0;
+            tot[s] = ph->total[s];
+        }
+        seat = chance_pick(PROTO_SEATS, in, tot, ph->round == ph->n_rounds);
+        card_at = S.phase_at;
+        round = ph->round;
+    }
+    if (ph->phase != PH_CARD && ph->phase != PH_READY && ph->phase != PH_PLAY) return -1;
+    return ph->round == round ? seat : -1;
+}
+
 static void card_fill(art_card_t *c, int counting)
 {
     const phase_msg_t *ph = &S.ph;
@@ -2052,7 +2075,7 @@ static void card_fill(art_card_t *c, int counting)
     *c = (art_card_t){
         .title = ph->title, .rule = ph->rule, .controls = ph->controls, .verb = ph->verb,
         .round = ph->round, .n_rounds = ph->n_rounds, .phase2 = (ph->flags & PHASE_F_CHASE) != 0, .keys_down = press.down,
-        .overtime = counting && S.overtime,
+        .overtime = counting && S.overtime, .chance = chance_now() + 1,
     };
     if (!counting) {                                     /* 누르지 않은 사람이 있어도 저절로 시작할 때까지 남은 초(ui/guide.c가 적는다) */
         int64_t left = (int64_t)S.phase_len - (now - S.phase_at);
@@ -2209,6 +2232,12 @@ static void draw_result_hd(void)
     uint32_t key = S.bg_block == (round - 1) / ART_RESULT_BGS ? S.bg_key
                                                               : bg_key_of(ph, 0) ^ (uint32_t)ph->n_rounds * 0x9e3779b9u;
     art_result(hd_img, &rr, art_result_bg(key, round), shown_round, ph->n_rounds);
+    for (int s = 0; s < PROTO_SEATS; s++)                /* 꼴찌 역전 찬스를 받고 이긴 사람(core/chance.h). 모두에게 보인다 */
+        if (ph->bonus_flags[s] & BONUS_F_CHANCE) {
+            char nm[PROTO_NAME_LEN + 1];
+            snprintf(nm, sizeof nm, "%.*s", PROTO_NAME_LEN, ph->name[s]);
+            fx_end_chance(hd_img, te, nm);
+        }
     fx_end_open(hd_img, te, shown_round, ph->n_rounds);
 }
 
