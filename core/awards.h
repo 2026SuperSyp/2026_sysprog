@@ -22,7 +22,7 @@
 #define AWARD_KINDS      3
 #define AWARD_SEATS      8       /* 기록을 받는 자리의 최대 수(서버는 PROTO_SEATS개를 쓴다) */
 #define AWARD_INTRO_MS   600     /* 공개 화면의 머리("BONUS") */
-#define AWARD_EACH_MS    1600    /* 상 하나: 이름이 들어오고 뜸을 들인 뒤 수상자를 보여 준다 */
+#define AWARD_EACH_MS    2200    /* 상 하나: 이름이 들어오고 조명이 후보들 위를 오가며 느려진 뒤 수상자를 보여 준다 */
 
 /* 상의 종류. 공개하는 차례이기도 하다 */
 enum { AWARD_CLOSE = 1, AWARD_COMBO, AWARD_LAST };

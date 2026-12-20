@@ -502,12 +502,22 @@ void snd_cue_verdict(const round_result_t *r)
 void snd_cue_award(const award_view_t *v, double t)
 {
     static double last_t = 1e9;
-    static int fired = -1;
+    static int fired = -1, hopped = -1;
     if (!snd_on() || !v) return;
     award_spot_t o;
     award_show_spot(v, t, &o);
-    if (t < last_t) fired = o.cur >= 0 && o.k > AWARD_SHOW_REVEAL + 2 ? o.cur : -1;   /* 새 공개. 도중에 봤으면 지난 것은 내지 않는다 */
+    int hop_key = o.cur >= 0 && o.hop >= 0 ? o.cur * AWARD_SPOT_N + o.hop : -1;
+    if (t < last_t) {                                /* 새 공개. 도중에 봤으면 지난 것은 내지 않는다 */
+        fired = o.cur >= 0 && o.k > AWARD_SHOW_REVEAL + 2 ? o.cur : -1;
+        hopped = o.cur >= 0 && o.hop >= 0 && o.k > AWARD_SPOT_AT[o.hop] + 2 ? hop_key : -1;
+    }
     last_t = t;
+    /* 오가는 조명이 자리에 닿을 때마다 톡, 한 걸음씩 높게(받는 사람에 닿는 마지막은 아래의 짠). 조명 쪽에서 들린다 */
+    if (hop_key >= 0 && hop_key != hopped && o.rows > 1 && o.hop < AWARD_SPOT_N - 1) {
+        float pan = o.beam >= 0.0f ? (o.beam / (float)SCREEN_W * 2.0f - 1.0f) * 0.5f : 0.0f;
+        cue(SND_MENU, pan, 0.75f, snd_cue_run_step(o.hop + 1), 0);
+        hopped = hop_key;
+    }
     if (o.cur >= 0 && o.cur != fired && o.k >= AWARD_SHOW_REVEAL) {
         snd_play(SND_AWARD, 0.0f, 0.9f);
         fired = o.cur;

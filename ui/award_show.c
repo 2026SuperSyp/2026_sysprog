@@ -81,10 +81,48 @@ static void stat_text(char *out, size_t cap, const award_t *a, int joint)
     snprintf(out, cap, "%s%s", joint ? "공동 수상, " : "", s);
 }
 
+/* 머무는 틱: 4, 6, 9(느려진다), 버금 후보 6, 그다음 받는 사람(공개). 자리를 옮기는 틱은 한 틱(가운데에 한 장) */
+const int AWARD_SPOT_AT[AWARD_SPOT_N] = { 4, 8, 14, 23, AWARD_SHOW_REVEAL };
+
+int award_show_path(int rows, int winner, int col[AWARD_SPOT_N])
+{
+    if (rows <= 1 || winner < 0 || winner >= rows) {
+        for (int i = 0; i < AWARD_SPOT_N; i++) col[i] = winner;
+        return 1;
+    }
+    int d = winner + 1 < rows ? 1 : -1, q = winner;      /* 받는 사람에서 거꾸로 걷는다: 첫걸음이 버금 후보 */
+    col[AWARD_SPOT_N - 1] = winner;
+    for (int i = AWARD_SPOT_N - 2; i >= 0; i--) {
+        if (q + d < 0 || q + d >= rows) d = -d;           /* 끝에서 되돌아온다 */
+        q += d;
+        col[i] = q;
+    }
+    return AWARD_SPOT_N;
+}
+
+/* 지금 상의 조명: 받는 사람(여럿이면 첫 사람)으로 가는 길 위의 자리 */
+static void spot_path(award_spot_t *o)
+{
+    int win = -1;
+    for (int i = 0; i < o->rows; i++) if ((o->winners >> i) & 1) { win = i; break; }
+    if (win < 0 || o->k < AWARD_SPOT_AT[0]) return;
+    int col[AWARD_SPOT_N], m = award_show_path(o->rows, win, col), j = 0;
+    while (j + 1 < AWARD_SPOT_N && o->k >= AWARD_SPOT_AT[j + 1]) j++;
+    o->hop = j;
+    o->at = col[j];
+    o->beam = (float)o->col_x[col[j]];
+    if (m > 1 && j + 1 < AWARD_SPOT_N && o->k == AWARD_SPOT_AT[j + 1] - 1) {   /* 옮기는 틱: 두 자리의 가운데 */
+        o->beam = 0.5f * (float)(o->col_x[col[j]] + o->col_x[col[j + 1]]);
+        o->at = -1;
+    }
+}
+
 void award_show_spot(const award_view_t *v, double t, award_spot_t *o)
 {
     memset(o, 0, sizeof *o);
     o->cur = -1;
+    o->beam = -1.0f;
+    o->at = o->hop = -1;
     if (!v) return;
     int tick = t > 0.0 ? (int)(t / TICK_S + 1e-6) : 0;
     int intro = AWARD_INTRO_MS / 50, each = AWARD_EACH_MS / 50;
@@ -109,6 +147,7 @@ void award_show_spot(const award_view_t *v, double t, award_spot_t *o)
     o->plus_x = x0 + w + 6;
     if (o->plus_x + o->plus_w > SCREEN_W) o->plus_x = SCREEN_W - o->plus_w;
     o->plus_y = NAME_Y + (compose_big_h(nm, 2) - o->plus_h) / 2;
+    spot_path(o);
 }
 
 void award_show(canvas_t *full, const award_view_t *v, double t)
@@ -172,6 +211,9 @@ void award_show(canvas_t *full, const award_view_t *v, double t)
 
     /* 아래 띠: 참가자마다 이름과 누적 점수. 상이 공개되면 받은 사람의 점수가 올라간다 */
     if (rows == 0) return;
+    award_spot_t sp;                                 /* 오가는 조명 밑의 이름은 노랗게(글자 칸 화면에서도 보인다) */
+    award_show_spot(v, t, &sp);
+    int lit = sp.cur >= 0 && sp.k < AWARD_SHOW_REVEAL ? sp.at : -1;
     ui_line(full, 4, LINE_Y, SCREEN_W - 5, LINE_Y, C_GRAY1);
     int col_w = SCREEN_W / rows;
     for (int i = 0; i < rows; i++) {
@@ -185,7 +227,7 @@ void award_show(canvas_t *full, const award_view_t *v, double t)
             if (j == cur) fresh = 1;
         }
         fit(buf, sizeof buf, v->name[i], col_w - 4);
-        center_row(full, cx, ROW_NAME_Y, buf, i == v->me ? C_WHITE : C_GRAY3);
+        center_row(full, cx, ROW_NAME_Y, buf, i == lit ? C_YELLOW : (i == v->me ? C_WHITE : C_GRAY3));
         snprintf(buf, sizeof buf, "%d", sum);
         int sc = compose_big_w(buf, 2) <= col_w - 2 ? 2 : 1;
         compose_big_text(full, cx - compose_big_w(buf, sc) / 2, ROW_SUM_Y + (sc == 2 ? 0 : 6), buf,

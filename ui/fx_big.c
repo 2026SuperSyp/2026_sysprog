@@ -748,22 +748,24 @@ void art_award_fx(image_t *im, const award_view_t *v, double t, int cs, int ox, 
     int colw = GX(SCREEN_W / a.rows) - GX(0), bw = colw * 7 / 10, nw = 0, wi[AWARD_SEATS];
     for (int i = 0; i < a.rows; i++) if ((a.winners >> i) & 1) wi[nw++] = i;
     if (nw == 0) return;
+    /* 조명: 공개 전에는 하나가 후보들 위를 한 칸씩 오가며 느려지고(award_show_path, 버금 후보에서 멈췄다가) 공개 틱에
+     * 받는 사람에 닿는다. 공동 수상이면 공개 틱에 받는 사람마다 하나씩 */
     float bx[AWARD_SEATS];
-    for (int j = 0; j < nw; j++) {                       /* 조명의 처음 자리: 받는 사람에게서 먼 끝(다른 이름들을 지나온다) */
-        float to = (float)GX(a.col_x[wi[j]]), from;
-        if (nw == 1) from = wi[j] * 2 + 1 >= a.rows ? (float)(GX(0) + colw / 4) : (float)(GX(SCREEN_W) - colw / 4);
-        else from = j % 2 ? (float)(GX(SCREEN_W) - colw / 4) : (float)(GX(0) + colw / 4);
-        bx[j] = fxb_award_beam(k, from, to);
+    int nl = nw;
+    for (int j = 0; j < nw; j++) bx[j] = (float)GX(a.col_x[wi[j]]);
+    if (b < 0 && a.beam >= 0.0f) {
+        bx[0] = ((float)ox + a.beam * (float)cs - (float)p->ox) / (float)p->s;
+        nl = 1;
     }
     /* 아래 띠를 어둡게 하고 조명 안만 밝게 둔다(공개 뒤에도 받은 사람만 밝다) */
     for (int x = GX(0) - 2; x < GX(SCREEN_W) + 2; x++) {
         float d = 1e9f;
-        for (int j = 0; j < nw; j++) d = fminf(d, fabsf((float)x + 0.5f - bx[j]));
+        for (int j = 0; j < nl; j++) d = fminf(d, fabsf((float)x + 0.5f - bx[j]));
         float half = (float)bw * 0.5f, al = d < half ? 0.0f : (d < half + 4.0f ? (d - half) / 4.0f : 1.0f);
         if (al > 0.0f) px_blend(p, x, band0, 1, band1 - band0, SHADE, 0.5f * al);
     }
     const rgb_t beam = { 0xff, 0xe2, 0x8c };
-    for (int j = 0; j < nw; j++) {
+    for (int j = 0; j < nl; j++) {
         fxb_beam(p, (int)bx[j], bw, y0, band1, beam, b < 0 ? 0.24f : 0.34f);
         for (int r = -2; r <= 2; r++)
             px_blend(p, (int)bx[j] - bw / 2 - 4 + abs(r) * 3, band1 - 4 + r, bw + 8 - abs(r) * 6, 1, beam, 0.4f);
