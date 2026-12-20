@@ -1601,6 +1601,7 @@ static void sound_cues(void)
     snd_cue_stage(ph->title, (ph->flags & PHASE_F_CHASE) != 0);   /* 이번 스테이지의 소리 묶음 */
     snd_cue_watching(me < 0 || ((ph->phase == PH_PLAY || ph->phase == PH_BOSS) && ph->pane_of[me] < 0));   /* 관전 중이면 작게 */
     snd_cue_fly_pan(atomic_load(&hd_play_art) ? 0.16f : -0.6f);   /* 초파리 칸의 자리(ui/play_hd.c, ui/compose.c) */
+    snd_cue_ambience(ph->phase, S.frame_fast);                   /* 보트 탈출의 강물 소리 */
     snd_cue_seats(ph);                                           /* 로비: 들어옴, 다른 사람의 준비 */
     if (gate_on()) snd_cue_gate(S.phase_at, S.gate == 2 || (me >= 0 && ph->pane_of[me] < 0));
     if (ph->phase == PH_CARD && !gate_on()) {

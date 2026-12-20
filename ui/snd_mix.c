@@ -158,7 +158,8 @@ static const snd_note_t K_AWARD[] = { PING(0, 380, SQ25, C6, C6, 0.22f, .ratio2 
                                       HISS(0, 260, PERC, 1, 6000.0f, 6000.0f, 0.35f), PING(0, 380, TRI, C5, C5, 0.35f),
                                       BELL(60, 420, C7, 3.0f, 1.5f, 0.18f, .echo_n = 1, .echo_ms = 120) };
 /* 북: 걸러 낸 잡음과 뚝 떨어지는 낮은 사인파 */
-static const snd_note_t K_DRUM[]  = { THUD(0, 140, PERC, 1, 1200.0f, 400.0f, 0.60f), PING(0, 160, SINE, 150.0f, 55.0f, 0.80f) };
+/* 1등 발표의 큰북: 북채 그림이 닿는 틱의 낮은 강세. 두구두구가 촘촘할 때 꼬리가 쌓여 뭉개지지 않게 짧게(90ms) */
+static const snd_note_t K_DRUM[]  = { THUD(0, 80, PERC, 1, 1200.0f, 400.0f, 0.60f), PING(0, 90, SINE, 150.0f, 60.0f, 0.80f) };
 /* 쾅: 낮은 울림, 심벌(높은 잡음이 길게), 몸통(낮은 잡음), 금속성 울림 */
 static const snd_note_t K_CRASH[] = { PING(0, 600, SINE, 90.0f, 40.0f, 0.90f), N(0, 1200, NOISE, PERC, 2, 1, 5000.0f, 5000.0f, 0.60f),
                                       THUD(0, 300, PERC, 1, 800.0f, 200.0f, 0.50f), BELL(0, 900, 523.0f, 1.41f, 3.0f, 0.15f) };
@@ -183,6 +184,12 @@ static const snd_note_t K_READY[] = { PING(0, 80, SQ25, C6, C6, 0.30f, .ratio2 =
 /* 결과 두구두구: 스네어 한 타(걸러 낸 잡음 + 짧은 몸통). 부르는 쪽이 점점 촘촘하고 크게, 한 타마다 조금씩 높게 친다 */
 static const snd_note_t K_ROLL[] = { HISS(0, 45, PERC, 0, 2500.0f, 1800.0f, 0.55f, V0), HISS(0, 40, PERC, 0, 3000.0f, 2000.0f, 0.55f, V1),
                                      PING(0, 40, TRI, 210.0f, 150.0f, 0.45f, .fixed = 1), THUD(0, 30, PERC, 0, 900.0f, 500.0f, 0.30f) };
+
+/* 1등 발표의 두구두구 한 타: 스네어. "두"(V0)는 몸통이 낮고 둥글게, "구"(V1)는 높고 밝게. 부르는 쪽이 번갈아 내며
+ * 점점 촘촘하고 크고 높게 친다 */
+static const snd_note_t K_CHAMP_ROLL[] = { HISS(0, 50, PERC, 0, 2200.0f, 1600.0f, 0.45f, V0), PING(0, 50, TRI, 180.0f, 130.0f, 0.50f, V0),
+                                           THUD(0, 40, PERC, 0, 700.0f, 400.0f, 0.30f, V0),
+                                           HISS(0, 40, PERC, 0, 3600.0f, 2600.0f, 0.55f, V1), PING(0, 40, TRI, 250.0f, 190.0f, 0.40f, V1) };
 
 /* 도장: 쿵 하고 찍히고 그 도장의 성격대로 */
 /* 판정 도장은 연속 판정마다 부르는 쪽이 음계를 한 단계씩 올리고(쿵은 그대로), 세 모양을 번갈아 낸다. 매번 나는 것은 짧고,
@@ -455,6 +462,7 @@ static const struct {
     KIND(SND_JOIN, "로비: 들어옴", K_JOIN, COMMON, UI, 1, 0.0f),
     KIND(SND_READY, "다른 사람 준비", K_READY, COMMON, UI, 1, 0.0f),
     KIND(SND_ROLL, "결과 두구두구", K_ROLL, COMMON, EVT, 2, 0.03f),
+    KIND(SND_CHAMP_ROLL, "1등 발표 두구두구", K_CHAMP_ROLL, COMMON, EVT, 2, 0.02f),
     KIND(SND_STAMP_GOOD, "도장: 좋아", K_STAMP_GOOD, COMMON, EVT, 3, 0.01f),
     KIND(SND_STAMP_PERFECT, "도장: PERFECT", K_STAMP_PERFECT, COMMON, EVT, 3, 0.01f),
     KIND(SND_STAMP_CLOSE, "도장: 아슬, 접전", K_STAMP_CLOSE, COMMON, EVT, 2, 0.02f),
@@ -763,6 +771,71 @@ int snd_mix_batch(snd_mix_t *m, snd_req_t *q, int n)
     return started;
 }
 
+/* ---- 강물 ----
+ * 녹음 없이 이어서 만든다(되풀이하는 조각이 없어 이음매가 없다). 왼쪽과 오른쪽에 서로 다른 잡음을 400Hz 아래를 덜어 내고
+ * 1.2~2.8kHz 사이를 천천히 오가는 두 겹 거르개로 걸러(분홍빛 쉬익), 크기를 0.6~1.0배로 천천히 흔들어 지지직처럼 들리지
+ * 않게 한다. 0.12~0.7초마다 300~900Hz에서 위로 미끄러지는 짧은 꼴깍을 아무 데서나(좌우) 작게 낸다. 표본마다 곱셈 몇 번 */
+void snd_mix_river(snd_mix_t *m, int on)
+{
+    m->rv_target = on ? 1.0f : 0.0f;
+    if (!m->rv_seedl) { m->rv_seedl = 0x1234567u; m->rv_seedr = 0x89abcdefu; m->rv_seed = 0x5bd1e995u; m->rv_amp = m->rv_amp_to = 0.8f;
+                        m->rv_cut = m->rv_cut_to = 2000.0f; m->rv_bwait = SND_RATE / 4; }
+}
+
+static float rv_white(uint32_t *s)
+{
+    uint32_t x = *s;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    *s = x;
+    return (float)((int32_t)x) / 2147483648.0f;
+}
+
+static void river_sample(snd_mix_t *m, float *L, float *R)
+{
+    const float k = 1.0f / (0.3f * SND_RATE);                  /* 0.3초에 걸쳐 켜지고 꺼진다 */
+    if (m->rv_gain < m->rv_target) m->rv_gain = fminf(m->rv_target, m->rv_gain + k);
+    else if (m->rv_gain > m->rv_target) m->rv_gain = fmaxf(m->rv_target, m->rv_gain - k);
+    if (m->rv_gain <= 0.0f) return;
+    if (--m->rv_ctl <= 0) {                                    /* 0.2~0.6초마다 흔들림의 목표를 새로 */
+        m->rv_ctl = SND_RATE / 5 + (int)(rnd_unit(&m->rv_seed) * SND_RATE * 0.4f);
+        m->rv_amp_to = 0.6f + 0.4f * rnd_unit(&m->rv_seed);
+        m->rv_cut_to = 1200.0f + 1600.0f * rnd_unit(&m->rv_seed);
+    }
+    m->rv_amp += (m->rv_amp_to - m->rv_amp) * 0.00005f;
+    m->rv_cut += (m->rv_cut_to - m->rv_cut) * 0.00005f;
+    float hp = 0.055f, lp = 1.0f - expf(-6.2831853f * m->rv_cut / SND_RATE);   /* 400Hz, 거르는 주파수 */
+    float wl = rv_white(&m->rv_seedl), wr = rv_white(&m->rv_seedr);
+    m->rv_hl += hp * (wl - m->rv_hl);
+    m->rv_hr += hp * (wr - m->rv_hr);
+    m->rv_l1 += lp * ((wl - m->rv_hl) - m->rv_l1);
+    m->rv_r1 += lp * ((wr - m->rv_hr) - m->rv_r1);
+    m->rv_l2 += lp * (m->rv_l1 - m->rv_l2);
+    m->rv_r2 += lp * (m->rv_r1 - m->rv_r2);
+    float g = m->rv_gain * m->rv_amp * SND_RIVER_LEVEL * 2.2f;
+    float l = m->rv_l2 * g, r = m->rv_r2 * g;
+    if (m->rv_blen > 0) {                                      /* 꼴깍: 위로 미끄러지는 사인파, 반쪽 사인 모양의 크기 */
+        float e = sinf(3.1415927f * (float)m->rv_bi / (float)m->rv_blen);
+        float s = sinf((float)(6.283185307179586 * m->rv_bph)) * e * m->rv_bamp * m->rv_gain * SND_RIVER_LEVEL;
+        m->rv_bph += m->rv_bf / SND_RATE;
+        m->rv_bph -= floor(m->rv_bph);
+        m->rv_bf *= m->rv_bfm;
+        l += s * m->rv_bl;
+        r += s * m->rv_br;
+        if (++m->rv_bi >= m->rv_blen) m->rv_blen = 0;
+    } else if (--m->rv_bwait <= 0) {
+        m->rv_bwait = (int)((0.12f + 0.58f * rnd_unit(&m->rv_seed)) * SND_RATE);
+        m->rv_blen = (int)((0.04f + 0.08f * rnd_unit(&m->rv_seed)) * SND_RATE);
+        m->rv_bi = 0;
+        m->rv_bph = 0.0;
+        m->rv_bf = 300.0 + 600.0 * rnd_unit(&m->rv_seed);
+        m->rv_bfm = pow(1.4, 1.0 / m->rv_blen);
+        m->rv_bamp = 0.25f + 0.35f * rnd_unit(&m->rv_seed);
+        snd_pan_gains(2.0f * rnd_unit(&m->rv_seed) - 1.0f, &m->rv_bl, &m->rv_br);
+    }
+    *L += l;
+    *R += r;
+}
+
 void snd_mix_buzz(snd_mix_t *m, float pan, float gain, float pitch)
 {
     m->bz_pan = pan;
@@ -1013,6 +1086,7 @@ void snd_mix_render(snd_mix_t *m, int16_t *out, int frames)
             if (++v->i >= v->len) v->on = 0;
         }
         buzz_sample(m, &L, &R);
+        river_sample(m, &L, &R);
         /* 말하는 동안 효과음을 0.7배로(20ms에 걸쳐 내려가고 올라온다). 말은 그 위에 얹는다 */
         float target = m->vo_pcm && m->vo_wait == 0 ? 0.7f : 1.0f;
         m->duck += (target - m->duck) * (1.0f / (0.02f * SND_RATE));

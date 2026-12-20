@@ -77,6 +77,13 @@ int snd_pal_of(const char *title)
     return SND_PAL_NONE;
 }
 
+int snd_cue_river_on(int pal, int phase, int fast) { return pal == SND_PAL_BOAT && phase == PH_PLAY && !fast; }
+
+void snd_cue_ambience(int phase, int fast)
+{
+    if (snd_on()) snd_river(snd_cue_river_on(atomic_load(&g_pal), phase, fast));
+}
+
 void snd_cue_stage(const char *title, int chase) { atomic_store(&g_pal, chase ? SND_PAL_RUN : snd_pal_of(title)); }
 void snd_cue_watching(int on) { atomic_store(&g_watch, on != 0); }
 void snd_cue_fly_pan(float pan) { atomic_store(&g_fly_pan, (int)lrintf(pan * 100.0f)); }
@@ -547,21 +554,48 @@ void snd_cue_award(const award_view_t *v, double t)
 
 /* 1등 발표: tc는 장면의 시간(초). 틱 i(0.05초마다)의 북채, 쾅(FXB_CHAMP_HIT, 하얀 화면)과 "Winner!", 우승 팡파르를
  * 그 틱이 화면에 뜨는 순간에 들리게 앞서 넣는다 */
+/* 두구두구: 장면이 뜰 때부터 쾅(FXB_CHAMP_HIT) CHAMP_ROLL_GAP초 앞까지. 사이는 0.11초에서 0.03초로 매끈하게 줄어든다
+ * (틱의 50ms 칸에 매이지 않고 그 때에 늦춰 넣는다). 마지막 타(50ms)가 끝나고 쾅까지 숨 한 번(80ms 넘게)이 빈다.
+ * 장면의 시간만으로 정해지므로 누구에게나 같은 때에 난다 */
+#define CHAMP_ROLL_GAP 0.14
+static double champ_roll_end(void) { return FXB_CHAMP_HIT * 0.05 - CHAMP_ROLL_GAP; }
+
+double snd_cue_champ_roll_at(int i)
+{
+    if (i < 0) return -1.0;
+    double end = champ_roll_end(), t = 0.0;
+    for (int k = 0; k < i; k++) t += 0.11 - 0.08 * (t / end);
+    return t <= end ? t : -1.0;
+}
+
 void snd_cue_champ(double tc)
 {
     static double last = 1e9;
-    static int next = 0;
+    static int next = 0, roll = 0;
     if (!snd_on() || tc < 0.0 || fxb_champ_tick(tc) < 0) { last = 1e9; return; }
-    if (tc < last) next = (int)ceil(tc * 20.0 - 1e-6) < 0 ? 0 : (int)ceil(tc * 20.0 - 1e-6);   /* 새 발표. 지난 틱은 내지 않는다 */
+    if (tc < last) {                                 /* 새 발표. 지난 틱과 타는 내지 않는다(처음 장이 조금 늦어도 첫 타는 낸다) */
+        next = (int)ceil(tc * 20.0 - 0.06 * 20.0) < 0 ? 0 : (int)ceil(tc * 20.0 - 0.06 * 20.0);
+        for (roll = 0; snd_cue_champ_roll_at(roll) >= 0.0 && snd_cue_champ_roll_at(roll) < tc - 0.06; roll++) {}
+    }
     last = tc;
+    /* 두구두구: 점점 크게(0.3 -> 1.0) 높게(0 -> 7반음), 두와 구를 번갈아(소리의 두 변형) 좌우로 조금씩 */
+    for (double at; (at = snd_cue_champ_roll_at(roll)) >= 0.0; roll++) {
+        int d = snd_cue_due((at - tc) * 1000.0, SND_OUT_LAT_MS);
+        if (d < 0) break;
+        double f = at / champ_roll_end();
+        snd_play_at(SND_CHAMP_ROLL, roll % 2 ? 0.15f : -0.15f, (float)(0.3 + 0.7 * f), (int)(f * 7.0), 0, d);
+    }
     for (; next < FXB_CHAMP_TICKS; next++) {
         double dt = (next * 0.05 - tc) * 1000.0;
         int lead = next == FXB_CHAMP_HIT ? voice_lead(SND_V_CHAMP) : SND_OUT_LAT_MS;
         if (snd_cue_due(dt, lead) < 0) break;
         int d = dt > SND_OUT_LAT_MS ? (int)lrint(dt - SND_OUT_LAT_MS) : 0;   /* 목소리 때문에 일찍 넣었으면 그만큼 늦춘다 */
+        /* 큰북은 북채 그림이 닿는 틱의 낮은 강세만. 두구두구가 촘촘해질수록 작게. 두 손이 함께 치는 마지막 틱(쾅 두 틱 앞)은
+         * 쾅 앞의 숨을 메우므로 내지 않는다 */
         int h = fxb_drum_hit(next);                  /* 북채 그림과 같은 함수: 1 왼쪽, 2 오른쪽, 3 둘이 함께 */
-        if (h == 1 || h == 3) snd_play_at(SND_DRUM, -0.35f, h == 3 ? 1.0f : 0.8f, 0, 0, d);
-        if (h == 2 || h == 3) snd_play_at(SND_DRUM, 0.35f, h == 3 ? 1.0f : 0.8f, 0, 0, d);
+        float dg = (float)(0.6 * (1.0 - 0.6 * (next * 0.05 / champ_roll_end())));
+        if (h == 1 && next * 0.05 <= champ_roll_end()) snd_play_at(SND_DRUM, -0.35f, dg, 0, 0, d);
+        if (h == 2 && next * 0.05 <= champ_roll_end()) snd_play_at(SND_DRUM, 0.35f, dg, 0, 0, d);
         if (next == FXB_CHAMP_HIT) {                 /* 한 틱 하얀 화면: 쾅과 "Winner!" */
             snd_play_at(SND_CRASH, 0.0f, 1.0f, 0, 0, d);
             say(SND_V_CHAMP, 1.0f, snd_cue_due(dt, voice_lead(SND_V_CHAMP)));

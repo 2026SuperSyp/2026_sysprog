@@ -995,6 +995,61 @@ static void test_impacts(void)
     T_CHECK(crossings(buf, 0, SND_RATE / 4, 0) > crossings(buf2, 0, SND_RATE / 4, 0));   /* 헛저음은 높은 쪽이 없다 */
 }
 
+/* 1등 발표의 두구두구: 사이가 줄기만 하고(0.11초 -> 0.03초쯤), 마지막 타가 끝나고 쾅까지 80ms 넘게 비며, 장면의 시간만으로
+ * 정해진다(누구에게나 같다) */
+static void test_champ_roll(void)
+{
+    int n = 0;
+    double prev = -1.0, gap = 1.0, first = 0.0;
+    for (double at; (at = snd_cue_champ_roll_at(n)) >= 0.0; n++) {
+        T_CHECK(at == snd_cue_champ_roll_at(n));
+        if (prev >= 0.0) {
+            double g = at - prev;
+            if (n == 1) first = g;
+            T_CHECK(g <= gap + 1e-9);
+            gap = g;
+        }
+        prev = at;
+    }
+    T_CHECK(n >= 15 && n <= 40);
+    T_CHECK(first >= 0.10 && gap <= 0.04);
+    T_CHECK(snd_cue_champ_roll_at(0) == 0.0);
+    T_CHECK(prev * 1000.0 + snd_kind_ms(SND_CHAMP_ROLL) <= FXB_CHAMP_HIT * 50.0 - 80.0);
+    T_CHECK(snd_cue_champ_roll_at(-1) < 0.0 && snd_cue_champ_roll_at(n) < 0.0);
+    T_CHECK(snd_kind_vars(SND_CHAMP_ROLL) == 2);     /* 두와 구 */
+}
+
+/* 강물: 보트 탈출을 하는 동안(진행 단계, 빨리 감기가 아닐 때)만. 켜면 0.3초에 걸쳐 커지고, 배경 음악보다 작은 크기로
+ * 이어지며(-50~-36 dBFS), 끄면 0.3초 뒤 조용하다 */
+static double rms_dbfs(const int16_t *x, int from, int to)
+{
+    double e = 0.0;
+    for (int i = from * 2; i < to * 2; i++) e += (double)x[i] * x[i];
+    return 20.0 * log10(sqrt(e / ((to - from) * 2.0)) / 32768.0 + 1e-12);
+}
+
+static void test_river(void)
+{
+    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_PLAY, 0), 1);
+    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_READY, 0), 0);      /* 카운트다운 동안은 아직 */
+    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_VERDICT, 0), 0);    /* 판정이면 멈춘다 */
+    T_EQ_INT(snd_cue_river_on(SND_PAL_BOAT, PH_PLAY, 1), 0);       /* 빨리 감기 */
+    T_EQ_INT(snd_cue_river_on(SND_PAL_FOOD, PH_PLAY, 0), 0);       /* 다른 게임 */
+    snd_mix_t m;
+    snd_mix_init(&m);
+    snd_mix_render(&m, buf, SND_RATE / 10);
+    T_EQ_INT(peak(buf, 0, SND_RATE / 10, 0), 0);                    /* 켜기 전에는 소리가 없다 */
+    snd_mix_river(&m, 1);
+    snd_mix_render(&m, buf, SND_RATE * 2);
+    double db = rms_dbfs(buf, SND_RATE, SND_RATE * 2);
+    T_CHECK(db > -50.0 && db < -36.0);
+    T_CHECK(rms_dbfs(buf, 0, SND_RATE / 20) < db - 6.0);            /* 처음은 작게 시작한다 */
+    T_CHECK(peak(buf, 0, SND_RATE * 2, 0) < 8000);
+    snd_mix_river(&m, 0);
+    snd_mix_render(&m, buf, SND_RATE / 2);
+    T_EQ_INT(peak(buf, SND_RATE * 35 / 100, SND_RATE / 2, 0), 0);    /* 0.3초 뒤에는 조용하다 */
+}
+
 int main(void)
 {
     /* make test는 검사가 띄우는 게임이 소리를 내지 않게 SSP_SOUND=0을 준다. 이 검사는 소리 모듈 자체를 보므로 그 값을
@@ -1014,5 +1069,7 @@ int main(void)
     test_output();
     test_impacts();
     test_timing();
+    test_champ_roll();
+    test_river();
     T_DONE();
 }

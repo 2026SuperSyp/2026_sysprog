@@ -1190,7 +1190,7 @@ bgm_cmd_t bgm_pick(const bgm_scene_t *s)
         break;
     case BGM_S_CHAMP:
         /* 북이 치는 동안은 타악 없는 낮은 지속음, 쾅과 우승 팡파르 동안은 랭킹 곡을 낮게, 그 뒤 되돌린다 */
-        if (s->since < 0.0) { c.track = BGM_DRUMROLL; c.gain = 0.8f; }
+        if (s->since < 0.0) { c.track = BGM_DRUMROLL; c.gain = 0.3f; }       /* 두구두구(효과음)가 앞에 나오게 낮게 */
         else { c.track = BGM_RANK; c.gain = s->since < 1.5 ? 0.35f : 1.0f; }
         break;
     case BGM_S_RANK: c.track = BGM_RANK; break;
