@@ -7,3 +7,5 @@ ui/assets/*.bin binary
 ui/assets/voice/*.raw binary
 # 배경 음악(ui/bgm.c가 읽는 4비트 ADPCM). 바이트를 그대로 둔다
 ui/assets/bgm/*.bgm binary
+# C 파일이 #include로 끌어 쓰는 C 코드 조각. 언어 통계에서 C로 센다
+*.inc linguist-language=C
