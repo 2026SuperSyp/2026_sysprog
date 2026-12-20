@@ -168,6 +168,10 @@ int  snd_voice_ms(int v);            /* 읽어 둔 조각의 길이(ms). 없으�
 /* 보스전 초파리의 날갯소리. 그리는 장마다 부른다: pan은 내 시선에서 본 초파리의 좌우(-1~1), gain은 크기(0이면 끔),
  * pitch는 음 높이의 배율(1이 보통, 날아오르면 높다). 0.2초 넘게 부르지 않으면 저절로 잦아든다 */
 void snd_buzz(float pan, float gain, float pitch);
+/* 강물 소리: 보트 탈출을 하는 동안 그리는 장마다 on 1로 부른다. 0이거나 0.3초 넘게 부르지 않으면 0.3초에 걸쳐 잦아든다.
+ * 음소거이면 나지 않는다 */
+void snd_river(int on);
+#define SND_RIVER_LEVEL 0.11f        /* 강물의 크기(SND_MASTER를 곱하기 전). 배경 음악과 첨벙보다 한참 작게 */
 int  snd_mute_toggle(void);          /* 음소거를 켜고 끈다. 바뀐 뒤 음소거이면 1 */
 int  snd_on(void);                   /* 켰고 아직 낼 곳이 있거나 찾는 중이다 */
 /* 무엇으로 내는지 한 줄("PulseAudio 직접 연결 (프로토콜 35, unix:/mnt/wslg/PulseServer)", "paplay", "없음 (...)").
@@ -260,6 +264,14 @@ typedef struct {
     float bz_cl, bz_cr, bz_p;                /* 지금(부드럽게 따라간다) */
     double bz_ph1, bz_ph2, bz_ph3;
     float bz_lp;
+    /* 강물(보트 탈출을 하는 동안 깔리는 물소리. snd_mix_river) */
+    float rv_target, rv_gain;                /* 켜짐의 목표와 지금(0.3초에 걸쳐 따라간다) */
+    uint32_t rv_seedl, rv_seedr, rv_seed;    /* 왼쪽, 오른쪽 잡음(서로 달라 넓게 들린다), 흔들림과 꼴깍 */
+    float rv_hl, rv_hr, rv_l1, rv_r1, rv_l2, rv_r2;   /* 거르개의 상태: 낮은 쪽 거르개(400Hz), 높은 쪽 거르개 두 겹 */
+    float rv_amp, rv_amp_to, rv_cut, rv_cut_to;      /* 천천히 흔들리는 크기와 거르는 주파수 */
+    int rv_ctl, rv_bwait, rv_blen, rv_bi;            /* 흔들림을 다시 정할 때까지, 다음 꼴깍까지, 꼴깍의 길이와 지난 표본 */
+    double rv_bph, rv_bf, rv_bfm;                    /* 꼴깍의 위상, 주파수, 표본마다 곱할 값 */
+    float rv_bl, rv_br, rv_bamp;
     uint32_t started;
 } snd_mix_t;
 void snd_mix_init(snd_mix_t *m);
@@ -271,6 +283,7 @@ void snd_mix_start(snd_mix_t *m, int kind, float pan, float gain);   /* 그 종�
 int  snd_mix_play(snd_mix_t *m, int kind, float pan, float gain, int step, int lvl);
 int  snd_mix_play_at(snd_mix_t *m, int kind, float pan, float gain, int step, int lvl, int delay_ms);   /* delay_ms 뒤에 */
 void snd_mix_buzz(snd_mix_t *m, float pan, float gain, float pitch);
+void snd_mix_river(snd_mix_t *m, int on);                          /* 강물을 켜고 끈다(0.3초에 걸쳐) */
 void snd_mix_render(snd_mix_t *m, int16_t *out, int frames);        /* 좌우가 번갈아 놓인 frames쌍 */
 int  snd_mix_busy(const snd_mix_t *m);                              /* 아직 나오는(또는 나올) 음의 수 */
 int  snd_mix_sounds(const snd_mix_t *m);                            /* 아직 나오는 소리의 수 */

@@ -32,6 +32,9 @@ void snd_cue_stage(const char *title, int chase);
 void snd_cue_watching(int on);
 /* 초파리 칸이 화면의 어느 쪽에 있는가(-1 왼쪽 ~ 1 오른쪽) */
 void snd_cue_fly_pan(float pan);
+/* 강물: 보트 탈출을 하는 동안(진행 단계, 빨리 감기가 아닐 때) 깔린다. 그리는 장마다 부른다. 판정으로 넘어가면 0.3초에 잦아든다 */
+int  snd_cue_river_on(int pal, int phase, int fast);
+void snd_cue_ambience(int phase, int fast);
 
 /* 미니게임: 보는 칸의 새 틱마다(ui/juice.c, 점수가 시간에 따라 오르는 판은 core/client.c).
  * ev는 COMBO_EV_*, combo는 지금 콤보, fever는 이 틱에 피버가 시작됐는가, state는 그 칸의 STAGE_*, score와 delta는 그 칸의

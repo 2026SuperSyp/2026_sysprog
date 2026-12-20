@@ -40,6 +40,7 @@ static struct {
     snd_ring_t ring;
     atomic_int bz_pan, bz_gain, bz_pitch;            /* 1000배 */
     atomic_llong bz_at;
+    atomic_llong rv_at;              /* 강물을 켜라고 마지막으로 부른 때(0이면 꺼라) */
     pthread_mutex_t out_mu;          /* out을 지킨다(소리 스레드가 쓰고 snd_output이 베낀다) */
     char out[256];
     int log_fd;
@@ -167,6 +168,8 @@ static void pump(snd_mix_t *m)
         if (started < n) atomic_fetch_add(&G.thinned, (unsigned)(n - started));
     }
     if (muted) for (int i = 0; i < SND_VOICES; i++) m->v[i].on = 0;
+    int64_t rv_at = atomic_load(&G.rv_at);
+    snd_mix_river(m, !muted && rv_at > 0 && now_ms() - rv_at <= 300);   /* 강물: 음소거이거나 0.3초 넘게 안 부르면 잦아든다 */
     int stale = now_ms() - atomic_load(&G.bz_at) > BUZZ_STALE;
     snd_mix_buzz(m, (float)atomic_load(&G.bz_pan) / 1000.0f, muted || stale ? 0.0f : (float)atomic_load(&G.bz_gain) / 1000.0f,
                  (float)atomic_load(&G.bz_pitch) / 1000.0f);
@@ -564,6 +567,12 @@ static int kinds_count(void)
     int n = 0;
     for (int i = 0; i < (SND_N + 31) / 32; i++) n += __builtin_popcount(atomic_load(&G.kinds_seen[i]));
     return n;
+}
+
+void snd_river(int on)
+{
+    if (!atomic_load_explicit(&G.inited, memory_order_acquire)) return;
+    atomic_store(&G.rv_at, on ? (long long)now_ms() : 0);
 }
 
 void snd_buzz(float pan, float gain, float pitch)

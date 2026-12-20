@@ -771,6 +771,71 @@ int snd_mix_batch(snd_mix_t *m, snd_req_t *q, int n)
     return started;
 }
 
+/* ---- 강물 ----
+ * 녹음 없이 이어서 만든다(되풀이하는 조각이 없어 이음매가 없다). 왼쪽과 오른쪽에 서로 다른 잡음을 400Hz 아래를 덜어 내고
+ * 1.2~2.8kHz 사이를 천천히 오가는 두 겹 거르개로 걸러(분홍빛 쉬익), 크기를 0.6~1.0배로 천천히 흔들어 지지직처럼 들리지
+ * 않게 한다. 0.12~0.7초마다 300~900Hz에서 위로 미끄러지는 짧은 꼴깍을 아무 데서나(좌우) 작게 낸다. 표본마다 곱셈 몇 번 */
+void snd_mix_river(snd_mix_t *m, int on)
+{
+    m->rv_target = on ? 1.0f : 0.0f;
+    if (!m->rv_seedl) { m->rv_seedl = 0x1234567u; m->rv_seedr = 0x89abcdefu; m->rv_seed = 0x5bd1e995u; m->rv_amp = m->rv_amp_to = 0.8f;
+                        m->rv_cut = m->rv_cut_to = 2000.0f; m->rv_bwait = SND_RATE / 4; }
+}
+
+static float rv_white(uint32_t *s)
+{
+    uint32_t x = *s;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    *s = x;
+    return (float)((int32_t)x) / 2147483648.0f;
+}
+
+static void river_sample(snd_mix_t *m, float *L, float *R)
+{
+    const float k = 1.0f / (0.3f * SND_RATE);                  /* 0.3초에 걸쳐 켜지고 꺼진다 */
+    if (m->rv_gain < m->rv_target) m->rv_gain = fminf(m->rv_target, m->rv_gain + k);
+    else if (m->rv_gain > m->rv_target) m->rv_gain = fmaxf(m->rv_target, m->rv_gain - k);
+    if (m->rv_gain <= 0.0f) return;
+    if (--m->rv_ctl <= 0) {                                    /* 0.2~0.6초마다 흔들림의 목표를 새로 */
+        m->rv_ctl = SND_RATE / 5 + (int)(rnd_unit(&m->rv_seed) * SND_RATE * 0.4f);
+        m->rv_amp_to = 0.6f + 0.4f * rnd_unit(&m->rv_seed);
+        m->rv_cut_to = 1200.0f + 1600.0f * rnd_unit(&m->rv_seed);
+    }
+    m->rv_amp += (m->rv_amp_to - m->rv_amp) * 0.00005f;
+    m->rv_cut += (m->rv_cut_to - m->rv_cut) * 0.00005f;
+    float hp = 0.055f, lp = 1.0f - expf(-6.2831853f * m->rv_cut / SND_RATE);   /* 400Hz, 거르는 주파수 */
+    float wl = rv_white(&m->rv_seedl), wr = rv_white(&m->rv_seedr);
+    m->rv_hl += hp * (wl - m->rv_hl);
+    m->rv_hr += hp * (wr - m->rv_hr);
+    m->rv_l1 += lp * ((wl - m->rv_hl) - m->rv_l1);
+    m->rv_r1 += lp * ((wr - m->rv_hr) - m->rv_r1);
+    m->rv_l2 += lp * (m->rv_l1 - m->rv_l2);
+    m->rv_r2 += lp * (m->rv_r1 - m->rv_r2);
+    float g = m->rv_gain * m->rv_amp * SND_RIVER_LEVEL * 2.2f;
+    float l = m->rv_l2 * g, r = m->rv_r2 * g;
+    if (m->rv_blen > 0) {                                      /* 꼴깍: 위로 미끄러지는 사인파, 반쪽 사인 모양의 크기 */
+        float e = sinf(3.1415927f * (float)m->rv_bi / (float)m->rv_blen);
+        float s = sinf((float)(6.283185307179586 * m->rv_bph)) * e * m->rv_bamp * m->rv_gain * SND_RIVER_LEVEL;
+        m->rv_bph += m->rv_bf / SND_RATE;
+        m->rv_bph -= floor(m->rv_bph);
+        m->rv_bf *= m->rv_bfm;
+        l += s * m->rv_bl;
+        r += s * m->rv_br;
+        if (++m->rv_bi >= m->rv_blen) m->rv_blen = 0;
+    } else if (--m->rv_bwait <= 0) {
+        m->rv_bwait = (int)((0.12f + 0.58f * rnd_unit(&m->rv_seed)) * SND_RATE);
+        m->rv_blen = (int)((0.04f + 0.08f * rnd_unit(&m->rv_seed)) * SND_RATE);
+        m->rv_bi = 0;
+        m->rv_bph = 0.0;
+        m->rv_bf = 300.0 + 600.0 * rnd_unit(&m->rv_seed);
+        m->rv_bfm = pow(1.4, 1.0 / m->rv_blen);
+        m->rv_bamp = 0.25f + 0.35f * rnd_unit(&m->rv_seed);
+        snd_pan_gains(2.0f * rnd_unit(&m->rv_seed) - 1.0f, &m->rv_bl, &m->rv_br);
+    }
+    *L += l;
+    *R += r;
+}
+
 void snd_mix_buzz(snd_mix_t *m, float pan, float gain, float pitch)
 {
     m->bz_pan = pan;
@@ -1021,6 +1086,7 @@ void snd_mix_render(snd_mix_t *m, int16_t *out, int frames)
             if (++v->i >= v->len) v->on = 0;
         }
         buzz_sample(m, &L, &R);
+        river_sample(m, &L, &R);
         /* 말하는 동안 효과음을 0.7배로(20ms에 걸쳐 내려가고 올라온다). 말은 그 위에 얹는다 */
         float target = m->vo_pcm && m->vo_wait == 0 ? 0.7f : 1.0f;
         m->duck += (target - m->duck) * (1.0f / (0.02f * SND_RATE));

@@ -77,6 +77,13 @@ int snd_pal_of(const char *title)
     return SND_PAL_NONE;
 }
 
+int snd_cue_river_on(int pal, int phase, int fast) { return pal == SND_PAL_BOAT && phase == PH_PLAY && !fast; }
+
+void snd_cue_ambience(int phase, int fast)
+{
+    if (snd_on()) snd_river(snd_cue_river_on(atomic_load(&g_pal), phase, fast));
+}
+
 void snd_cue_stage(const char *title, int chase) { atomic_store(&g_pal, chase ? SND_PAL_RUN : snd_pal_of(title)); }
 void snd_cue_watching(int on) { atomic_store(&g_watch, on != 0); }
 void snd_cue_fly_pan(float pan) { atomic_store(&g_fly_pan, (int)lrintf(pan * 100.0f)); }
