@@ -316,6 +316,10 @@ static int bg_make(const char *src, const char *dst)
     for (int g = 0; g < BRAIN_GROUP_DEFS; g++) cap += 12 * members[g].n;
     out = malloc(cap);
     if (!out) { fprintf(bg_err, "메모리가 모자랍니다\n"); goto done; }
+    /* 화면에는 한 줄로 줄여 적는다. 집단마다의 뉴런 수는 환경 변수 BRAIN_GROUPS_VERBOSE=1 일 때만 */
+    const char *vb = getenv("BRAIN_GROUPS_VERBOSE");
+    int verbose = vb && vb[0] && strcmp(vb, "0") != 0, empty = 0;
+    size_t in_groups = 0;
     for (int g = 0; g < BRAIN_GROUP_DEFS; g++) {
         list_t *m = &members[g];
         if (m->n) qsort(m->v, m->n, sizeof *m->v, by_u32);
@@ -325,9 +329,13 @@ static int bg_make(const char *src, const char *dst)
         used += (size_t)snprintf(out + used, cap - used, "%s %zu", brain_group_defs[g].name, m->n);
         for (size_t j = 0; j < m->n; j++) used += (size_t)snprintf(out + used, cap - used, " %u", m->v[j]);
         used += (size_t)snprintf(out + used, cap - used, "\n");
-        fprintf(bg_out, "%-12s %zu개\n", brain_group_defs[g].name, m->n);
+        if (verbose) fprintf(bg_out, "%-12s %zu개\n", brain_group_defs[g].name, m->n);
+        in_groups += m->n;
+        empty += m->n == 0;
     }
-    fprintf(bg_out, "뉴런 %ld개, 위치를 아는 뉴런 %ld개, 세로 최댓값 %d\n", n, known, y_max);
+    fprintf(bg_out, "뉴런 %ld개(위치를 아는 뉴런 %ld개), 뉴런 집단 %d개(집단에 든 뉴런 %zu개%s)%s\n", n, known, BRAIN_GROUP_DEFS,
+            in_groups, empty ? ", 빈 집단이 있음" : "", verbose ? "" : ". 집단마다 보려면 BRAIN_GROUPS_VERBOSE=1");
+    if (verbose) fprintf(bg_out, "세로 최댓값 %d\n", y_max);
 
     if (write_file(dst, "brain_map.bin", map, 2 * (size_t)n) != 0) goto done;
     if (write_file(dst, "brain_groups.txt", out, used) != 0) goto done;

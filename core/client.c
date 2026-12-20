@@ -2784,6 +2784,32 @@ static int find_server(int port, char *host_out, size_t cap, int *port_out)
     return found;
 }
 
+/* --help, -h: 이 프로그램이 받는 옵션(아래 main의 해석과 같은 것) */
+static void usage(const char *prog)
+{
+    printf("쓰는 법: %s [옵션]\n", prog);
+    printf("  --host=주소        접속할 서버(기본 127.0.0.1). auto면 같은 망에서 찾는다\n");
+    printf("  --port=N           서버의 포트(기본 %d)\n", PROTO_PORT);
+    printf("  --name=이름        내 이름\n");
+    printf("  --no-title         입장 화면 없이 바로 접속\n");
+    printf("  --scale=N|auto     화면 배율(1~%d) 또는 창에 맞춤\n", PRESENT_MAX_SCALE);
+    printf("  --gfx=auto|sixel|cell  픽셀 그림(Sixel)으로 보낼지 글자 칸으로 보낼지(기본 auto)\n");
+    printf("  --no-sound         소리를 끔(SSP_SOUND=0과 같다)\n");
+    printf("  --no-music         배경 음악만 끔\n");
+    printf("  --no-voice         목소리만 끔\n");
+    printf("  --mouse-dev=경로   보스전의 시선을 이 마우스 장치에서 읽음(/dev/input/eventN)\n");
+    printf("  --mouse-turn=N     한 바퀴 도는 데 드는 마우스 움직임(기본 2400)\n");
+    printf("  --airpods=주소     이 블루투스 주소의 에어팟에 연결\n");
+    printf("  --airpods-gain=N   고개 각도에 곱하는 배율(기본 3)\n");
+    printf("  --airpods-test     게임 없이 에어팟 센서 값을 5초 찍어 봄\n");
+    printf("  --bot              화면 없이 접속해 무작위로 누르는 봇(검사용)\n");
+    printf("  --wait=N           봇이 방장이면 N명이 모일 때 시작\n");
+    printf("  --bot-sec=초       봇이 스스로 끝나기까지(기본 120초)\n");
+    printf("  --drop-at=N        검사용: 봇이 화면을 N장 받으면 접속을 한 번 끊음(다시 붙는지 본다)\n");
+    printf("  -h, --help         이 안내\n");
+    printf("자세히: make help, README의 F. 사용 설명\n");
+}
+
 int main(int argc, char **argv)
 {
     const char *host = "127.0.0.1", *name = "PLAYER";
@@ -2812,7 +2838,8 @@ int main(int argc, char **argv)
         else if (strcmp(a, "--scale=auto") == 0)  auto_scale = 1;
         else if (strncmp(a, "--scale=", 8) == 0)  { view_scale = atoi(a + 8); scale_given = 1; }
         else if (strcmp(a, "--gfx=auto") == 0 || strcmp(a, "--gfx=cell") == 0 || strcmp(a, "--gfx=sixel") == 0) gfx = a + 6;
-        else { printf("모르는 옵션: %s\n", a); return 2; }
+        else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) { usage(argv[0]); return 0; }
+        else { printf("모르는 옵션: %s (--help로 옵션 보기)\n", a); return 2; }
     }
     static char found_host[64];
     if (strcmp(host, "auto") == 0) {

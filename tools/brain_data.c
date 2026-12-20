@@ -125,10 +125,13 @@ static int sha256_file(const char *path, char out[65])
                    "Supplemental_file1_neuron_annotations.tsv"
 #define RAW        "data/raw"
 
-/* url을 part에 받는다. 실패하면 part를 지운다. 0 성공 */
+/* url을 part에 받는다. 실패하면 part를 지운다. 0 성공. 터미널에서 돌리면 curl의 진행 막대(#### 42.0%)를 보인다.
+ * 로그 파일로 받을 때(방을 만드는 클라이언트가 뒤에서 부를 때)는 막대 없이 오류만 남긴다 */
 static int download(const char *url, const char *part)
 {
-    char *argv[] = { "curl", "-fsSL", "-o", (char *)part, (char *)url, NULL };
+    char *bar[] = { "curl", "-fSL", "--progress-bar", "-o", (char *)part, (char *)url, NULL };
+    char *quiet[] = { "curl", "-fsSL", "-o", (char *)part, (char *)url, NULL };
+    char **argv = isatty(STDERR_FILENO) ? bar : quiet;
     if (spawn_wait(argv) == 0) return 0;
     unlink(part);
     fprintf(stderr, "받지 못했습니다: %s\n", url);

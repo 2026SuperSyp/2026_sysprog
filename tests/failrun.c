@@ -1447,7 +1447,7 @@ static void case_12(void)
     /* (나) 같은 포트로 하나 더: 포트를 열 수 없다. 0이 아닌 값, 까닭을 표준 오류에, pid 파일은 남지 않는다 */
     int rb = daemon_run("b", L "/c12_b.server.log", pid_b);
     if (rb == 0) why("(나) 포트가 쓰이는 중인데 부모가 0으로 끝남");
-    if (!has(lp("b"), "Address already in use")) why("(나) 부모의 표준 오류에 까닭이 없음");
+    if (!has(lp("b"), "이미 다른 프로그램")) why("(나) 부모의 표준 오류에 까닭(포트를 이미 쓰는 중)이 없음");
     if (access(pid_b, F_OK) == 0) {
         why("(나) 실패했는데 pid 파일(%s)이 남음", pid_b);
         pid_t x = pid_in(pid_b);
