@@ -62,6 +62,23 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 <p align="center"><img src="docs/img/fig_brain.png" width="900" alt="초파리 뇌가 도는 길: 감각 뉴런에 자극을 넣고, 뉴런 138,639개를 계산해, 명령 뉴런의 발화로 초파리를 움직인다"></p>
 
+<table>
+<tr>
+<td width="25%" align="center"><img src="docs/img/brain_1_rest.png" alt="자극이 없을 때 발화 0회인 뇌. 뉴런 138,639개의 자리 위에 게임이 자극을 넣는 감각 뉴런 집단(청록)과 반응을 읽는 명령 뉴런(노랑)을 표시"><br><sub><b>자극 없음</b></sub></td>
+<td width="25%" align="center"><img src="docs/img/brain_2_loom_left.png" alt="왼쪽 눈의 LC4, LPLC2에 자극. 843개 뉴런이 발화하고 도약 뉴런 DNp01이 초당 약 200회 발화"><br><sub><b>왼쪽에서 다가옴</b></sub></td>
+<td width="25%" align="center"><img src="docs/img/brain_3_loom_right.png" alt="오른쪽 눈의 같은 뉴런에 자극. 932개 뉴런이 발화하고 도약 뉴런 DNp01이 발화"><br><sub><b>오른쪽에서 다가옴</b></sub></td>
+<td width="25%" align="center"><img src="docs/img/brain_4_object.png" alt="왼쪽 눈의 LC9에 자극. 걷기 뉴런 DNp09 초당 44회, 방향 전환 뉴런 DNa02 초당 26회"><br><sub><b>보이는 물체</b></sub></td>
+</tr>
+<tr>
+<td width="25%" align="center"><img src="docs/img/brain_5_sugar.png" alt="단맛 감각 뉴런에 자극. 404개 뉴런이 발화하고 먹기 운동 뉴런 MN9이 초당 65회 발화"><br><sub><b>단맛</b></sub></td>
+<td width="25%" align="center"><img src="docs/img/brain_6_land.png" alt="양쪽 눈의 LPLC4에 자극. 1,146개 뉴런이 발화하고 착지 명령 뉴런 DNp07이 초당 226회 발화"><br><sub><b>내려앉기</b></sub></td>
+<td width="25%" align="center"><img src="docs/img/brain_7_raster.png" alt="발화가 번지는 순서. 가로는 시간 0부터 400ms(100ms에 왼쪽 다가옴 자극 시작), 세로는 뉴런. 감각 뉴런(청록)에서 중간 뉴런(주황), 명령 뉴런(노랑)으로 발화가 번짐"><br><sub><b>발화가 번지는 순서</b></sub></td>
+<td width="25%" align="center"><img src="docs/img/brain_8_shuffled.png" alt="같은 왼쪽 다가옴 자극을 배선을 섞은 뇌에 넣은 결과. 487개만 발화하고 도약 뉴런 DNp01은 0회"><br><sub><b>섞은 배선 (도약 뉴런 0회)</b></sub></td>
+</tr>
+</table>
+
+<p align="center"><sub>저장소의 뇌 계산 코드에 자극을 0.5초 넣고 뉴런마다의 발화를 실제 뉴런 자리에 그린 것입니다.<br>청록은 자극을 넣은 감각 뉴런, 주황은 발화한 중간 뉴런, 흰 테 노랑은 반응을 읽는 명령 뉴런입니다.</sub></p>
+
 - 자료: 공개된 실제 초파리 뇌 배선 (FlyWire v783, **뉴런 138,639개**, 연결 약 1,509만 개)
 - 계산: 뉴런마다 발화를 0.1ms 간격으로 계산 (**직접 짠 C 코드**)
 - 속도: 게임 50ms 분량을 평균 4.5~5.2ms, 최대 20ms에 계산 (**늦은 틱 0**)
