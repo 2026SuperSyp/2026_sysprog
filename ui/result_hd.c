@@ -389,11 +389,8 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     float max = r->fly_score;
     for (int i = 0; i < n; i++) if (r->score[i] > max) max = r->score[i];
     if (max <= 0.0f) max = 1.0f;
-    int order[8], rank[8];
-    for (int i = 0; i < n; i++) order[i] = i;
-    for (int i = 1; i < n; i++)
-        for (int j = i; j > 0 && r->score[order[j]] > r->score[order[j - 1]]; j--) { int t = order[j]; order[j] = order[j - 1]; order[j - 1] = t; }
-    for (int k = 0; k < n; k++) rank[order[k]] = k > 0 && round_i(r->score[order[k]]) == round_i(r->score[order[k - 1]]) ? rank[order[k - 1]] : k + 1;
+    int rank[8];                                           /* 같은 점수는 같은 순위, 모두 졌으면 0(순위를 쓰지 않는다) */
+    for (int i = 0; i < n; i++) rank[i] = fx_end_rank(r, i);
     /* 높이가 낮으면 숫자와 이름이 들어가지 않는다. 그래서 낮은 쪽에 바닥을 두되, 진 사람(MIN_LOSE) < 초파리 선(MIN_FLY)
      * < 이긴 사람(MIN_WIN)으로 두어 바닥에 걸려도 초파리 선과의 위아래가 승패와 맞게 한다 */
     enum { MIN_LOSE = 28, MIN_FLY = 29, MIN_WIN = 30 };
@@ -439,6 +436,8 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         if (shown && chase) {                              /* 추격: 순위 대신 물렸는가(판 없이 윤곽선 글자) */
             tx_ink_t bk = { r->passed[i] ? lighten(GOOD, 0.35f) : (rgb_t){ 0xff, 0x5a, 0x6e }, INK, 1, 1, 1 };
             tx_c(p, (float)x + (float)colw * 0.5f, (float)(base - hgt - ph - 11), TS, r->passed[i] ? "안 물림" : "물림", &bk);
+        } else if (shown && rank[i] <= 0) {                /* 모두 졌다: 순위 없이 X만 */
+            if (!r->passed[i]) px_xmark(p, x + colw / 2, base - hgt - ph / 2 - 1, 9, BAD, INK);
         } else if (shown) {
             snprintf(buf, sizeof buf, "%d", rank[i]);
             pf_ink_t rk2 = ink_num(rank[i] == 1 ? ACC : PAPER, rank[i] == 1 ? ACC2 : lighten(BEZEL, 0.6f), INK);

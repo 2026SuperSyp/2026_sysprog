@@ -374,8 +374,30 @@ static void photo(void)
     T_CHECK(near(fx_end_photo_value(12.0, 9.0, 2.0), 12.0) && near(fx_end_photo_value(12.0, 9.0, -1.0), 9.0));
 }
 
+/* 단상 위의 순위: 같은 점수는 같은 순위(1, 1, 3), 모두 졌으면 순위를 쓰지 않는다(0) */
+static void ranks(void)
+{
+    round_result_t r = one(0, 85);
+    r.n = 3;
+    T_EQ_INT(fx_end_rank(&r, 0) + fx_end_rank(&r, 1) + fx_end_rank(&r, 2), 0);   /* 셋 다 0점으로 짐 */
+    r.score[0] = r.score[1] = r.score[2] = 40;                                    /* 같은 점수로 모두 짐 */
+    T_EQ_INT(fx_end_rank(&r, 0) + fx_end_rank(&r, 1) + fx_end_rank(&r, 2), 0);
+    r.score[0] = 90; r.passed[0] = 1;                                             /* 한 사람만 넘음: 보통 순위 */
+    r.score[1] = 60; r.score[2] = 30;
+    T_CHECK(fx_end_rank(&r, 0) == 1 && fx_end_rank(&r, 1) == 2 && fx_end_rank(&r, 2) == 3);
+    r.score[1] = 90; r.passed[1] = 1;                                             /* 둘이 공동 1등 */
+    T_CHECK(fx_end_rank(&r, 0) == 1 && fx_end_rank(&r, 1) == 1 && fx_end_rank(&r, 2) == 3);
+    for (int i = 0; i < 3; i++) { r.score[i] = 100; r.passed[i] = 1; }            /* 셋 다 같은 점수로 넘음 */
+    T_CHECK(fx_end_rank(&r, 0) == 1 && fx_end_rank(&r, 1) == 1 && fx_end_rank(&r, 2) == 1);
+    r.score[2] = 99.6f;                                                           /* 반올림한 점수로 본다 */
+    T_EQ_INT(fx_end_rank(&r, 2), 1);
+    T_EQ_INT(fx_end_rank(&r, 3), 0);
+    T_EQ_INT(fx_end_rank(NULL, 0), 0);
+}
+
 int main(void)
 {
+    ranks();
     timeline();
     iris();
     count();
