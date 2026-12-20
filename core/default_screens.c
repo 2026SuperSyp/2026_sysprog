@@ -459,10 +459,12 @@ WEAK void screen_spectate(canvas_t *full, const spectate_state_t *s)
 {
     char buf[48];
     snprintf(buf, sizeof buf, "WATCHING %s", s->watching);
+    /* 위 띠의 왼쪽(관전 중에는 조작 키를 비워 둔다, ui/compose.c)에 오른쪽의 남은 시간과 겹치지 않을 만큼만 쓴다 */
+    compose_fit(buf, compose_top_free_x() - 4);
     ui_line(full, 0, 0, SCREEN_W - 1, 0, C_PURPLE);
     ui_line(full, 0, SCREEN_H - 1, SCREEN_W - 1, SCREEN_H - 1, C_PURPLE);
     ui_line(full, 0, 0, 0, SCREEN_H - 1, C_PURPLE);
     ui_line(full, SCREEN_W - 1, 0, SCREEN_W - 1, SCREEN_H - 1, C_PURPLE);
     if ((int)(s->t * 2) % 2 == 0)
-        ui_text(full, SCREEN_W - 4 - ui_text_w(buf), 3, buf, C_PURPLE);
+        ui_text(full, 4, 3, buf, C_PURPLE);
 }

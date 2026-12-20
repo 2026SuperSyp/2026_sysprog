@@ -421,12 +421,28 @@ static int draw_combo(canvas_t *c, const juice_view_t *j, int x, int by)
     return 0;
 }
 
+void compose_fit(char *s, int max_w)
+{
+    size_t n = strlen(s);
+    while (n > 0 && ui_text_w(s) > max_w) {
+        do n--; while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80);   /* 글자 하나(UTF-8의 이어지는 바이트까지)를 뺀다 */
+        s[n] = '\0';
+    }
+    while (n > 0 && s[n - 1] == ' ') s[--n] = '\0';
+}
+
+int compose_top_free_x(void) { return SCREEN_W - 3 - ui_text_w("R9  TIME 99") - 6; }
+
 /* 위 띠의 조작 키: 묶음마다 낮은 자판들과 그 키로 하는 일. 지금 누른 키는 노랗게 내려앉는다. 차지한 너비를 돌려준다 */
-static int top_keys(canvas_t *full, const hud_t *hud, int blink)
+static int top_keys(canvas_t *full, const hud_t *hud, int blink, int x_max)
 {
     keycap_group_t g[KEYCAP_GROUPS];
     int n = keycap_parse(hud->controls, hud->verb, g), x = 2;
     for (int i = 0; i < n; i++) {
+        /* x_max(오른쪽의 남은 시간 앞)를 넘는 묶음은 통째로 뺀다(오른쪽 글자와 겹치거나 글자가 잘리지 않게) */
+        int gw = 1 + ui_text_w(g[i].what);
+        for (int k = 0; k < g[i].n; k++) gw += ui_keycap_mini_w(g[i].key[k]) + 1;
+        if (x + gw > x_max) break;
         for (int k = 0; k < g[i].n; k++) x += ui_keycap_mini(full, x, 0, g[i].key[k], hud->keys) + 1;
         x += 1;
         ui_text(full, x, 3 - UI_KFONT_LATIN_DY, g[i].what, blink ? C_YELLOW : C_CYAN);
@@ -467,10 +483,23 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
      * 한글은 한 줄이 12픽셀이라 위로 올려 놓는다. 그러면 글자열 안의 영문이 오른쪽 글자와 같은 높이가 된다 */
     int keys = hud->controls && hud->controls[0];
     int blink = hud->hint > 0 && ((hud->hint - 1) / HINT_BLINK) % 2 == 0;     /* 가만히 있는 사람에게 깜빡여 알린다 */
-    const char *left = keys ? hud->controls : (hud->title ? hud->title : "");
-    int left_w = keys && hud->keys ? top_keys(full, hud, blink) : ui_text_w(left);
-    if (!(keys && hud->keys))
+    /* 오른쪽의 남은 시간("R2  TIME 15", 좁으면 "TIME 15")과 겹치지 않게 왼쪽 글자는 짧은 쪽 앞에서 멈춘다. 관전 중(lives < 0)에는
+     * 왼쪽을 비워 둔다: 관전 안내("WATCHING 이름", screen_spectate)가 그 자리에 온다 */
+    char tshort[24];
+    snprintf(tshort, sizeof tshort, "TIME %d", (hud->ticks_left + 19) / 20);
+    int x_max = SCREEN_W - 3 - ui_text_w(tshort) - 6;
+    char left[64];
+    utf8_copy(left, sizeof left, keys ? hud->controls : (hud->title ? hud->title : ""));
+    int left_w = 0;
+    if (hud->lives < 0) {
+        left_w = 0;
+    } else if (keys && hud->keys) {
+        left_w = top_keys(full, hud, blink, x_max);
+    } else {
+        compose_fit(left, x_max - 3);
+        left_w = ui_text_w(left);
         ui_text(full, 3, ui_text_h(left) > UI_FONT_H ? 3 - UI_KFONT_LATIN_DY : 3, left, keys ? (blink ? C_YELLOW : C_CYAN) : C_YELLOW);
+    }
     /* 심지: 띠의 맨 아래 두 줄이 남은 시간만큼 왼쪽부터 차 있다. 줄어들수록 초록, 노랑, 빨강이 된다 */
     int last = hud->ticks_left < LAST_TICKS;
     if (hud->n_ticks > 0 && hud->ticks_left > 0) {
