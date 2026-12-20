@@ -188,13 +188,17 @@ typedef struct {
  * FRAME_SKIP이 켜져 있으면 그 참가자가 "남은 시간 넘기기"(스페이스)를 눌렀다. 뛰는 중인 참가자는 0이다. */
 #define FRAME_STATE_MASK 0x03
 #define FRAME_SKIP       0x80
+/* pad는 채움 바이트였던 자리다(모르는 쪽은 보지 않을 뿐이다). 스테이지 실행기가 골든 타임(core/late.h)을 알린다:
+ * FRAME_PAD_GOLD_SOON은 시작 1초 전부터, FRAME_PAD_GOLD는 점수가 두 배인 3초 동안 켠다. 서버는 그대로 넘긴다 */
+#define FRAME_PAD_GOLD_SOON 0x01
+#define FRAME_PAD_GOLD      0x02
 typedef struct {
     uint16_t tick, n_ticks;
     int32_t  score[PROTO_PANES];
     int32_t  fly_score;
     uint8_t  n_panes;
     uint8_t  map_w, map_h;
-    uint8_t  pad;
+    uint8_t  pad;                      /* 골든 타임(FRAME_PAD_GOLD_SOON, FRAME_PAD_GOLD). 다른 비트는 0 */
     uint8_t  state[PROTO_PANES];
     uint8_t  stim[PROTO_GROUPS];       /* 뇌 집단별 자극(0~255) */
     uint8_t  rate[PROTO_GROUPS];       /* 뇌 집단별 반응(0~255) */

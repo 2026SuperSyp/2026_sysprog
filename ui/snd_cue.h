@@ -62,6 +62,10 @@ void snd_cue_card(int64_t at, double tc);
 void snd_cue_seats(const phase_msg_t *ph);
 /* 연장전: 그 카운트다운 단계를 받은 때 */
 void snd_cue_overtime(int64_t at);
+/* 연장전의 진행: 보스전의 "체력 하나 남음" 두근(SND_HP_LOW)을 SND_HEART_TICKS틱마다 고르게. 새 틱일 때만, 빨리 감는 동안은 쉰다.
+ * 진행 화면의 두 점수도 같은 박자에 한 칸 뛴다(ui/play_hd.c) */
+#define SND_HEART_TICKS 16
+void snd_cue_heart(int tick, int fast);
 /* 갈림길: fail이면 "보스전 실패", 아니면 "보스전 진출!" */
 void snd_cue_gate(int64_t at, int fail);
 /* 보스전 등장 컷: age_ms는 컷이 시작된 뒤 흐른 시간. WARNING 글자가 박히는 때에 경고음 */

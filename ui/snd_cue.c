@@ -344,6 +344,15 @@ void snd_cue_overtime(int64_t at)
     cue(SND_OVERTIME, 0.0f, 1.0f, 0, 0);
 }
 
+void snd_cue_heart(int tick, int fast)
+{
+    static int last_beat = -1;
+    int beat = tick / SND_HEART_TICKS;                  /* 그리는 쪽이 틱을 건너뛰어도 박자마다 한 번 */
+    if (!snd_on() || tick < 0 || beat == last_beat) return;
+    last_beat = beat;
+    if (!fast) cue(SND_HP_LOW, 0.0f, 0.6f, 0, 0);
+}
+
 void snd_cue_gate(int64_t at, int fail)
 {
     static int64_t done = -1;

@@ -527,12 +527,13 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
     /* 아래 띠 */
     int by = TOP_H + PANE_H + 1;
     ui_rect(full, 0, by, SCREEN_W, SCREEN_H - by, C_GRAY1);
-    snprintf(buf, sizeof buf, "YOU %d   FLY %d", hud->my_score, hud->fly_score);
+    if (hud->blind) snprintf(buf, sizeof buf, "YOU %d   FLY ???", hud->my_score);   /* 블라인드 막판(core/late.h) */
+    else snprintf(buf, sizeof buf, "YOU %d   FLY %d", hud->my_score, hud->fly_score);
     {
         /* 득점하면 "YOU n"이 몇 틱 튄다: 초록 바탕에 흰 글자로 한 픽셀 올라갔다가, 노랑으로 */
         char you[24];
         int pop = j->on ? j->gain_age : JUICE_NEVER;
-        color_t col = hud->my_score >= hud->fly_score ? C_GOOD : C_BAD;
+        color_t col = hud->blind ? C_GRAY3 : (hud->my_score >= hud->fly_score ? C_GOOD : C_BAD);
         snprintf(you, sizeof you, "YOU %d", hud->my_score);
         if (pop < 2) ui_rect(full, 1, by, ui_text_w(you) + 3, 11, C_GREEN);
         ui_text(full, 3, by + 2 - (pop < 2), you, pop < 2 ? C_WHITE : (pop < POP_TICKS ? C_YELLOW : col));
@@ -555,6 +556,11 @@ void compose_stage_frame(canvas_t *full, const canvas_t *fly, canvas_t *const pa
         ui_rect(full, mid, by + 3, tx1 - mid, 5, C_RED);
         ui_rect(full, mid - 1, by + 2, 2, 7, C_WHITE);                   /* 매듭 */
         ui_rect(full, tx0 + w / 2, by + 9, 1, 2, C_TEXT);                /* 가운데 눈금 */
+        if (hud->blind) {                                                /* 블라인드 막판: 가운데(매듭이 오가는 곳)를 회색으로 덮는다 */
+            int cover = (w / 2 - 2) * 3 / 2;
+            ui_rect(full, tx0 + w / 2 - cover / 2 - 1, by + 2, cover + 2, 7, C_GRAY2);
+            ui_text(full, tx0 + w / 2 - ui_text_w("?") / 2, by + 1, "?", C_WHITE);
+        }
     }
     /* 남은 기회. 0이면 이번 라운드는 부활전이다(이기면 기회 1개로 돌아온다). 음수이면 내 것이 아니라(관전) 쓰지 않는다 */
     if (hud->lives == 0) {

@@ -33,6 +33,7 @@ int main(int argc, char **argv)
         else if (strncmp(a, "--players=", 10) == 0)  o.n_players = atoi(a + 10);
         else if (strncmp(a, "--ticks=", 8) == 0)     o.n_ticks = atoi(a + 8);
         else if (strncmp(a, "--draws=", 8) == 0)     o.draws_per_tick = atoi(a + 8);
+        else if (strncmp(a, "--gold=", 7) == 0)      { o.gold_on = 1; o.gold_r = (uint32_t)strtoul(a + 7, NULL, 10); }   /* 골든 타임(core/late.h) */
         else if (strncmp(a, "--solo=", 7) == 0)      solo = atoi(a + 7);
         else if (sscanf(a, "--pipe=%d,%d", &pipe_r, &pipe_w) == 2) { }
         else if (strcmp(a, "--brain=slow") == 0)     o.brain = BRAIN_FAKE_SLOW;
