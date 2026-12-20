@@ -429,24 +429,25 @@ static void fly_think(void)
 
     float close = 0.0f;
     int obj = looming_object(&fly, &close);
-    /* 헛것 다가옴: 진짜로 다가오는 물건이 없는 틱에만, 진짜 것과 같은 다가옴 자극으로 넣고 그 자극에 대한 뇌의 반응(도망,
-     * 방향)대로 옆 줄로 옮긴다. 가장자리 줄에서는 진짜 것처럼 열린 쪽으로 돌도록 준다 */
+    /* 헛것 다가옴: 진짜 자극(다가오는 물건, 입에 닿은 음식의 맛)이 들어가지 않는 틱에만, 진짜 것과 같은 다가옴 자극으로 넣는다.
+     * 그 자극에 대한 뇌의 반응(도망, 방향)이 나오면 줄을 옮기지 않고 그쪽으로 움찔만 한다(stages/phantom.h). 줄, 걸음 간격,
+     * 피한 표시는 그대로다. 가장자리 줄에서는 진짜 것처럼 열린 쪽으로 돌도록 준다 */
     int pside = 0;
-    int busy = obj >= 0;                                        /* 음식을 먹으러 가는 중에는 쉰다(헛것에 비켜 음식을 놓치지 않게) */
+    /* 쉬는 때: 진짜 자극이 들어가는 틱, 그리고 알아차린 음식을 먹으러 가는 동안. 움찔은 줄을 옮기지 않지만 뇌에 넣은 헛것
+     * 자극이 곧 이어질 맛 반응을 흔들어, 이때까지 넣으면 초파리 점수가 떨어졌다(10판 평균 33.2 → 32.2). 이 규칙은 원래부터
+     * 드물게 쉬어 헛것은 20초에 20번쯤 온다 */
+    int busy = obj >= 0 || food_at_mouth(&fly) >= 0;
     for (int i = 0; i < n_foods && !busy; i++)
         busy = foods[i].alive && fly.dec[i] == D_NONE && !fly.dodged[i] && foods[i].y >= fly_notice_y;
     float plv = phantom_step(&phantom, busy, &pside);
-    if (obj < 0 && plv > 0.0f) {
+    if (!busy && plv > 0.0f) {
         int from_left = fly.lane == 0 ? 1 : (fly.lane == N_LANES - 1 ? 0 : pside < 0);
         brain_stimulate(from_left ? BR_LOOM_L : BR_LOOM_R, plv);
         if (from_left) fly_loom_l = plv;
         else           fly_loom_r = plv;
-        if (brain_rate(BR_ESCAPE) >= escape_threshold) {
+        if (brain_rate(BR_ESCAPE) >= escape_threshold && !is_out(&fly) && tick_no >= fly.yuck_until) {
             int dir = brain_rate(BR_TURN_R) >= brain_rate(BR_TURN_L) ? +1 : -1;
-            if (fly.lane + dir < 0 || fly.lane + dir >= N_LANES) dir = -dir;
-            int before = fly.lane;
-            step(&fly, dir);
-            if (fly.lane != before) fly_react(1);
+            phantom_flinch(&phantom, tick_no + 1, dir);
         }
     }
     if (obj >= 0) {
@@ -460,7 +461,7 @@ static void fly_think(void)
             if (fly.lane + dir < 0 || fly.lane + dir >= N_LANES) dir = -dir;
             int before = fly.lane;
             step(&fly, dir);
-            if (fly.lane != before)      { fly.dodged[obj] = 1; fly_react(1); }
+            if (fly.lane != before)      { fly.dodged[obj] = 1; fly_react(1); phantom_flinch_stop(&phantom); }
             else if (!fly.dodged[obj])   fly_react(0);            /* 걸음 간격이나 웩, 퉤에 막혔다 */
         }
     }
@@ -799,7 +800,9 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
         sprite_id_t id = (yuck || is_out(s)) ? SPR_FLY_HIT
                        : (chew ? SPR_FLY_EAT : (running(s) ? SPR_FLY_JUMP : SPR_FLY_IDLE));
         int bob = (tick_no / 4) % 2;
-        ui_sprite(c, id, x - ui_sprite_w(id) / 2, hy + bob, tick_no / 3);
+        /* 헛것에 움찔한 동안은 그림만 몇 칸 밀렸다가 돌아온다(줄은 그대로, stages/phantom.h). 줄을 옮기는 중이나 맞은 때는 없다 */
+        int fdy = 0, fdx = (yuck || is_out(s) || running(s)) ? 0 : phantom_flinch_off(&phantom, tick_no, &fdy);
+        ui_sprite(c, id, x + fdx - ui_sprite_w(id) / 2, hy - fdy + bob, tick_no / 3);
         ui_rect(c, x - 4, fy - 2, 8, 1, C_GRAY1);              /* 그림자 */
         if (phantom.age >= 0 && phantom.age < 6)                /* 헛것 다가옴이 온 때: 그쪽에서 바람 줄 셋이 밀려온다 */
             for (int k = 0; k < 3; k++) {

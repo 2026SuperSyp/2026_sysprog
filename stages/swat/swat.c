@@ -426,18 +426,24 @@ static void fly_think(void)
         }
     }
 
-    /* 헛것 다가옴: 진짜로 다가오는 것(파리채, 벽)이 없는 틱에만, 진짜 것과 같은 다가옴 자극으로 넣는다.
-     * 뛸지와 어느 쪽으로 뛸지는 아래에서 그 자극에 대한 뇌의 반응으로 정한다 */
+    /* 헛것 다가옴: 진짜로 다가오는 것(파리채, 벽)의 자극이 들어가지 않는 틱에만, 진짜 것과 같은 다가옴 자극으로 넣는다.
+     * 그 틱에 뇌의 달아남 반응이 나오면 뛰지 않고 움찔만 한다(아래, stages/phantom.h). 움찔은 쿨다운을 쓰지 않는다 */
+    int phantom_only = 0;
     {
         int pside = 0;
-        /* 파리채가 곧 오면(다시 뛸 수 있게 되기 전에) 쉰다: 헛것에 뛰고 나서 진짜 파리채를 못 피하지 않게 */
+        /* 초파리 가까이(느끼는 거리 + 한 번 뛰는 거리)에서 파리채가 내려오는 중이거나 2틱 안에 시작하면 쉰다. 움찔은 쿨다운을
+         * 쓰지 않지만, 바로 앞에 넣은 헛것의 반응(뇌 쪽이 몇 틱에 걸쳐 평균한 돌기 반응)이 남아 진짜 파리채에 대한 반응을
+         * 흔들었다(가짜 뇌로 한 판에서 초파리 점수 67 → 44). 멀리 떨어진 파리채는 상관없어 쉬지 않는다(전에는 화면의 모든
+         * 파리채에 6틱 앞부터 쉬었다). 가짜 뇌 10판에서 이 규칙의 초파리 점수는 헛것을 끈 것과 같다 */
         int soon = 0;
         for (int q = 0; q < n_sw && !soon; q++)
-            soon = sw[q].start <= tick_no + 6 && sw[q].start + warn_t + sw[q].appr >= tick_no;
+            soon = sw[q].start <= tick_no + 2 && sw[q].start + warn_t + sw[q].appr >= tick_no &&
+                   absf((float)sw[q].x - fly.x) < (head_w + body_w) / 2.0f + sense_margin + fly_hop;
         float plv = phantom_step(&phantom, from_left > 0.0f || from_right > 0.0f || soon, &pside);
         if (plv > 0.0f) {
             if (pside < 0) from_left = plv;
             else from_right = plv;
+            phantom_only = 1;
         }
     }
 
@@ -461,6 +467,17 @@ static void fly_think(void)
 
     int escape = stimulated &&
         brain_fired(BR_ESCAPE);
+
+    /* 헛것만 들어간 틱의 달아남 반응: 뇌가 고른 쪽(돌기 반응, 없으면 헛것의 반대쪽)으로 움찔만 한다. 자리, 쿨다운(last_move),
+     * 머리 위 표시는 그대로다. 맞은 뒤 멈춘 동안에는 하지 않는다 */
+    if (escape && phantom_only) {
+        if (tick_no >= fly.stun_until) {
+            float turn = brain_rate(BR_TURN_R) - brain_rate(BR_TURN_L);
+            int dir = absf(turn) > 0.1f ? (turn > 0.0f ? 1 : -1) : -phantom.side;
+            phantom_flinch(&phantom, tick_no + 1, dir);
+        }
+        return;
+    }
 
     if (escape &&
         tick_no >= fly.stun_until &&
@@ -517,6 +534,7 @@ static void fly_think(void)
                 move_side(&fly, dx);
                 fly.last_move = tick_no;
                 blocked = 0;
+                phantom_flinch_stop(&phantom);   /* 진짜로 뛰었다: 움찔은 그 자리에서 거둔다 */
             }
         }
 
@@ -953,13 +971,16 @@ static void draw_side(
                 ? SPR_FLY_JUMP
                 : SPR_FLY_IDLE);
 
+        /* 헛것에 움찔한 동안은 그림만 몇 칸 밀렸다가 돌아온다(자리는 그대로, stages/phantom.h) */
+        int fdy = 0, fdx = hit ? 0 : phantom_flinch_off(&phantom, tick_no, &fdy);
+
         ui_sprite(
             c,
             id,
-            (int)s->x -
+            (int)s->x + fdx -
                 ui_sprite_w(id) / 2,
             FLOOR_Y + BODY_H -
-                ui_sprite_h(id),
+                ui_sprite_h(id) - fdy,
             0
         );
     }
