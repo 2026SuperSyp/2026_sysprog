@@ -10,6 +10,7 @@
 #include "brain/brain_host.h"
 #include "brain/brain_model.h"
 #include "brain/brain_shm.h"
+#include "core/cfg.h"
 #include "core/log.h"
 
 #include <math.h>
@@ -18,6 +19,7 @@
 #include <string.h>
 
 static float want_wander;                        /* brain_host_wander. 다음 reset에 넘긴다 */
+static float want_escape;                        /* 도약 길의 자발적 입력. reset할 때 그 게임의 설정 파일에서 읽는다 */
 
 #define N          BRAIN_GROUP_COUNT
 #define FIRE_LEVEL 0.5f        /* brain_fired의 기준 */
@@ -93,7 +95,8 @@ static void shm_reset(uint32_t seed)
     memset(&game, 0, sizeof game);
     game.game_no = no ? no : 1u;
     game.seed = seed;
-    game.reserved = (uint32_t)lroundf(want_wander * 1000.0f);   /* 자발적 좌우 움직임의 세기(1/1000 Hz) */
+    /* 자발적 입력의 세기: 아래 16비트가 좌우(1/1000 Hz), 위 16비트가 도약 길(1/100 Hz) */
+    game.reserved = (uint32_t)lroundf(fminf(want_wander, 65.0f) * 1000.0f) | ((uint32_t)lroundf(fminf(want_escape, 650.0f) * 100.0f) << 16);
     game.sent_ns = brain_shm_now_ns();
     memset(&seen, 0, sizeof seen);
     memset(&ls, 0, sizeof ls);
@@ -173,13 +176,17 @@ void brain_host_wander(float hz) { want_wander = hz > 0.0f ? hz : 0.0f; }
 
 void brain_host_reset(uint32_t seed, brain_mode_t m)
 {
+    /* 도약 길의 자발적 입력(brain/brain_real.h의 brain_real_wander_escape): 실행기가 이미 불러 둔 그 게임의 설정 파일에서.
+     * 없으면 0(논문 모델 그대로) */
+    want_escape = cfg_get_opt("brain_wander_escape", 0.0f);
+    if (want_escape < 0.0f) want_escape = 0.0f;
     shm_report();                                /* 같은 프로세스에서 판을 또 시작하면 앞 판을 남긴다 */
     memset(stim_now, 0, sizeof stim_now);
     memset(rate, 0, sizeof rate);
     in_tick = 0;
     stim_ticks = fired_ticks = 0;
     if (shm_get()) shm_reset(seed);              /* 어떤 모델인지는 뇌 프로세스가 정한다 */
-    else { brain_model_wander(want_wander); brain_model_reset(seed, m, next_rate); }
+    else { brain_model_wander(want_wander); brain_model_wander_escape(want_escape); brain_model_reset(seed, m, next_rate); }
 }
 
 void brain_host_begin_tick(void)

@@ -103,7 +103,8 @@ int main(int argc, char **argv)
             out.game_no = g.game_no;
             n_calc = 0;
             calc_sum = calc_max = 0.0;
-            brain_model_wander((float)g.reserved / 1000.0f);
+            brain_model_wander((float)(g.reserved & 0xFFFFu) / 1000.0f);
+            brain_model_wander_escape((float)(g.reserved >> 16) / 100.0f);
             brain_model_reset(g.seed, model, rate);
             publish(m, rate);
             fprintf(stderr, "뇌: 판 %u 시작 (씨앗 %u)\n", g.game_no, g.seed);

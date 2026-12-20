@@ -73,6 +73,7 @@ static void fake_targets(const float *s, float *t)
 int brain_model_open_real(const char *dir) { return brain_real_open(dir); }
 
 void brain_model_wander(float hz) { brain_real_wander_game(hz); }
+void brain_model_wander_escape(float hz) { brain_real_wander_escape(hz); }
 
 brain_mode_t brain_model_reset(uint32_t seed, brain_mode_t m, float *rate)
 {

@@ -4,7 +4,8 @@
  *   - 방향 전환 말고 다른 행동(도약, 먹기, 걷기, 후진, 착지, 날며 꺾기)은 나오지 않는다(기준 0.5에 한참 못 미친다)
  *   - 폭주하지 않는다(한 틱의 발화가 2,000을 넘지 않는다)
  *   - 같은 씨앗이면 같은 결과
- *   - 게임이 정하는 세기(brain_real_wander_game, 설정 파일의 brain_wander)가 쓰인다 */
+ *   - 게임이 정하는 세기(brain_real_wander_game, 설정 파일의 brain_wander)가 쓰인다
+ *   - 도약 길의 입구(DNp01 앞단)에 넣는 것(brain_real_wander_escape, 설정 파일의 brain_wander_escape): 가끔 도약만 나온다 */
 #include "brain/brain_real.h"
 #include "brain.h"
 #include "t.h"
@@ -67,6 +68,26 @@ int main(void)
         for (int t = 0; t < TICKS; t++) { if (rates[t][BR_STEER_L] > m) m = rates[t][BR_STEER_L]; if (rates[t][BR_STEER_R] > m) m = rates[t][BR_STEER_R]; }
         if (on) T_CHECK(m > 0.2f); else T_CHECK(m == 0.0f);
     }
+    brain_real_wander(3.0f, 1.0f);
+
+    /* 도약 길의 입구(DNp01 앞단)에 넣는 자발적 입력: 0이면 그대로, 켜면 자극 없이도 가끔 도약 반응이 기준을 넘고
+     * 다른 행동(먹기, 걷기, 후진, 착지)은 나오지 않는다 */
+    brain_real_wander(0.0f, 1.0f);
+    brain_real_wander_escape(0.0f);
+    run(4, 1);
+    T_CHECK(memcmp(base, rates, sizeof base) == 0);
+    brain_real_wander_escape(40.0f);
+    run(12, 0);
+    int esc_ticks = 0, esc_events = 0, other2 = 0;
+    for (int t = 0; t < TICKS; t++) {
+        if (rates[t][BR_ESCAPE] >= 0.5f) { esc_ticks++; if (t == 0 || rates[t - 1][BR_ESCAPE] < 0.5f) esc_events++; }
+        static const int O2[] = { BR_FEED, BR_WALK_L, BR_WALK_R, BR_BACKWARD, BR_LAND };
+        for (size_t k = 0; k < sizeof O2 / sizeof O2[0]; k++) other2 += rates[t][O2[k]] >= 0.5f;
+    }
+    printf("  도약 입구 40 Hz, 자극 없이 20초: 도약 %d번(%d틱), 다른 행동 %d틱\n", esc_events, esc_ticks, other2);
+    T_CHECK(esc_events >= 2 && esc_ticks < TICKS / 4);
+    T_EQ_INT(other2, 0);
+    brain_real_wander_escape(0.0f);
     brain_real_wander(3.0f, 1.0f);
 
     /* 같은 씨앗이면 같다 */
