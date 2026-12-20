@@ -169,9 +169,14 @@ void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b)
         j->tick = b->tick;
         j->hp = b->fly.hp;
         j->esc = -1.0f;
-        j->flee_tick = j->rage_tick = j->hold_tick = j->block_tick = -100000;
+        j->flee_tick = j->rage_tick = j->hold_tick = j->block_tick = j->last_tick = -100000;
         j->rage = boss_rage_hp(b->fly.hp, b->fly.hp_max);
+        j->last = boss_last_hp(b->fly.hp, b->fly.hp_max);
         return;
+    }
+    if (!j->last && boss_last_hp(b->fly.hp, b->fly.hp_max)) {       /* 막타 찬스에 들었다 */
+        j->last = 1;
+        j->last_tick = b->tick;
     }
     if (!j->rage && boss_rage_hp(b->fly.hp, b->fly.hp_max) && b->fly.hp > 0) {   /* 화났다: 그 틱의 자세로 멈춘다 */
         j->rage = 1;
@@ -207,6 +212,18 @@ void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b)
 int boss_rage_hp(int hp, int hp_max)
 {
     return hp_max > 0 && hp * 100 < hp_max * BOSS_RAGE_PCT;
+}
+
+int boss_last_hp(int hp, int hp_max)
+{
+    return hp > 0 && hp_max > 0 && hp * 100 <= hp_max * BOSS_LAST_PCT;
+}
+
+int boss_view_killer(const boss_snap_t *b)
+{
+    for (int k = 0; b && k < b->n_ev && k < BOSS_EVENTS; k++)
+        if (b->ev[k].kind == BOSS_EV_FLY_DOWN && b->ev[k].who < b->n_players && b->ev[k].who < BOSS_PLAYERS) return b->ev[k].who;
+    return -1;
 }
 
 int boss_juice_dazed(const boss_juice_t *j, const boss_snap_t *b)

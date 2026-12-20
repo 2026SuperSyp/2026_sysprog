@@ -1287,10 +1287,13 @@ static void finish_boss(void)
     for (int s = 0; s < PROTO_SEATS; s++) {
         int p = seats[s].pane;
         if (!seats[s].used || p < 0) continue;
-        /* 점수: 초파리에게 준 피해. 이겼고 끝까지 살아 있었으면 BOSS_WIN_BONUS를 더한다 */
+        /* 점수: 초파리에게 준 피해. 이겼고 끝까지 살아 있었으면 BOSS_WIN_BONUS를 더한다. 초파리를 쓰러뜨린 마지막 일격의
+         * 주인은 막타 점수(boss.h의 BOSS_LAST_BONUS)를 더 받는다 */
         seats[s].passed = win && boss.p[p].alive && seats[s].connected;
-        seats[s].score = boss.dmg_dealt[p] + (seats[s].passed ? BOSS_WIN_BONUS : 0);
+        int last = p < BOSS_PLAYERS ? boss_last_bonus(&boss, p) : 0;
+        seats[s].score = boss.dmg_dealt[p] + (seats[s].passed ? BOSS_WIN_BONUS : 0) + last;
         seats[s].total += seats[s].score;
+        if (last) fprintf(stderr, "서버: %s 님 보스전 막타 +%d, 누적 %d\n", seats[s].name, last, seats[s].total);
     }
     fly_score = boss.fly.hp;
     fprintf(stderr, "서버: 보스전 끝 (%s, %d틱, 초파리 체력 %d/%d)\n", win ? "참가자 승" : "초파리 승",

@@ -2213,11 +2213,16 @@ static void draw_boss_bar(image_t *im, const boss_snap_t *b)
     plate(im, x - 62.0f, y - 6.0f, w + 124.0f, 19.0f, 0.6f);
     text(im, x - 54.0f, y - 3.0f, "초파리", INK, 0.9f, 1.0f);
     hd_rrect(im, x * U, y * U, w * U, 7.0f * U, 3.5f * U, hd_rgb(44, 48, 64), 1.0f);
+    /* 막타 찬스(boss_last_hp): 막대가 8틱에 한 번 금빛과 흰빛 사이를 숨쉬듯 오간다(밝기가 뒤집히는 번쩍임은 없다) */
+    int last = boss_last_hp(b->fly.hp, b->fly.hp_max);
+    float breathe = 0.5f - 0.5f * cosf((float)b->tick * (TWO_PI / 8.0f));
+    rgb_t top = last ? hd_mix(hd_rgb(255, 196, 48), hd_rgb(255, 255, 246), breathe) : hd_rgb(244, 92, 76);
+    rgb_t bot = last ? hd_mix(hd_rgb(214, 132, 16), hd_rgb(255, 226, 150), breathe) : hd_rgb(176, 34, 36);
     if (b->fly.hp > 0 && b->fly.hp_max > 0)
-        hd_vgrad(im, x * U, y * U, maxf(w * (float)b->fly.hp / (float)b->fly.hp_max, 7.0f) * U, 7.0f * U, 3.5f * U,
-                 hd_rgb(244, 92, 76), hd_rgb(176, 34, 36), 1.0f);
+        hd_vgrad(im, x * U, y * U, maxf(w * (float)b->fly.hp / (float)b->fly.hp_max, 7.0f) * U, 7.0f * U, 3.5f * U, top, bot, 1.0f);
+    if (last) hd_rrect_stroke(im, (x - 1.5f) * U, (y - 1.5f) * U, (w + 3.0f) * U, 10.0f * U, 5.0f * U, 1.2f * U, hd_mix(hd_rgb(200, 140, 30), hd_rgb(255, 240, 190), breathe), 0.9f);
     snprintf(line, sizeof line, "%d/%d", b->fly.hp, b->fly.hp_max);
-    text(im, x + w + 8.0f, y - 1.5f, line, INK, 0.85f, 1.0f);
+    text(im, x + w + 8.0f, y - 1.5f, line, last ? hd_rgb(255, 214, 90) : INK, 0.85f, 1.0f);
     int sec = b->ticks_left / 20;
     snprintf(line, sizeof line, "%d:%02d", sec / 60, sec % 60);
     float tw = (float)ui_text_w(line) * 1.1f;
@@ -2348,7 +2353,7 @@ static void draw_lose(image_t *im, int ms)
  * 결정타(boss_view_finisher)면 처음 BOSS_FINISH_MS는 장면을 멈춰 두고(배경만 단색으로 바뀐다) 그 뒤에 띄운다.
  * 초파리를 쓰러뜨린 결정타는 그 앞에 격파 연출(ui/fx_big.h의 5)이 FXB_KO_MS 동안 먼저 터지고, 큰 "격파!"와 쏟아지는 금빛은
  * 결과 띠가 뜬 뒤에도 남는다 */
-static void draw_outcome(image_t *im, const boss_snap_t *b, int end_ms)
+static void draw_outcome(image_t *im, const boss_snap_t *b, const boss_view_t *v, int end_ms)
 {
     if (b->outcome == BOSS_GOING) return;
     if (boss_view_finisher(b) != BOSS_FINISH_NONE) end_ms -= BOSS_FINISH_MS;
@@ -2367,8 +2372,15 @@ static void draw_outcome(image_t *im, const boss_snap_t *b, int end_ms)
     const char *head = win ? "초파리를 잡았어요!" : (alive ? "시간이 다 됐어요" : "모두 쓰러졌어요");
     const char *sub  = win ? "살아남은 사람은 점수를 더 받아요" : "초파리가 이겼어요";
     rgb_t col = win ? hd_rgb(85, 200, 120) : hd_rgb(230, 80, 80);
-    float hw = (float)ui_text_w(head) * 2.2f, sw = (float)ui_text_w(sub);
-    float bw = maxf(hw, sw) + 48.0f, bh = 66.0f, bx = (HW - bw) * 0.5f, by = win ? HH * 0.5f + 18.0f : HH * 0.74f;
+    /* 이겼으면 막타의 주인(boss_view_killer)을 셋째 줄에: "막타 +30 · 이름"(점수는 서버가 더했다) */
+    char last[96] = "";
+    int killer = win ? boss_view_killer(b) : -1;
+    if (killer >= 0) {
+        const char *nm = v->name[killer] ? v->name[killer] : "";
+        snprintf(last, sizeof last, "막타 +%d%s%s", BOSS_LAST_BONUS, nm[0] ? " · " : "", nm);
+    }
+    float hw = (float)ui_text_w(head) * 2.2f, sw = (float)ui_text_w(sub), lw = (float)ui_text_w(last) * 1.2f;
+    float bw = maxf(maxf(hw, sw), lw) + 48.0f, bh = last[0] ? 90.0f : 66.0f, bx = (HW - bw) * 0.5f, by = win ? HH * 0.5f + 18.0f : HH * 0.74f;
     if (win) {                                       /* 금빛 띠가 화면을 가로질러 펼쳐진다 */
         float wide = HW * (t < 0.35f ? t / 0.35f : 1.0f);
         hd_rect(im, (HW - wide) * 0.5f * U, (by - 12.0f) * U, wide * U, (bh + 24.0f) * U, hd_rgb(250, 200, 60), 0.85f);
@@ -2377,6 +2389,7 @@ static void draw_outcome(image_t *im, const boss_snap_t *b, int end_ms)
     hd_rrect(im, bx * U, by * U, bw * U, bh * U, 8.0f * U, hd_rgb(8, 9, 16), 1.0f);
     text(im, (HW - hw) * 0.5f, by + 10.0f, head, col, 2.2f, 1.0f);
     text(im, (HW - sw) * 0.5f, by + 44.0f, sub, INK, 1.0f, 1.0f);
+    if (last[0]) text(im, (HW - lw) * 0.5f, by + 64.0f, last, hd_rgb(255, 210, 70), 1.2f, 1.0f);
 }
 
 /* ---- 손맛 연출(boss_view.h의 boss_juice_t) ----
@@ -2535,6 +2548,7 @@ static void draw_juice(image_t *im, const boss_snap_t *b, const boss_view_t *v, 
         if (boss_juice_dazed(j, b)) draw_dazed(im, b);
         juice_stamp(im, 62.0f, "초파리가 화났다!", hd_rgb(240, 64, 52), (int)b->tick - j->rage_tick, BOSS_RAGE_TICKS, 38.0f);
         juice_stamp(im, 146.0f, "지금 때려!", hd_rgb(110, 230, 140), (int)b->tick - j->block_tick, BOSS_BLOCK_TICKS, 36.0f);
+        juice_stamp(im, 104.0f, "막타 찬스!", hd_rgb(255, 204, 60), (int)b->tick - j->last_tick, BOSS_LAST_TICKS, 38.0f);
     }
 }
 
@@ -2597,7 +2611,7 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
     draw_boss_bar(im, b);
     draw_status(im, b, v, eye);
     if (eye >= 0 && eye == v->me && b->outcome == BOSS_GOING) draw_hint(im, v->pause_can);
-    draw_outcome(im, b, v->end_ms);
+    draw_outcome(im, b, v, v->end_ms);
 }
 
 void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)

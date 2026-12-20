@@ -251,6 +251,7 @@ void boss_init(boss_state_t *s, const boss_cfg_t *c, uint32_t seed, int n_player
 {
     static const float start_x[BOSS_PLAYERS] = { 7.5f, 9.0f, 10.5f };
     memset(s, 0, sizeof *s);
+    s->killer = -1;
     s->cfg = *c;
     stage_rng_seed(&s->rng, seed);
     s->arena = boss_arena_pick(seed);
@@ -472,6 +473,7 @@ static void hurt_fly(boss_state_t *s, int who, int dmg)
         if (s->bait[k].on && dist(s->bait[k].x, s->bait[k].y, s->fly.x, s->fly.y) <= s->cfg.fly_radius + BAIT_TOUCH)
             s->bait[k].on = 0;
     s->fly.wary = s->cfg.bait_wary;
+    if (s->fly.hp > 0 && dmg >= s->fly.hp) s->killer = who;          /* 막타: 체력을 0으로 만든 일격 */
     s->fly.hp -= dmg;
     s->dmg_dealt[who] += dmg;
     s->fly.hurt = s->cfg.hurt_ticks;
@@ -975,10 +977,15 @@ void boss_tick(boss_state_t *s, const float rate[BRAIN_GROUP_COUNT])
     for (int i = 0; i < s->n_players; i++) alive += s->p[i].alive;
     if (s->fly.hp <= 0) {
         s->outcome = BOSS_PLAYERS_WIN;
-        event(s, BOSS_EV_FLY_DOWN, 255, s->fly.x, s->fly.y);
+        event(s, BOSS_EV_FLY_DOWN, s->killer >= 0 ? s->killer : 255, s->fly.x, s->fly.y);   /* who: 막타의 주인 */
     } else if (alive == 0 || s->tick >= s->cfg.ticks) {
         s->outcome = BOSS_FLY_WINS;
     }
+}
+
+int boss_last_bonus(const boss_state_t *s, int player)
+{
+    return s && s->outcome == BOSS_PLAYERS_WIN && s->killer >= 0 && s->killer == player ? BOSS_LAST_BONUS : 0;
 }
 
 void boss_snapshot(const boss_state_t *s, boss_snap_t *o)

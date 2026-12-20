@@ -667,12 +667,48 @@ static void block(void)
     T_CHECK(BOSS_BLOCK_TICKS <= C.guard_stun);                    /* "지금 때려!"는 멈춘 동안만 뜬다 */
 }
 
+/* 막타 찬스: 10% 이하(0은 아니다)에 든 틱에 한 번. 격파 화면의 막타 주인은 쓰러뜨림 사건의 who(모르면 -1) */
+static void last_chance(void)
+{
+    T_EQ_INT(boss_last_hp(6, 60), 1);
+    T_EQ_INT(boss_last_hp(7, 60), 0);
+    T_EQ_INT(boss_last_hp(0, 60), 0);
+    T_EQ_INT(boss_last_hp(1, 0), 0);
+
+    boss_snap_t b;
+    boss_juice_t j;
+    memset(&j, 0, sizeof j);
+    fresh(&b, 2);
+    b.fly.hp_max = 60;
+    b.tick = 10; b.fly.hp = 20;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.last, 0);
+    b.tick = 30; b.fly.hp = 5;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.last, 1);
+    T_EQ_INT(j.last_tick, 30);
+    b.tick = 40; b.fly.hp = 3;                                    /* 한 번만 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.last_tick, 30);
+
+    b.outcome = BOSS_PLAYERS_WIN; b.fly.hp = 0;
+    b.n_ev = 2;
+    b.ev[0] = (boss_event_t){ BOSS_EV_SWAT_HIT, 1, 0, 0 };
+    b.ev[1] = (boss_event_t){ BOSS_EV_FLY_DOWN, 1, 0, 0 };
+    T_EQ_INT(boss_view_killer(&b), 1);
+    b.ev[1].who = 255;                                            /* 옛 서버: 모른다 */
+    T_EQ_INT(boss_view_killer(&b), -1);
+    b.n_ev = 0;
+    T_EQ_INT(boss_view_killer(&b), -1);
+}
+
 int main(void)
 {
     juice_chain();
     flee();
     rage();
     block();
+    last_chance();
     charge();
     wave();
     warning_phase2();

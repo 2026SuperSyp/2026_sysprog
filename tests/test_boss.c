@@ -917,8 +917,41 @@ static void test_look_strafe(void)
     T_CHECK(fabsf(S.p[0].y - (15.0f - c.step)) < 1e-4f);
 }
 
+/* 막타: 초파리의 체력을 0으로 만든 사람이 BOSS_LAST_BONUS를 더 받는다. 쓰러뜨림 사건(BOSS_EV_FLY_DOWN)의 who가 그 사람이다
+ * (클라이언트가 격파 화면에 "막타 +30 · 이름"을 쓴다). 앞서 깎은 사람이 아니라 마지막 일격이다. 지면 아무도 받지 않는다 */
+static void test_last_blow(void)
+{
+    boss_cfg_t c = calm();
+    setup(&c, 2);
+    T_EQ_INT(S.killer, -1);
+    put_fly(8.5f, 9.0f);
+    S.fly.hp = (int)c.swat_damage + 5;
+    put_player(0, 8.5f, 10.85f, NORTH);
+    put_player(1, 8.8f, 10.85f, NORTH);
+    press(0, SK_ACT);                                             /* 0번이 먼저 깎는다 */
+    T_EQ_INT(S.outcome, BOSS_GOING);
+    T_EQ_INT(S.killer, -1);
+    press(1, SK_ACT);                                             /* 1번의 마지막 일격 */
+    T_EQ_INT(S.outcome, BOSS_PLAYERS_WIN);
+    T_EQ_INT(S.killer, 1);
+    int who = -1;
+    for (int i = 0; i < S.n_ev; i++) if (S.ev[i].kind == BOSS_EV_FLY_DOWN) who = S.ev[i].who;
+    T_EQ_INT(who, 1);
+    T_EQ_INT(boss_last_bonus(&S, 1), BOSS_LAST_BONUS);
+    T_EQ_INT(boss_last_bonus(&S, 0), 0);
+    T_EQ_INT(BOSS_LAST_BONUS, 30);
+
+    setup(&c, 2);                                                 /* 시간이 다 돼 졌다: 막타가 없다 */
+    S.cfg.ticks = 3;
+    ticks(5, still);
+    T_EQ_INT(S.outcome, BOSS_FLY_WINS);
+    T_EQ_INT(boss_last_bonus(&S, 0), 0);
+    T_EQ_INT(boss_last_bonus(&S, 1), 0);
+}
+
 int main(void)
 {
+    test_last_blow();
     test_walls();
     test_swatter();
     test_spray();

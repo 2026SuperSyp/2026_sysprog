@@ -181,6 +181,7 @@ typedef struct boss_juice {
     int flee_tick;                       /* 달아남 반응이 뛰는 기준을 넘어선 틱(없었으면 아주 작은 값) */
     int rage, rage_tick;                 /* 화났다(이번 싸움에서 한 번), 화가 난 틱(처음 볼 때 이미 화나 있었으면 아주 작은 값) */
     int block_tick, block_stun;          /* 누군가 돌진을 막아 낸 틱, 지금의 멈춤이 막기 때문인가(끈끈이에 붙으면 0) */
+    int last, last_tick;                 /* 막타 찬스에 들었다(한 싸움에 한 번), 든 틱(처음 볼 때 이미 들어 있었으면 아주 작은 값) */
     int hold_tick;                       /* 초파리의 자세를 멈춰 그리기 시작한 틱(BOSS_HOLD_TICKS 동안) */
     boss_snap_t held;                    /* 멈춰 그릴 자세(그 틱의 상태) */
 } boss_juice_t;
@@ -213,6 +214,13 @@ int  boss_rage_hp(int hp, int hp_max);                      /* 그 체력이 화
  * 작은 별이 돌며, "지금 때려!"가 BOSS_BLOCK_TICKS틱 뜬다(막은 사람만이 아니라 모두에게). 막는 소리는 한 음 높다 */
 #define BOSS_BLOCK_TICKS 24
 int  boss_juice_dazed(const boss_juice_t *j, const boss_snap_t *b);   /* 막혀서 멈춰 있다(별이 돈다) */
+/* 막타 찬스: 초파리 체력이 BOSS_LAST_PCT% 이하가 되면 위 체력 막대가 8틱마다 금빛과 흰빛 사이를 숨쉬듯 오가고, 한 싸움에 한 번
+ * "막타 찬스!"가 BOSS_LAST_TICKS틱 뜬다. 쓰러뜨린 사람은 점수 BOSS_LAST_BONUS(boss.h)를 더 받고, 격파 화면의 결과 상자에
+ * "막타 +30 · 이름"이 붙는다(boss_view_killer) */
+#define BOSS_LAST_PCT   10
+#define BOSS_LAST_TICKS 30
+int  boss_last_hp(int hp, int hp_max);                      /* 막타 찬스의 체력인가(0은 아니다) */
+int  boss_view_killer(const boss_snap_t *b);                /* 쓰러뜨림 사건의 막타 주인(참가자 번호). 모르면 -1 */
 /* tick에 초파리를 멈춘 자세로 그려야 하면 그 자세의 상태, 아니면 NULL */
 const boss_snap_t *boss_juice_held(const boss_juice_t *j, int tick);
 
