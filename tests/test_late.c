@@ -19,18 +19,7 @@ int main(void)
     T_CHECK(late_window(0, 40));
     T_CHECK(!late_window(0, 201));
 
-    /* 블라인드 막판: 남은 틱이 BLIND_TICKS(100, 5초)보다 적으면 가린다. 연장전 길이(OT_TICKS) 이하의 판은 가리지 않는다 */
-    T_EQ_INT(BLIND_TICKS, 100);
-    T_CHECK(!blind_window(100, 400));                /* 남은 것이 정확히 5초: 아직 보인다 */
-    T_CHECK(blind_window(99, 400));
-    T_CHECK(blind_window(0, 400));                   /* 마지막 틱(판정 앞의 멈춘 화면) */
-    T_CHECK(!blind_window(-1, 400));                 /* 판이 끝난 뒤 */
-    T_CHECK(!blind_window(399, 400));
-    T_CHECK(!blind_window(50, OT_TICKS));            /* 연장전 */
-    T_CHECK(blind_window(50, OT_TICKS + 1));
-    T_CHECK(BLIND_TICKS < LATE_TICKS);               /* 마지막 10초 안의 끝 5초다 */
-
-    /* 골든 타임의 때: 20초 판이면 시작은 80~140틱(4.0~7.0초)이고, 미리 알림부터 창의 끝까지 마지막 10초와 블라인드 막판에
+    /* 골든 타임의 때: 20초 판이면 시작은 80~140틱(4.0~7.0초)이고, 미리 알림부터 창의 끝까지 마지막 10초에
      * 한 틱도 겹치지 않는다. 뽑은 수가 무엇이든 그렇다. 양 끝이 다 나온다. 짧은 판(연장전 길이)에는 없다 */
     T_EQ_INT(GOLD_TICKS, 60);
     T_EQ_INT(GOLD_SOON, 20);
@@ -42,7 +31,7 @@ int main(void)
             if (n == 400) { lo = at < lo ? at : lo; hi = at > hi ? at : hi; }
             if (at - GOLD_SOON < 0 || at < n * GOLD_FROM_PCT / 100) overlap++;
             for (int t = at - GOLD_SOON; t < at + GOLD_TICKS; t++)
-                if (late_window(t, n) || blind_window(n - t - 1, n)) overlap++;
+                if (late_window(t, n)) overlap++;
         }
         T_EQ_INT(overlap, 0);
         T_EQ_INT(lo, 80);

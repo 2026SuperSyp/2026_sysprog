@@ -436,18 +436,6 @@ static void score_num(px_t *p, int xr, int y, int v, rgb_t top, rgb_t bot, rgb_t
     fx_hud_anchor(slot, nx - nw + 1, nx, y, 0);            /* 득점의 "+N"이 이 숫자 옆에서 떠오른다(ui/fx_hud.c) */
 }
 
-/* 블라인드 막판(core/late.h의 blind_window, hud->blind): 마지막 5초에는 초파리의 점수 대신 "???". 판 없이 윤곽선 글자로,
- * 밝은 회색과 어두운 회색이 4틱씩(8틱에 한 번) 오가며 숨 쉬듯 바뀐다. 점수 차이 딱지와 진행자의 말도 같은 회색으로 쉰다 */
-static const rgb_t MIST_A = { 0xd6, 0xda, 0xe6 }, MIST_B = { 0x8e, 0x94, 0xaa };
-
-static rgb_t mist(const hud_t *h) { return ((h->n_ticks - h->ticks_left) / 4) % 2 ? MIST_B : MIST_A; }
-
-static void fly_mystery(px_t *p, int xr, int y, const hud_t *h)
-{
-    tx_ink_t k = { mist(h), INK, 1, 1, 1 };
-    tx_r(p, (float)xr, (float)y, 12.5f, "???", &k);
-}
-
 static void plates(px_t *p, const art_play_t *v, rgb_t seat)
 {
     const hud_t *h = v->hud;
@@ -481,8 +469,7 @@ static void plates(px_t *p, const art_play_t *v, rgb_t seat)
     px_spiky(p, x, y - 1, w, ph + 2, FLY_DARK, BAD, 2);
     tx_ink_t fk = tink(FLY_HI);
     tx(p, (float)x + 4.0f, (float)y + ((float)ph - 2.0f - 9.0f) * 0.5f, 9.0f, "초파리", &fk);
-    if (h->blind) fly_mystery(p, x + w - 4, y + (ph - 15) / 2, h);   /* 마지막 5초: "???"(득점의 "+N"도 뜨지 않는다) */
-    else score_num(p, x + w - 4, y + (ph - 15) / 2, h->fly_score, PAPER, FLY_HI, INK, 0, FXH_FLY);
+    score_num(p, x + w - 4, y + (ph - 15) / 2, h->fly_score, PAPER, FLY_HI, INK, 0, FXH_FLY);
 }
 
 /* 다른 사람의 작은 명찰: 이름, 남은 기회(하트 하나와 수), 점수. 높이 15 */
@@ -578,7 +565,6 @@ static void column(px_t *p, const art_play_t *v)
         else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤처졌어요", -d); col = bad; }   /* "뒤처지고 있어요"는 한 줄(56칸)을 넘는다 */
         else snprintf(buf, sizeof buf, "같아요!");
         if (h->host_say) { snprintf(buf, sizeof buf, "%s", h->host_say); col = INK; }   /* 카운트다운의 "둘!", GO의 "시작!" */
-        if (h->blind) { snprintf(buf, sizeof buf, "두근두근..."); col = INK; d = 0; }    /* 블라인드 막판: 판세를 말하지 않는다 */
         int sw, sh;                                        /* 시프봇을 먼저 그린다: 귀가 말풍선 뒤로 숨는다 */
         px_sprite_size("sipbot_face", &sw, &sh);
         int frame = h->host_say ? 1 : (h->flip > 0 || (h->flip == 0 && d > 0)) ? 1 : ((h->flip < 0 || d < 0) ? 5 : 0);
@@ -607,8 +593,7 @@ static void lead_badge(px_t *p, const hud_t *h, int x0, int y)
     char buf[24];
     rgb_t c;
     int d = h->my_score - h->fly_score;
-    if (h->blind) { snprintf(buf, sizeof buf, "누가 앞설까?"); c = mist(h); }   /* 블라인드 막판: 점수 차이를 쓰지 않는다 */
-    else if (h->flip) { snprintf(buf, sizeof buf, h->flip > 0 ? "역전!" : "추월당함!"); c = h->flip > 0 ? GOOD : BAD_T; }
+    if (h->flip) { snprintf(buf, sizeof buf, h->flip > 0 ? "역전!" : "추월당함!"); c = h->flip > 0 ? GOOD : BAD_T; }
     else if (d > 0) { snprintf(buf, sizeof buf, "%d점 앞섬", d); c = GOOD; }
     else if (d < 0) { snprintf(buf, sizeof buf, "%d점 뒤처짐", -d); c = BAD_T; }
     else { snprintf(buf, sizeof buf, "같은 점수"); c = PAPER; }
