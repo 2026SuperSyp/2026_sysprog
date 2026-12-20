@@ -391,6 +391,18 @@ void snd_cue_rank(int64_t at, double t, int n, int record)
     }
 }
 
+/* 역대 순위의 새 기록 줄이 한 줄 앞지를 때마다 작은 톡, 한 걸음씩 높게(core/toplist.h). started는 시작한 앞지르기 수 */
+void snd_cue_top_climb(int64_t at, int started)
+{
+    static int64_t cur = -1;
+    static int done;
+    if (!snd_on()) return;
+    if (at != cur) { cur = at; done = started > 1 ? started : 0; }   /* 새 표. 도중에 봤으면 지난 것은 내지 않는다 */
+    if (started <= done) return;
+    done = started;
+    cue(SND_MENU, 0.0f, 0.5f, snd_cue_run_step(started), 0);
+}
+
 void snd_cue_endword(int64_t at, double t, int finish)
 {
     static int64_t done = -1;
