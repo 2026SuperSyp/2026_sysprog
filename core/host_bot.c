@@ -1,6 +1,7 @@
 /* 봇 앞단: 화면 없이 무작위 입력으로 한 판을 돌리고 결과를 한 줄씩 찍는다.
  *   RESULT fly=<점수> p0=<점수> ...
- *   STATS warnings=<n> stim_ticks=<n> fired_ticks=<n> fx_calls=<n> fly_mismatch=<0|1> */
+ *   STATS warnings=<n> stim_ticks=<n> fired_ticks=<n> fx_calls=<n> fly_mismatch=<0|1> fly_raw=<점수>
+ * fly_raw는 마지막 10초 배율과 골든 타임을 붙이기 전의 초파리 점수다 */
 #include "core/host.h"
 #include "core/log.h"
 #include "ui/ui_internal.h"
@@ -69,9 +70,9 @@ int host_bot_main(const host_opts_t *o, int solo)
         if (!isfinite(res.score[p]) || res.score[p] < 0.0f) bad = 1;
     }
     printf("\n");
-    printf("STATS warnings=%d stim_ticks=%d fired_ticks=%d fx_calls=%d fly_mismatch=%d\n",
+    printf("STATS warnings=%d stim_ticks=%d fired_ticks=%d fx_calls=%d fly_mismatch=%d fly_raw=%.3f\n",
            log_warning_count(), brain_host_stim_ticks(), brain_host_fired_ticks(),
-           fx_call_count(), host_fly_mismatch());
+           fx_call_count(), host_fly_mismatch(), (double)host_fly_raw());
     if (bad) {
         printf("FAIL 점수가 0 이상의 유한한 숫자가 아닙니다\n");
         return 3;

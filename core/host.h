@@ -45,6 +45,7 @@ typedef struct {
  *              -> 점수 읽기 -> 그리기와 이펙트 입히기 -> 앞단으로 넘기기 -> 이펙트 시간 줄이기 */
 int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final);
 int host_fly_mismatch(void);     /* 초파리 칸의 그림이 참가자마다 달랐으면 1 */
+float host_fly_raw(void);        /* 판 끝의 초파리 원래 점수(마지막 10초 배율과 골든 타임을 붙이기 전) */
 int host_gold_bits(void);        /* 앞단으로 넘기는 이 틱의 골든 타임 알림(protocol.h의 FRAME_PAD_GOLD_SOON, FRAME_PAD_GOLD) */
 
 /* 무작위 입력. stream마다 줄기가 다르다. 0과 1은 톡톡 누르고, 2는 같은 키를 계속 누른다.
