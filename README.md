@@ -29,7 +29,7 @@
 
 - 미니게임: 여섯 개 가운데 네 개가 판마다 섞인 순서로
 - 보스전: 마지막 라운드가 끝났을 때 기회가 남은 사람만 참가<br>1페이즈 초파리 추격(30초) → 결전 장소 뽑기 → 2페이즈 3D 싸움(3분)
-- 끝까지 모르는 승부: 판마다 무작위 순간의 3초 골든 타임(점수 두 배), 마지막 5초는 초파리 점수를 가려 판정 화면에서 처음 공개, 마지막 라운드의 꼴찌 역전 찬스, 3D 싸움의 막타 +30
+- 끝까지 모르는 승부: 판마다 무작위 순간의 3초 골든 타임(점수 두 배), 마지막 라운드의 꼴찌 역전 찬스, 3D 싸움의 막타 +30
 - 소리: 장면마다 배경 음악, 효과음, 영어 남자 아나운서 목소리
 - 혼자 할 때: <kbd>ESC</kbd>로 일시 정지와 계속
 
@@ -627,7 +627,7 @@ $ make syscalls
 <tr><td>뇌 그림 자료</td><td><code>ui/assets/brain_front.bin</code> (형식은 <code>ui/brain_art.c</code>의 주석)</td><td></td></tr>
 <tr><td rowspan="10" width="96"><b>규칙</b></td><td>마지막 10초 1.2배, 연장전</td><td><code>core/late.h</code></td><td><code>tests/test_late.c</code>, <code>tests/scn_rules.c</code></td></tr>
 <tr><td>1.2배를 붙이는 곳</td><td><code>core/stage_host.c</code>의 <code>host_play</code></td><td></td></tr>
-<tr><td>골든 타임 (때 고르기, 두 배 더하기), 블라인드 막판</td><td><code>core/late.h</code>의 <code>gold_pick</code>, <code>gold_apply</code>, <code>blind_window</code>, 서버의 <code>--gold=</code>는 <code>core/server.c</code>의 <code>stage_spawn</code></td><td><code>tests/test_late.c</code></td></tr>
+<tr><td>골든 타임 (때 고르기, 두 배 더하기)</td><td><code>core/late.h</code>의 <code>gold_pick</code>, <code>gold_apply</code>, 서버의 <code>--gold=</code>는 <code>core/server.c</code>의 <code>stage_spawn</code></td><td><code>tests/test_late.c</code></td></tr>
 <tr><td>꼴찌 역전 찬스</td><td><code>core/chance.h</code>의 <code>chance_pick</code>, <code>chance_bonus</code></td><td><code>tests/test_chance.c</code></td></tr>
 <tr><td>연장전</td><td><code>core/server.c</code>의 <code>round_over</code>, <code>start_overtime</code>, <code>ot_frame</code></td><td></td></tr>
 <tr><td>숨은 보너스</td><td><code>core/awards.h</code></td><td><code>tests/test_awards.c</code>, <code>tests/scn_rules.c</code></td></tr>
@@ -735,7 +735,7 @@ $ make syscalls
 - **`test_headers.c`** 팀원용 헤더를 하나씩만 넣어도 컴파일되는가
 - **`test_headkeys.c`** 고개 움직임을 키로 바꾸기, 끄덕임 재기(`airpods_nod`)
 - **`test_input.c`** Windows Terminal이 키를 누름과 뗌으로 따로 알릴 때 한글 글자가 빠지지 않는가, 혼자 온 ESC 키와 쪼개져 온 방향키·마우스 보고를 시간으로 가르는가
-- **`test_late.c`** 마지막 10초 1.2배: 구간, 반올림, 사람과 초파리, 잃은 점수, 보이는 점수가 늘 느는가. 연장전의 승패. 골든 타임(때가 판의 20% 뒤이고 마지막 10초와 겹치지 않는가, 두 배 더하기), 블라인드 막판의 구간
+- **`test_late.c`** 마지막 10초 1.2배: 구간, 반올림, 사람과 초파리, 잃은 점수, 보이는 점수가 늘 느는가. 연장전의 승패. 골든 타임(때가 판의 20% 뒤이고 마지막 10초와 겹치지 않는가, 두 배 더하기)
 - **`test_lif_bg.c`** 배경 발화: 0이면 논문 모델과 발화가 같은가, 같은 씨앗이면 같은 결과인가, 폭주를 틱 도중에 끊는가(`lif_run_capped`) (배선 자료가 있을 때)
 - **`test_play.c`** 게임 창을 여는 도구(`make play`): 실행 파일 찾기, Windows Terminal 설정 폴더 알아내기, 프로필 넣기, 새 창 명령의 차례
 - **`test_pods_setup.c`** 에어팟 설정의 순서, 어댑터가 윈도우에 있을 때 먼저 묻는 안내. `tests/fake_bluetoothctl.c`와 socketpair로 만든 에어팟으로 봄
@@ -1122,7 +1122,6 @@ $ make syscalls
 | 연장전 | ① 초파리와 점수가 같음<br>② 연장전 도중 | ① 판정 전에 비긴 사람만 같은 미니게임을 10초 다시<br>② 먼저 1점 앞서는 쪽이 승 |
 | 부활전 | ① 기회를 다 잃음<br>② 그 라운드에서 초파리를 이김 | ① 남은 라운드를 계속 뜀<br>② 기회 1개로 복귀 |
 | 골든 타임 | 라운드마다 한 번, 판 도중 무작위 순간의 3초 | 그 3초 동안 얻은 점수 두 배 (참가자와 초파리에 똑같이) |
-| 블라인드 막판 | 마지막 5초 | 초파리 점수를 "???"로 가림, 누가 이겼는지는 판정 화면에서 처음 공개 |
 | 꼴찌 역전 찬스 | 마지막 라운드에서 누적 꼴찌가 1등보다 20점 이상 뒤처짐 | 그 판에서 초파리를 이기면 누적 점수 +30 |
 
 콤보와 피버, 보너스 점수, 마지막 10초, 연장전, 숨은 보너스, 탈락 뒤의 부활, 남은 시간 빨리 감기, 보스전 1페이즈 추격의 자세한 규칙: [E-4](#e-4-콤보-피버-보너스) ~ [E-9](#e-9-보스전-1페이즈-추격-규칙)
@@ -1223,7 +1222,7 @@ $ make syscalls
 
 ### E-5. 마지막 10초와 연장전
 
-**미니게임의 마지막 10초 동안 늘어난 점수는 1.2배가 되고, 마지막 5초에는 초파리 점수가 가려집니다. 판 도중에는 한 번 3초짜리 골든 타임이 옵니다. 초파리와 점수가 같으면 비긴 사람만 10초 연장전을 하고, 먼저 1점 앞서는 쪽이 이깁니다.**
+**미니게임의 마지막 10초 동안 늘어난 점수는 1.2배가 됩니다. 판 도중에는 한 번 3초짜리 골든 타임이 옵니다. 초파리와 점수가 같으면 비긴 사람만 10초 연장전을 하고, 먼저 1점 앞서는 쪽이 이깁니다.**
 
 **마지막 10초**
 
@@ -1234,7 +1233,6 @@ $ make syscalls
 | 똑같이 적용 | 참가자와 초파리 | 똑같이 붙음 → 누가 앞서는지와 같은지는 배율 때문에 바뀌지 않음 |
 | 1.2배 제외 | ① 점수가 판이 끝날 때 정해지는 게임 (보트 탈출, 보스전 1페이즈 추격)<br>② 먼저 도착하는 쪽이 이기는 거미줄 탈출 | 붙지 않음 |
 | 마지막 10초 화면 | 남은 10초에 들어섬 | "마지막 10초!", 그 뒤로 시간 판에 "x1.2" |
-| 블라인드 막판 | 마지막 5초 | 초파리 점수를 "???"로 가리고 점수 차이와 역전 알림을 쉼 (딱지는 "누가 앞설까?")<br>내 점수와 다른 참가자의 점수는 그대로 보임, 누가 이겼는지는 판정 화면에서 처음 공개<br>점수 규칙은 그대로이고 보이는 것만 바뀜, 연장전과 추격은 가리지 않음 (`core/late.h`의 `blind_window`) |
 
 **골든 타임**
 
@@ -1360,7 +1358,7 @@ $ make syscalls
 | 규칙 카드와 카운트다운 (픽셀 그림) | 미니게임 앞 → 진행 화면과 같은 하늘 무대에 띄움<br>처음 1.2초 → "다음 게임은?"과 함께 여섯 미니게임의 미리보기가 돌림판처럼 돌다 느려져 이번 판의 게임에 멈춤 (모든 참가자가 같은 때 같은 그림, 보스전 추격 카드에는 없음)<br>멈추면 게임 이름이 내려오고 시프봇이 규칙을 말하기 시작<br>띄우는 것: 그 게임의 미리보기(실제 장면 2~4장과 누를 키)와 시프봇의 규칙 설명<br>모두 <kbd>SPACE</kbd>를 눌러도 카드는 1.5초까지 (`include/card_time.h`의 `CARD_HOLD_MS`)<br>카운트다운 → 카드에서 진행 화면으로 이어짐 | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
 | 보스전 등장 컷 (픽셀 그림) | 보스전 앞 2초 → 글자로 그린 거대 초파리<br>실제 뉴런 자리로 그린 뇌가 시엽부터 켜지는 장면 | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
 | 판의 끝과 판정 화면 (픽셀 그림) | 판이 끝남 → 화면을 멈추고 "TIME UP!"(또는 "FINISH!")<br>원 넘김 뒤 점수 세기, 승자 공개, 이유 한 줄<br>초파리와 3점 이하로 붙은 판 → 사진 판정(함께 오르다 갈라지는 단상과 초파리 선, 공개 앞 돋보기, [E-4](#e-4-콤보-피버-보너스))<br>서버의 판정 단계 3초는 그대로 | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면) |
-| 진행 화면 연출 (픽셀 그림) | 득점, 콤보 마디, 역전, 마지막 10초 → 점수 옆 "+N"과 위 띠의 큰 글자<br>칸 안 → 맞은 대상의 흰 실루엣·멈춤·판정 도장·알갱이<br>도장은 스테이지가 칸에 쓴 글을 피해 찍히고 의성어는 다른 줄에 뜸<br>골든 타임 → 1초 전 금빛 "?", "골든 타임!"과 금빛 테두리와 "x2" · 마지막 5초 → 초파리 점수 "???" · 연장전 → 어두운 바탕과 두근 소리, 두 점수를 크게 ([E-5](#e-5-마지막-10초와-연장전)) | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면) |
+| 진행 화면 연출 (픽셀 그림) | 득점, 콤보 마디, 역전, 마지막 10초 → 점수 옆 "+N"과 위 띠의 큰 글자<br>칸 안 → 맞은 대상의 흰 실루엣·멈춤·판정 도장·알갱이<br>도장은 스테이지가 칸에 쓴 글을 피해 찍히고 의성어는 다른 줄에 뜸<br>골든 타임 → 1초 전 금빛 "?", "골든 타임!"과 금빛 테두리와 "x2" · 연장전 → 어두운 바탕과 두근 소리, 두 점수를 크게 ([E-5](#e-5-마지막-10초와-연장전)) | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면) |
 | 보스전 연출 (픽셀 그림) | 돌진 전 → 초파리 머리 위 "!"와 바닥에 달려갈 길의 띠<br>발이 띠 안에 있음 → 맞음<br>날갯짓 앞 → 바닥의 고리<br>판을 끝내는 일격과 전멸 → 짧은 정지<br>보스전에 들어갈 때 → 가운데로 줄어드는 넘김<br>맞힘 → 머리 위로 깎인 체력("-10"), 누가 때렸든 2초 안에 이어지면 "연타 x2, x3…"와 한 음씩 높아지는 맞힘 소리<br>망설임 게이지 → 초파리 머리 위 막대가 뇌의 달아남 반응과 뛰는 기준선을 그대로 보임, 기준에 가까우면 떨리고 땀방울, 넘으면 "도망!"<br>체력 40% 밑 → 잠깐 굳은 뒤 겹눈이 짙은 빨강, "초파리가 화났다!"<br>돌진을 <kbd>R</kbd>로 막음 → 초파리가 잠깐 굳고 머리 둘레를 별이 돌며 모두의 화면에 "지금 때려!"<br>체력 10% 이하 → 체력 막대가 금빛으로 숨 쉬고 "막타 찬스!" | [보스전 조작](docs/guide.md#보스전-조작) |
 | 숨은 보너스 공개 | 랭킹 앞 → 상마다 이름과 기준, 뜸을 들인 뒤 받은 사람과 "+20"<br>글자 칸 화면에서도 같은 그림<br>상 하나(2.2초) 안에서 조명이 후보 이름들 위를 오가며 느려지다 받는 사람 옆에서 멈칫한 뒤 받는 사람에 닿고 "+20"이 터짐, 닿을 때마다 톡이 한 음씩 높아짐 | [점수 규칙](docs/guide.md#점수-규칙) |
 | 가장 큰 순간 (픽셀 그림) | 이긴 판정 → 금빛 바탕과 "이겼어요!" ([E-4](#e-4-콤보-피버-보너스))<br>1등 발표 → 숨은 보너스 공개 뒤 2.6초(뜸 0.5초), 조명 둘이 1등 자리로 모이고 1등이 단상에 내려앉음, 왕관, 큰 이름, 트로피<br>1등 발표 뒤 → 랭킹 표가 3초 넘게 남음 (서버의 랭킹 단계 길이는 그대로)<br>보스 격파 → 결정타 정지 0.4초 뒤 흰 화면 한 장, 큰 "격파!"와 금빛 쏟아짐, 0.9초 뒤 결과 띠<br>코드 `ui/fx_big.c`, 검사 `tests/test_fx_big.c` | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면)의 "가장 큰 순간" |
@@ -1687,7 +1685,7 @@ cd 2026_sysprog && git pull && make release
   - Each mini-game and the boss chase run as their own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)
   - The fly brain runs as a separate process and talks through shared memory (`shm_open`, `mmap`, semaphores, seqlock); a watchdog thread restarts it when it hangs or dies, and a runaway tick is cut short and the brain reset
   - Crash-safe ranking file (`flock`, `fsync`, `rename`), UDP server discovery, a FIFO control channel, daemon mode
-  - Uncertainty until the reveal: a random 3-second golden time (double points) in every mini-game round, the fly's score hidden for the last 5 seconds and revealed only on the verdict screen (with a photo finish when it is within 3 points), a +30 comeback chance for the last-placed player in the final round, and +30 for the player who lands the last blow in the 3D fight
+  - Uncertainty until the reveal: a random 3-second golden time (double points) in every mini-game round, a photo finish on the verdict screen when a player is within 3 points of the fly, a +30 comeback chance for the last-placed player in the final round, and +30 for the player who lands the last blow in the 3D fight
   - Sound: a client thread mixes sound effects, music and an English announcer voice and streams them to PulseAudio over a UNIX domain socket using its native protocol (WSLg on Windows); a single player can pause and resume with ESC (mini-games, chase, 3D fight)
   - AirPods Pro head tracking over a raw Bluetooth L2CAP socket; on WSL the game takes over the Windows Bluetooth adapter only after the player confirms with ENTER (Bluetooth headset audio stops meanwhile and is given back on exit)
 - Our addition to the published brain model: optional spontaneous left/right turning (small mean-reverting noise on the five strongest excitatory inputs to the DNa02 steering neurons on each side), turned on only for the boat game and the 3D fight (`brain_wander = 1.0`); 0 is the paper's model as is.
