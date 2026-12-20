@@ -420,14 +420,24 @@ static int bonus_lines(const round_result_t *r)      /* 줄마다의 보너스 �
  * 친 때(판정 화면의 시간, fx_end_time)를 돌려준다. 다 쳤으면 -1 */
 #define ROLL_FROM 0.85
 #define ROLL_STOP 0.06
-double snd_cue_roll_at(int i)
+double snd_cue_roll_at(int i) { return snd_cue_roll_at_p(i, 0); }
+
+/* 사진 판정(ui/fx_end.h)은 돋보기 앞(FX_END_PHOTO_END)에서 같은 모양으로 촘촘해지다 멈추고, 마지막 한 번만 한 박 늦게
+ * 공개 순간에 친다 */
+double snd_cue_roll_at_p(int i, int photo)
 {
-    double te = ROLL_FROM, end = FX_END_REVEAL - ROLL_STOP;
+    if (i < 0) return -1.0;
+    double end = (photo ? FX_END_PHOTO_END : FX_END_REVEAL) - ROLL_STOP, te = ROLL_FROM;
     for (int k = 0; k < i; k++) {
         double f = (te - ROLL_FROM) / (end - ROLL_FROM);
         te += 0.11 - 0.078 * f;                      /* 0.11초 사이에서 0.032초 사이로 */
     }
-    return te <= end ? te : -1.0;
+    if (te > end) return -1.0;
+    if (photo) {                                     /* 마지막 한 번(다음 타격이 멈춤 뒤로 넘어간다)은 공개 순간으로 */
+        double f = (te - ROLL_FROM) / (end - ROLL_FROM);
+        if (te + 0.11 - 0.078 * f > end) return FX_END_REVEAL;
+    }
+    return te;
 }
 
 /* 격파의 "K.O.!": 착지(BOSS_FINISH_MS + BOSS_DIE_LAND_MS)의 쾅 뒤 0.8초. K_KO의 팡파르(2400)보다 앞 */
@@ -442,24 +452,27 @@ void snd_cue_verdict(const round_result_t *r)
     static int roll, reveal_done, voice_done, bonus_done;
     if (!snd_on() || !r) return;
     double te = fx_end_time(r->t, r->dur), k = te > 0.0 && r->t > 0.0 ? te / r->t : 1.0;   /* 판정 시간 / 실제 시간 */
+    int photo = fx_end_photo(r);                     /* 사진 판정: 두구두구가 돋보기 앞에서 멈추고 마지막 한 번이 공개에 */
     if (r->t < last_t) {                             /* 새 판정. 도중에 봤으면 지난 것은 내지 않는다 */
         roll = 0;
-        while (snd_cue_roll_at(roll) >= 0.0 && snd_cue_roll_at(roll) < te) roll++;
+        while (snd_cue_roll_at_p(roll, photo) >= 0.0 && snd_cue_roll_at_p(roll, photo) < te) roll++;
         reveal_done = voice_done = te > FX_END_REVEAL;
-        bonus_done = fx_end_bonus_shown(te, 4);
+        bonus_done = fx_end_bonus_shown_p(te, 4, photo);
     }
     last_t = r->t;
     int nb = bonus_lines(r), me = r->me >= 0 && r->me < r->n ? r->me : -1, chase = fx_end_chase(r);
     #define DT(x) (((x) - te) / k * 1000.0)          /* 판정 시간 x까지 남은 실제 ms */
-    for (double at; (at = snd_cue_roll_at(roll)) >= 0.0; roll++) {
+    double roll_end = (photo ? FX_END_PHOTO_END : FX_END_REVEAL) - ROLL_STOP;
+    for (double at; (at = snd_cue_roll_at_p(roll, photo)) >= 0.0; roll++) {
         int d = snd_cue_due(DT(at), SND_OUT_LAT_MS);
         if (d < 0) break;
-        double f = (at - ROLL_FROM) / (FX_END_REVEAL - ROLL_STOP - ROLL_FROM);
+        double f = (at - ROLL_FROM) / (roll_end - ROLL_FROM);
+        if (f > 1.0) f = 1.0;                        /* 사진 판정의 마지막 한 번(공개 순간)은 가장 크게 */
         snd_play_at(SND_ROLL, 0.0f, (float)(0.3 + 0.6 * f), (int)(f * 5.0), 0, d);
     }
     /* 보너스 줄: 화면에 한 줄씩 들어오는 때를 앞서 찾아 맞춘다 */
     for (double x = te; x <= te + 0.15 * k && bonus_done < nb; x += 0.005) {
-        if (fx_end_bonus_shown(x, nb) <= bonus_done) continue;
+        if (fx_end_bonus_shown_p(x, nb, photo) <= bonus_done) continue;
         int d = snd_cue_due(DT(x), SND_OUT_LAT_MS);
         if (d < 0) break;
         cue_at(SND_BONUS, 0.8f, bonus_done * 2, d);  /* 줄마다 한 음씩 높게 */

@@ -47,6 +47,7 @@ int  snd_cue_run_step(int n);
 int  snd_cue_due(double dt_ms, int lead_ms);
 double snd_cue_count_at(int k);      /* 카운트다운의 k번째(0 셋, 1 둘, 2 하나, 3 시작) 화면 사건의 때(초) */
 double snd_cue_roll_at(int i);       /* 판정의 두구두구 i번째 타격의 때(판정 화면의 시간). 다 쳤으면 -1 */
+double snd_cue_roll_at_p(int i, int photo);   /* 사진 판정(ui/fx_end.h)이면 돋보기 앞에서 멈추고 마지막 한 번이 공개 순간 */
 /* 이어서 n번째 PERFECT의 세기: 5의 배수에서만 1(10의 배수는 2), 그 밖은 0. 세기가 있을 때만 "Perfect!" 목소리 */
 int  snd_cue_judge_lvl(int n);
 /* 역전(dir 1)이나 추월당함(-1)을 알린 틱 */
