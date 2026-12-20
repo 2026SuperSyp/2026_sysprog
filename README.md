@@ -418,7 +418,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 
 **스레드는 서버 8종류, 클라이언트 5개(소리 포함)와 그리기 워커 스레드들을 쓰고, 소켓은 TCP, UDP, 블루투스 L2CAP, UNIX 도메인 4종류를 씁니다.**
 
-**서버 안에서는 게임 마스터 스레드 하나만 게임 상태를 바꾸고, 미니게임과 뇌는 따로 도는 프로세스입니다.** 프로세스 넷과 둘 사이의 통신: 위 요약의 [6. 구조](#6-따로-도는-미니게임과-뇌-프로세스-하나가-죽어도-살아-있는-서버)
+**서버 안에서는 게임 마스터 스레드 하나만 게임 상태를 바꾸고, 미니게임과 뇌는 따로 도는 프로세스입니다.**<br>프로세스 넷과 둘 사이의 통신: 위 요약의 [6. 구조](#6-따로-도는-미니게임과-뇌-프로세스-하나가-죽어도-살아-있는-서버)
 
 <p align="center"><img src="docs/img/fig_server.png" width="900" alt="서버 안: 스레드 여섯 종류가 이벤트 큐에 넣고, 게임 마스터 하나만 게임 상태를 바꾼다"></p>
 
@@ -451,7 +451,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 
 ### A-5. 미니게임 라운드와 파이프
 
-**미니게임 한 라운드는 서버가 띄운 자식 프로세스 하나입니다. 게임 마스터와 그 프로세스는 파이프 두 개로 주고받습니다.**
+**미니게임 한 라운드는 서버가 띄운 자식 프로세스 하나입니다.<br>게임 마스터와 그 프로세스는 파이프 두 개로 주고받습니다.**
 
 <p align="center"><img src="docs/img/fig_d_stage_pipe.png" width="900" alt="미니게임 한 라운드의 순서. 클라이언트, 서버의 게임 마스터, 스테이지 프로세스 셋 사이. 1 게임 마스터가 파이프 두 개를 만들고 pipe2, fork, execv로 스테이지를 띄운다. 2 스테이지가 MSG_INFO(제목, 규칙, 조작)로 인사한다. 50ms마다 한 틱(setitimer가 보낸 SIGALRM): 3 클라이언트가 누른 키(MSG_INPUT)를 서버에 보내고, 서버가 키와 틱(MSG_INPUT, MSG_TICK)을 파이프로 스테이지에 쓴다. 4 스테이지가 그 틱의 화면(MSG_FRAME)을 파이프로 답하고, 서버의 쓰기 스레드가 화면을 소켓으로 클라이언트에 보낸다. 5 스테이지가 점수(MSG_RESULT)를 보내고 종료하고, 서버는 SIGCHLD를 받아 waitpid(WNOHANG)로 거둔다. 고장: 2초 동안 답이 없거나 결과 없이 끝나면 kill(SIGKILL)로 강제 종료하고 그 라운드는 무효"></p>
 
@@ -461,7 +461,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 4. **화면** 스테이지 → 서버: 그 틱의 화면 `MSG_FRAME`으로 답함 (파이프)<br>쓰기 스레드: 접속마다의 쓰기 스레드가 클라이언트에 보냄 (소켓)
 5. **끝** 스테이지: `MSG_RESULT`(점수)를 보내고 종료 (파이프)<br>게임 마스터: `SIGCHLD`도 이벤트로 넘어옴 → 거둠 (`waitpid(WNOHANG)`)
 
-**고장** 2초 동안 답이 없거나 결과 없이 끝나면 게임 마스터가 강제 종료합니다(`kill(SIGKILL)`). 그 라운드는 무효로 하고 다른 스테이지로 다시 합니다.
+**고장** 2초 동안 답이 없거나 결과 없이 끝나면 게임 마스터가 강제 종료합니다(`kill(SIGKILL)`).<br>그 라운드는 무효로 하고 다른 스테이지로 다시 합니다.
 
 - **`fork`, `exec`, `waitpid`** 게임 마스터만 함
 - **서버의 fd** 모두 exec 때 닫히게 만듦 (`O_CLOEXEC`)
@@ -471,7 +471,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 
 ### A-6. 방 만들기와 방 참가
 
-**입장 화면에서 방을 만드는 클라이언트와 방에 들어가는 클라이언트가 하는 일입니다. 모든 단계를 기다리지 않고 한 걸음씩 진행해서 화면이 멈추지 않습니다.**
+**입장 화면에서 방을 만드는 클라이언트와 방에 들어가는 클라이언트가 하는 일입니다.<br>모든 단계를 기다리지 않고 한 걸음씩 진행해서 화면이 멈추지 않습니다.**
 
 <p align="center"><img src="docs/img/fig_d_room.png" width="900" alt="방 만들기와 방 참가의 순서. 방 만든 사람, 서버, 들어오는 사람 셋 사이. 2 방 만든 사람의 클라이언트가 서버를 fork, execv로 자식 프로세스로 띄운다. 4 방 번호(주소의 뒤 두 마디)를 보여 준다. 5 들어오는 사람이 1초마다 UDP로 방을 찾고(255.255.255.255), 서버가 포트와 인원으로 답한다. 7 들어가기 전에 TCP로 방을 확인한다(connect, 2.5초까지). 8 접속해 MSG_HELLO를 보내면 서버가 로비로 들인다. 9 끝낼 때 방 만든 사람이 띄운 서버에 SIGTERM을 보내고, 3초 뒤에도 남으면 SIGKILL"></p>
 
