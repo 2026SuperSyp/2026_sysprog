@@ -294,6 +294,86 @@ static void chase(void)
     }
 }
 
+/* 사진 판정: 초파리와 3점 이하(같은 점수 포함)로 붙은 사람이 있을 때만. 세기는 공개 8틱 앞에 끝나고, 붙은 쪽은 마지막 10틱에만
+ * 갈라지며, 그 사이 8틱이 돋보기다. 공개와 그 뒤는 그대로이고 3초 안에 든다. 붙지 않았으면 원래 시간표와 똑같다 */
+static void photo(void)
+{
+    round_result_t r = one(12, 9);
+    T_CHECK(fx_end_close_i(&r, 0) && fx_end_photo(&r));             /* 3점 차 */
+    r = one(9, 12);
+    T_CHECK(fx_end_close_i(&r, 0) && fx_end_photo(&r));
+    r = one(10, 10);
+    T_CHECK(fx_end_photo(&r));                                      /* 같은 점수 */
+    r = one(13, 9);
+    T_CHECK(!fx_end_close_i(&r, 0) && !fx_end_photo(&r));           /* 4점 차는 그대로 */
+    r = one(5, 9);
+    T_CHECK(!fx_end_photo(&r));
+    r = one(12, 9);
+    r.score[0] = 12.4f; r.fly_score = 9.6f;                         /* 반올림한 점수로 본다(12 대 10) */
+    T_CHECK(fx_end_photo(&r));
+    r = one(30, 9);                                                 /* 셋 가운데 한 사람만 붙어도(관전자에게도) */
+    r.n = 3; r.me = -1;
+    r.score[1] = 2; r.score[2] = 11; r.passed[2] = 1;
+    T_CHECK(!fx_end_close_i(&r, 0) && !fx_end_close_i(&r, 1) && fx_end_close_i(&r, 2) && fx_end_photo(&r));
+    T_CHECK(!fx_end_close_i(&r, 3) && !fx_end_close_i(&r, -1) && !fx_end_close_i(NULL, 0) && !fx_end_photo(NULL));
+    r = one(10, 10);                                                /* 추격 판정은 점수로 가르지 않는다 */
+    for (int i = 0; i < 8; i++) r.next[i] = NEXT_FIGHT;
+    T_CHECK(!fx_end_photo(&r));
+
+    /* 시간표: 세기 -> 돋보기 8틱 -> 공개(그대로) */
+    T_EQ_INT(fx_end_tick(FX_END_REVEAL) - fx_end_tick(FX_END_PHOTO_END), FX_END_PHOTO_HOLD);
+    T_CHECK(FX_END_PHOTO_END - FX_END_COUNT_AT >= 0.6);             /* 세기는 0.6초 넘게 */
+    T_CHECK(fx_end_tick(FX_END_PHOTO_END) - FX_END_PHOTO_SPLIT > fx_end_tick(FX_END_COUNT_AT));
+    for (int bonus = 0; bonus <= 4; bonus++) {
+        double prev = -1.0;
+        int bad = 0, prev_n = -1;
+        for (double te = 0.0; te <= FX_END_DESIGN; te += 0.01) {
+            double c = fx_end_count_p(te, bonus, 1);
+            int nshow = fx_end_bonus_shown_p(te, bonus, 1);
+            if (c < prev - 1e-9 || c < 0.0 || c > 1.0) bad++;
+            if (nshow < prev_n || nshow > bonus) bad++;
+            if (nshow > 0 && c < 1.0) bad++;
+            prev = c;
+            prev_n = nshow;
+            /* 붙지 않은 판은 원래와 같다 */
+            if (!near(fx_end_count_p(te, bonus, 0), fx_end_count(te, bonus))) bad++;
+            if (fx_end_bonus_shown_p(te, bonus, 0) != fx_end_bonus_shown(te, bonus)) bad++;
+        }
+        T_EQ_INT(bad, 0);
+        T_CHECK(near(fx_end_count_p(FX_END_PHOTO_END, bonus, 1), 1.0));
+        T_CHECK(fx_end_count_p(FX_END_PHOTO_END - (bonus ? FX_END_BONUS_LEN : 0.0) - 0.06, bonus, 1) < 1.0);
+        T_EQ_INT(fx_end_bonus_shown_p(FX_END_PHOTO_END, bonus, 1), bonus);
+        T_EQ_INT(fx_end_bonus_shown_p(FX_END_PHOTO_END - FX_END_BONUS_LEN, bonus, 1), 0);
+    }
+    /* 갈라지기: 마지막 10틱 앞까지는 0(같은 높이), 그 안에서 늘기만 하고, 세기가 끝나면 1 */
+    int kb = fx_end_tick(FX_END_PHOTO_END), ka = kb - FX_END_PHOTO_SPLIT, bad = 0;
+    double prev = -1.0;
+    for (int k = 0; k <= 60; k++) {
+        double s = fx_end_split(k * 0.05, 1);
+        if (k <= ka && s != 0.0) bad++;
+        if (k > ka && k < kb && !(s > 0.0 && s < 1.0)) bad++;
+        if (k >= kb && s != 1.0) bad++;
+        if (s < prev - 1e-9) bad++;
+        prev = s;
+        if (fx_end_split(k * 0.05, 0) != 1.0) bad++;                /* 붙지 않은 판은 처음부터 제 점수 */
+    }
+    T_EQ_INT(bad, 0);
+    /* 돋보기: 세기가 끝난 틱부터 공개 앞까지 0~7, 그 밖에는 -1 */
+    int on = 0;
+    for (int k = 0; k <= 60; k++) {
+        int l = fx_end_lens(k * 0.05, 1);
+        if (l >= 0) { T_EQ_INT(l, k - kb); on++; }
+        T_EQ_INT(fx_end_lens(k * 0.05, 0), -1);
+    }
+    T_EQ_INT(on, FX_END_PHOTO_HOLD);
+    T_EQ_INT(fx_end_lens(FX_END_REVEAL, 1), -1);
+    T_EQ_INT(fx_end_lens(FX_END_PHOTO_END - 0.01, 1), -1);
+    /* 보일 점수: 갈라지기 전에는 둘이 같은 값(낮은 쪽), 끝에는 제 점수 */
+    T_CHECK(near(fx_end_photo_value(12.0, 9.0, 0.0), 9.0) && near(fx_end_photo_value(9.0, 9.0, 0.0), 9.0));
+    T_CHECK(near(fx_end_photo_value(12.0, 9.0, 1.0), 12.0) && near(fx_end_photo_value(12.0, 9.0, 0.5), 10.5));
+    T_CHECK(near(fx_end_photo_value(12.0, 9.0, 2.0), 12.0) && near(fx_end_photo_value(12.0, 9.0, -1.0), 9.0));
+}
+
 int main(void)
 {
     timeline();
@@ -303,5 +383,6 @@ int main(void)
     words();
     reason();
     chase();
+    photo();
     T_DONE();
 }

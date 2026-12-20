@@ -878,6 +878,29 @@ static void test_timing(void)
                      reveal + 300.0, 50.0));
     }
 
+    /* 사진 판정(초파리와 3점 이하): 두구두구는 돋보기 앞에서 멈추고, 마지막 한 번이 공개 순간에 팡파르와 함께 */
+    {
+        round_result_t r = { .n = 1, .me = 0, .dur = 3.0, .fly_score = 10.0f };
+        r.score[0] = 11.0f;
+        r.passed[0] = 1;
+        n_heard = 0;
+        for (int i = 0; frame_ms(i) < 3000.0; i++) {
+            r.t = frame_ms(i) / 1000.0;
+            snd_cue_verdict(&r);
+            hear(frame_ms(i));
+        }
+        double reveal = FX_END_REVEAL * 1000.0, hold = FX_END_PHOTO_END * 1000.0, last = -1e9, before = -1e9;
+        int rolls = 0;
+        for (int i = 0; i < n_heard; i++) if (heard[i].kind == SND_ROLL) { before = last; last = heard[i].ms; rolls++; }
+        T_CHECK(rolls >= 6);
+        T_CHECK(near("사진 판정 두구두구의 마지막 한 번(공개)", last, reveal, 50.0));
+        T_CHECK(before <= hold - 20.0);                              /* 그 앞은 돋보기 전에 멈춘다 */
+        T_CHECK(near("사진 판정 팡파르", heard_at(SND_WIN, 0), reveal, 50.0));
+        T_CHECK(snd_cue_roll_at_p(0, 1) >= 0.0 && snd_cue_roll_at_p(-1, 1) < 0.0);
+        for (int i = 0; i < 64; i++)                                 /* 붙지 않은 판은 그대로 */
+            T_CHECK(snd_cue_roll_at_p(i, 0) == snd_cue_roll_at(i));
+    }
+
     /* 1등 발표: 쾅(하얀 화면)과 "Winner!"가 FXB_CHAMP_HIT 틱에 */
     n_heard = 0;
     for (int i = 0; frame_ms(i) < FXB_CHAMP_LEN * 1000.0 - 60.0; i++) {

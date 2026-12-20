@@ -254,12 +254,48 @@ static int bonus_items(const round_result_t *r, int i, int v[4])
 }
 
 /* 지금 틱에 i번째 보너스가 더해진 지 몇 틱이 지났나(3까지. 아직이면 -1). 영수증 줄이 미끄러져 들어오는 데 쓴다 */
-static int bonus_age(double te, int n_bonus, int i)
+static int bonus_age(double te, int n_bonus, int i, int photo)
 {
-    if (fx_end_bonus_shown(te, n_bonus) <= i) return -1;
+    if (fx_end_bonus_shown_p(te, n_bonus, photo) <= i) return -1;
     int age = 0;
-    while (age < 3 && fx_end_bonus_shown(te - (age + 1) * 0.05, n_bonus) > i) age++;
+    while (age < 3 && fx_end_bonus_shown_p(te - (age + 1) * 0.05, n_bonus, photo) > i) age++;
     return age;
+}
+
+/* 사진 판정의 돋보기(ui/fx_end.h): (cx, cy)를 가운데로 반지름 r칸의 둥근 테. 테 안은 그 자리의 그림을 zoom배로 키워 다시
+ * 찍고(가장 가까운 픽셀), 테 오른쪽 아래에 손잡이. 판 없이 그림 위에 얹는다 */
+static void lens(px_t *p, int cx, int cy, int r, double zoom)
+{
+    image_t *im = p->im;
+    int s = p->s, pcx = p->ox + cx * s + s / 2, pcy = p->oy + cy * s + s / 2, R = r * s;
+    if (R < 4 || !im || !im->px) return;
+    int bw = 2 * R + 1;
+    uint8_t *src = malloc((size_t)bw * (size_t)bw * 3);
+    if (src) {
+        for (int y = 0; y < bw; y++)                          /* 테 안을 먼저 떠 둔다(그림 밖은 검게) */
+            for (int x = 0; x < bw; x++) {
+                int ix = pcx - R + x, iy = pcy - R + y;
+                uint8_t *d = src + ((size_t)y * bw + x) * 3;
+                if (ix < 0 || iy < 0 || ix >= im->w || iy >= im->h) { d[0] = d[1] = d[2] = 0; continue; }
+                memcpy(d, im->px + ((size_t)iy * im->w + ix) * 3, 3);
+            }
+        for (int y = -R; y <= R; y++)
+            for (int x = -R; x <= R; x++) {
+                if (x * x + y * y > R * R) continue;
+                int ix = pcx + x, iy = pcy + y;
+                if (ix < 0 || iy < 0 || ix >= im->w || iy >= im->h) continue;
+                int sx = R + (int)floor((double)x / zoom + 0.5), sy = R + (int)floor((double)y / zoom + 0.5);
+                memcpy(im->px + ((size_t)iy * im->w + ix) * 3, src + ((size_t)sy * bw + sx) * 3, 3);
+            }
+        free(src);
+    }
+    /* 손잡이(45도 아래 오른쪽), 테(어두운 테 둘 사이에 금빛), 유리의 흰 반사 한 줄 */
+    float fs = (float)s, x0 = (float)pcx + (float)R * 0.74f, y0 = (float)pcy + (float)R * 0.74f, L = 11.0f * fs;
+    hd_line(im, x0, y0, x0 + L * 0.7071f, y0 + L * 0.7071f, 4.6f * fs, INK, 1.0f);
+    hd_line(im, x0, y0, x0 + L * 0.7071f, y0 + L * 0.7071f, 2.6f * fs, (rgb_t){ 0x8a, 0x4a, 0x22 }, 1.0f);
+    hd_ring(im, (float)pcx, (float)pcy, (float)R + 1.6f * fs, 3.6f * fs, INK, 1.0f);
+    hd_ring(im, (float)pcx, (float)pcy, (float)R + 1.6f * fs, 2.0f * fs, ACC, 1.0f);
+    hd_ring(im, (float)pcx, (float)pcy, (float)R - 0.6f * fs, 0.6f * fs, PAPER, 0.35f);
 }
 
 void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_rounds)
@@ -279,7 +315,8 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         n_items[i] = bonus_items(r, i, items[i]);
         if (n_items[i] > nb) nb = n_items[i];
     }
-    int added = fx_end_bonus_shown(te, nb), added_before = fx_end_bonus_shown(te - 0.05, nb);
+    int photo = !chase && fx_end_photo(r);                 /* 사진 판정: 초파리와 3점 이하로 붙은 사람이 있다(ui/fx_end.h) */
+    int added = fx_end_bonus_shown_p(te, nb, photo), added_before = fx_end_bonus_shown_p(te - 0.05, nb, photo);
     px_t P = px_begin(im), *p = &P;
     /* 이긴 판의 대당첨(ui/fx_big.h의 1): 공개 틱은 한 장 하얗고, 그 뒤로 금빛 바탕과 무지개 고리, 빛 기둥, 쏟아짐 */
     int jack = !chase && fxb_win_on(r), jk = jack ? fxb_win_k(te) : -1, jm = jack ? fxb_win_motion(te) : -1;
@@ -341,7 +378,14 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     }
 
     /* 단상: 높이 = 점수(0부터 세며 자란다) */
-    double count = fx_end_count(te, nb);
+    double count = fx_end_count_p(te, nb, photo);
+    /* 사진 판정: 붙은 사람과 초파리는 둘 가운데 낮은 점수까지 같은 높이로 오르다가 세기의 끝 10틱에 갈라진다 */
+    double split = fx_end_split(te, photo), lo = r->fly_score, shown_v[8];
+    for (int i = 0; i < n; i++) if (photo && fx_end_close_i(r, i) && r->score[i] < lo) lo = r->score[i];
+    for (int i = 0; i < n; i++)
+        shown_v[i] = photo && fx_end_close_i(r, i) ? fx_end_photo_value(r->score[i], lo, split) : (double)r->score[i];
+    double fly_v = photo ? fx_end_photo_value(r->fly_score, lo, split) : (double)r->fly_score;
+    int lens_x[8], lens_top[8];
     float max = r->fly_score;
     for (int i = 0; i < n; i++) if (r->score[i] > max) max = r->score[i];
     if (max <= 0.0f) max = 1.0f;
@@ -356,7 +400,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     const int base = 146, hmax = 50;
     int gap = n <= 3 ? 8 : 4, colw = n <= 3 ? 42 : (168 - (n - 1) * gap) / n;
     int total = n * colw + (n - 1) * gap, x0 = 136 - total / 2;   /* 왼쪽의 시프봇과 말풍선 자리를 비운다 */
-    int fly_h = (int)((float)hmax * r->fly_score / max * (float)count);
+    int fly_h = (int)((float)hmax * (float)fly_v / max * (float)count);
     if (fly_h < MIN_FLY) fly_h = MIN_FLY;
     int fly_y = base - fly_h;
     if (!chase)                                            /* 초파리 선(단상 뒤로). 추격 판정은 점수로 가르지 않는다 */
@@ -364,16 +408,19 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     int pw, ph;
     px_sprite_size("person", &pw, &ph);
     for (int i = 0; i < n; i++) {
-        int x = x0 + i * (colw + gap), hgt = (int)((float)hmax * r->score[i] / max * (float)count);
+        int x = x0 + i * (colw + gap), hgt = (int)((float)hmax * (float)shown_v[i] / max * (float)count);
         int floor_h = r->passed[i] ? MIN_WIN : MIN_LOSE;
+        if (photo && fx_end_close_i(r, i)) floor_h = MIN_FLY + (int)lround((floor_h - MIN_FLY) * split);   /* 바닥도 갈라질 때까지 같게 */
         if (hgt < floor_h) hgt = floor_h;
+        lens_x[i] = x + colw / 2;
+        lens_top[i] = base - hgt;
         /* 공개 뒤 진 사람의 단상은 어둡게(승자 패널만 밝게) */
         int dim = shown && !r->passed[i];
         rgb_t c = dim ? hd_mix(darken(ARCADE_SEAT[i % 3], 0.35f), (rgb_t){ 0x80, 0x84, 0x96 }, 0.45f) : ARCADE_SEAT[i % 3];
         if (i == me) px_plate(p, x - 3, base - hgt - 3, colw + 6, hgt + 9, ACC, INK, 0);
         px_plate(p, x, base - hgt, colw, hgt + 6, c, INK, 3);
         if (!chase && hgt > base - fly_y) { px_rect(p, x + 1, fly_y, 4, 1, BAD); px_rect(p, x + colw - 5, fly_y, 4, 1, BAD); }
-        snprintf(buf, sizeof buf, "%d", round_i((double)r->score[i] * count));
+        snprintf(buf, sizeof buf, "%d", round_i(shown_v[i] * count));
         pf_ink_t nk = ink_num(PAPER, lighten(c, 0.6f), darken(c, 0.6f));
         char nm[64];
         tx_ink_t dk = tink(INK);
@@ -434,7 +481,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
     }
     /* 초파리 깃발과 안내(추격 판정에는 없다) */
     if (!chase) {
-        snprintf(buf, sizeof buf, "초파리 %d점", round_i((double)r->fly_score * count));
+        snprintf(buf, sizeof buf, "초파리 %d점", round_i(fly_v * count));
         tx_ink_t fk = tink(FLY_HI);
         const char *hint = "이 선을 넘으면 통과";
         tx_ink_t hk = { PAPER, INK, 1, 1, 1 };             /* 판 없이 어두운 테와 아래 그림자 */
@@ -445,6 +492,25 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         px_sprite(p, "fly_idle", 0, fxp + 3, fly_y - 6, FLY_DARK, INK, NULL, NULL);
         tx(p, (float)(fxp + 19), (float)fly_y - TS_T * 0.5f, TS_T, buf, &fk);
         tx(p, (float)fxp + 1.0f, (float)fly_y + 11.0f, TS_T, hint, &hk);
+    }
+
+    /* 사진 판정의 돋보기: 공개 앞 8틱, 붙은 사람마다 단상 꼭대기와 초파리 선에. 처음 세 틱에 배율이 1.3 -> 2배로 오른다 */
+    int lz = fx_end_lens(te, photo);
+    if (lz >= 0) {
+        int rr = (colw + gap) / 2 - 3;
+        if (rr > 18) rr = 18;
+        for (int i = 0; i < n; i++) {
+            if (!fx_end_close_i(r, i)) continue;
+            /* 단상 앞으로 초파리 선을 한 줄 긋고(테 안에서만), 선과 단상 꼭대기가 함께 들어오는 배율(2배까지)로 키운다 */
+            int cy = (lens_top[i] + fly_y) / 2, half = abs(lens_top[i] - fly_y) / 2 + 3;
+            double want = (double)(rr - 3) / (double)half, zoom = want < 2.0 ? want : 2.0;
+            if (zoom < 1.2) zoom = 1.2;
+            zoom = 1.0 + (zoom - 1.0) * (double)(lz < 2 ? lz + 1 : 3) / 3.0;   /* 처음 세 틱에 배율이 오른다 */
+            px_rect(p, lens_x[i] - rr, fly_y, 2 * rr + 1, 1, BAD);
+            lens(p, lens_x[i], cy, rr, zoom);
+        }
+        tx_ink_t lk = { ACC, INK, 1, 1, 1 };
+        tx_c(p, (float)(x0 + total / 2), 38.0f, TS, "사진 판정!", &lk);
     }
 
     /* 왼쪽 아래: 시프봇과 말풍선(점수 차이, 다음에 가는 곳) */
@@ -501,7 +567,7 @@ void art_result(image_t *im, const round_result_t *r, int bg, int round, int n_r
         tx(p, (float)x + 4.0f, (float)y + 2.5f, TS_T, "보너스", &ik);
         int yy = y + 13;
         for (int i = 0; i < nl; i++, yy += 11) {
-            int age = bonus_age(te, nb, i);
+            int age = bonus_age(te, nb, i, photo);
             if (age < 0) continue;
             float dx = (float)(6 - 2 * age);                   /* 3틱 동안 오른쪽에서 미끄러져 들어온다 */
             sum += it[i].v;

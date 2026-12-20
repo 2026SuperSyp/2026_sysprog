@@ -490,6 +490,68 @@ static void test_toplist(void)
     canvas_free(c);
 }
 
+/* 새 기록 줄 오르기: 맨 아래에서 시작해 4틱마다 한 줄씩 앞지르며 제자리까지 오른다. 새 기록이 없으면 아무것도 바뀌지 않는다 */
+static void test_climb(void)
+{
+    top_msg_t m;
+    memset(&m, 0, sizeof m);
+    m.n = 10;
+    for (int i = 0; i < 10; i++) { snprintf(m.name[i], sizeof m.name[i], "P%d", i); m.score[i] = 1000 - i * 10; }
+    T_EQ_INT(toplist_climb_total(&m), 0);                            /* 새 기록이 TOP 10 밖이면 그대로 */
+    canvas_t *a = canvas_new(SCREEN_W, SCREEN_H), *b = canvas_new(SCREEN_W, SCREEN_H);
+    for (double t = 0.0; t < 4.0; t += 0.05) {
+        ui_clear(a, C_BG); ui_clear(b, C_BG);
+        toplist_draw(a, &m, TOPLIST_RANK_Y0, TOPLIST_RANK_Y1, 1);
+        toplist_draw_at(b, &m, TOPLIST_RANK_Y0, TOPLIST_RANK_Y1, 1, t);
+        T_CHECK(memcmp(a->px, b->px, (size_t)a->w * a->h * sizeof a->px[0]) == 0);
+    }
+    m.fresh[9] = 1;                                                  /* 이미 맨 아래: 오를 것이 없다 */
+    T_EQ_INT(toplist_climb_total(&m), 0);
+    m.fresh[9] = 0;
+
+    m.fresh[3] = 1;                                                  /* 4등의 새 기록: 10등 칸에서 6줄을 앞지른다 */
+    T_EQ_INT(toplist_climb_total(&m), 6);
+    float pos[PROTO_TOP_N];
+    toplist_climb_pos(&m, 10, 0.0, pos);
+    T_CHECK(pos[3] == 9.0f && pos[9] == 8.0f && pos[2] == 2.0f);    /* 처음: 맨 아래, 그 밑의 줄들은 한 칸씩 위 */
+    int bad = 0, changes = 0;
+    float prev = 9.0f;
+    for (int k = -4; k < 60; k++) {
+        double t = TOPLIST_CLIMB_AT + k * 0.05 + 0.001;
+        toplist_climb_pos(&m, 10, t, pos);
+        if (pos[3] > prev + 1e-6f) bad++;                            /* 오르기만 한다 */
+        if (pos[3] < prev - 1e-6f) changes++;
+        prev = pos[3];
+        float sum = 0.0f;
+        for (int i = 0; i < 10; i++) sum += pos[i];
+        if (sum < 44.99f || sum > 45.01f) bad++;                     /* 두 줄만 자리를 바꾼다(칸의 합이 그대로) */
+        int started = toplist_climb_started(&m, t);
+        if (k < 0 && started != 0) bad++;
+        if (k >= 0 && started != (k / TOPLIST_CLIMB_TICKS + 1 < 6 ? k / TOPLIST_CLIMB_TICKS + 1 : 6)) bad++;
+        if (k >= 0 && k % TOPLIST_CLIMB_TICKS == 3 && k / TOPLIST_CLIMB_TICKS < 6 && pos[3] != (float)(8 - k / TOPLIST_CLIMB_TICKS)) bad++;   /* 4틱에 한 줄 */
+    }
+    T_EQ_INT(bad, 0);
+    T_CHECK(changes >= 6);
+    T_CHECK(pos[3] == 3.0f);                                         /* 끝: 제자리 */
+    toplist_climb_pos(&m, 10, -1.0, pos);                            /* 시간이 없으면 처음부터 제자리 */
+    T_CHECK(pos[3] == 3.0f);
+
+    m.fresh[1] = 1;                                                  /* 둘이면 높은 것부터: 2등은 9칸에서 7줄, 4등은 10칸에서 6줄 */
+    T_EQ_INT(toplist_climb_total(&m), 7 + 6);
+    toplist_climb_pos(&m, 10, 0.0, pos);
+    T_CHECK(pos[1] == 8.0f && pos[3] == 9.0f);
+    toplist_climb_pos(&m, 10, TOPLIST_CLIMB_AT + (7 * TOPLIST_CLIMB_TICKS - 1) * 0.05 + 0.001, pos);
+    T_CHECK(pos[1] == 1.0f && pos[3] == 9.0f);
+    /* 그리기: 띠 밖을 건드리지 않는다 */
+    for (double t = 0.0; t < 4.0; t += 0.05) {
+        ui_clear(b, C_BG);
+        toplist_draw_at(b, &m, TOPLIST_RANK_Y0, TOPLIST_RANK_Y1, 1, t);
+        T_EQ_INT(outside_band(b, TOPLIST_RANK_Y0, TOPLIST_RANK_Y1), 0);
+    }
+    canvas_free(a);
+    canvas_free(b);
+}
+
 int main(void)
 {
     snprintf(dir, sizeof dir, "/tmp/ssp_ranking_XXXXXX");
@@ -509,6 +571,7 @@ int main(void)
     test_processes();
     test_compact();
     test_toplist();
+    test_climb();
 
     unlink(path);
     rmdir(sub);

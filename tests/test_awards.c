@@ -23,6 +23,64 @@ static int who_pixels(const canvas_t *c)
     return k;
 }
 
+/* 오가는 조명(award_show_path): 받는 사람으로 정해지는 길, 머무는 틱이 느려지고(4틱 이상), 버금 후보에서 멈춘 뒤 공개 틱에
+ * 받는 사람에 닿는다. 공개는 상 하나의 시간 안에 들고 그 뒤 14틱 이상 남는다. 참가자가 하나면 오가지 않는다 */
+static void spotlight(void)
+{
+    int col[AWARD_SPOT_N], col2[AWARD_SPOT_N];
+    for (int rows = 2; rows <= AWARD_SEATS; rows++)
+        for (int w = 0; w < rows; w++) {
+            T_EQ_INT(award_show_path(rows, w, col), AWARD_SPOT_N);
+            award_show_path(rows, w, col2);
+            T_CHECK(memcmp(col, col2, sizeof col) == 0);                    /* 같은 받는 사람이면 같은 길 */
+            T_EQ_INT(col[AWARD_SPOT_N - 1], w);
+            T_EQ_INT(col[AWARD_SPOT_N - 2], w + 1 < rows ? w + 1 : w - 1);   /* 버금 후보는 이웃 */
+            int bad = 0, turns = 0;
+            for (int i = 0; i < AWARD_SPOT_N; i++) bad += col[i] < 0 || col[i] >= rows;
+            for (int i = 1; i < AWARD_SPOT_N; i++) bad += col[i] - col[i - 1] != 1 && col[i] - col[i - 1] != -1;
+            for (int i = 2; i < AWARD_SPOT_N; i++) turns += (col[i] - col[i - 1]) != (col[i - 1] - col[i - 2]);
+            T_EQ_INT(bad, 0);
+            if (rows <= 3) T_CHECK(turns >= 1);                               /* 후보가 적으면 오간다 */
+        }
+    T_EQ_INT(award_show_path(1, 0, col), 1);
+    T_EQ_INT(col[0], 0);
+    /* 머무는 틱: 4, 6, 9로 느려지고 버금 후보 6틱, 공개 틱이 마지막 */
+    static const int dwell[AWARD_SPOT_N - 1] = { 4, 6, 9, 6 };
+    for (int i = 0; i + 1 < AWARD_SPOT_N; i++) T_EQ_INT(AWARD_SPOT_AT[i + 1] - AWARD_SPOT_AT[i], dwell[i]);
+    T_EQ_INT(AWARD_SPOT_AT[AWARD_SPOT_N - 1], AWARD_SHOW_REVEAL);
+    T_CHECK(AWARD_EACH_MS / 50 - AWARD_SHOW_REVEAL >= 14);                 /* 공개 뒤 터짐을 볼 시간 */
+
+    /* 화면의 조명: 틱마다 서 있는 줄이 길과 같고, 옮기는 틱은 한 틱뿐이며, 공개 뒤에는 받는 사람에 있다 */
+    award_view_t v;
+    memset(&v, 0, sizeof v);
+    v.rows = 3;
+    v.name[0] = "A"; v.name[1] = "B"; v.name[2] = "C";
+    v.me = 0;
+    v.n = 1;
+    v.a[0] = (award_t){ AWARD_COMBO, 1 << 1, 7, AWARD_POINTS };
+    award_show_path(3, 1, col);
+    int intro = AWARD_INTRO_MS / 50, moving = 0, bad = 0, last_hop = -1;
+    for (int k = 0; k < AWARD_EACH_MS / 50; k++) {
+        award_spot_t o;
+        award_show_spot(&v, (intro + k) * 0.05 + 0.001, &o);
+        if (k < AWARD_SPOT_AT[0]) { bad += o.beam >= 0.0f || o.hop != -1; continue; }
+        bad += o.hop < last_hop;
+        last_hop = o.hop;
+        if (o.at < 0) { moving++; bad += o.k + 1 != AWARD_SPOT_AT[o.hop + 1]; continue; }
+        bad += o.at != col[o.hop];
+        if (k >= AWARD_SHOW_REVEAL) bad += o.at != 1;
+    }
+    T_EQ_INT(bad, 0);
+    T_EQ_INT(moving, AWARD_SPOT_N - 1);
+    v.rows = 1;                                                              /* 하나뿐: 처음부터 그 자리 */
+    v.a[0].winners = 1;
+    for (int k = AWARD_SPOT_AT[0]; k < AWARD_EACH_MS / 50; k++) {
+        award_spot_t o;
+        award_show_spot(&v, (intro + k) * 0.05 + 0.001, &o);
+        T_CHECK(o.at == 0);
+    }
+}
+
 /* 받아 둔 글자 가운데 s가 몇 번 나오는가 */
 static int count_text(const ui_text_item_t *it, int n, const char *s)
 {
@@ -179,7 +237,8 @@ int main(void)
     v.rows = 4;
     v.name[0] = v.name[1] = v.name[2] = v.name[3] = "가나다라마바사아";
     v.a[2] = (award_t){ AWARD_LAST, 0xF, 3, AWARD_POINTS };
-    for (double t = 0.0; t < 7.0; t += 0.05) award_show(c, &v, t);
+    for (double t = 0.0; t < 10.0; t += 0.05) award_show(c, &v, t);
     canvas_free(c);
+    spotlight();
     T_DONE();
 }

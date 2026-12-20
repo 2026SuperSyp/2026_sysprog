@@ -84,6 +84,69 @@ int fx_end_blink(double te)
     return (((k < z ? k : z) - a) / 4) % 2;                  /* 4틱마다 바뀐다: 초당 2.5번 */
 }
 
+/* ---- 사진 판정 ---- */
+static int round_n(double v) { return (int)(v < 0.0 ? v - 0.5 : v + 0.5); }
+
+int fx_end_close_i(const round_result_t *r, int i)
+{
+    if (!r || i < 0 || i >= r->n || i >= 8 || fx_end_chase(r)) return 0;
+    int d = round_n((double)r->score[i]) - round_n((double)r->fly_score);
+    return d >= -FX_END_CLOSE && d <= FX_END_CLOSE;
+}
+
+int fx_end_photo(const round_result_t *r)
+{
+    if (!r) return 0;
+    for (int i = 0; i < r->n && i < 8; i++) if (fx_end_close_i(r, i)) return 1;
+    return 0;
+}
+
+double fx_end_count_p(double te, int n_bonus, int photo)
+{
+    if (!photo) return fx_end_count(te, n_bonus);
+    int k = fx_end_tick(te), a = K(FX_END_COUNT_AT), b = K(FX_END_PHOTO_END - (n_bonus > 0 ? FX_END_BONUS_LEN : 0.0));
+    if (k <= a) return 0.0;
+    if (k >= b) return 1.0;
+    double p = (double)(k - a) / (double)(b - a);
+    return 1.0 - (1.0 - p) * (1.0 - p);
+}
+
+int fx_end_bonus_shown_p(double te, int n_bonus, int photo)
+{
+    if (!photo) return fx_end_bonus_shown(te, n_bonus);
+    if (n_bonus <= 0) return 0;
+    int k = fx_end_tick(te), k0 = K(FX_END_PHOTO_END - FX_END_BONUS_LEN), span = K(FX_END_PHOTO_END) - k0, n = 0;
+    for (int i = 0; i < n_bonus; i++) {                      /* fx_end_bonus_shown과 같은 나눔을 사진 판정의 세기 끝에 */
+        int at = k0 + 1 + (n_bonus > 1 ? i * (span - 1) / (n_bonus - 1) : 0);
+        n += k >= at;
+    }
+    return n;
+}
+
+double fx_end_split(double te, int photo)
+{
+    if (!photo) return 1.0;
+    int k = fx_end_tick(te), b = K(FX_END_PHOTO_END), a = b - FX_END_PHOTO_SPLIT;
+    if (k <= a) return 0.0;
+    if (k >= b) return 1.0;
+    double p = (double)(k - a) / (double)(b - a);
+    return p * p * (3.0 - 2.0 * p);                          /* 천천히 벌어지기 시작해 끝에 자리를 잡는다 */
+}
+
+int fx_end_lens(double te, int photo)
+{
+    if (!photo) return -1;
+    int k = fx_end_tick(te), a = K(FX_END_PHOTO_END), b = K(FX_END_REVEAL);
+    return k >= a && k < b ? k - a : -1;
+}
+
+double fx_end_photo_value(double v, double lo, double split)
+{
+    if (split < 0.0) split = 0.0;
+    if (split > 1.0) split = 1.0;
+    return lo + (v - lo) * split;
+}
+
 int fx_end_word(int fast) { return fast ? FX_END_FINISH : FX_END_TIME_UP; }
 const char *fx_end_word_text(int word) { return word == FX_END_FINISH ? "FINISH!" : "TIME UP!"; }
 

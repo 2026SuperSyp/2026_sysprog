@@ -1794,7 +1794,10 @@ static void draw(canvas_t *full)
         ui_clear(full, C_BG);
         default_screen_drew();
         screen_ranking(full, &rk);
-        if (default_screen_drew()) toplist_draw(full, &S.top, TOPLIST_RANK_Y0, TOPLIST_RANK_Y1, 1);
+        if (default_screen_drew()) {                                 /* 새 기록 줄은 맨 아래에서 제자리로 오른다(core/toplist.h) */
+            toplist_draw_at(full, &S.top, TOPLIST_RANK_Y0, TOPLIST_RANK_Y1, 1, rk.t);
+            snd_cue_top_climb(S.phase_at, toplist_climb_started(&S.top, rk.t));
+        }
         break;
     }
     case PH_BOSS:

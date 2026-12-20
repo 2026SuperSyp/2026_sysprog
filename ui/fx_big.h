@@ -98,12 +98,12 @@ int   fxb_champ_spot(int i, int *top_x, int *bot_x);
 int  art_champion(image_t *im, const art_champ_t *v, double t);
 
 /* ---- 3. 숨은 보너스 "+20" (상마다 상이 들어온 뒤의 틱 k, ui/award_show.h) ----
- *  4~15틱  뜸: 아래 띠(이름과 누적 점수)가 어두워지고 조명이 이름들 위를 한 방향으로 훑어 받는 사람에게 와서 멈춘다
- *          (상은 정해져 있으므로 오가며 고르는 모습을 보이지 않는다)
- *  16틱    터짐: 받는 사람의 자리가 한 틱 밝게, 고리 둘이 퍼지고, 큰 "+20" 둘레에 고리, 누적 점수 위로 "+20"이 떠오르고,
- *          금빛 별과 메달이 그 자리에 쏟아지며 위 양옆에서 불꽃 고리가 터진다 */
+ *  4~28틱  뜸: 아래 띠(이름과 누적 점수)가 어두워지고 조명 하나가 이름들 위를 한 칸씩 오가며 느려진다(머무는 틱
+ *          4 -> 6 -> 9, 받는 사람 옆의 버금 후보에서 6틱 멈춤. 길은 award_show_path가 받는 사람으로 정한다)
+ *  29틱    터짐(AWARD_SHOW_REVEAL): 조명이 받는 사람에 닿고 그 자리가 한 틱 밝게, 고리 둘이 퍼지고, 큰 "+20" 둘레에 고리,
+ *          누적 점수 위로 "+20"이 떠오르고, 금빛 별과 메달이 그 자리에 쏟아지며 위 양옆에서 불꽃 고리가 터진다 */
 #define FXB_AW_SWEEP 4
-float fxb_award_beam(int k, float from, float to);    /* 조명의 자리 */
+float fxb_award_beam(int k, float from, float to);    /* 한 방향으로 훑는 조명의 자리(FXB_AW_SWEEP부터 공개 틱까지) */
 int   fxb_award_burst(int k);                          /* 터진 뒤 지난 틱(아직 -1) */
 /* 글자 칸으로 그린 공개 화면(award_show)이 놓인 그림 위에 얹는다. cs는 캔버스 한 픽셀의 크기, (ox, oy)는 캔버스의 자리 */
 void art_award_fx(image_t *im, const award_view_t *v, double t, int cs, int ox, int oy);

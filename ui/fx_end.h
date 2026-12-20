@@ -44,6 +44,27 @@ int    fx_end_reason_on(double te);
 double fx_end_motion(double te);              /* 공개 뒤 움직인 초(멈추면 그대로). 공개 전에는 -1 */
 int    fx_end_blink(double te);               /* 공개 뒤 켜졌다 꺼지는 것의 상태(0, 1). 한 상태를 4틱 이상 유지한다 */
 
+/* ---- 사진 판정: 초파리와 3점 이하로 붙은 판 ----
+ * 누군가의 점수가 초파리와 FX_END_CLOSE점 이하로 다르면(같은 점수 포함. 추격 판정은 빼고) 시간표가 이렇게 바뀐다.
+ *   0.60~1.50초  점수를 센다. 붙은 사람의 단상과 숫자는 초파리 선과 같은 높이, 같은 숫자로 함께 오르고(둘 가운데 낮은 쪽의
+ *                점수까지), 세기의 마지막 10틱(1.00~1.50초)에만 제 점수로 갈라진다. 보너스는 세기의 끝 0.3초에 하나씩
+ *  1.50~1.90초  8틱 동안 점수는 멈추고, 붙은 사람의 단상 꼭대기와 초파리 선에 돋보기를 댄다(테 안이 두 배로 보인다)
+ *  1.90초~      공개부터는 그대로다
+ * 두구두구는 돋보기 앞에서 멈추고 마지막 한 번이 한 박 늦게 공개 순간에 친다(ui/snd_cue.c). 서버의 단계 시간은 그대로다.
+ * 차이가 그보다 크면 위의 시간표 그대로다(photo가 0인 함수는 원래 함수와 같다) */
+#define FX_END_CLOSE        3        /* 이만큼 이하의 점수 차(반올림한 점수) */
+#define FX_END_PHOTO_HOLD   8        /* 돋보기 틱 수(공개 바로 앞) */
+#define FX_END_PHOTO_SPLIT  10       /* 갈라지는 틱 수(세기의 끝) */
+#define FX_END_PHOTO_END    (FX_END_REVEAL - FX_END_PHOTO_HOLD * 0.05)   /* 사진 판정의 세기가 끝나는 때(1.50초) */
+int    fx_end_close_i(const round_result_t *r, int i);   /* i번째 사람이 초파리와 붙었다 */
+int    fx_end_photo(const round_result_t *r);            /* 사진 판정인가(붙은 사람이 하나라도) */
+double fx_end_count_p(double te, int n_bonus, int photo);
+int    fx_end_bonus_shown_p(double te, int n_bonus, int photo);
+double fx_end_split(double te, int photo);    /* 붙은 사람과 초파리가 갈라진 몫(0 같은 높이 ~ 1 제 점수). photo가 0이면 1 */
+int    fx_end_lens(double te, int photo);     /* 돋보기를 댄 지 몇 틱(0~7). 돋보기 때가 아니면 -1 */
+/* 붙은 사람과 초파리가 보일 점수(세기 몫을 곱하기 전). v는 제 점수, lo는 붙은 사람들과 초파리 가운데 가장 낮은 점수 */
+double fx_end_photo_value(double v, double lo, double split);
+
 /* 끝의 한마디. fast는 마지막 화면 메시지에 FRAME_FAST가 있었나(모두 탈락했거나 끝내 남은 시간을 빨리 감았다) */
 enum { FX_END_TIME_UP = 0, FX_END_FINISH = 1 };
 int         fx_end_word(int fast);
