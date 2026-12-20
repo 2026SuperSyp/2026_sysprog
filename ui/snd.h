@@ -61,7 +61,8 @@ enum {
     SND_WIPE,          /* 화면이 넘어가는 쓸림 */
     SND_JOIN,          /* 로비: 누가 들어옴 */
     SND_READY,         /* 로비, 규칙 카드: 다른 사람이 준비함 */
-    SND_ROLL,          /* 판정: 끝 신호 뒤 공개 직전까지 점점 빨라지는 두구두구의 한 타 */
+    SND_ROLL,
+    SND_CHAMP_ROLL,    /* 1등 발표: 쾅 앞까지 점점 빠르고 크고 높아지는 두구두구의 한 타(두와 구를 번갈아) */          /* 판정: 끝 신호 뒤 공개 직전까지 점점 빨라지는 두구두구의 한 타 */
     SND_STAMP_GOOD,    /* 도장 "좋아!" */
     SND_STAMP_PERFECT, /* 도장 "PERFECT" */
     SND_STAMP_CLOSE,   /* 도장 "아슬!", "접전!" */

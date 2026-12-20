@@ -46,7 +46,8 @@ int  snd_cue_run_step(int n);
 /* 화면 사건이 dt_ms 뒤이고 들리기까지 lead_ms(출력 지연 + 말소리의 앞머리)가 걸린다: 지금 넣어야 하면 늦출 시간, 아직이면 -1 */
 int  snd_cue_due(double dt_ms, int lead_ms);
 double snd_cue_count_at(int k);      /* 카운트다운의 k번째(0 셋, 1 둘, 2 하나, 3 시작) 화면 사건의 때(초) */
-double snd_cue_roll_at(int i);       /* 판정의 두구두구 i번째 타격의 때(판정 화면의 시간). 다 쳤으면 -1 */
+double snd_cue_roll_at(int i);
+double snd_cue_champ_roll_at(int i); /* 1등 발표의 두구두구 i번째 타의 때(장면의 시간, 초). 다 쳤으면 -1 */       /* 판정의 두구두구 i번째 타격의 때(판정 화면의 시간). 다 쳤으면 -1 */
 void snd_cue_top_climb(int64_t at, int started);   /* 역대 순위의 새 기록 줄이 한 줄 앞지를 때마다 톡(한 걸음씩 높게) */
 double snd_cue_roll_at_p(int i, int photo);   /* 사진 판정(ui/fx_end.h)이면 돋보기 앞에서 멈추고 마지막 한 번이 공개 순간 */
 /* 이어서 n번째 PERFECT의 세기: 5의 배수에서만 1(10의 배수는 2), 그 밖은 0. 세기가 있을 때만 "Perfect!" 목소리 */

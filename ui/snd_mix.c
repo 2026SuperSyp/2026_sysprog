@@ -158,7 +158,8 @@ static const snd_note_t K_AWARD[] = { PING(0, 380, SQ25, C6, C6, 0.22f, .ratio2 
                                       HISS(0, 260, PERC, 1, 6000.0f, 6000.0f, 0.35f), PING(0, 380, TRI, C5, C5, 0.35f),
                                       BELL(60, 420, C7, 3.0f, 1.5f, 0.18f, .echo_n = 1, .echo_ms = 120) };
 /* 북: 걸러 낸 잡음과 뚝 떨어지는 낮은 사인파 */
-static const snd_note_t K_DRUM[]  = { THUD(0, 140, PERC, 1, 1200.0f, 400.0f, 0.60f), PING(0, 160, SINE, 150.0f, 55.0f, 0.80f) };
+/* 1등 발표의 큰북: 북채 그림이 닿는 틱의 낮은 강세. 두구두구가 촘촘할 때 꼬리가 쌓여 뭉개지지 않게 짧게(90ms) */
+static const snd_note_t K_DRUM[]  = { THUD(0, 80, PERC, 1, 1200.0f, 400.0f, 0.60f), PING(0, 90, SINE, 150.0f, 60.0f, 0.80f) };
 /* 쾅: 낮은 울림, 심벌(높은 잡음이 길게), 몸통(낮은 잡음), 금속성 울림 */
 static const snd_note_t K_CRASH[] = { PING(0, 600, SINE, 90.0f, 40.0f, 0.90f), N(0, 1200, NOISE, PERC, 2, 1, 5000.0f, 5000.0f, 0.60f),
                                       THUD(0, 300, PERC, 1, 800.0f, 200.0f, 0.50f), BELL(0, 900, 523.0f, 1.41f, 3.0f, 0.15f) };
@@ -183,6 +184,12 @@ static const snd_note_t K_READY[] = { PING(0, 80, SQ25, C6, C6, 0.30f, .ratio2 =
 /* 결과 두구두구: 스네어 한 타(걸러 낸 잡음 + 짧은 몸통). 부르는 쪽이 점점 촘촘하고 크게, 한 타마다 조금씩 높게 친다 */
 static const snd_note_t K_ROLL[] = { HISS(0, 45, PERC, 0, 2500.0f, 1800.0f, 0.55f, V0), HISS(0, 40, PERC, 0, 3000.0f, 2000.0f, 0.55f, V1),
                                      PING(0, 40, TRI, 210.0f, 150.0f, 0.45f, .fixed = 1), THUD(0, 30, PERC, 0, 900.0f, 500.0f, 0.30f) };
+
+/* 1등 발표의 두구두구 한 타: 스네어. "두"(V0)는 몸통이 낮고 둥글게, "구"(V1)는 높고 밝게. 부르는 쪽이 번갈아 내며
+ * 점점 촘촘하고 크고 높게 친다 */
+static const snd_note_t K_CHAMP_ROLL[] = { HISS(0, 50, PERC, 0, 2200.0f, 1600.0f, 0.45f, V0), PING(0, 50, TRI, 180.0f, 130.0f, 0.50f, V0),
+                                           THUD(0, 40, PERC, 0, 700.0f, 400.0f, 0.30f, V0),
+                                           HISS(0, 40, PERC, 0, 3600.0f, 2600.0f, 0.55f, V1), PING(0, 40, TRI, 250.0f, 190.0f, 0.40f, V1) };
 
 /* 도장: 쿵 하고 찍히고 그 도장의 성격대로 */
 /* 판정 도장은 연속 판정마다 부르는 쪽이 음계를 한 단계씩 올리고(쿵은 그대로), 세 모양을 번갈아 낸다. 매번 나는 것은 짧고,
@@ -455,6 +462,7 @@ static const struct {
     KIND(SND_JOIN, "로비: 들어옴", K_JOIN, COMMON, UI, 1, 0.0f),
     KIND(SND_READY, "다른 사람 준비", K_READY, COMMON, UI, 1, 0.0f),
     KIND(SND_ROLL, "결과 두구두구", K_ROLL, COMMON, EVT, 2, 0.03f),
+    KIND(SND_CHAMP_ROLL, "1등 발표 두구두구", K_CHAMP_ROLL, COMMON, EVT, 2, 0.02f),
     KIND(SND_STAMP_GOOD, "도장: 좋아", K_STAMP_GOOD, COMMON, EVT, 3, 0.01f),
     KIND(SND_STAMP_PERFECT, "도장: PERFECT", K_STAMP_PERFECT, COMMON, EVT, 3, 0.01f),
     KIND(SND_STAMP_CLOSE, "도장: 아슬, 접전", K_STAMP_CLOSE, COMMON, EVT, 2, 0.02f),
