@@ -179,6 +179,9 @@ typedef struct boss_juice {
     int chain, chain_tick;               /* 팀 연타 수와 마지막 맞힘의 틱 */
     float esc;                           /* 마지막으로 먹인 뇌의 달아남 반응(모르면 -1) */
     int flee_tick;                       /* 달아남 반응이 뛰는 기준을 넘어선 틱(없었으면 아주 작은 값) */
+    int rage, rage_tick;                 /* 화났다(이번 싸움에서 한 번), 화가 난 틱(처음 볼 때 이미 화나 있었으면 아주 작은 값) */
+    int hold_tick;                       /* 초파리의 자세를 멈춰 그리기 시작한 틱(BOSS_HOLD_TICKS 동안) */
+    boss_snap_t held;                    /* 멈춰 그릴 자세(그 틱의 상태) */
 } boss_juice_t;
 /* 새 상태 하나. 틱이 거꾸로 가면 새 싸움으로 보고 처음부터 센다(그 상태에서 이미 준 체력은 숫자로 띄우지 않는다) */
 void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b);
@@ -197,6 +200,16 @@ enum { BOSS_FLEE_CALM = 0, BOSS_FLEE_UP, BOSS_FLEE_EDGE, BOSS_FLEE_OVER };
 int  boss_flee_level(float esc, float takeoff);             /* BOSS_FLEE_*. takeoff가 0 이하면 CALM */
 /* 뇌의 값을 받을 때마다(boss_juice_feed 뒤에). esc가 음수면 모른다 */
 void boss_juice_brain(boss_juice_t *j, int tick, float esc, float takeoff);
+
+/* 분노 전환: 초파리 체력이 BOSS_RAGE_PCT% 밑으로 내려가면(배경 음악이 한 단계 거세지는 때와 같다, ui/bgm.c) 한 싸움에 한 번
+ * 초파리의 자세가 BOSS_HOLD_TICKS틱 멈춰 그려지고(boss_juice_held), 그 뒤로 겹눈이 짙은 빨강이 되며, "초파리가 화났다!"가
+ * BOSS_RAGE_TICKS틱 뜬다. 처음 본 상태가 이미 그 밑이면 겹눈만 짙고 멈춤과 글은 없다 */
+#define BOSS_RAGE_PCT   40
+#define BOSS_HOLD_TICKS 4
+#define BOSS_RAGE_TICKS 30
+int  boss_rage_hp(int hp, int hp_max);                      /* 그 체력이 화난 체력인가 */
+/* tick에 초파리를 멈춘 자세로 그려야 하면 그 자세의 상태, 아니면 NULL */
+const boss_snap_t *boss_juice_held(const boss_juice_t *j, int tick);
 
 /* full은 240x134이거나 그것을 배율 N으로 키운 크기(240N x 134N)다. 키운 화면이면 3D는 그 크기에 맞춰
  * 촘촘하게 그리고, 글자와 상태 줄은 화면에 비해 작게 그려서 3D 화면이 넓어진다. */

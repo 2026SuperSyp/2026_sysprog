@@ -595,10 +595,52 @@ static void flee(void)
     T_CHECK(none < 13 - BOSS_FLEE_TICKS);
 }
 
+/* 분노 전환: 체력이 40% 밑(배경 음악이 거세지는 때와 같다)으로 내려가는 틱에 한 번. 그 틱의 자세로 4틱 멈추고 글이 뜬다.
+ * 처음 본 상태가 이미 그 밑이면 화난 채로 시작하되 멈춤과 글은 없다 */
+static void rage(void)
+{
+    T_EQ_INT(boss_rage_hp(24, 60), 0);                            /* 딱 40%는 아직이다(ui/bgm.c의 fly_hp < 0.4) */
+    T_EQ_INT(boss_rage_hp(23, 60), 1);
+    T_EQ_INT(boss_rage_hp(0, 0), 0);
+
+    boss_snap_t b;
+    boss_juice_t j;
+    memset(&j, 0, sizeof j);
+    fresh(&b, 2);
+    b.fly.hp_max = 60;
+    b.tick = 10; b.fly.hp = 60;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.rage, 0);
+    T_CHECK(boss_juice_held(&j, 10) == NULL);
+    b.tick = 20; b.fly.hp = 24;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.rage, 0);
+    b.tick = 31; b.fly.hp = 20; b.fly.x = 1234;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.rage, 1);
+    T_EQ_INT(j.rage_tick, 31);
+    const boss_snap_t *h = boss_juice_held(&j, 31 + BOSS_HOLD_TICKS - 1);
+    T_CHECK(h != NULL && h->fly.x == 1234);
+    T_CHECK(boss_juice_held(&j, 31 + BOSS_HOLD_TICKS) == NULL);
+    T_CHECK(boss_juice_held(&j, 30) == NULL);
+    b.tick = 40; b.fly.hp = 30;                                   /* 한 싸움에 한 번 */
+    boss_juice_feed(&j, &b);
+    b.tick = 41; b.fly.hp = 10;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.rage_tick, 31);
+
+    b.tick = 2; b.fly.hp = 10;                                    /* 새 싸움을 이미 깎인 채로 처음 봄 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.rage, 1);
+    T_CHECK(2 - j.rage_tick >= BOSS_RAGE_TICKS);
+    T_CHECK(boss_juice_held(&j, 2) == NULL);
+}
+
 int main(void)
 {
     juice_chain();
     flee();
+    rage();
     charge();
     wave();
     warning_phase2();

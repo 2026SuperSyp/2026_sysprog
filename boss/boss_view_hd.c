@@ -910,6 +910,7 @@ typedef struct {
     float fw, charge, flash, vis, lamp;      /* 픽셀 하나의 크기(칸), 돌진의 붉은 기운, 맞은 번쩍임, 안개에 묻히지 않은 몫, 손전등 */
     int   stun;
     float eye_lit;                           /* 겹눈의 빛(1이 살아 있을 때, 0이면 꺼짐: 쓰러진 뒤) */
+    float rage;                              /* 화났다(분노 전환 뒤 1): 겹눈이 짙은 빨강이고 더 붉게 빛난다 */
     float brain, brain_flash, brain_l, brain_r;   /* 머리 속 뇌의 빛(0이면 없다), 번쩍임, 왼쪽과 오른쪽 반의 배율 */
     float abd_z;                             /* 배의 가운데 높이(띠가 등과 옆에만 있게) */
     float gx, gy, gr;                        /* 붉은 기운의 가운데와 반지름(픽셀) */
@@ -1103,6 +1104,7 @@ static acc_t fly_shade(const void *ctx, const rhit_t *h0)
                 float du = au + off - floorf(au + off + 0.5f), dv = (av - row) * 0.866f, r2 = du * du + dv * dv;
                 float show = clamp01((cell * P->rad / fw - 3.0f) / 4.0f) * smooth(0.10f, 0.45f, n[2]);
                 c = cmix(lk->eye, lk->eye_dark, smooth(0.1f, -0.75f, q[2]) * 0.55f);
+                if (f->rage > 0.0f) c = cmix(c, (col_t){ 112, 0, 12 }, 0.8f * f->rage);   /* 화난 눈: 짙은 빨강 */
                 c = cmul(c, 1.0f - 0.30f * smooth(0.10f, 0.24f, r2) * show);              /* 낱눈의 테두리 */
                 c = cmix(c, (col_t){ 255, 120, 96 }, (1.0f - smooth(0.0f, 0.07f, r2)) * 0.22f * show);
                 c = cmix(c, pupil, smooth(0.94f, 0.995f, n[2]) * 0.5f);                  /* 나를 향한 곳: 가짜 눈동자 */
@@ -1186,7 +1188,8 @@ static acc_t fly_shade(const void *ctx, const rhit_t *h0)
         if (emit_k > 0.0f) { c.r += emit.r * emit_k; c.g += emit.g * emit_k; c.b += emit.b * emit_k; }
         if (P->mat == FM_EYE && !f->stun) {          /* 겹눈은 어둠 속에서도 조금 붉게 빛난다(멀리서도 눈이 먼저 보이게) */
             float glow = 0.14f * f->eye_lit;
-            c.r += lk->eye.r * glow; c.g += lk->eye.g * glow; c.b += lk->eye.b * glow;
+            col_t e = f->rage > 0.0f ? cmix(lk->eye, (col_t){ 200, 0, 16 }, f->rage) : lk->eye;
+            c.r += e.r * glow; c.g += e.g * glow; c.b += e.b * glow;
         }
         c = cmix(c, white, f->flash);
         c = cmix(FOG, c, f->vis);
@@ -1473,6 +1476,7 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     ctx.fw = 1.0f / S;
     ctx.stun = stun > 0;
     ctx.eye_lit = dd.eye;
+    ctx.rage = v->juice && v->juice->have && v->juice->rage ? 1.0f : 0.0f;
     /* 머리 속 뇌의 빛: 진짜 뇌로 도는 판(뇌 지도가 왔다)에서만, 받은 자극과 반응으로(boss_view_brain_glow).
      * 발화는 틱마다 한 번 보고, 번쩍임 사이는 BOSS_GLOW_GAP틱 넘게 둔다. 쓰러지면 눈의 빛과 함께 꺼진다 */
     ctx.brain = ctx.brain_flash = 0.0f;
@@ -1879,7 +1883,8 @@ static void draw_things(image_t *im, const boss_snap_t *b, const boss_view_t *v,
     thing_t list[1 + BOSS_PLAYERS + BOSS_PROJ + BOSS_BAITS];
     float plx = -dy * PLANE, ply = dx * PLANE, inv = 1.0f / (plx * dy - dx * ply);
     int n = 0;
-    list[n++] = (thing_t){ (float)b->fly.x / BOSS_FIX, (float)b->fly.y / BOSS_FIX, 0, 0, 0, 0 };
+    const boss_snap_t *hf = b->outcome == BOSS_GOING ? boss_juice_held(v->juice, b->tick) : NULL;     /* 멈춰 그리는 동안은 그 자리 */
+    list[n++] = (thing_t){ (float)(hf ? hf : b)->fly.x / BOSS_FIX, (float)(hf ? hf : b)->fly.y / BOSS_FIX, 0, 0, 0, 0 };
     for (int i = 0; i < b->n_players && i < BOSS_PLAYERS; i++)
         if (i != eye) list[n++] = (thing_t){ (float)b->p[i].x / BOSS_FIX, (float)b->p[i].y / BOSS_FIX, 0, 0, 1, i };
     for (int k = 0; k < b->n_proj && k < BOSS_PROJ; k++)
@@ -1897,9 +1902,20 @@ static void draw_things(image_t *im, const boss_snap_t *b, const boss_view_t *v,
         }
     remember_players(b);
     draw_floor_marks(im, b, v, px, py, dx, dy);
+    /* 손맛 연출이 초파리를 몇 틱 멈춰 그린다(분노 전환, 막기 성공. boss_juice_held): 그 틱의 자세와 자리로. 체력은 지금 것 */
+    const boss_snap_t *fb = b;
+    static boss_snap_t frozen;
+    if (hf) {
+        frozen = *b;
+        frozen.fly = hf->fly;
+        frozen.fly.hp = b->fly.hp;
+        frozen.tick = hf->tick;
+        frozen.n_ev = 0;
+        fb = &frozen;
+    }
     for (int i = 0; i < n; i++) {
         if (list[i].depth < 0.2f) continue;          /* 등 뒤에 있다 */
-        if (list[i].kind == 0) draw_fly(im, b, v, &list[i], px, py);
+        if (list[i].kind == 0) draw_fly(im, fb, v, &list[i], px, py);
         else if (list[i].kind == 1) draw_player(im, b, v, &list[i], px, py);
         else if (list[i].kind == 2) draw_trap(im, &list[i]);
         else draw_bait(im, b, &list[i]);
@@ -2464,6 +2480,19 @@ static void draw_flee(image_t *im, const boss_snap_t *b, const boss_view_t *v, c
     }
 }
 
+/* 화면 가운데의 큰 알림 한 줄(분노 전환, 막기 성공, 막타 찬스). y는 글의 위 끝(U), age는 뜬 뒤 지난 틱, life는 길이(틱).
+ * 처음 한 틱은 흰 글자로 1.3배, 다음 틱 1.12배, 그 뒤로는 8틱에 한 번 숨쉬듯 4%만큼 커졌다 작아지고(번쩍이지 않는다),
+ * 끝 네 틱은 어두워진다 */
+static void juice_stamp(image_t *im, float y, const char *s, rgb_t col, int age, int life, float size)
+{
+    if (age < 0 || age >= life) return;
+    float k = age == 0 ? 1.3f : (age == 1 ? 1.12f : 1.0f + 0.04f * sinf((float)(age - 2) * (TWO_PI / 8.0f)));
+    rgb_t c = age == 0 ? hd_rgb(255, 255, 255) : col;
+    if (age >= life - 4) c = hd_mix(c, J_LINE, 0.2f * (float)(age - (life - 5)));
+    float sz = size * U * k;
+    juice_text(im, HW * 0.5f * U, y * U + size * U * 0.5f - sz * 0.5f, sz, s, c);
+}
+
 static void draw_juice(image_t *im, const boss_snap_t *b, const boss_view_t *v, int eye)
 {
     const boss_juice_t *j = v->juice;
@@ -2473,6 +2502,9 @@ static void draw_juice(image_t *im, const boss_snap_t *b, const boss_view_t *v, 
     if (b->outcome == BOSS_GOING) draw_flee(im, b, v, j);
     draw_pops(im, b, j);
     draw_chain(im, b, j);
+    if (b->outcome == BOSS_GOING) {
+        juice_stamp(im, 62.0f, "초파리가 화났다!", hd_rgb(240, 64, 52), (int)b->tick - j->rage_tick, BOSS_RAGE_TICKS, 38.0f);
+    }
 }
 
 static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, int eye, float eye_ang)
