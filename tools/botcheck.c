@@ -179,15 +179,20 @@ int main(int argc, char **argv)
                 } else if (np == 3) {
                     for (int i = 0; i < 3; i++) {
                         snprintf(opt2, sizeof opt2, "--seed=%d --brain=%s --solo=%d", seed, brains[bi], i);
-                        char *out = run(opt2, &ok), *solo = lines_with(out, "RESULT"), pi[16];
+                        char *out = run(opt2, &ok), *solo = lines_with(out, "RESULT"),
+                             *solo_stats = lines_with(out, "STATS"), pi[16];
                         snprintf(pi, sizeof pi, "p%d", i);
                         if (!same_field(solo, "p0", res, pi)) {
                             snprintf(msg, sizeof msg, "유저 %d의 점수가 혼자 돌린 판과 다릅니다. 유저별 상태가 섞였습니다", i);
                             say_fail(msg, opt);
                         }
-                        if (!same_field(solo, "fly", res, "fly")) say_fail("초파리 점수가 인원에 따라 달라집니다", opt);
+                        /* 초파리 점수는 배율을 붙이기 전의 것으로 견준다. 모두 탈락해 빨리 감기를 시작한 뒤로는 초파리에
+                         * 마지막 10초 배율을 붙이지 않으므로(core/late.h) 붙인 뒤의 점수는 인원에 따라 달라도 맞다 */
+                        if (!same_field(solo_stats, "fly_raw", stats, "fly_raw"))
+                            say_fail("초파리 점수가 인원에 따라 달라집니다", opt);
                         free(out);
                         free(solo);
+                        free(solo_stats);
                     }
                     snprintf(last, sizeof last, "%s / %s", res, stats);
                 }

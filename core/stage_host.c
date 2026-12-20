@@ -34,6 +34,9 @@ static int state_of(int player)
 static int fly_mismatch;
 int host_fly_mismatch(void) { return fly_mismatch; }
 
+static float fly_raw_end;        /* 판 끝의 초파리 원래 점수(마지막 10초 배율과 골든 타임을 붙이기 전) */
+float host_fly_raw(void) { return fly_raw_end; }
+
 static int gold_bits;            /* 이 틱의 골든 타임 알림(FRAME_PAD_GOLD_*). 앞단이 화면 머리에 싣는다 */
 int host_gold_bits(void) { return gold_bits; }
 
@@ -52,6 +55,7 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
     brain_host_reset(o->seed, o->brain);
     fx_reset();
     fly_mismatch = 0;
+    fly_raw_end = 0.0f;
 
     canvas_t *fly = canvas_new(PANE_W, PANE_H);
     canvas_t *fly_check = canvas_new(PANE_W, PANE_H);
@@ -102,13 +106,11 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
         stage_tick(STAGE_TICK_DT);
         brain_host_end_tick();
 
-        /* 마지막 10초 전의 틱이면 이 틱의 점수를 배율의 기준으로 적는다(아래의 그리기 횟수와 무관하게 한 번 읽는다) */
-        if (!late_window(tick, o->n_ticks)) {
-            stage_result_t raw;
-            memset(&raw, 0, sizeof raw);
-            stage_result(&raw);
-            late_note(&late, tick, o->n_ticks, &raw);
-        }
+        /* 이 틱의 원래 점수. 아래의 그리기 횟수(0일 수도 있다)와 무관하게 한 번 읽어 배율과 골든 타임의 기준으로 쓴다 */
+        stage_result_t raw;
+        memset(&raw, 0, sizeof raw);
+        stage_result(&raw);
+        late_note(&late, tick, o->n_ticks, &raw);   /* 마지막 10초 전의 틱에서만 적는다 */
 
         /* 5~6. 점수를 읽고 그린다. */
         memset(&res, 0, sizeof res);
@@ -128,13 +130,9 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
             }
             fx_set_in_draw(0);
         }
-        float fly_raw = res.fly_score;
-        if (gold.at >= 0) {                     /* 골든 타임의 몫을 센다. 빨리 감기 시작 뒤로 초파리가 얻은 것은 세지 않는다 */
-            stage_result_t raw;
-            memset(&raw, 0, sizeof raw);
-            stage_result(&raw);
+        float fly_raw = raw.fly_score;
+        if (gold.at >= 0)                       /* 골든 타임의 몫을 센다. 빨리 감기 시작 뒤로 초파리가 얻은 것은 세지 않는다 */
             gold_note(&gold, tick, &raw, late.cut_tick >= 0 && tick > late.cut_tick);
-        }
         late_apply(&late, tick, o->n_ticks, &res);
         gold_apply(&gold, &res);                /* 마지막 10초 배율을 붙인 뒤에 더한다(창은 그보다 앞에서 끝난다) */
         gold_bits = (gold_soon(&gold, tick) ? FRAME_PAD_GOLD_SOON : 0) | (gold_window(&gold, tick) ? FRAME_PAD_GOLD : 0);
@@ -162,6 +160,7 @@ int host_play(const host_opts_t *o, host_frontend_t *fe, stage_result_t *final)
 
     memset(final, 0, sizeof *final);
     stage_result(final);
+    fly_raw_end = final->fly_score;
     late_apply(&late, o->n_ticks - 1, o->n_ticks, final);       /* 마지막 틱은 늘 마지막 10초 안이다 */
     gold_apply(&gold, final);
     gold_bits = 0;
