@@ -42,6 +42,7 @@
  * 터미널은 마우스를 가둘 수 없어서 화면 끝에서 더 못 움직이므로, 마우스가 화면 양 끝에 있는 동안은 계속 돈다. */
 #include "core/awards.h"
 #include "core/bot_boat.h"
+#include "core/chance.h"
 #include "core/combo.h"
 #include "core/frame.h"
 #include "core/msg.h"
@@ -1568,6 +1569,26 @@ static void result_fill(round_result_t *rr, double t)
 /* 효과음의 때(ui/snd_cue.h): 단계의 시작(시간 끝, 시작), 카운트다운, 준비 완료, 판정의 보너스 줄과 승자 공개.
  * 글자 칸 화면과 픽셀 그림이 같은 시간 함수를 쓰므로 어느 쪽으로 그리든 같은 때에 난다. 그리는 장마다 부른다.
  * S.mu를 잡은 채로 부른다 */
+static int card_reel_live(void);
+
+/* 다음 미니게임 돌림판의 소리(ui/hd.h의 card_reel_step): 가운데의 카드가 바뀔 때마다 똑(빠를 때는 장마다 한 번, 느려지면
+ * 똑... 똑), 멈추면 규칙 카드가 뜰 때의 소리. 도중에 봤으면(1초 넘어) 똑은 내지 않는다 */
+static void card_reel_sound(int64_t at, double tc)
+{
+    static int64_t for_at = -1;
+    static int last = -1, done;
+    if (at != for_at) { for_at = at; last = -1; done = tc >= 1.0; }   /* 도중에 봤으면 내지 않는다 */
+    if (tc < 0.0 || done) return;
+    if (tc >= CARD_REEL_END) {
+        snd_play(SND_CARD_IN, 0.0f, 0.8f);
+        done = 1;
+        return;
+    }
+    int step = card_reel_step(tc);
+    if (step != last) snd_play(SND_MENU, 0.0f, step >= CARD_REEL_STEPS - 3 ? 0.75f : 0.45f);   /* 느려진 마지막 세 칸은 또렷이 */
+    last = step;
+}
+
 static void sound_cues(void)
 {
     if (!snd_on() || !S.have_phase || S.rejoining || paused_now()) return;     /* 일시 정지 중에는 효과음을 내지 않는다 */
@@ -1579,7 +1600,11 @@ static void sound_cues(void)
     snd_cue_fly_pan(atomic_load(&hd_play_art) ? 0.16f : -0.6f);   /* 초파리 칸의 자리(ui/play_hd.c, ui/compose.c) */
     snd_cue_seats(ph);                                           /* 로비: 들어옴, 다른 사람의 준비 */
     if (gate_on()) snd_cue_gate(S.phase_at, S.gate == 2 || (me >= 0 && ph->pane_of[me] < 0));
-    if (ph->phase == PH_CARD && !gate_on()) snd_cue_card(S.phase_at, (double)(now_ms() - S.phase_at - gate_shift()) / 1000.0);
+    if (ph->phase == PH_CARD && !gate_on()) {
+        double tc = (double)(now_ms() - S.phase_at - gate_shift()) / 1000.0;
+        if (card_reel_live()) card_reel_sound(S.phase_at, tc);   /* 돌림판: 카드 소리는 멈출 때 */
+        else snd_cue_card(S.phase_at, tc);
+    }
     if (ph->phase == PH_READY && S.overtime) snd_cue_overtime(S.phase_at);
     if (ph->phase == PH_BOSS && !gate_on() && S.have_boss && S.boss.outcome == BOSS_GOING && S.boss.tick == 0 && !S.boss_help) {
         int64_t age = now_ms() - S.phase_at - gate_shift();     /* 등장 컷(boss/boss_intro_hd.c)의 시간 */
@@ -2026,6 +2051,28 @@ static void draw_lobby_hd(void)
  * 게임이 시작하므로(서버의 start_card) 자리마다 눌렀는지 보여 준다. 이 단계에서 ready[]는 "다 읽었다"이다. 자리에 있지만
  * 뛰지 않는 사람(기회가 없어 보스전을 관전하는 사람)은 관전으로 둔다. counting이면 카운트다운이다(뛰는 사람은 모두 준비했다).
  * S.mu를 잡은 채로 부른다 */
+/* 꼴찌 역전 찬스(core/chance.h)를 받은 자리. 서버와 같은 규칙으로, 이 라운드의 규칙 카드가 뜰 때 받은 단계 메시지(앉은 자리,
+ * 칸, 누적 점수)로 한 번 골라 두고 그 라운드의 카드, 카운트다운, 진행 동안 돌려준다. 없으면 -1. S.mu를 잡은 채로 부른다 */
+static int chance_now(void)
+{
+    static int64_t card_at = -1;
+    static int seat = -1, round = -1;
+    const phase_msg_t *ph = &S.ph;
+    if (!S.have_phase || (ph->flags & PHASE_F_CHASE)) return -1;
+    if (ph->phase == PH_CARD && card_at != S.phase_at) {
+        int in[PROTO_SEATS], tot[PROTO_SEATS];
+        for (int s = 0; s < PROTO_SEATS; s++) {
+            in[s] = ph->seated[s] && ph->pane_of[s] >= 0;
+            tot[s] = ph->total[s];
+        }
+        seat = chance_pick(PROTO_SEATS, in, tot, ph->round == ph->n_rounds);
+        card_at = S.phase_at;
+        round = ph->round;
+    }
+    if (ph->phase != PH_CARD && ph->phase != PH_READY && ph->phase != PH_PLAY) return -1;
+    return ph->round == round ? seat : -1;
+}
+
 static void card_fill(art_card_t *c, int counting)
 {
     const phase_msg_t *ph = &S.ph;
@@ -2036,7 +2083,7 @@ static void card_fill(art_card_t *c, int counting)
     *c = (art_card_t){
         .title = ph->title, .rule = ph->rule, .controls = ph->controls, .verb = ph->verb,
         .round = ph->round, .n_rounds = ph->n_rounds, .phase2 = (ph->flags & PHASE_F_CHASE) != 0, .keys_down = press.down,
-        .overtime = counting && S.overtime,
+        .overtime = counting && S.overtime, .chance = chance_now() + 1,
     };
     if (!counting) {                                     /* 누르지 않은 사람이 있어도 저절로 시작할 때까지 남은 초(ui/guide.c가 적는다) */
         int64_t left = (int64_t)S.phase_len - (now - S.phase_at);
@@ -2093,6 +2140,13 @@ static int draw_card_hd(void)
 /* 진행 화면과 판정 화면의 픽셀 그림은 격자 한 칸이 그림의 3픽셀은 되어야 작은 글자가 읽힌다(ui/arcade.h. 한글 한 칸이
  * 21픽셀). 그보다 작은 창(가로 960 미만)에서는 캔버스 화면을 키운다 */
 #define ART_MIN_W (SCREEN_W * 4)
+
+/* 지금 규칙 카드에 돌림판이 돈다(픽셀 그림으로 카드를 그리고, 미니게임 카드다. ui/hd.h의 art_card_reel). S.mu를 잡은 채로 */
+static int card_reel_live(void)
+{
+    return gfx_sixel && hd_img && hd_img->w >= ART_MIN_W && S.have_phase && S.ph.phase == PH_CARD &&
+           art_card_reel(S.ph.title, (S.ph.flags & PHASE_F_CHASE) != 0);
+}
 
 /* 카운트다운(READY)을 큰 그림에 바로 그린다: 규칙 카드에서 진행 화면으로 이어진다(ui/card_hd.c의 art_count). 이 라운드의
  * 화면은 아직 오지 않았으므로 칸은 비워 그리고, 이번 판의 길이도 아직 모르므로 남은 시간은 "--"로 둔다(첫 화면이 오면 숫자).
@@ -2186,6 +2240,12 @@ static void draw_result_hd(void)
     uint32_t key = S.bg_block == (round - 1) / ART_RESULT_BGS ? S.bg_key
                                                               : bg_key_of(ph, 0) ^ (uint32_t)ph->n_rounds * 0x9e3779b9u;
     art_result(hd_img, &rr, art_result_bg(key, round), shown_round, ph->n_rounds);
+    for (int s = 0; s < PROTO_SEATS; s++)                /* 꼴찌 역전 찬스를 받고 이긴 사람(core/chance.h). 모두에게 보인다 */
+        if (ph->bonus_flags[s] & BONUS_F_CHANCE) {
+            char nm[PROTO_NAME_LEN + 1];
+            snprintf(nm, sizeof nm, "%.*s", PROTO_NAME_LEN, ph->name[s]);
+            fx_end_chance(hd_img, te, nm);
+        }
     fx_end_open(hd_img, te, shown_round, ph->n_rounds);
 }
 

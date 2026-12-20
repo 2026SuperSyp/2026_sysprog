@@ -43,15 +43,17 @@
 #include "brain/brain_host.h"
 #include "core/awards.h"
 #include "core/brain_sup.h"
+#include "core/chance.h"
 #include "core/combo.h"
 #include "core/late.h"
 #include "core/frame.h"
 #include "core/msg.h"
 #include "core/selfdir.h"
 #include "core/toplist.h"
+#include "card_time.h"
 #include "protocol.h"
 #include "stage.h"
-#include "ui/fx_big.h"                 /* FXB_RANK_MS: 1등 발표 뒤에도 랭킹 표가 3초 넘게 남는 랭킹 단계 길이 */
+#include "ui/fx_big.h"               /* FXB_RANK_MS: 1등 발표 뒤에도 랭킹 표가 3초 넘게 남는 랭킹 단계 길이 */
 #include "ui/ui_internal.h"
 
 #include <errno.h>
@@ -1089,6 +1091,7 @@ static void stage_failed(const char *why)
 #define CARD_WAIT_MS  60000
 #define CARD_MIN_MS   800
 static int64_t card_at;                      /* 규칙 설명이 뜬 때(앞에 갈림길이 있으면 그것이 끝난 때) */
+static int card_hold;                        /* 모두 눌러도 CARD_HOLD_MS까지는 둔다(include/card_time.h: 돌림판이 멈추는 것을 본다) */
 
 static int card_done(int s)                  /* 이 자리는 넘어가도 된다고 했다(눌렀거나, 봇이거나, 이번 판에 안 뛴다) */
 {
@@ -1106,6 +1109,7 @@ static void start_card(int lead_ms)
     phase = PH_CARD;
     card_at = now_ms() + lead_ms;
     deadline = card_at + (humans > 0 && !opt.fast ? CARD_WAIT_MS : opt.card_ms);
+    card_hold = humans > 0 && !opt.fast && !chase_on;
     send_phase();
 }
 
@@ -1114,14 +1118,39 @@ static void card_check(void)
 {
     if (phase != PH_CARD) return;
     for (int s = 0; s < PROTO_SEATS; s++) if (!card_done(s)) return;
-    int64_t now = now_ms();
-    deadline = now > card_at ? now : card_at;
+    int64_t now = now_ms(), at = card_at + (card_hold ? CARD_HOLD_MS : 0);
+    deadline = now > at ? now : at;
 }
 
 /* 이번 라운드의 스테이지 이름. 연장전도 같은 스테이지를 띄운다 */
 static const char *round_stage(void)
 {
     return opt.order[(round_no + void_count) % opt.n_order];
+}
+
+/* 꼴찌 역전 찬스(core/chance.h): 라운드를 시작할 때 누적 점수로 고른다. 클라이언트는 이 라운드의 규칙 카드가 뜰 때 받은
+ * 단계 메시지(앉은 자리 = 자리에 있고 접속해 있다, 칸, 누적 점수)로 같은 사람을 고른다 */
+static int chance_s = -1;
+static void chance_choose(void)
+{
+    int in[PROTO_SEATS], tot[PROTO_SEATS];
+    for (int s = 0; s < PROTO_SEATS; s++) {
+        in[s] = seats[s].used && seats[s].connected && seats[s].pane >= 0;
+        tot[s] = seats[s].total;
+    }
+    chance_s = chance_pick(PROTO_SEATS, in, tot, round_no + 1 == opt.n_rounds);
+    if (chance_s >= 0) fprintf(stderr, "서버: 역전 찬스 %s 님 (누적 %d)\n", seats[chance_s].name, seats[chance_s].total);
+}
+
+/* 판정 때 찬스를 받은 사람이 이겼으면 누적 점수에 더한다. 그 판의 점수와 승패는 그대로다 */
+static void chance_award(int s)
+{
+    int b = seats[s].connected ? chance_bonus(s, chance_s, seats[s].passed) : 0;
+    if (b <= 0) return;
+    seats[s].bonus += b;
+    seats[s].bonus_flags |= BONUS_F_CHANCE;
+    seats[s].total += b;
+    fprintf(stderr, "서버: %s 님 역전 찬스 +%d, 누적 %d\n", seats[s].name, b, seats[s].total);
 }
 
 static void start_round(void)
@@ -1133,6 +1162,7 @@ static void start_round(void)
         seats[s].pane = present(s) ? n++ : -1;
     }
     if (n == 0) { finish_game(); return; }
+    chance_choose();
     ot.on = 0;
     if (stage_spawn(round_stage(), game_seed + (uint32_t)round_no * 7919u + (uint32_t)void_count, n) != 0) {
         stage_failed("뜨지 않았습니다");
@@ -1249,6 +1279,7 @@ static void enter_verdict(void)
         if (!chase_on && seats[s].connected) seats[s].total += seats[s].score;
         if (!chase_on) {
             award_bonus(s);
+            chance_award(s);
             award_snap(&seats[s].aw, before, seats[s].total);
             award_note_round(&seats[s].aw, seats[s].connected, seats[s].combo.max_combo, seats[s].passed,
                              seats[s].score, rd.fly);

@@ -385,6 +385,57 @@ static void timing(void)
     T_CHECK(card_exit_dy(0, 0.1) != card_exit_dy(3, 0.1));
 }
 
+/* ---- 다음 미니게임 돌림판 ---- */
+static void reel(void)
+{
+    /* 자리: 0에서 시작해 CARD_REEL_END에 CARD_REEL_STEPS에 앉고, 그 뒤로는 그대로. 마지막 칸을 조금(0.5칸 안) 지나쳤다 돌아오는
+     * 것 말고는 뒤로 가지 않는다 */
+    T_CHECK(card_reel_pos(0.0) == 0.0 && card_reel_pos(-1.0) == 0.0);
+    T_CHECK(card_reel_pos(CARD_REEL_END) == CARD_REEL_STEPS && card_reel_pos(9.0) == CARD_REEL_STEPS);
+    T_EQ_INT(card_reel_step(CARD_REEL_END), CARD_REEL_STEPS);
+    double prev = 0.0, top = 0.0;
+    for (double t = 0.0; t <= CARD_REEL_END + 0.2; t += 0.001) {
+        double p = card_reel_pos(t);
+        if (p < CARD_REEL_STEPS - 0.5) T_CHECK(p >= prev - 1e-9);
+        if (p > top) top = p;
+        T_CHECK(card_reel_step(t) >= 0 && card_reel_step(t) <= CARD_REEL_STEPS);
+        prev = p;
+    }
+    T_CHECK(top > CARD_REEL_STEPS + 0.02 && top < CARD_REEL_STEPS + 0.2);    /* 앉기 전에 조금 지나친다 */
+    T_CHECK(card_reel_pos(0.05) >= 1.5);                                       /* 처음엔 한 틱에 한 칸 넘게 */
+    /* 가운데에 서 있는 시간: 빠를 때는 2틱 안, 느려지면 4틱 넘게. 한 번 느려지면 끝까지 느리다 */
+    int cur = card_reel_step(0.0), slow = 0, slow_n = 0;
+    double since = 0.0;
+    for (double t = 0.0005; t < CARD_REEL_END + 0.5; t += 0.001) {
+        int s = card_reel_step(t);
+        if (s == cur) continue;
+        double dwell = t - since;
+        if (since > 0.0) {
+            T_CHECK(dwell <= 0.10 || dwell >= 0.20);
+            if (dwell >= 0.20) { slow = 1; slow_n++; }
+            else T_CHECK(!slow);
+        }
+        cur = s;
+        since = t;
+    }
+    T_CHECK(slow_n >= 2);                                                      /* 멈추기 전 두 칸은 천천히 */
+    T_EQ_INT(cur, CARD_REEL_STEPS);
+    /* 멈추는 칸이 이번 게임이고, 게임은 차례대로 돈다 */
+    for (int n = 2; n <= 6; n++)
+        for (int g = 0; g < n; g++) {
+            T_EQ_INT(card_reel_game(CARD_REEL_STEPS, n, g), g);
+            T_EQ_INT((card_reel_game(3, n, g) + 1) % n, card_reel_game(4, n, g));
+            T_CHECK(card_reel_game(-2, n, g) >= 0 && card_reel_game(-2, n, g) < n);
+        }
+    T_EQ_INT(card_reel_game(0, 0, 0), -1);
+    /* 미니게임 카드에만: 보스전 1페이즈, 모르는 게임에는 없다. 말풍선은 멈춘 뒤에 */
+    T_CHECK(art_card_reel("보트 탈출", 0) && art_card_reel("돌 피하기", 0));
+    T_CHECK(!art_card_reel("보트 탈출", 1) && !art_card_reel("초파리 추격", 1) && !art_card_reel("초파리 추격", 0));
+    T_CHECK(!art_card_reel("아무도 모르는 게임", 0) && !art_card_reel(NULL, 0));
+    T_CHECK(CARD_TALK_AT + CARD_REEL_SHIFT > CARD_REEL_END);
+    T_CHECK(CARD_HOLD_MS >= CARD_REEL_MS);                                     /* 모두 눌러도 멈추는 것은 본다 */
+}
+
 /* ---- 그려 보기 ---- */
 static uint64_t sum_px(const image_t *im)
 {
@@ -408,7 +459,8 @@ static void draw_smoke(void)
                 for (int who = -1; who < 2; who++) {                /* -1 관전자, 0 첫 자리, 1 둘째 자리 */
                     art_card_t c = { .title = titles[ti], .rule = "+ 차례대로 [노 젓기]\n- 초파리에 닿으면 물림\n! [멀리] 갈수록 고득점",
                                      .controls = "A D 젓기 W 물튀김 F 열매", .verb = "저어!", .round = 2, .n_rounds = 4,
-                                     .phase2 = who == 1 && people == 3, .overtime = ti == 0 && people == 2 };
+                                     .phase2 = who == 1 && people == 3, .overtime = ti == 0 && people == 2,
+                                     .chance = (people + ti + who + 1) % 4 };     /* 역전 찬스: 없음, 첫째~셋째 자리(빈 자리도) */
                     static const char *const names[3] = { "ABCDEFGHIJKLMNOP", "가나다라마바사아자", "지우" };
                     for (int s = 0; s < 3; s++) {
                         c.seat[s].name = names[s];
@@ -460,6 +512,7 @@ int main(void)
     key_spot();
     time_text();
     timing();
+    reel();
     draw_smoke();
     T_DONE();
 }

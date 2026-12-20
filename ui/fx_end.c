@@ -7,6 +7,7 @@
 #include "ui/fx_end.h"
 #include "ui/arcade.h"
 #include "core/combo.h"
+#include "core/chance.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -367,6 +368,22 @@ int fx_end_cover(image_t *im, double te, int round, int n_rounds)
     }
     if (fx_end_round_on(te)) round_line(im, round, n_rounds);
     return 1;
+}
+
+/* 꼴찌 역전 찬스(core/chance.h)를 받은 사람이 이겼다: 이유 한 줄과 같은 때 오른쪽 위(왼쪽 위의 내 보너스 영수증과 마주 보는
+ * 자리, 결과 한 마디와 단상의 왕관에 겹치지 않는다)에 "역전 찬스 +30"과 그 사람 이름 두 줄을 오른쪽에 붙여 쓴다.
+ * 판 없이 윤곽선 글자이고 처음 두 장은 한 칸 위에 있다가 내려앉는다(딱지와 같다) */
+void fx_end_chance(image_t *im, double te, const char *name)
+{
+    if (!im || !name || !name[0] || !fx_end_reason_on(te)) return;
+    char head[32], nm[64];
+    snprintf(head, sizeof head, "역전 찬스 +%d", BONUS_CHANCE);
+    tx_fit(7.0f, name, 60.0f, nm, sizeof nm);
+    px_t P = px_begin(im);
+    float jump = fx_end_tick(te) - fx_end_tick(FX_END_REASON) < 2 ? 1.0f : 0.0f, xr = (float)(PX_GW - 5);
+    tx_ink_t hk = { ACC, INK, 1, 1, 1 }, nk = { PAPER, INK, 1, 1, 1 };
+    tx(&P, xr - tx_w(9.0f, head), 6.0f - jump, 9.0f, head, &hk);
+    tx(&P, xr - tx_w(7.0f, nm), 17.0f - jump, 7.0f, nm, &nk);
 }
 
 void fx_end_open(image_t *im, double te, int round, int n_rounds)

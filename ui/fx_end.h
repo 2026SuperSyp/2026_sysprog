@@ -109,5 +109,8 @@ void fx_end_drop(void);
 int  fx_end_cover(image_t *im, double te, int round, int n_rounds);
 /* 판정 화면을 그린 뒤 부른다. 원이 열리는 중이면 원 밖을 덮고 판 수 한 줄을 얹는다 */
 void fx_end_open(image_t *im, double te, int round, int n_rounds);
+/* 꼴찌 역전 찬스(core/chance.h)를 받고 이긴 사람이 있으면 판정 화면을 그린 뒤 부른다: 이유 한 줄과 같은 때부터 딱지 줄 밑에
+ * "역전 찬스 +30 · 이름" */
+void fx_end_chance(image_t *im, double te, const char *name);
 
 #endif

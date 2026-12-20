@@ -38,7 +38,8 @@
 #define BONUS_STREAK_STEP 5      /* 연승: 첫 승 다음부터 한 판에 이만큼 */
 #define BONUS_STREAK_CAP  15     /* 연승 보너스의 한도 */
 
-enum { BONUS_F_COMEBACK = 1, BONUS_F_PERFECT = 2, BONUS_F_FEVER = 4, BONUS_F_STREAK = 8 };
+enum { BONUS_F_COMEBACK = 1, BONUS_F_PERFECT = 2, BONUS_F_FEVER = 4, BONUS_F_STREAK = 8,
+       BONUS_F_CHANCE = 16 };   /* 꼴찌 역전 찬스(core/chance.h): 마지막 라운드에 찬스를 받고 이겼다(+30). combo_bonus가 아니라 서버가 따로 더한다 */
 
 /* combo_step이 돌려주는 사건(여러 개가 함께 올 수 있다) */
 enum {
