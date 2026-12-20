@@ -6,11 +6,11 @@
 
 2026 시스템프로그래밍(ELEC462) · 5팀(Team 5) · 서진석 · 강연우 · 김고은
 
-<img src="docs/img/demo_minigames.gif" width="720" alt="미니게임 셋을 녹화한 화면: 음식 골라 먹기의 역전!, PERFECT, FEVER!와 TIME UP! 뒤 금빛 이겼어요!, 초파리 추격의 10콤보 속도선 하늘에서 20콤보! 밤하늘로, 파리채 피하기의 규칙 카드, 3, 2, 1, PERFECT, TIME UP! 뒤 이겼어요!">
+<img src="docs/img/demo_minigames.gif" width="720" alt="미니게임 여섯을 녹화한 화면: 음식 골라 먹기의 역전!과 마지막 10초!, 파리채 피하기의 좋아! 콤보와 FINISH!, ROUND 3/6, 이겼어요!, 돌 피하기의 PERFECT 콤보와 FEVER!, 10콤보!, 거미줄 탈출의 좋아! 콤보 X3, 보트 탈출의 강독! 반대!, 플래핑 플라이의 통과">
 
-<sub>실제 게임을 녹화한 화면입니다(진짜 뇌). 음식 골라 먹기 → 초파리 추격 → 파리채 피하기 순서이고, 왼쪽 파란 틀이 내 칸, 가운데 붉은 틀이 초파리 칸입니다.</sub>
+<sub>실제 게임을 녹화한 화면입니다(진짜 뇌). 음식 골라 먹기 → 파리채 피하기 → 돌 피하기 → 거미줄 탈출 → 보트 탈출 → 플래핑 플라이 순서이고, 왼쪽 파란 틀이 내 칸, 가운데 붉은 틀이 초파리 칸입니다.</sub>
 
-<img src="docs/img/fig_numbers.png" width="900" alt="평가 기준과 나란히 본 숫자: C 코드 약 41,500줄(기준 500줄), 시스템 콜 64종(기준 5종), 핵심 기능 8개(기준 3개, 복잡도 5개 초과), 서버의 스레드 8종류(pthread, 클라이언트는 넷 + 워커), 소켓 3종류(TCP, UDP, 블루투스 L2CAP), 초파리 뇌의 뉴런 138,639개(공개된 실제 뇌 배선)">
+<img src="docs/img/fig_numbers.png" width="900" alt="평가 기준과 나란히 본 숫자: C 코드 약 60,000줄(기준 500줄, 검사 코드 17,500줄 포함), 시스템 콜 64종(기준 5종), 핵심 기능 8개(기준 3개), 서버의 스레드 8종류(클라이언트는 다섯 + 워커), 소켓 4종류(TCP, UDP, 블루투스, UNIX), 초파리 뇌의 뉴런 138,639개">
 
 
 **[핵심 기능 8가지](#2-핵심-기능-8가지-방-만들기부터-서버-관리까지) &nbsp;·&nbsp; [이 프로젝트만의 것](#이-프로젝트만의-것) &nbsp;·&nbsp; [스레드와 소켓](#5-스레드와-소켓-서버-스레드-8종류-소켓-네-가지tcp--udp--블루투스--unix) &nbsp;·&nbsp; [평가 항목별 근거](#8-평가-항목별-근거와-직접-확인하는-방법) &nbsp;·&nbsp; [빌드 · 실행 · 사용](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로) &nbsp;·&nbsp; [상세](#상세)**
@@ -23,9 +23,9 @@
 
 ## 1. 초파리 뇌와 겨루는 미니게임 네 판, 살아남은 사람의 3D 보스전
 
-**한 판은 로비 → 미니게임 4라운드 → 3D 보스전 → 숨은 보너스 공개 → 랭킹의 다섯 단계입니다.** 미니게임의 상대는 초파리 뇌 시뮬레이터가 움직이는 초파리입니다.
+**한 판은 로비 → 미니게임 4라운드 → 보스전 → 숨은 보너스 공개 → 랭킹의 다섯 단계입니다.** 미니게임의 상대는 초파리 뇌 시뮬레이터가 움직이는 초파리입니다.
 
-<p align="center"><img src="docs/img/fig_round.png" width="900" alt="한 판의 흐름 다섯 단계: 로비(최대 3명 + 관전), 미니게임 네 판(한 판 20초, 초파리와 점수 대결), 3D 보스전(남은 사람이 협동, 체력 절반이면 2페이즈), 숨은 보너스(상 셋을 하나씩 공개, 각 +20), 랭킹(역대 10위까지 저장)"></p>
+<p align="center"><img src="docs/img/fig_round.png" width="900" alt="한 판의 흐름 다섯 단계: 로비, 미니게임 네 판, 보스전(남은 사람이 협동, 1페이즈 추격 → 2페이즈 3D 싸움), 숨은 보너스, 랭킹"></p>
 
 - 미니게임: 여섯 개 가운데 네 개가 판마다 섞인 순서로
 - 보스전: 마지막 라운드가 끝났을 때 기회가 남은 사람만 참가<br>1페이즈 초파리 추격(30초) → 결전 장소 뽑기 → 2페이즈 3D 싸움(3분)
@@ -38,7 +38,7 @@
 
 **사용자가 직접 하는 일로 센 기능 8가지입니다.** 카드마다 대표 시스템 콜을 함께 적었습니다.
 
-<p align="center"><img src="docs/img/fig_features.png" width="900" alt="핵심 기능 8가지: 1 방 만들기와 방 참가(방을 만들면 서버를 띄우고, 나머지는 방 번호로 찾아 참가, 3명까지, socket accept4 fork execv sendto), 2 초파리 뇌와 겨루는 미니게임(미니게임 하나 = 프로세스 하나, 초파리는 따로 도는 뇌 프로세스의 반응으로 움직임, fork pipe shm_open mmap 세마포어), 3 3D 보스전과 2페이즈(워커 스레드들이 나눠 그리는 3D 화면, 초파리 체력이 절반 이하면 2페이즈, ioctl fork pthread mutex), 4 관전(참가자가 다 찬 뒤에 온 사람은 누구의 화면이든 관전, 느린 접속자에게는 최신 화면만, pthread_cond_wait 접속자별 보내기 큐), 5 끊겨도 10초 안에 다시 접속(다시 붙으면 점수, 기회, 자리를 이어받음, getrandom 세션 토큰 소켓 바꿔 끼우기), 6 랭킹 저장과 조회(여러 서버가 써도 깨지지 않고 전원이 나가도 남는 랭킹, 입장 화면에서 지난 랭킹 보기, flock fsync rename), 7 에어팟 · 마우스 장치로 조작(에어팟의 움직임 센서와 마우스 장치를 직접 읽어 보스전의 시선과 미니게임의 키로, AF_BLUETOOTH poll ioctl /dev/input), 8 서버 관리: 관리 창구와 데몬(다른 터미널에서 FIFO에 써 넣어 서버를 다루고, 터미널에서 떨어져 뒤에서 도는 서버, mkfifo setsid umask dup2)"></p>
+<p align="center"><img src="docs/img/fig_features.png" width="900" alt="핵심 기능 8가지: 1 방 만들기와 방 참가(방을 만들면 서버를 띄우고, 나머지는 방 번호로 찾아 참가, 3명까지, socket accept4 fork execv sendto), 2 초파리 뇌와 겨루는 미니게임(미니게임 하나 = 프로세스 하나, 초파리는 따로 도는 뇌 프로세스의 반응으로 움직임, fork pipe shm_open mmap 세마포어), 3 3D 보스전과 2페이즈(1페이즈는 30초 추격, 2페이즈는 워커 스레드들이 나눠 그리는 3D 화면에서 싸움, fork execv ioctl pthread mutex), 4 관전(참가자가 다 찬 뒤에 온 사람은 누구의 화면이든 관전, 느린 접속자에게는 최신 화면만, pthread_cond_wait 접속자별 보내기 큐), 5 끊겨도 10초 안에 다시 접속(다시 붙으면 점수, 기회, 자리를 이어받음, getrandom 세션 토큰 소켓 바꿔 끼우기), 6 랭킹 저장과 조회(여러 서버가 써도 깨지지 않고 전원이 나가도 남는 랭킹, 입장 화면에서 지난 랭킹 보기, flock fsync rename), 7 에어팟 · 마우스 장치로 조작(에어팟의 움직임 센서와 마우스 장치를 직접 읽어 보스전의 시선과 미니게임의 키로, AF_BLUETOOTH poll ioctl /dev/input), 8 서버 관리: 관리 창구와 데몬(다른 터미널에서 FIFO에 써 넣어 서버를 다루고, 터미널에서 떨어져 뒤에서 도는 서버, mkfifo setsid umask dup2)"></p>
 
 자세히: [A-2. 기능이 하는 일](#a-2-핵심-기능이-하는-일) · [A-3. 기능마다 쓴 시스템 콜 전체](#a-3-기능별로-쓴-시스템-콜) · [A-6. 방 만들기와 방 참가](#a-6-방-만들기와-방-참가)
 
@@ -176,7 +176,7 @@ ioctl
 
 ## 9. 빌드 · 실행 · 사용: 명령 두 줄로 한 컴퓨터에서 바로
 
-<img src="docs/img/screen_lobby.png" align="right" width="40%" alt="로비 화면: 눈 오는 밤의 방">
+<img src="docs/img/screen_lobby.png" align="right" width="40%" alt="로비: 세 사람 모두 준비, R 시작, B 미니게임 건너뛰고 보스전으로, M 소리, 역대 순위">
 
 **한 컴퓨터에서 서버, 봇 2명, 나까지 띄워 바로 해 볼 수 있습니다. 윈도우에서는 WSL의 우분투에서 같은 명령으로 실행합니다.**
 
@@ -245,25 +245,25 @@ $ make syscalls
 
 ## 11. 화면 모음
 
-**한 판에서 나오는 연출을 다섯 묶음으로 모았습니다.** 가장 큰 순간, 판이 시작될 때, 점수를 얻는 순간, 판이 끝나는 3초, 보스전이고 미니게임 여섯 개가 모두 들어 있습니다.
+**한 판에서 나오는 연출 32장을 다섯 묶음으로 모았습니다.** 가장 큰 순간, 판이 시작될 때, 점수를 얻는 순간, 판이 끝나는 3초, 보스전(1페이즈 추격부터 3D 싸움까지)이고 미니게임 여섯 개가 모두 들어 있습니다.
 
-<p align="center"><img src="docs/img/play_scenes_dark.png" width="900" alt="한 판의 연출 다섯 묶음 28장: 가장 큰 순간(이긴 판의 금빛 바탕, 무지개 고리, 쏟아지는 별과 메달, 한 글자씩 박히는 이겼어요!, 최종 1등 발표 앞의 조명, 단상에 내려앉은 1등과 왕관과 큰 이름과 트로피, 숨은 보너스 +20, 피버의 FEVER!, 30콤보의 네온 전광판 하늘과 30콤보!, 보스 격파!), 판이 시작될 때(규칙 카드, 3, 카드가 걷히며 게임 화면, 구호와 시작), 점수를 얻는 순간(미니게임 여섯의 좋아!, PERFECT, 10콤보의 고리와 속도선 하늘, 역전!, 20콤보 밤하늘의 쿵!과 실수!, 기둥에 쿵!, 엇박!), 판이 끝나는 3초(TIME UP!, ROUND 3/4, 발표 앞의 뜸, 조용한 진 판), 보스전(WARNING, 돌진 예고, 가까이 날아든 거대 초파리, 결정타)"></p>
+<p align="center"><img src="docs/img/play_scenes_dark.png" width="900" alt="한 판의 연출 다섯 묶음 32장: 가장 큰 순간(이긴 판의 금빛 바탕, 이겼어요!, 최종 1등 발표 앞 드럼, 단상의 1등, 숨은 보너스 +20, FEVER!, 보스전 1페이즈 30콤보!, 격파!), 판이 시작될 때(규칙 카드, 3, 카드가 걷힘, 피해!), 미니게임 여섯의 점수 순간, 판이 끝나는 3초(FINISH!, ROUND 3/6, 발표 앞 뜸, 아쉬워요...), 보스전(진출, 1페이즈 추격, 안 물렸어요, 맵 뽑기, WARNING, 돌진 예고, 팀원과 3D 싸움, IT대학 강의실 맵)"></p>
 <p align="center"><sub>그림을 누르면 크게 보입니다.</sub></p>
 
 **미니게임과 보스전 1페이즈의 화면**
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/img/game_swat.png" alt="파리채 피하기"><br><sub><b>파리채 피하기</b></sub></td>
-<td width="50%" align="center"><img src="docs/img/game_food.png" alt="음식 골라 먹기"><br><sub><b>음식 골라 먹기</b></sub></td>
+<td width="50%" align="center"><img src="docs/img/game_swat.png" alt="파리채 피하기: 좋아! 콤보 X3와 3콤보!, 맞은 초파리는 실수!, 빨간 망과 초록 손잡이의 파리채"><br><sub><b>파리채 피하기</b></sub></td>
+<td width="50%" align="center"><img src="docs/img/game_food.png" alt="음식 골라 먹기: 내가 3층으로 초파리를 앞질러 역전!, 초파리 칸 위에 마지막 10초!"><br><sub><b>음식 골라 먹기</b></sub></td>
 </tr>
 <tr>
-<td width="50%" align="center"><img src="docs/img/game_flap.png" alt="플래핑 플라이"><br><sub><b>플래핑 플라이</b></sub></td>
-<td width="50%" align="center"><img src="docs/img/game_web.png" alt="거미줄 탈출"><br><sub><b>거미줄 탈출</b></sub></td>
+<td width="50%" align="center"><img src="docs/img/game_flap.png" alt="플래핑 플라이: 거미와 파리지옥 사이를 지나 통과 1, 초파리와 같은 점수"><br><sub><b>플래핑 플라이</b></sub></td>
+<td width="50%" align="center"><img src="docs/img/game_web.png" alt="거미줄 탈출: 한 칸 올라 좋아! 콤보 X3와 3콤보!"><br><sub><b>거미줄 탈출</b></sub></td>
 </tr>
 <tr>
-<td width="50%" align="center"><img src="docs/img/game_boat.png" alt="보트 탈출"><br><sub><b>보트 탈출 (협동)</b></sub></td>
-<td width="50%" align="center"><img src="docs/img/game_run.png" alt="초파리 추격"><br><sub><b>초파리 추격 (보스전 1페이즈)</b></sub></td>
+<td width="50%" align="center"><img src="docs/img/game_boat.png" alt="보트 탈출: 내 차례 A, 박자를 놓쳐 강독! 반대!, 30점 앞섬"><br><sub><b>보트 탈출 (협동)</b></sub></td>
+<td width="50%" align="center"><img src="docs/img/game_run.png" alt="보스전 1페이즈(초파리 추격): 앞을 보고 달려오는 주자, 머리 위의 2와 D 신호, 바닥 화살표와 오른쪽으로!, 콤보 X39, 뒤에서 쫓아오는 거대 초파리"><br><sub><b>초파리 추격 (보스전 1페이즈)</b></sub></td>
 </tr>
 </table>
 
@@ -1078,7 +1078,7 @@ $ make syscalls
 
 ## E. 게임
 
-<p align="center"><img src="docs/img/banner_e.png" width="900" alt="E장 게임, E-1부터 E-10까지: 한 판의 흐름, 화면 모음, 점수 규칙, 보스전 2페이즈"></p>
+<p align="center"><img src="docs/img/banner_e.png" width="900" alt="E장 게임, E-1부터 E-10까지: 한 판의 흐름, 화면 모음, 점수 규칙, 보스전"></p>
 
 <p align="center"><a href="#e-1-한-판의-흐름">E-1 한 판의 흐름</a> · <a href="#e-2-미니게임-화면-구성">E-2 미니게임 화면 구성</a> · <a href="#e-3-화면-모음">E-3 화면 모음</a> · <a href="#e-4-콤보-피버-보너스">E-4 콤보, 피버, 보너스</a> · <a href="#e-5-마지막-10초와-연장전">E-5 마지막 10초와 연장전</a> · <a href="#e-6-숨은-보너스">E-6 숨은 보너스</a> · <a href="#e-7-부활">E-7 부활</a> · <a href="#e-8-남은-시간-빨리-감기">E-8 남은 시간 빨리 감기</a> · <a href="#e-9-보스전-1페이즈-추격-규칙">E-9 보스전 1페이즈 추격 규칙</a> · <a href="#e-10-그-밖의-도구">E-10 그 밖의 도구</a></p>
 
@@ -1086,7 +1086,7 @@ $ make syscalls
 
 **여럿이 접속해 초파리 뇌가 움직이는 초파리와 미니게임 네 판을 겨루고, 살아남은 사람들이 3D 화면에서 큰 초파리와 싸우는 파티 게임입니다.** 한 판의 연출 그림: 앞면 [11. 화면](#11-화면-모음)
 
-<p align="center"><img src="docs/img/fig_flow.png" width="900" alt="한 판의 흐름: 로비, 미니게임 네 판, 3D 보스전(체력 절반이면 2페이즈), 랭킹"></p>
+<p align="center"><img src="docs/img/fig_flow.png" width="900" alt="한 판의 흐름: 로비 → 미니게임 네 판 → 보스전(기회가 남은 사람만 참가) → 랭킹, 보스전 안의 차례: 1페이즈 추격 30초 → 결전 장소 뽑기 → WARNING → 2페이즈 3D 싸움 3분 → 결과"></p>
 
 - **무엇** 터미널에서 여럿이 접속해 하는 파티 게임
 - **미니게임의 상대** 초파리 뇌 시뮬레이터가 움직이는 초파리
@@ -1117,11 +1117,11 @@ $ make syscalls
 
 **맨 위 움직이는 그림의 화면에서 자리마다 보이는 것입니다.**
 
-<p align="center"><img src="docs/img/game_food.png" width="720" alt="미니게임 진행 화면(음식 골라 먹기): 왼쪽 파란 틀이 내 칸, 가운데 붉은 틀이 초파리 칸, 오른쪽에 시프봇 말풍선과 다른 참가자의 점수와 초파리 뇌 칸"></p>
+<p align="center"><img src="docs/img/game_food.png" width="720" alt="미니게임 진행 화면(음식 골라 먹기): 왼쪽 파란 틀이 내 칸, 가운데 붉은 틀이 초파리 칸, 내가 3층으로 초파리를 앞질러 역전!, 초파리 칸 위에 마지막 10초!, 오른쪽에 다른 참가자의 화면과 점수, 초파리 뇌 칸"></p>
 
 - **왼쪽 파란 틀** 내 칸
 - **가운데 붉은 틀** 초파리 칸
-- **오른쪽** 시프봇 말풍선, 다른 참가자의 점수, 초파리 뇌 칸
+- **오른쪽** 시프봇 말풍선, 다른 참가자의 화면과 점수, 초파리 뇌 칸
 - **오른쪽 위 칸** 다른 사람의 칸, 키보드 치는 초파리, 진행자가 3초마다 차례로 바뀜 (<kbd>Tab</kbd>으로 바로 넘김)
 - **뇌 칸** 실제 뉴런의 3차원 위치로 찍은 점의 입체 뇌가 2.5초에 한 바퀴 돎<br>발화한 뉴런은 주황에서 노랑, 자극받은 감각 뉴런은 파랑, 명령 뉴런은 흰 고리
 - **뇌 칸과 초파리 칸을 잇는 선** 감각 신호(초파리 → 뇌)와 명령 신호(뇌 → 초파리)
@@ -1134,21 +1134,21 @@ $ make syscalls
 
 **보스전, 입장 화면, 로비, 랭킹의 실제 화면입니다.** 미니게임 여섯 가지의 화면: 앞면 [11. 화면](#11-화면-모음)
 
-<p align="center"><img src="docs/img/demo_boss.gif" width="720" alt="보스전: WARNING, 3D 보스전, 돌진 예고(초파리 머리 위의 !와 바닥에 달려갈 길), 멈춘 뒤 2페이즈, 숨은 보너스 +20, 1등 발표, 랭킹"></p>
+<p align="center"><img src="docs/img/demo_boss.gif" width="720" alt="보스전: 보스전 진출, 1페이즈 추격(앞을 보는 주자, 바닥 화살표, 머리 위 키와 3·2·1, 뒤에서 쫓아오는 거대 초파리), 안 물렸어요, 결전 장소 뽑기(일청담 광장), WARNING, 일청담 3D 싸움(팀원과 함께 파리채, 돌진 예고), 격파!, 최종 1등 발표, 랭킹"></p>
 
-<p align="center"><sub>보스전부터 판의 끝까지입니다. WARNING → 3D 보스전 → 돌진 예고 → 멈춘 뒤 2페이즈 → 숨은 보너스 +20 → 1등 발표 → 랭킹 순서입니다.</sub></p>
+<p align="center"><sub>보스전부터 판의 끝까지입니다. 보스전 진출 → 1페이즈 추격 → 안 물렸어요 → 결전 장소 뽑기(일청담 광장) → WARNING → 3D 싸움(팀원과 함께, 돌진 예고) → 격파! → 최종 1등 발표 → 랭킹 순서입니다.</sub></p>
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/img/boss_fly.png" alt="돌진 예고: 초파리 머리 위의 !와 바닥에 달려갈 길, 위에 돌진이 온다! R 막기 SPACE 점프"><br><sub><b>보스전: 돌진 예고</b></sub></td>
-<td width="50%" align="center"><img src="docs/img/boss_wall.png" alt="벽에 붙은 초파리"><br><sub><b>보스전: 벽에 붙은 초파리</b></sub></td>
+<td width="50%" align="center"><img src="docs/img/boss_fly.png" alt="돌진 예고(일청담 광장, 뒤로 본관과 태극기 둘): 초파리 머리 위의 !와 바닥에 달려갈 길, 진짜 뇌라고 적힌 입체 뇌 칸, 돌진이 온다! R 막기 SPACE 점프"><br><sub><b>보스전: 돌진 예고</b></sub></td>
+<td width="50%" align="center"><img src="docs/img/boss_team.png" alt="일청담 3D 싸움: 팀원 둘과 함께 파리채를 오른쪽에서 왼쪽으로 휘두르고, 초파리는 돌진 준비(!)"><br><sub><b>보스전: 팀원과 함께 싸우는 3D 화면</b></sub></td>
 </tr>
 <tr>
 <td width="50%" align="center"><img src="docs/img/screen_title.png" alt="입장 화면"><br><sub><b>입장 화면</b></sub></td>
-<td width="50%" align="center"><img src="docs/img/screen_lobby.png" alt="로비"><br><sub><b>로비</b></sub></td>
+<td width="50%" align="center"><img src="docs/img/screen_lobby.png" alt="로비: 세 사람 모두 준비, R 시작, B 미니게임 건너뛰고 보스전으로, M 소리, 역대 순위"><br><sub><b>로비</b></sub></td>
 </tr>
 <tr>
-<td colspan="2" align="center"><img src="docs/img/screen_rank.png" width="430" alt="랭킹"><br><sub><b>랭킹</b></sub></td>
+<td colspan="2" align="center"><img src="docs/img/screen_rank.png" width="430" alt="랭킹: 이번 판 1ST, 2ND, 3RD와 역대 TOP 10"><br><sub><b>랭킹</b></sub></td>
 </tr>
 </table>
 
@@ -1285,7 +1285,7 @@ $ make syscalls
 
 **보스전은 1페이즈 초파리 추격(30초) 뒤에 2페이즈 3D 싸움(3분)을 합니다. 추격에서는 화면 쪽으로 달려오는 내 캐릭터를 큰 초파리가 뒤에서 쫓아오고, 물린 사람은 탈락하지 않고 체력이 하나 깎인 채로 3D 싸움에 들어갑니다.**
 
-<p align="center"><img src="docs/img/game_run.png" width="720" alt="보스전 2페이즈(초파리 추격): 복도를 달려 초파리에게서 달아나는 화면. 20콤보의 밤하늘에서 사람이 11점 앞선 순간"></p>
+<p align="center"><img src="docs/img/game_run.png" width="720" alt="보스전 1페이즈(초파리 추격): 앞을 보고 달려오는 주자, 머리 위의 2와 D 신호, 바닥 화살표와 오른쪽으로!, 콤보 X39, 뒤에서 쫓아오는 거대 초파리"></p>
 
 1. 갈림길 "보스전 진출!" → 1페이즈의 규칙 카드와 카운트다운
 2. 30초 동안 세 차선을 달리며 장애물을 넘음: <kbd>A</kbd> <kbd>D</kbd> 차선, <kbd>W</kbd>나 <kbd>스페이스</kbd> 점프, <kbd>S</kbd> 슬라이드
@@ -1553,7 +1553,7 @@ cd 2026_sysprog && git pull && make release
 
 ## G. 폴더와 문서
 
-<p align="center"><img src="docs/img/banner_g.png" width="900" alt="G장 폴더와 문서, G-1부터 G-3까지: 폴더, tools/, 더 자세한 문서"></p>
+<p align="center"><img src="docs/img/banner_g.png" width="900" alt="G장 폴더와 문서: 폴더, tools/, 더 자세한 문서"></p>
 
 <p align="center"><a href="#g-1-폴더">G-1 폴더</a> · <a href="#g-2-tools에-있는-것">G-2 tools/에 있는 것</a> · <a href="#g-3-더-자세한-문서">G-3 더 자세한 문서</a> · <a href="#g-4-출처와-라이선스">G-4 출처와 라이선스</a></p>
 
