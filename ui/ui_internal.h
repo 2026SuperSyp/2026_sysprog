@@ -138,8 +138,6 @@ typedef struct {
     int time_hidden;             /* 1이면 남은 시간을 "--"로 쓰고 도화선은 가득(카운트다운: 이번 판의 길이를 아직 모른다) */
     int late_bonus;              /* 1이면 마지막 10초에 늘어난 점수가 1.2배다(core/late.h). 마지막 10초의 시간 판에 "x1.2"를 쓴다.
                                     점수가 판 끝에 정해지는 스테이지(INFO_SCORE_AT_END)는 0 */
-    int blind;                   /* 1이면 블라인드 막판(core/late.h의 blind_window): 초파리의 점수를 "???"로 쓰고 점수 차이와
-                                    앞뒤 바뀜을 알리지 않는다. 그동안 fly_score는 가리기 직전의 값에 멈춰 있다(두 화면 모두 본다) */
     int overtime;                /* 1이면 연장전의 진행이다(core/late.h). 픽셀 그림은 바탕을 한 단계 어둡게 하고 두 점수를 위 띠에
                                     크게 쓴다(ui/play_hd.c) */
     int gold;                    /* 골든 타임(core/late.h, 화면 머리의 FRAME_PAD_GOLD*): 0 아님, 1 곧(1초 전, "?"),

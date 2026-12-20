@@ -578,21 +578,13 @@ static void draw_heart(canvas_t *c, int x, int y, color_t col)   /* 7x6 픽셀 �
     ui_px(c, x + 3, y + 5, col);
 }
 
-/* 블라인드 막판: 판의 마지막 5초(100틱)에는 초파리 칸의 점수, 먹은 개수, "+점수"를 "?"로 쓴다. 진행 화면이 초파리의 점수를
- * 가리는 때와 같다(core/late.h의 blind_window). 연장전(200틱으로 다시 띄운다)은 가리지 않는다. 그리기만 바뀐다 */
-static int fly_blind(int is_fly)
-{
-    return is_fly && total_ticks > 200 && total_ticks - tick_no < 100;
-}
-
-static void draw_hud(canvas_t *c, const side_t *s, int hide)
+static void draw_hud(canvas_t *c, const side_t *s)
 {
     char buf[32];
     ui_rect(c, 2, 2, 8, 8, C_YELLOW);                           /* 코인 */
     ui_rect(c, 4, 4, 4, 4, C_ORANGE);
-    if (hide) snprintf(buf, sizeof buf, "???");
-    else snprintf(buf, sizeof buf, "%d", (int)s->score);
-    ui_text(c, 12, 2, buf, hide ? C_GRAY3 : C_TEXT);
+    snprintf(buf, sizeof buf, "%d", (int)s->score);
+    ui_text(c, 12, 2, buf, C_TEXT);
 
     snprintf(buf, sizeof buf, "%d층", s->n_layers);
     ui_text(c, PANE_W / 2 - ui_text_w(buf) / 2, 0, buf, C_TEXT);
@@ -602,7 +594,7 @@ static void draw_hud(canvas_t *c, const side_t *s, int hide)
 }
 
 /* 칸 맨 아래: 갈래마다 먹은 개수. 사람과 초파리 칸에 똑같이 그린다 */
-static void draw_tally(canvas_t *c, const side_t *s, int hide)
+static void draw_tally(canvas_t *c, const side_t *s)
 {
     char buf[16];
     int y = GROUND_Y + 5;
@@ -613,8 +605,7 @@ static void draw_tally(canvas_t *c, const side_t *s, int hide)
         if (CAT_LABEL[k]) ui_text(c, x, y, CAT_LABEL[k], CAT_COLOR[k]);
         else              ui_sprite(c, spr_trash, x + 1, y, 0);
         snprintf(buf, sizeof buf, "%d", s->eaten[k] > 9 ? 9 : s->eaten[k]);
-        if (hide) snprintf(buf, sizeof buf, "?");
-        ui_text(c, x + 14, y, buf, hide ? C_GRAY3 : (lit ? C_WHITE : C_TEXT));
+        ui_text(c, x + 14, y, buf, lit ? C_WHITE : C_TEXT);
     }
 }
 
@@ -807,14 +798,13 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
 
     char buf[8];
     int tx, ty;
-    int hide = fly_blind(is_fly);
-    if (!hide && pop_pos(s, buf, sizeof buf, &tx, &ty))         /* 머리 옆에 "+점수"가 떠오른다 */
+    if (pop_pos(s, buf, sizeof buf, &tx, &ty))                  /* 머리 옆에 "+점수"가 떠오른다 */
         ui_text(c, tx, ty, buf, C_YELLOW);
     if (is_fly) draw_brain(c, s);
     else        draw_hints(c, s);
 
-    draw_tally(c, s, hide);
-    draw_hud(c, s, hide);
+    draw_tally(c, s);
+    draw_hud(c, s);
     if (is_out(s)) {
         ui_rect(c, 10, 46, PANE_W - 20, 16, C_GRAY1);
         ui_text(c, PANE_W / 2 - ui_text_w("탈락") / 2, 48, "탈락", C_BAD);
