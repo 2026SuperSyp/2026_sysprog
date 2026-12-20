@@ -2042,6 +2042,31 @@ static void game_master(void)
     }
 }
 
+/* --help, -h: 이 프로그램이 받는 옵션(아래 main의 해석과 같은 것) */
+static void usage(const char *prog)
+{
+    printf("쓰는 법: %s [옵션]\n", prog);
+    printf("  --port=N             기다릴 포트(기본 %d. make에서는 PORT=N)\n", PROTO_PORT);
+    printf("  --brain=fast|slow|real  초파리 뇌(기본 fast. real은 data/brain.bin이 있어야 한다)\n");
+    printf("  --order=이름,이름,...  미니게임 차례(stages/의 폴더 이름. 빼면 여섯 게임을 섞는다)\n");
+    printf("  --rounds=N           미니게임 라운드 수(기본 4)\n");
+    printf("  --lives=N            처음 기회 수(1~9, 기본 3)\n");
+    printf("  --seed=N             섞는 씨앗(0이면 시각)\n");
+    printf("  --boss=초            3D 싸움의 길이. 0이면 보스전을 건너뜀\n");
+    printf("  --chase=초           보스전 1페이즈(추격)의 길이. 0이면 추격 없이 3D 싸움\n");
+    printf("  --ranking=파일       랭킹 파일(기본 %s)\n", RANKING_PATH);
+    printf("  --daemon             뒤에서 돈다(--log=파일, --pid=파일. 기본 build/logs/server.log, build/server.pid)\n");
+    printf("  --nice=N             우선순위를 N만큼 낮춘다\n");
+    printf("  --brain-inproc       뇌를 따로 띄우지 않고 서버 안에서 계산\n");
+    printf("  --brain-strict       뇌가 뜨지 못해도 규칙 뇌로 바꾸지 않음\n");
+    printf("  --once               한 판 뒤에 끝남\n");
+    printf("  --fast               기다리지 않고 진행(검사용)\n");
+    printf("  검사용: --tick-ms=N, --ticks=N, --idle-ms=N(기본 %d), --rejoin-ms=N(기본 %d), --chase-stage=이름\n",
+           IDLE_WAIT_MS, REJOIN_WAIT_MS);
+    printf("  -h, --help           이 안내\n");
+    printf("자세히: make help, README의 F. 사용 설명\n");
+}
+
 int main(int argc, char **argv)
 {
     int brain_inproc = 0, brain_strict = 0, as_daemon = 0, nice_by = 0;
@@ -2078,8 +2103,11 @@ int main(int argc, char **argv)
                 p += len;
                 if (*p == ',') p++;
             }
+        } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
+            usage(argv[0]);
+            return 0;
         } else {
-            printf("모르는 옵션: %s\n", a);
+            printf("모르는 옵션: %s (--help로 옵션 보기)\n", a);
             return 2;
         }
     }
