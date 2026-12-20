@@ -80,6 +80,10 @@ static uint64_t seen_total;
 #define WANDER_HZ_DEF   0.0f       /* 기본 세기(설정 SSP_BRAIN_WANDER_HZ). 0이면 논문 모델 그대로 */
 #define WANDER_TAU_DEF  1.0f
 static uint32_t wander_idx[2][WANDER_N];
+static uint32_t wesc_idx[WANDER_N];               /* 도약 길의 입구(brain_real_wander_escape) */
+static int wesc_n;
+static float wesc_hz;
+static double wesc_y;
 static int wander_n[2];
 static float wander_hz, wander_tau = WANDER_TAU_DEF;
 static double wander_x;
@@ -99,6 +103,13 @@ static double wander_gauss(void)
 void brain_real_wander_game(float hz)
 {
     if (!getenv("SSP_BRAIN_WANDER_HZ")) brain_real_wander(hz, wander_tau);
+}
+
+void brain_real_wander_escape(float hz)
+{
+    const char *e = getenv("SSP_BRAIN_WANDER_ESC");
+    wesc_hz = e ? (float)atof(e) : hz;
+    if (wesc_hz < 0.0f) wesc_hz = 0.0f;
 }
 
 void brain_real_wander(float hz, float tau_s)
@@ -175,6 +186,13 @@ int brain_real_open(const char *dir)
         int n = name ? lif_group(brain, name, &tg) : 0;
         wander_n[s] = n ? lif_top_inputs(brain, tg, n, WANDER_N, wander_idx[s]) : 0;
     }
+    {                                                /* 도약 길의 입구: DNp01(BR_ESCAPE)의 앞단 */
+        const uint32_t *tg;
+        const char *name = brain_group_name(BR_ESCAPE);
+        int n = name ? lif_group(brain, name, &tg) : 0;
+        wesc_n = n ? lif_top_inputs(brain, tg, n, WANDER_N, wesc_idx) : 0;
+    }
+    brain_real_wander_escape(0.0f);
     const char *wh = getenv("SSP_BRAIN_WANDER_HZ"), *wt = getenv("SSP_BRAIN_WANDER_TAU");
     brain_real_wander(wh ? (float)atof(wh) : WANDER_HZ_DEF, wt ? (float)atof(wt) : WANDER_TAU_DEF);
     /* 배경 발화(brain/lif.c. 우리가 더한 단순화이고 기본은 끔: 논문 모델 그대로). 실험할 때만 SSP_BRAIN_BG_HZ로 켠다 */
@@ -206,6 +224,7 @@ void brain_real_reset(uint32_t seed)
     seen_total = 0;
     tick_no = 0;
     wander_x = 0.0;
+    wesc_y = 0.0;
     quiet_warned = 0;
     wander_rng = ((uint64_t)seed * 0x9E3779B97F4A7C15ULL) ^ 0x5851F42D4C957F2DULL;
     if (!wander_rng) wander_rng = 1;
@@ -225,6 +244,11 @@ void brain_real_tick(const float *stim, float *rate)
         float hz = wander_hz * (float)fabs(wander_x);
         int side = wander_x > 0.0 ? 0 : 1;
         lif_stim_add(brain, wander_idx[side], wander_n[side], hz);
+    }
+    if (wesc_hz > 0.0f) {                            /* 도약 길의 입구: 따로 도는 무작위 걸음의 양수 쪽만 */
+        double a = TICK_SEC / wander_tau;
+        wesc_y += -wesc_y * a + sqrt(2.0 * a) * wander_gauss();
+        if (wesc_y > 0.0) lif_stim_add(brain, wesc_idx, wesc_n, wesc_hz * (float)wesc_y);
     }
 
     struct timespec c0, c1;
