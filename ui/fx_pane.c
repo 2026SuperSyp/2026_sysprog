@@ -1038,6 +1038,9 @@ static void stamp(px_t *p, int x0, int y, const fxp_event_t *e, int age, int pla
 {
     fxp_look_t l = fxp_stamp_look(e->tier, e->good, age);
     if (!l.visible) return;
+    /* 탈락: 탈락이 있는 스테이지(음식 골라 먹기, 파리채 피하기, 거미줄 탈출)는 모두 칸 안에 "탈락!"을 직접 쓰고 그 옆에 실점
+     * 숫자도 띄운다. "아웃!"까지 찍으면 세 글자가 겹치므로 글자는 찍지 않는다(멈춤, 흔들림, 번쩍임은 그대로) */
+    if (e->kind == FXP_DOWN) return;
     const char *s = fxp_word_text(e->word);
     stamp_ink_t k = stamp_ink(e->tier, e->good);
     if (l.fade) { k.top = dim(k.top); k.bot = dim(k.bot); k.accent = dim(k.accent); }

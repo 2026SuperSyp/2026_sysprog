@@ -1858,6 +1858,39 @@ static void keycap(canvas_t *cv, int x, int y, const char *k)
     ui_text(cv, x + 1, y + 1, k, C_BLACK);
 }
 
+/* 머리 위 알림 한 덩이(왼쪽부터 큰 숫자나 "지금!", A 키, 동그라미, 오른쪽 키)의 가로 자리. 덩이가 칸 밖으로 나가거나 칸
+ * 가장자리의 붉은 경보 테(draw_alarm. 빽빽한 몫은 가장자리 네 칸)에 가리지 않게, 덩이 전체를 [CUE_MARGIN, PANE_W - CUE_MARGIN)
+ * 안으로 옮긴다(맨 왼쪽 차선에서 "지금!"의 앞 글자가 테에 가려 "|금!"으로 보였다). 동그라미는 머리 위에서 조금 비켜도 된다 */
+#define CUE_MARGIN 5
+typedef struct {
+    int cx;                          /* 옮긴 뒤 동그라미의 가운데 */
+    float R;                         /* 동그라미의 반지름 */
+    int text_x, digit_sc;            /* 큰 숫자나 "지금!"의 왼쪽 끝, 큰 숫자의 배율 */
+    int key_l, key_r;                /* A 키, 오른쪽 키(W, S, D)의 왼쪽 끝(keycap의 x) */
+    int x0, x1;                      /* 덩이 전체(검은 테까지)의 왼쪽 끝과 오른쪽 끝 */
+} cue_geo_t;
+
+static cue_geo_t cue_geo(int cx, const cue_t *q, int now, int pop)
+{
+    cue_geo_t g = { 0 };
+    g.R = now && pop ? 10.5f : 8.5f;
+    int Ri = (int)g.R, has_l = q->act == ACT_SIDE && q->left, has_r = q->act != ACT_SIDE || q->right;
+    int left_edge = -Ri - 4 - (has_l ? 14 : 0), tl;
+    if (!now) { g.digit_sc = pop ? 4 : 3; tl = left_edge - 3 * g.digit_sc - 1; }
+    else tl = left_edge - ui_text_w("지금!") - 1;
+    int lo = tl - 1;                                            /* 글자와 숫자의 검은 테 */
+    int hi = has_r ? Ri + 4 + 8 : (int)ceilf(g.R + 1.5f);       /* 키의 검은 테 끝(keycap은 x - 1부터 10칸), 없으면 동그라미의 테 */
+    if (cx + hi > PANE_W - 1 - CUE_MARGIN) cx = PANE_W - 1 - CUE_MARGIN - hi;
+    if (cx + lo < CUE_MARGIN) cx = CUE_MARGIN - lo;             /* 둘 다 넘치면 왼쪽(읽기 시작하는 글자)을 먼저 지킨다 */
+    g.cx = cx;
+    g.text_x = cx + tl;
+    g.key_l = cx - Ri - 13;
+    g.key_r = cx + Ri + 4;
+    g.x0 = cx + lo;
+    g.x1 = cx + hi;
+    return g;
+}
+
 /* 머리 위의 행동 표시, 줄어드는 고리, 누를 키. 그리고 제때 지나간 뒤의 반짝임 */
 static void draw_cue(canvas_t *cv, const cam_t *c, const runner_t *r)
 {
@@ -1885,7 +1918,9 @@ static void draw_cue(canvas_t *cv, const cam_t *c, const runner_t *r)
     int now = ph == 4;
     /* "지금"이 된 뒤 3틱은 화살표가 크게 튄다. 숫자는 바뀐 뒤 2틱 동안 한 단계 크다(깜빡임 없음) */
     int pop = now ? wait > -3.0f : ((float)ph * (float)CUE_BEAT - wait < 2.0f);
-    const float R = now && pop ? 10.5f : 8.5f;
+    cue_geo_t g = cue_geo(cx, &q, now, pop);                /* 덩이 전체가 칸 안(경보 테 안쪽)에 들게 옮긴다 */
+    cx = g.cx;
+    const float R = g.R;
     disk(cv, cx, cy, R + 1.5f, C_BLACK);
     disk(cv, cx, cy, R, now ? C_WHITE : col);
     int dir = q.act == ACT_JUMP ? 3 : (q.act == ACT_SLIDE ? 4 : (q.right && !q.left ? 1 : 0));
@@ -1895,23 +1930,19 @@ static void draw_cue(canvas_t *cv, const cam_t *c, const runner_t *r)
             if (dx || dy) arrow_shape(cv, cx + dx, cy + dy, as, dir, both, C_BLACK);
     arrow_shape(cv, cx, cy, as, dir, both, now ? col : C_WHITE);
     /* 누를 키(세는 동안에도 늘 보인다) */
-    int kx = cx + (int)R + 4;
+    int kx = g.key_r;
     if (q.act == ACT_JUMP) keycap(cv, kx, cy - 5, "W");
     else if (q.act == ACT_SLIDE) keycap(cv, kx, cy - 5, "S");
     else {
-        if (q.left) keycap(cv, cx - (int)R - 13, cy - 5, "A");
+        if (q.left) keycap(cv, g.key_l, cy - 5, "A");
         if (q.right) keycap(cv, kx, cy - 5, "D");
     }
     /* 큰 숫자 3, 2, 1(동그라미의 왼쪽), "지금"에는 그 자리에 "지금!" */
-    int left_edge = cx - (int)R - 4 - (q.act == ACT_SIDE && q.left ? 14 : 0);
     if (!now) {
-        int sc = pop ? 4 : 3;
-        int x = left_edge - 3 * sc - 1;
-        if (x < 1) x = 1;
-        big_digit(cv, x, cy - (5 * sc) / 2, ph, sc);
+        int sc = g.digit_sc;
+        big_digit(cv, g.text_x, cy - (5 * sc) / 2, ph, sc);
     } else {
-        int w = ui_text_w("지금!"), x = left_edge - w - 1;
-        if (x < 1) x = 1;
+        int x = g.text_x;
         for (int dy = -1; dy <= 1; dy++)
             for (int dx = -1; dx <= 1; dx++)
                 if (dx || dy) ui_text(cv, x + dx, cy - 6 + dy, "지금!", C_BLACK);

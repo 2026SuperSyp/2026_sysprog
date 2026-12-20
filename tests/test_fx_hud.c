@@ -802,8 +802,33 @@ static void banner_clear(void)
     canvas_free(fly);
 }
 
+/* 위 띠의 조작 키: 혼자일 때 끝에 붙는 "ESC 일시 정지"는 하는 일을 적지 않은 조작("스페이스 또는 W", "A D")과도 늘 따로 묶인다 */
+static void keycaps(void)
+{
+    keycap_group_t g[KEYCAP_GROUPS];
+    int n = keycap_parse("스페이스 또는 W 날기 ESC 일시 정지", "날아!", g);
+    T_EQ_INT(n, 2);
+    T_EQ_INT(g[0].n, 2);
+    T_CHECK(!strcmp(g[0].key[0], "SPACE") && !strcmp(g[0].key[1], "W") && !strcmp(g[0].what, "날기"));
+    T_CHECK(g[1].n == 1 && !strcmp(g[1].key[0], "ESC") && !strcmp(g[1].what, "일시 정지"));
+    n = keycap_parse("스페이스 또는 W ESC 일시 정지", "날아!", g);   /* 하는 일이 없으면 할 일 한 마디에서 */
+    T_EQ_INT(n, 2);
+    T_CHECK(g[0].n == 2 && !strcmp(g[0].what, "날아"));
+    T_CHECK(g[1].n == 1 && !strcmp(g[1].key[0], "ESC"));
+    n = keycap_parse("A D ESC 일시 정지", "골라 먹어!", g);
+    T_EQ_INT(n, 2);
+    T_CHECK(g[0].n == 2 && !strcmp(g[0].what, "좌우 이동"));
+    n = keycap_parse("A D 또는 마우스 ESC 일시 정지", "피해!", g);
+    T_EQ_INT(n, 2);
+    T_CHECK(g[0].n == 3 && !strcmp(g[0].what, "좌우 이동"));
+    n = keycap_parse("A D 차선 W 점프 S 슬라이드 ESC 일시 정지", "달려!", g);
+    T_EQ_INT(n, 4);
+    T_CHECK(!strcmp(g[3].key[0], "ESC") && !strcmp(g[3].what, "일시 정지"));
+}
+
 int main(void)
 {
+    keycaps();
     marks();
     baseline();
     gains();

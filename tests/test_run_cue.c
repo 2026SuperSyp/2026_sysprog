@@ -53,5 +53,26 @@ int main(void)
     printf("\n");
     T_CHECK(shown > 0);
     T_EQ_INT(games_hit, 0);
+
+    /* 머리 위 알림 한 덩이(숫자나 "지금!", 키, 동그라미)는 어느 차선에서도 칸 안, 가장자리 경보 테의 안쪽에 든다.
+     * 머리의 가로 자리가 칸 밖까지 어디에 있든(모든 차선과 차선을 옮기는 중을 덮는다), 알림의 모든 꼴에 대해 본다 */
+    {
+        const cue_t kinds[5] = { { 0, ACT_JUMP, 0, 0, 0.0f, 0 }, { 0, ACT_SLIDE, 0, 0, 0.0f, 0 }, { 0, ACT_SIDE, 1, 0, 0.0f, 0 },
+                                 { 0, ACT_SIDE, 0, 1, 0.0f, 0 }, { 0, ACT_SIDE, 1, 1, 0.0f, 0 } };
+        int out = 0;
+        for (int cx = -30; cx < PANE_W + 30; cx++)
+            for (int k = 0; k < 5; k++)
+                for (int now = 0; now < 2; now++)
+                    for (int pop = 0; pop < 2; pop++) {
+                        cue_geo_t gg = cue_geo(cx, &kinds[k], now, pop);
+                        if (gg.x0 < CUE_MARGIN || gg.x1 > PANE_W - 1 - CUE_MARGIN) out++;
+                        if (gg.text_x - 1 < CUE_MARGIN) out++;
+                    }
+        T_EQ_INT(out, 0);
+        cue_geo_t mid = cue_geo(PANE_W / 2, &kinds[0], 1, 0);     /* 가운데 차선에서는 거의 옮기지 않는다 */
+        T_CHECK(abs(mid.cx - PANE_W / 2) <= 3);
+        mid = cue_geo(PANE_W / 2, &kinds[0], 0, 0);
+        T_EQ_INT(mid.cx, PANE_W / 2);
+    }
     T_DONE();
 }
