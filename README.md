@@ -10,7 +10,7 @@
 
 <sub>실제 게임을 녹화한 화면입니다(진짜 뇌). 음식 골라 먹기 → 파리채 피하기 → 돌 피하기 → 거미줄 탈출 → 보트 탈출 → 플래핑 플라이 순서이고, 왼쪽 파란 틀이 내 칸, 가운데 붉은 틀이 초파리 칸입니다.</sub>
 
-<img src="docs/img/fig_numbers.png" width="900" alt="평가 기준과 나란히 본 숫자: C 코드 약 60,000줄(기준 500줄, 검사 코드 17,500줄 포함), 시스템 콜 64종(기준 5종), 핵심 기능 8개(기준 3개), 서버의 스레드 8종류(클라이언트는 다섯 + 워커), 소켓 4종류(TCP, UDP, 블루투스, UNIX), 초파리 뇌의 뉴런 138,639개">
+<img src="docs/img/fig_numbers.png" width="900" alt="평가 기준과 나란히 본 숫자: C 코드 약 62,000줄(기준 500줄, 검사 코드 18,300줄 포함), 시스템 콜 64종(기준 5종), 핵심 기능 8개(기준 3개), 서버의 스레드 8종류(클라이언트는 다섯 + 워커), 소켓 4종류(TCP, UDP, 블루투스, UNIX), 초파리 뇌의 뉴런 138,639개">
 
 
 **[핵심 기능 8가지](#2-핵심-기능-8가지-방-만들기부터-서버-관리까지) &nbsp;·&nbsp; [이 프로젝트만의 것](#이-프로젝트만의-것) &nbsp;·&nbsp; [스레드와 소켓](#5-스레드와-소켓-서버-스레드-8종류-소켓-네-가지tcp--udp--블루투스--unix) &nbsp;·&nbsp; [평가 항목별 근거](#8-평가-항목별-근거와-직접-확인하는-방법) &nbsp;·&nbsp; [빌드 · 실행 · 사용](#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로) &nbsp;·&nbsp; [상세](#상세)**
@@ -153,7 +153,7 @@ ioctl
 
 <table>
 <tr><th width="160">평가 항목</th><th>이 프로젝트</th><th>직접 확인</th></tr>
-<tr><td>코드: 500줄</td><td>C(gnu11) 코드 <b>약 60,000줄</b>: 서버, 클라이언트, 미니게임, 뇌 시뮬레이터, 소리</td><td><code>git ls-files '*.c' '*.h' | xargs cat | wc -l</code></td></tr>
+<tr><td>코드: 500줄</td><td>C(gnu11) 코드 <b>약 62,000줄</b>: 서버, 클라이언트, 미니게임, 뇌 시뮬레이터, 소리</td><td><code>git ls-files '*.c' '*.h' | xargs cat | wc -l</code></td></tr>
 <tr><td>코드: 시스템 콜 5종</td><td><b>64종</b>, 기능마다 어디에 썼는지 적음</td><td><code>make syscalls</code> · <a href="#7-시스템-콜-64종과-기능마다-쓴-곳">7. 시스템 콜</a> · <a href="#a-3-기능별로-쓴-시스템-콜">A-3</a></td></tr>
 <tr><td>코드: 핵심 기능 3개</td><td>사용자 입장의 기능 <b>8개</b>, 기능마다 대표 시스템 콜</td><td><a href="#2-핵심-기능-8가지-방-만들기부터-서버-관리까지">2. 핵심 기능</a> · <a href="#a-2-핵심-기능이-하는-일">A-2</a></td></tr>
 <tr><td>복잡도: 기능 5개 초과</td><td>8개: 방 만들기와 참가 · 뇌와 겨루는 미니게임 · 보스전(추격과 3D 싸움) · 관전 · 재접속 · 랭킹 · 조작 장치 · 서버 관리</td><td><a href="#2-핵심-기능-8가지-방-만들기부터-서버-관리까지">2. 핵심 기능</a></td></tr>
@@ -170,7 +170,7 @@ ioctl
 </table>
 
 > [!NOTE]
-> - **60,000줄**: 주석과 빈 줄을 빼고, 검사 코드 17,500줄쯤을 넣은 수 (위 `wc -l`은 주석과 빈 줄까지 셈)
+> - **62,000줄**: 주석과 빈 줄을 빼고, 검사 코드 18,300줄쯤을 넣은 수 (위 `wc -l`은 주석과 빈 줄까지 셈)
 > - **공개된 것에서 가져온 것**: 데이터 파일과 논문의 식, 수치, 그리고 라이선스를 지켜 쓴 곡, 목소리, 글꼴 ([G-4](#g-4-출처와-라이선스)). 외부 라이브러리는 없음 → 리눅스 시스템 콜과 pthread만 사용
 > - **언어**: C와 Makefile만 사용. 파이썬과 셸 스크립트는 없음 (`gcc`, `make`, `curl`만 있으면 됨)
 > - **바깥 프로그램**: 자료 받기(`curl`), 시스템 콜 세기(`nm`)처럼 바깥 프로그램이 필요한 곳은 C 도구가 셸을 거치지 않고 `fork`와 `execvp`로 띄움
@@ -1693,7 +1693,7 @@ cd 2026_sysprog && git pull && make release
 
 **Super Syp Party** is the ELEC462 System Programming team project of Team 5: a multiplayer party game that runs entirely in the terminal. Up to three players join one server and play four 20-second mini-games against a fruit fly driven by a whole-brain simulation (FlyWire v783 wiring data, 138,639 neurons, a leaky integrate-and-fire simulator we wrote ourselves). The survivors then face the boss in two phases: phase 1 is a 30-second chase in which a giant fly runs after the players from behind (players who get bitten lose one heart but keep playing), then a slot picks one of three campus maps and phase 2 is a 3-minute 3D fight against the fly.
 
-- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 60,000 lines without comments and blank lines (about 17,500 of them tests). It uses 64 distinct system calls, counted from the built object files by `make syscalls`. `make test` runs 45 unit test programs and 9 scenarios; `make test-fail` runs 12 failure cases.
+- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 62,000 lines without comments and blank lines (about 18,300 of them tests). It uses 64 distinct system calls, counted from the built object files by `make syscalls`. `make test` runs 45 unit test programs and 9 scenarios; `make test-fail` runs 12 failure cases.
 - Key features and the system programming behind them:
   - Multi-client lobby over TCP with spectators and reconnection (`socket`, `accept4`, `poll`, `eventfd`, threads, mutexes, condition variables); spectator views rotate every 3 seconds, and TAB switches at once
   - Each mini-game and the boss chase run as their own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)
