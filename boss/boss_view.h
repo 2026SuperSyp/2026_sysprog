@@ -52,6 +52,7 @@ typedef struct {
     /* 서버와 같은 보스전 수치(boss/config.ini). 돌진의 길이, 겨누는 시간, 날갯짓의 넓이를 그린다. NULL이면 기본값 */
     const boss_cfg_t *cfg;
     int pause_can;                       /* 혼자라서 ESC로 일시 정지할 수 있다(include/protocol.h의 PAUSE_CAN). 키 안내에 "ESC 일시 정지" */
+    const struct boss_juice *juice;      /* 손맛 연출의 기억(아래 boss_juice_t). NULL이면 그 연출을 그리지 않는다(픽셀 그림만 쓴다) */
 } boss_view_t;
 
 /* ---- 연출에서 계산만 하는 곳(boss_view.c). 두 그리는 쪽이 같이 쓰고 tests/test_boss_fx.c가 본다 ----
@@ -160,6 +161,68 @@ void boss_view_brain_glow(const float *stim, const float *rate, int since_fire, 
 /* 이번 틱에 명령 뉴런이 새로 발화했는가: 도주(DNp01)가 뛰는 기준(takeoff)을 넘거나, 걷기, 방향 전환, 후진, 먹기, 착지,
  * 날며 꺾기 명령이 0.5를 넘어선 틱(지난 틱 prev에는 밑이었다) */
 int boss_view_brain_fired(const float *rate, const float *prev, float takeoff);
+
+/* ---- 손맛 연출의 기억(boss_view.c의 boss_juice_*). 클라이언트가 상태를 받을 때마다 먹이고, 3D 화면이 읽는다 ----
+ * 받는 상태는 틱을 건너뛸 수 있다(서버가 최신 것만 보내는 칸에 둔다). 그래서 맞힘은 사건이 아니라 초파리 체력이 준 것으로
+ * 센다(그 틱의 맞힘 사건이 있으면 그 수만큼, 없으면 하나).
+ *   피해 숫자  체력이 준 틱부터 BOSS_POP_TICKS틱 동안 초파리 머리 위에서 준 만큼의 "-10"이 떠오른다
+ *   팀 연타    누가 때렸든 다음 맞힘이 BOSS_CHAIN_GAP틱 안에 오면 연타 수가 하나 는다(2부터 "연타 x2"). 늦으면 1부터 */
+#define BOSS_POP_TICKS  12
+#define BOSS_POPS       4
+#define BOSS_CHAIN_GAP  40
+typedef struct { int tick, dmg, chain; } boss_pop_t;
+typedef struct boss_juice {
+    int have;                            /* 한 번이라도 먹였다 */
+    int tick, hp;                        /* 마지막으로 먹인 상태의 틱과 초파리 체력 */
+    boss_pop_t pop[BOSS_POPS];           /* 피해 숫자(돌려 쓴다) */
+    int n_pop;                           /* 지금까지 띄운 수(다음 칸은 n_pop % BOSS_POPS) */
+    int chain, chain_tick;               /* 팀 연타 수와 마지막 맞힘의 틱 */
+    float esc;                           /* 마지막으로 먹인 뇌의 달아남 반응(모르면 -1) */
+    int flee_tick;                       /* 달아남 반응이 뛰는 기준을 넘어선 틱(없었으면 아주 작은 값) */
+    int rage, rage_tick;                 /* 화났다(이번 싸움에서 한 번), 화가 난 틱(처음 볼 때 이미 화나 있었으면 아주 작은 값) */
+    int block_tick, block_stun;          /* 누군가 돌진을 막아 낸 틱, 지금의 멈춤이 막기 때문인가(끈끈이에 붙으면 0) */
+    int last, last_tick;                 /* 막타 찬스에 들었다(한 싸움에 한 번), 든 틱(처음 볼 때 이미 들어 있었으면 아주 작은 값) */
+    int hold_tick;                       /* 초파리의 자세를 멈춰 그리기 시작한 틱(BOSS_HOLD_TICKS 동안) */
+    boss_snap_t held;                    /* 멈춰 그릴 자세(그 틱의 상태) */
+} boss_juice_t;
+/* 새 상태 하나. 틱이 거꾸로 가면 새 싸움으로 보고 처음부터 센다(그 상태에서 이미 준 체력은 숫자로 띄우지 않는다) */
+void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b);
+int  boss_chain_next(int chain, int last_tick, int tick);   /* last_tick에 chain이었고 tick에 맞혔을 때의 연타 수 */
+int  boss_juice_chain(const boss_juice_t *j, int tick);     /* tick에 이어지고 있는 연타 수. 끊겼으면 0 */
+
+/* 초파리 망설임 게이지: 머리 위의 짧은 막대가 뇌의 달아남 반응(도약, 왼쪽 위 뇌 표시의 그 값)을 뛰는 기준(takeoff)과 견준다.
+ * 막대의 BOSS_FLEE_MARK 자리에 기준선이 있다. 돌진을 겨누는 동안과, 반응이 기준의 BOSS_FLEE_SHOW배를 넘은 동안 보인다.
+ * 기준의 BOSS_FLEE_NEAR배를 넘으면(아슬아슬) 막대가 1픽셀씩 떨리고 땀방울이 맺힌다. 기준을 넘어서는 틱에 "도망!"이
+ * BOSS_FLEE_TICKS틱 동안 찍힌다(그 틱에 초파리가 실제로 뛰어오른다). 값은 서버가 그 틱에 보낸 뇌의 반응 그대로다 */
+#define BOSS_FLEE_MARK  0.8f
+#define BOSS_FLEE_SHOW  0.6f
+#define BOSS_FLEE_NEAR  0.85f
+#define BOSS_FLEE_TICKS 16
+enum { BOSS_FLEE_CALM = 0, BOSS_FLEE_UP, BOSS_FLEE_EDGE, BOSS_FLEE_OVER };
+int  boss_flee_level(float esc, float takeoff);             /* BOSS_FLEE_*. takeoff가 0 이하면 CALM */
+/* 뇌의 값을 받을 때마다(boss_juice_feed 뒤에). esc가 음수면 모른다 */
+void boss_juice_brain(boss_juice_t *j, int tick, float esc, float takeoff);
+
+/* 분노 전환: 초파리 체력이 BOSS_RAGE_PCT% 밑으로 내려가면(배경 음악이 한 단계 거세지는 때와 같다, ui/bgm.c) 한 싸움에 한 번
+ * 초파리의 자세가 BOSS_HOLD_TICKS틱 멈춰 그려지고(boss_juice_held), 그 뒤로 겹눈이 짙은 빨강이 되며, "초파리가 화났다!"가
+ * BOSS_RAGE_TICKS틱 뜬다. 처음 본 상태가 이미 그 밑이면 겹눈만 짙고 멈춤과 글은 없다 */
+#define BOSS_RAGE_PCT   40
+#define BOSS_HOLD_TICKS 4
+#define BOSS_RAGE_TICKS 30
+int  boss_rage_hp(int hp, int hp_max);                      /* 그 체력이 화난 체력인가 */
+/* 막기 성공: 누군가 돌진을 막아 내면(BOSS_EV_BLOCK) 그 틱의 자세로 BOSS_HOLD_TICKS틱 멈춰 그리고, 막혀서 멈춘 동안 머리 둘레를
+ * 작은 별이 돌며, "지금 때려!"가 BOSS_BLOCK_TICKS틱 뜬다(막은 사람만이 아니라 모두에게). 막는 소리는 한 음 높다 */
+#define BOSS_BLOCK_TICKS 24
+int  boss_juice_dazed(const boss_juice_t *j, const boss_snap_t *b);   /* 막혀서 멈춰 있다(별이 돈다) */
+/* 막타 찬스: 초파리 체력이 BOSS_LAST_PCT% 이하가 되면 위 체력 막대가 8틱마다 금빛과 흰빛 사이를 숨쉬듯 오가고, 한 싸움에 한 번
+ * "막타 찬스!"가 BOSS_LAST_TICKS틱 뜬다. 쓰러뜨린 사람은 점수 BOSS_LAST_BONUS(boss.h)를 더 받고, 격파 화면의 결과 상자에
+ * "막타 +30 · 이름"이 붙는다(boss_view_killer) */
+#define BOSS_LAST_PCT   10
+#define BOSS_LAST_TICKS 30
+int  boss_last_hp(int hp, int hp_max);                      /* 막타 찬스의 체력인가(0은 아니다) */
+int  boss_view_killer(const boss_snap_t *b);                /* 쓰러뜨림 사건의 막타 주인(참가자 번호). 모르면 -1 */
+/* tick에 초파리를 멈춘 자세로 그려야 하면 그 자세의 상태, 아니면 NULL */
+const boss_snap_t *boss_juice_held(const boss_juice_t *j, int tick);
 
 /* full은 240x134이거나 그것을 배율 N으로 키운 크기(240N x 134N)다. 키운 화면이면 3D는 그 크기에 맞춰
  * 촘촘하게 그리고, 글자와 상태 줄은 화면에 비해 작게 그려서 3D 화면이 넓어진다. */

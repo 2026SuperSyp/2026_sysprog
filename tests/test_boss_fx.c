@@ -513,8 +513,202 @@ static void slot(void)
     T_CHECK(BOSS_VIEW_SLOT_STOP_MS < BOSS_SLOT_MS);
 }
 
+/* 피해 숫자와 팀 연타: 체력이 준 만큼 숫자 하나, 맞힘이 BOSS_CHAIN_GAP틱 안에 이어지면 연타 수가 는다(누가 때렸든).
+ * 늦으면 1부터. 처음 본 상태와 새 싸움에서는 이미 준 체력을 숫자로 띄우지 않는다 */
+static void juice_chain(void)
+{
+    boss_snap_t b;
+    boss_juice_t j;
+    memset(&j, 0, sizeof j);
+    fresh(&b, 2);
+    b.tick = 5;
+    b.fly.hp = 50;                                                /* 처음 본 상태: 이미 깎여 있어도 숫자는 없다 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.n_pop, 0);
+    T_EQ_INT(boss_juice_chain(&j, 5), 0);
+
+    b.tick = 10; b.fly.hp = 40;                                   /* 0번이 때렸다 */
+    b.n_ev = 1; b.ev[0] = (boss_event_t){ BOSS_EV_SWAT_HIT, 0, 0, 0 };
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.n_pop, 1);
+    T_EQ_INT(j.pop[0].dmg, 10);
+    T_EQ_INT(j.pop[0].tick, 10);
+    T_EQ_INT(boss_juice_chain(&j, 10), 1);
+
+    b.tick = 50; b.fly.hp = 35;                                   /* 40틱 뒤 1번이 때렸다(사건을 놓친 상태여도 하나로 센다) */
+    b.n_ev = 0;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_chain(&j, 50), 2);
+    T_EQ_INT(j.pop[1].chain, 2);
+    T_EQ_INT(j.pop[1].dmg, 5);
+
+    b.tick = 51; b.fly.hp = 15;                                   /* 한 틱에 둘이 같이 맞혔다 */
+    b.n_ev = 2; b.ev[0] = (boss_event_t){ BOSS_EV_SWAT_HIT, 0, 0, 0 }; b.ev[1] = (boss_event_t){ BOSS_EV_SPRAY_HIT, 1, 0, 0 };
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_chain(&j, 51), 4);
+    T_EQ_INT(j.pop[2].dmg, 20);
+    T_EQ_INT(boss_juice_chain(&j, 51 + BOSS_CHAIN_GAP), 4);      /* 이어질 수 있는 동안은 남는다 */
+    T_EQ_INT(boss_juice_chain(&j, 52 + BOSS_CHAIN_GAP), 0);      /* 끊겼다 */
+
+    b.tick = 52 + BOSS_CHAIN_GAP; b.fly.hp = 10; b.n_ev = 0;      /* 늦은 맞힘은 1부터 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_chain(&j, b.tick), 1);
+    T_EQ_INT(boss_chain_next(3, 10, 10 + BOSS_CHAIN_GAP), 4);
+    T_EQ_INT(boss_chain_next(3, 10, 11 + BOSS_CHAIN_GAP), 1);
+    T_EQ_INT(boss_chain_next(0, 10, 11), 1);
+
+    b.tick = 3; b.fly.hp = 60;                                    /* 새 싸움: 처음부터 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.n_pop, 0);
+    T_EQ_INT(boss_juice_chain(&j, 3), 0);
+}
+
+/* 망설임 게이지: 기준의 0.6배부터 보이고 0.85배부터 아슬아슬, 기준 이상이면 넘었다. "도망!"은 밑에서 기준을 넘어서는 틱에만 */
+static void flee(void)
+{
+    T_EQ_INT(boss_flee_level(0.20f, 0.5f), BOSS_FLEE_CALM);
+    T_EQ_INT(boss_flee_level(0.31f, 0.5f), BOSS_FLEE_UP);
+    T_EQ_INT(boss_flee_level(0.43f, 0.5f), BOSS_FLEE_EDGE);
+    T_EQ_INT(boss_flee_level(0.50f, 0.5f), BOSS_FLEE_OVER);
+    T_EQ_INT(boss_flee_level(0.90f, 0.0f), BOSS_FLEE_CALM);         /* 기준을 모른다 */
+
+    boss_snap_t b;
+    boss_juice_t j;
+    memset(&j, 0, sizeof j);
+    fresh(&b, 1);
+    b.tick = 10;
+    boss_juice_brain(&j, 10, 0.9f, 0.5f);                         /* 아직 상태를 먹이지 않았다 */
+    boss_juice_feed(&j, &b);
+    int none = j.flee_tick;
+    boss_juice_brain(&j, 10, 0.9f, 0.5f);                         /* 처음 본 값이 이미 넘어 있으면 넘어선 것이 아니다 */
+    T_EQ_INT(j.flee_tick, none);
+    boss_juice_brain(&j, 11, 0.30f, 0.5f);
+    boss_juice_brain(&j, 12, 0.49f, 0.5f);
+    T_EQ_INT(j.flee_tick, none);
+    boss_juice_brain(&j, 13, 0.55f, 0.5f);                        /* 넘어섰다 */
+    T_EQ_INT(j.flee_tick, 13);
+    boss_juice_brain(&j, 14, 0.70f, 0.5f);                        /* 넘은 채로는 다시 찍지 않는다 */
+    T_EQ_INT(j.flee_tick, 13);
+    boss_juice_brain(&j, 15, -1.0f, 0.5f);                        /* 모르는 틱 뒤의 값은 견주지 않는다 */
+    boss_juice_brain(&j, 16, 0.80f, 0.5f);
+    T_EQ_INT(j.flee_tick, 13);
+    T_CHECK(none < 13 - BOSS_FLEE_TICKS);
+}
+
+/* 분노 전환: 체력이 40% 밑(배경 음악이 거세지는 때와 같다)으로 내려가는 틱에 한 번. 그 틱의 자세로 4틱 멈추고 글이 뜬다.
+ * 처음 본 상태가 이미 그 밑이면 화난 채로 시작하되 멈춤과 글은 없다 */
+static void rage(void)
+{
+    T_EQ_INT(boss_rage_hp(24, 60), 0);                            /* 딱 40%는 아직이다(ui/bgm.c의 fly_hp < 0.4) */
+    T_EQ_INT(boss_rage_hp(23, 60), 1);
+    T_EQ_INT(boss_rage_hp(0, 0), 0);
+
+    boss_snap_t b;
+    boss_juice_t j;
+    memset(&j, 0, sizeof j);
+    fresh(&b, 2);
+    b.fly.hp_max = 60;
+    b.tick = 10; b.fly.hp = 60;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.rage, 0);
+    T_CHECK(boss_juice_held(&j, 10) == NULL);
+    b.tick = 20; b.fly.hp = 24;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.rage, 0);
+    b.tick = 31; b.fly.hp = 20; b.fly.x = 1234;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.rage, 1);
+    T_EQ_INT(j.rage_tick, 31);
+    const boss_snap_t *h = boss_juice_held(&j, 31 + BOSS_HOLD_TICKS - 1);
+    T_CHECK(h != NULL && h->fly.x == 1234);
+    T_CHECK(boss_juice_held(&j, 31 + BOSS_HOLD_TICKS) == NULL);
+    T_CHECK(boss_juice_held(&j, 30) == NULL);
+    b.tick = 40; b.fly.hp = 30;                                   /* 한 싸움에 한 번 */
+    boss_juice_feed(&j, &b);
+    b.tick = 41; b.fly.hp = 10;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.rage_tick, 31);
+
+    b.tick = 2; b.fly.hp = 10;                                    /* 새 싸움을 이미 깎인 채로 처음 봄 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.rage, 1);
+    T_CHECK(2 - j.rage_tick >= BOSS_RAGE_TICKS);
+    T_CHECK(boss_juice_held(&j, 2) == NULL);
+}
+
+/* 막기 성공: 누가 막았든 그 틱의 자세로 4틱 멈추고, 막혀서 멈춘 동안만 별이 돈다(끈끈이에 붙어 멈춘 것은 아니다) */
+static void block(void)
+{
+    boss_snap_t b;
+    boss_juice_t j;
+    memset(&j, 0, sizeof j);
+    fresh(&b, 2);
+    b.tick = 10;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_dazed(&j, &b), 0);
+    b.tick = 20; b.fly.stun = (uint8_t)C.guard_stun; b.fly.x = 777;
+    b.n_ev = 1; b.ev[0] = (boss_event_t){ BOSS_EV_BLOCK, 1, 0, 0 };
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.block_tick, 20);
+    T_EQ_INT(boss_juice_dazed(&j, &b), 1);
+    const boss_snap_t *h = boss_juice_held(&j, 20 + BOSS_HOLD_TICKS - 1);
+    T_CHECK(h != NULL && h->fly.x == 777);
+    T_CHECK(boss_juice_held(&j, 20 + BOSS_HOLD_TICKS) == NULL);
+    b.tick = 30; b.fly.stun = 14; b.n_ev = 0; b.fly.x = 700;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_dazed(&j, &b), 1);
+    b.tick = 44; b.fly.stun = 0;                                  /* 풀렸다 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_dazed(&j, &b), 0);
+    b.tick = 50; b.fly.stun = 60;                                 /* 끈끈이에 붙었다: 별이 없다 */
+    b.n_ev = 1; b.ev[0] = (boss_event_t){ BOSS_EV_STUCK, 0, 0, 0 };
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_dazed(&j, &b), 0);
+    T_CHECK(BOSS_BLOCK_TICKS <= C.guard_stun);                    /* "지금 때려!"는 멈춘 동안만 뜬다 */
+}
+
+/* 막타 찬스: 10% 이하(0은 아니다)에 든 틱에 한 번. 격파 화면의 막타 주인은 쓰러뜨림 사건의 who(모르면 -1) */
+static void last_chance(void)
+{
+    T_EQ_INT(boss_last_hp(6, 60), 1);
+    T_EQ_INT(boss_last_hp(7, 60), 0);
+    T_EQ_INT(boss_last_hp(0, 60), 0);
+    T_EQ_INT(boss_last_hp(1, 0), 0);
+
+    boss_snap_t b;
+    boss_juice_t j;
+    memset(&j, 0, sizeof j);
+    fresh(&b, 2);
+    b.fly.hp_max = 60;
+    b.tick = 10; b.fly.hp = 20;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.last, 0);
+    b.tick = 30; b.fly.hp = 5;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.last, 1);
+    T_EQ_INT(j.last_tick, 30);
+    b.tick = 40; b.fly.hp = 3;                                    /* 한 번만 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.last_tick, 30);
+
+    b.outcome = BOSS_PLAYERS_WIN; b.fly.hp = 0;
+    b.n_ev = 2;
+    b.ev[0] = (boss_event_t){ BOSS_EV_SWAT_HIT, 1, 0, 0 };
+    b.ev[1] = (boss_event_t){ BOSS_EV_FLY_DOWN, 1, 0, 0 };
+    T_EQ_INT(boss_view_killer(&b), 1);
+    b.ev[1].who = 255;                                            /* 옛 서버: 모른다 */
+    T_EQ_INT(boss_view_killer(&b), -1);
+    b.n_ev = 0;
+    T_EQ_INT(boss_view_killer(&b), -1);
+}
+
 int main(void)
 {
+    juice_chain();
+    flee();
+    rage();
+    block();
+    last_chance();
     charge();
     wave();
     warning_phase2();

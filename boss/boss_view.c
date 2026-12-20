@@ -149,6 +149,108 @@ int boss_view_finisher(const boss_snap_t *b)
     return alive ? BOSS_FINISH_NONE : BOSS_FINISH_WIPE;
 }
 
+/* ---- 손맛 연출의 기억 ---- */
+int boss_chain_next(int chain, int last_tick, int tick)
+{
+    return chain > 0 && tick - last_tick <= BOSS_CHAIN_GAP ? chain + 1 : 1;
+}
+
+int boss_juice_chain(const boss_juice_t *j, int tick)
+{
+    return j && j->have && j->chain > 0 && tick - j->chain_tick <= BOSS_CHAIN_GAP ? j->chain : 0;
+}
+
+void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b)
+{
+    if (!j || !b) return;
+    if (!j->have || b->tick < j->tick) {             /* 처음 봄, 새 싸움 */
+        memset(j, 0, sizeof *j);
+        j->have = 1;
+        j->tick = b->tick;
+        j->hp = b->fly.hp;
+        j->esc = -1.0f;
+        j->flee_tick = j->rage_tick = j->hold_tick = j->block_tick = j->last_tick = -100000;
+        j->rage = boss_rage_hp(b->fly.hp, b->fly.hp_max);
+        j->last = boss_last_hp(b->fly.hp, b->fly.hp_max);
+        return;
+    }
+    if (!j->last && boss_last_hp(b->fly.hp, b->fly.hp_max)) {       /* 막타 찬스에 들었다 */
+        j->last = 1;
+        j->last_tick = b->tick;
+    }
+    if (!j->rage && boss_rage_hp(b->fly.hp, b->fly.hp_max) && b->fly.hp > 0) {   /* 화났다: 그 틱의 자세로 멈춘다 */
+        j->rage = 1;
+        j->rage_tick = j->hold_tick = b->tick;
+        j->held = *b;
+    }
+    for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++) {
+        if (b->ev[k].kind == BOSS_EV_BLOCK) {        /* 막아 냈다: 그 틱의 자세로 멈춘다 */
+            j->block_tick = j->hold_tick = b->tick;
+            j->block_stun = 1;
+            j->held = *b;
+        } else if (b->ev[k].kind == BOSS_EV_STUCK) {
+            j->block_stun = 0;
+        }
+    }
+    if (!b->fly.stun && b->tick != j->block_tick) j->block_stun = 0;
+    if (b->fly.hp < j->hp) {                         /* 맞았다: 준 만큼 숫자 하나, 맞힌 수만큼 연타 */
+        int hits = 0;
+        for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
+            hits += b->ev[k].kind == BOSS_EV_SWAT_HIT || b->ev[k].kind == BOSS_EV_SPRAY_HIT;
+        if (hits < 1) hits = 1;
+        for (int k = 0; k < hits; k++) {
+            j->chain = boss_chain_next(j->chain, j->chain_tick, b->tick);
+            j->chain_tick = b->tick;
+        }
+        j->pop[j->n_pop % BOSS_POPS] = (boss_pop_t){ b->tick, j->hp - b->fly.hp, j->chain };
+        j->n_pop++;
+    }
+    j->tick = b->tick;
+    j->hp = b->fly.hp;
+}
+
+int boss_rage_hp(int hp, int hp_max)
+{
+    return hp_max > 0 && hp * 100 < hp_max * BOSS_RAGE_PCT;
+}
+
+int boss_last_hp(int hp, int hp_max)
+{
+    return hp > 0 && hp_max > 0 && hp * 100 <= hp_max * BOSS_LAST_PCT;
+}
+
+int boss_view_killer(const boss_snap_t *b)
+{
+    for (int k = 0; b && k < b->n_ev && k < BOSS_EVENTS; k++)
+        if (b->ev[k].kind == BOSS_EV_FLY_DOWN && b->ev[k].who < b->n_players && b->ev[k].who < BOSS_PLAYERS) return b->ev[k].who;
+    return -1;
+}
+
+int boss_juice_dazed(const boss_juice_t *j, const boss_snap_t *b)
+{
+    return j && j->have && b && j->block_stun && b->fly.stun > 0 && b->fly.hp > 0;
+}
+
+const boss_snap_t *boss_juice_held(const boss_juice_t *j, int tick)
+{
+    if (!j || !j->have || tick < j->hold_tick || tick - j->hold_tick >= BOSS_HOLD_TICKS) return NULL;
+    return &j->held;
+}
+
+int boss_flee_level(float esc, float takeoff)
+{
+    if (takeoff <= 0.0f || esc < takeoff * BOSS_FLEE_SHOW) return BOSS_FLEE_CALM;
+    if (esc >= takeoff) return BOSS_FLEE_OVER;
+    return esc >= takeoff * BOSS_FLEE_NEAR ? BOSS_FLEE_EDGE : BOSS_FLEE_UP;
+}
+
+void boss_juice_brain(boss_juice_t *j, int tick, float esc, float takeoff)
+{
+    if (!j || !j->have) return;
+    if (esc >= 0.0f && j->esc >= 0.0f && takeoff > 0.0f && j->esc < takeoff && esc >= takeoff) j->flee_tick = tick;
+    j->esc = esc;
+}
+
 int boss_view_lose_rise(int ms)
 {
     if (ms < BOSS_LOSE_WAIT) return -1;

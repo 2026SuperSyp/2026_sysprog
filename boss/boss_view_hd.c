@@ -910,6 +910,7 @@ typedef struct {
     float fw, charge, flash, vis, lamp;      /* 픽셀 하나의 크기(칸), 돌진의 붉은 기운, 맞은 번쩍임, 안개에 묻히지 않은 몫, 손전등 */
     int   stun;
     float eye_lit;                           /* 겹눈의 빛(1이 살아 있을 때, 0이면 꺼짐: 쓰러진 뒤) */
+    float rage;                              /* 화났다(분노 전환 뒤 1): 겹눈이 짙은 빨강이고 더 붉게 빛난다 */
     float brain, brain_flash, brain_l, brain_r;   /* 머리 속 뇌의 빛(0이면 없다), 번쩍임, 왼쪽과 오른쪽 반의 배율 */
     float abd_z;                             /* 배의 가운데 높이(띠가 등과 옆에만 있게) */
     float gx, gy, gr;                        /* 붉은 기운의 가운데와 반지름(픽셀) */
@@ -1103,6 +1104,7 @@ static acc_t fly_shade(const void *ctx, const rhit_t *h0)
                 float du = au + off - floorf(au + off + 0.5f), dv = (av - row) * 0.866f, r2 = du * du + dv * dv;
                 float show = clamp01((cell * P->rad / fw - 3.0f) / 4.0f) * smooth(0.10f, 0.45f, n[2]);
                 c = cmix(lk->eye, lk->eye_dark, smooth(0.1f, -0.75f, q[2]) * 0.55f);
+                if (f->rage > 0.0f) c = cmix(c, (col_t){ 112, 0, 12 }, 0.8f * f->rage);   /* 화난 눈: 짙은 빨강 */
                 c = cmul(c, 1.0f - 0.30f * smooth(0.10f, 0.24f, r2) * show);              /* 낱눈의 테두리 */
                 c = cmix(c, (col_t){ 255, 120, 96 }, (1.0f - smooth(0.0f, 0.07f, r2)) * 0.22f * show);
                 c = cmix(c, pupil, smooth(0.94f, 0.995f, n[2]) * 0.5f);                  /* 나를 향한 곳: 가짜 눈동자 */
@@ -1186,7 +1188,8 @@ static acc_t fly_shade(const void *ctx, const rhit_t *h0)
         if (emit_k > 0.0f) { c.r += emit.r * emit_k; c.g += emit.g * emit_k; c.b += emit.b * emit_k; }
         if (P->mat == FM_EYE && !f->stun) {          /* 겹눈은 어둠 속에서도 조금 붉게 빛난다(멀리서도 눈이 먼저 보이게) */
             float glow = 0.14f * f->eye_lit;
-            c.r += lk->eye.r * glow; c.g += lk->eye.g * glow; c.b += lk->eye.b * glow;
+            col_t e = f->rage > 0.0f ? cmix(lk->eye, (col_t){ 200, 0, 16 }, f->rage) : lk->eye;
+            c.r += e.r * glow; c.g += e.g * glow; c.b += e.b * glow;
         }
         c = cmix(c, white, f->flash);
         c = cmix(FOG, c, f->vis);
@@ -1248,6 +1251,9 @@ static float thorax_top(const fly_look_t *lk, float x, float y)
 }
 
 static float fly_sx = -1.0f, fly_sy = -1.0f;        /* 이번 장에 초파리 몸이 그려진 자리(그림 픽셀). 격파 연출이 여기서 터진다 */
+/* 이번 장에 초파리 머리 위 끝의 높이(그림 픽셀)와 모형 한 칸의 픽셀 수, 벽에 가리지 않고 보였는가. 손맛 연출이 여기에 붙는다 */
+static float fly_top = -1.0f, fly_px = 0.0f;
+static int   fly_seen;
 
 static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, const thing_t *t, float eye_x, float eye_y)
 {
@@ -1470,6 +1476,7 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
     ctx.fw = 1.0f / S;
     ctx.stun = stun > 0;
     ctx.eye_lit = dd.eye;
+    ctx.rage = v->juice && v->juice->have && v->juice->rage ? 1.0f : 0.0f;
     /* 머리 속 뇌의 빛: 진짜 뇌로 도는 판(뇌 지도가 왔다)에서만, 받은 자극과 반응으로(boss_view_brain_glow).
      * 발화는 틱마다 한 번 보고, 번쩍임 사이는 BOSS_GLOW_GAP틱 넘게 둔다. 쓰러지면 눈의 빛과 함께 꺼진다 */
     ctx.brain = ctx.brain_flash = 0.0f;
@@ -1510,6 +1517,9 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
 
     /* 돌진 예고의 "!": 겨누는 동안 머리 위에. 처음 두 틱은 크게 찍힌다. 초파리가 벽에 가려 있으면 그리지 않는다 */
     int col = (int)cx < 0 ? 0 : ((int)cx >= VW ? VW - 1 : (int)cx);
+    fly_top = m->fy - 0.98f * S;
+    fly_px = S;
+    fly_seen = t->depth < zbuf[col] && cx > -0.5f * S && cx < (float)VW + 0.5f * S;
     if (b->fly.windup && !stun && t->depth < zbuf[col]) {
         int full = v->cfg ? v->cfg->charge_windup : 12, since = full - (int)b->fly.windup;
         float h = minf(maxf(0.62f * S, 26.0f * U), 74.0f * U);
@@ -1873,7 +1883,8 @@ static void draw_things(image_t *im, const boss_snap_t *b, const boss_view_t *v,
     thing_t list[1 + BOSS_PLAYERS + BOSS_PROJ + BOSS_BAITS];
     float plx = -dy * PLANE, ply = dx * PLANE, inv = 1.0f / (plx * dy - dx * ply);
     int n = 0;
-    list[n++] = (thing_t){ (float)b->fly.x / BOSS_FIX, (float)b->fly.y / BOSS_FIX, 0, 0, 0, 0 };
+    const boss_snap_t *hf = b->outcome == BOSS_GOING ? boss_juice_held(v->juice, b->tick) : NULL;     /* 멈춰 그리는 동안은 그 자리 */
+    list[n++] = (thing_t){ (float)(hf ? hf : b)->fly.x / BOSS_FIX, (float)(hf ? hf : b)->fly.y / BOSS_FIX, 0, 0, 0, 0 };
     for (int i = 0; i < b->n_players && i < BOSS_PLAYERS; i++)
         if (i != eye) list[n++] = (thing_t){ (float)b->p[i].x / BOSS_FIX, (float)b->p[i].y / BOSS_FIX, 0, 0, 1, i };
     for (int k = 0; k < b->n_proj && k < BOSS_PROJ; k++)
@@ -1891,9 +1902,20 @@ static void draw_things(image_t *im, const boss_snap_t *b, const boss_view_t *v,
         }
     remember_players(b);
     draw_floor_marks(im, b, v, px, py, dx, dy);
+    /* 손맛 연출이 초파리를 몇 틱 멈춰 그린다(분노 전환, 막기 성공. boss_juice_held): 그 틱의 자세와 자리로. 체력은 지금 것 */
+    const boss_snap_t *fb = b;
+    static boss_snap_t frozen;
+    if (hf) {
+        frozen = *b;
+        frozen.fly = hf->fly;
+        frozen.fly.hp = b->fly.hp;
+        frozen.tick = hf->tick;
+        frozen.n_ev = 0;
+        fb = &frozen;
+    }
     for (int i = 0; i < n; i++) {
         if (list[i].depth < 0.2f) continue;          /* 등 뒤에 있다 */
-        if (list[i].kind == 0) draw_fly(im, b, v, &list[i], px, py);
+        if (list[i].kind == 0) draw_fly(im, fb, v, &list[i], px, py);
         else if (list[i].kind == 1) draw_player(im, b, v, &list[i], px, py);
         else if (list[i].kind == 2) draw_trap(im, &list[i]);
         else draw_bait(im, b, &list[i]);
@@ -2191,11 +2213,16 @@ static void draw_boss_bar(image_t *im, const boss_snap_t *b)
     plate(im, x - 62.0f, y - 6.0f, w + 124.0f, 19.0f, 0.6f);
     text(im, x - 54.0f, y - 3.0f, "초파리", INK, 0.9f, 1.0f);
     hd_rrect(im, x * U, y * U, w * U, 7.0f * U, 3.5f * U, hd_rgb(44, 48, 64), 1.0f);
+    /* 막타 찬스(boss_last_hp): 막대가 8틱에 한 번 금빛과 흰빛 사이를 숨쉬듯 오간다(밝기가 뒤집히는 번쩍임은 없다) */
+    int last = boss_last_hp(b->fly.hp, b->fly.hp_max);
+    float breathe = 0.5f - 0.5f * cosf((float)b->tick * (TWO_PI / 8.0f));
+    rgb_t top = last ? hd_mix(hd_rgb(255, 196, 48), hd_rgb(255, 255, 246), breathe) : hd_rgb(244, 92, 76);
+    rgb_t bot = last ? hd_mix(hd_rgb(214, 132, 16), hd_rgb(255, 226, 150), breathe) : hd_rgb(176, 34, 36);
     if (b->fly.hp > 0 && b->fly.hp_max > 0)
-        hd_vgrad(im, x * U, y * U, maxf(w * (float)b->fly.hp / (float)b->fly.hp_max, 7.0f) * U, 7.0f * U, 3.5f * U,
-                 hd_rgb(244, 92, 76), hd_rgb(176, 34, 36), 1.0f);
+        hd_vgrad(im, x * U, y * U, maxf(w * (float)b->fly.hp / (float)b->fly.hp_max, 7.0f) * U, 7.0f * U, 3.5f * U, top, bot, 1.0f);
+    if (last) hd_rrect_stroke(im, (x - 1.5f) * U, (y - 1.5f) * U, (w + 3.0f) * U, 10.0f * U, 5.0f * U, 1.2f * U, hd_mix(hd_rgb(200, 140, 30), hd_rgb(255, 240, 190), breathe), 0.9f);
     snprintf(line, sizeof line, "%d/%d", b->fly.hp, b->fly.hp_max);
-    text(im, x + w + 8.0f, y - 1.5f, line, INK, 0.85f, 1.0f);
+    text(im, x + w + 8.0f, y - 1.5f, line, last ? hd_rgb(255, 214, 90) : INK, 0.85f, 1.0f);
     int sec = b->ticks_left / 20;
     snprintf(line, sizeof line, "%d:%02d", sec / 60, sec % 60);
     float tw = (float)ui_text_w(line) * 1.1f;
@@ -2326,7 +2353,7 @@ static void draw_lose(image_t *im, int ms)
  * 결정타(boss_view_finisher)면 처음 BOSS_FINISH_MS는 장면을 멈춰 두고(배경만 단색으로 바뀐다) 그 뒤에 띄운다.
  * 초파리를 쓰러뜨린 결정타는 그 앞에 격파 연출(ui/fx_big.h의 5)이 FXB_KO_MS 동안 먼저 터지고, 큰 "격파!"와 쏟아지는 금빛은
  * 결과 띠가 뜬 뒤에도 남는다 */
-static void draw_outcome(image_t *im, const boss_snap_t *b, int end_ms)
+static void draw_outcome(image_t *im, const boss_snap_t *b, const boss_view_t *v, int end_ms)
 {
     if (b->outcome == BOSS_GOING) return;
     if (boss_view_finisher(b) != BOSS_FINISH_NONE) end_ms -= BOSS_FINISH_MS;
@@ -2345,8 +2372,15 @@ static void draw_outcome(image_t *im, const boss_snap_t *b, int end_ms)
     const char *head = win ? "초파리를 잡았어요!" : (alive ? "시간이 다 됐어요" : "모두 쓰러졌어요");
     const char *sub  = win ? "살아남은 사람은 점수를 더 받아요" : "초파리가 이겼어요";
     rgb_t col = win ? hd_rgb(85, 200, 120) : hd_rgb(230, 80, 80);
-    float hw = (float)ui_text_w(head) * 2.2f, sw = (float)ui_text_w(sub);
-    float bw = maxf(hw, sw) + 48.0f, bh = 66.0f, bx = (HW - bw) * 0.5f, by = win ? HH * 0.5f + 18.0f : HH * 0.74f;
+    /* 이겼으면 막타의 주인(boss_view_killer)을 셋째 줄에: "막타 +30 · 이름"(점수는 서버가 더했다) */
+    char last[96] = "";
+    int killer = win ? boss_view_killer(b) : -1;
+    if (killer >= 0) {
+        const char *nm = v->name[killer] ? v->name[killer] : "";
+        snprintf(last, sizeof last, "막타 +%d%s%s", BOSS_LAST_BONUS, nm[0] ? " · " : "", nm);
+    }
+    float hw = (float)ui_text_w(head) * 2.2f, sw = (float)ui_text_w(sub), lw = (float)ui_text_w(last) * 1.2f;
+    float bw = maxf(maxf(hw, sw), lw) + 48.0f, bh = last[0] ? 90.0f : 66.0f, bx = (HW - bw) * 0.5f, by = win ? HH * 0.5f + 18.0f : HH * 0.74f;
     if (win) {                                       /* 금빛 띠가 화면을 가로질러 펼쳐진다 */
         float wide = HW * (t < 0.35f ? t / 0.35f : 1.0f);
         hd_rect(im, (HW - wide) * 0.5f * U, (by - 12.0f) * U, wide * U, (bh + 24.0f) * U, hd_rgb(250, 200, 60), 0.85f);
@@ -2355,6 +2389,167 @@ static void draw_outcome(image_t *im, const boss_snap_t *b, int end_ms)
     hd_rrect(im, bx * U, by * U, bw * U, bh * U, 8.0f * U, hd_rgb(8, 9, 16), 1.0f);
     text(im, (HW - hw) * 0.5f, by + 10.0f, head, col, 2.2f, 1.0f);
     text(im, (HW - sw) * 0.5f, by + 44.0f, sub, INK, 1.0f, 1.0f);
+    if (last[0]) text(im, (HW - lw) * 0.5f, by + 64.0f, last, hd_rgb(255, 210, 70), 1.2f, 1.0f);
+}
+
+/* ---- 손맛 연출(boss_view.h의 boss_juice_t) ----
+ * 글은 판 없이 윤곽선과 그림자를 두른 매끈한 글자(ui/arcade.h의 tx)로 쓴다. 처음 한 틱은 하얗고 조금 크게 찍히고, 끝의 몇 틱은
+ * 어두워지며 사라진다(번쩍이지 않는다). 자리와 크기는 그림 픽셀이다 */
+static const rgb_t J_LINE = { 24, 12, 18 };
+
+static float juice_text(image_t *im, float cx, float y, float size, const char *s, rgb_t fill)
+{
+    px_t p = { im, 1, 0, 0 };                        /* 격자 한 칸 = 그림 픽셀 하나 */
+    tx_ink_t k = { fill, J_LINE, 1, 1, 1 };
+    return tx_c(&p, cx, y, size, s, &k);
+}
+
+/* 피해 숫자: 머리 위에서 처음엔 빨리, 끝엔 천천히 떠오른다. 이어진 맞힘(연타 2부터)은 금빛. 둘이 겹치지 않게 번갈아 좌우로 비킨다 */
+static void draw_pops(image_t *im, const boss_snap_t *b, const boss_juice_t *j)
+{
+    if (!fly_seen || fly_top < 0.0f) return;
+    for (int n = j->n_pop - 1; n >= 0 && n >= j->n_pop - BOSS_POPS; n--) {
+        const boss_pop_t *p = &j->pop[n % BOSS_POPS];
+        int age = (int)b->tick - p->tick;
+        if (age < 0 || age >= BOSS_POP_TICKS || p->dmg <= 0) continue;
+        char buf[16];
+        snprintf(buf, sizeof buf, "-%d", p->dmg);
+        float a = (float)age / (float)BOSS_POP_TICKS, rise = (1.0f - (1.0f - a) * (1.0f - a)) * 70.0f * U;
+        float side = (float)((n & 1) ? 1 : -1) * minf(0.22f * fly_px, 40.0f * U);
+        float size = 26.0f * U * (age == 0 ? 1.35f : (age == 1 ? 1.12f : 1.0f));
+        rgb_t c = age == 0 ? hd_rgb(255, 255, 255) : (p->chain >= 2 ? hd_rgb(255, 214, 72) : hd_rgb(255, 246, 232));
+        if (age >= BOSS_POP_TICKS - 3) c = hd_mix(c, J_LINE, 0.25f * (float)(age - (BOSS_POP_TICKS - 4)));
+        juice_text(im, fly_sx + side, fly_top - 12.0f * U - rise - size * 0.5f, size, buf, c);
+    }
+}
+
+/* 팀 연타: 2번째 맞힘부터 "연타 x2". 초파리가 보이면 머리 오른쪽, 아니면 위 체력 막대 밑. 수가 늘 때 한 틱 크게 찍히고, 수가 클수록
+ * 크고 색이 노랑, 주황, 분홍으로 바뀐다. 이어질 시간이 다해 가면(마지막 8틱) 어두워진다 */
+static void draw_chain(image_t *im, const boss_snap_t *b, const boss_juice_t *j)
+{
+    int c = boss_juice_chain(j, b->tick);
+    if (c < 2) return;
+    int age = (int)b->tick - j->chain_tick, left = BOSS_CHAIN_GAP - age;
+    char buf[24];
+    snprintf(buf, sizeof buf, "연타 x%d", c);
+    float size = (22.0f + 2.5f * (float)(c < 8 ? c : 8)) * U * (age == 0 ? 1.3f : (age == 1 ? 1.12f : 1.0f));
+    rgb_t col = c >= 6 ? hd_rgb(255, 110, 170) : (c >= 4 ? hd_rgb(255, 150, 60) : hd_rgb(255, 220, 70));
+    if (age == 0) col = hd_rgb(255, 255, 255);
+    else if (left < 8) col = hd_mix(col, hd_rgb(120, 110, 120), (float)(8 - left) / 10.0f);
+    float w = tx_w(size, buf), x, y;
+    if (fly_seen && fly_top >= 0.0f) {
+        x = fly_sx + minf(0.45f * fly_px, 120.0f * U) + w * 0.5f + 8.0f * U;
+        y = fly_top - 10.0f * U - size * 0.5f;
+        x = minf(x, (float)VW - w * 0.5f - 10.0f * U);
+    } else {
+        x = HW * 0.5f * U;
+        y = 62.0f * U;
+    }
+    juice_text(im, x, y, size, buf, col);
+}
+
+/* 땀방울: 위가 뾰족하고 아래가 둥근 물방울(가운데 (x, y), 높이 h). 짙은 테를 먼저 깔고 하늘색, 작은 하얀 빛 */
+static void sweat(image_t *im, float x, float y, float h)
+{
+    float o = maxf(h * 0.09f, 1.0f);
+    hd_capsule(im, x, y - h * 0.5f, x, y + h * 0.18f, o * 0.6f, h * 0.30f + o, J_LINE, 1.0f);
+    hd_capsule(im, x, y - h * 0.5f + o, x, y + h * 0.18f, h * 0.02f, h * 0.30f, hd_rgb(130, 205, 255), 1.0f);
+    hd_ellipse(im, x - h * 0.09f, y + h * 0.10f, h * 0.06f, h * 0.09f, hd_rgb(240, 250, 255), 0.9f);
+}
+
+/* 초파리 망설임 게이지(boss_view.h의 boss_flee_level): 머리 위(돌진 예고의 "!"가 있으면 그 위)에 짧은 막대. 막대는 뇌의
+ * 달아남 반응을 기준의 1/BOSS_FLEE_MARK배까지 담고, 기준 자리에 하얀 세로줄이 있다. 기준에 가까우면 막대가 주황으로
+ * 바뀌며 한 틱마다 1픽셀씩 좌우로 떨리고 오른쪽에 땀방울이 맺혀 8틱마다 흘러내린다. 넘어서면 빨강, 그 틱부터 "도망!" */
+static void draw_flee(image_t *im, const boss_snap_t *b, const boss_view_t *v, const boss_juice_t *j)
+{
+    if (!fly_seen || fly_top < 0.0f || !v->brain_rate || v->takeoff <= 0.0f || b->fly.hp <= 0) return;
+    float esc = v->brain_rate[BR_ESCAPE], th = v->takeoff;
+    int lvl = boss_flee_level(esc, th), stamp = (int)b->tick - j->flee_tick;
+    int windup = b->fly.windup && !b->fly.stun;
+    float top = fly_top - 10.0f * U;
+    if (windup) top -= minf(maxf(0.62f * fly_px, 26.0f * U), 74.0f * U);     /* 돌진 예고의 "!" 위로 */
+    if (windup || lvl != BOSS_FLEE_CALM) {
+        float w = 76.0f * U, h = 7.0f * U, x = fly_sx - w * 0.5f, y = top - h;
+        if (lvl >= BOSS_FLEE_EDGE) x += ((b->tick & 1) ? 1.0f : -1.0f) * maxf(1.0f, U);
+        float fill = clamp01(esc / th * BOSS_FLEE_MARK);
+        rgb_t c = lvl == BOSS_FLEE_OVER ? hd_rgb(240, 64, 56) : (lvl == BOSS_FLEE_EDGE ? hd_rgb(255, 150, 50) : SKY);
+        hd_rrect(im, x - 1.5f * U, y - 1.5f * U, w + 3.0f * U, h + 3.0f * U, (h + 3.0f * U) * 0.5f, J_LINE, 0.9f);
+        hd_rrect(im, x, y, w, h, h * 0.5f, hd_rgb(48, 52, 70), 1.0f);
+        if (fill > 0.01f) hd_rrect(im, x, y, maxf(w * fill, h), h, h * 0.5f, c, 1.0f);
+        float mx = x + w * BOSS_FLEE_MARK;
+        hd_rect(im, mx - 1.2f * U, y - 3.5f * U, 2.4f * U, h + 7.0f * U, J_LINE, 1.0f);
+        hd_rect(im, mx - 0.6f * U, y - 3.0f * U, 1.2f * U, h + 6.0f * U, hd_rgb(255, 255, 255), 1.0f);
+        juice_text(im, x - 22.0f * U, y + h * 0.5f - 7.0f * U, 14.0f * U, "도약", hd_rgb(225, 232, 245));
+        if (lvl >= BOSS_FLEE_EDGE) {
+            float drip = (float)(b->tick % 8) / 8.0f;
+            sweat(im, x + w + 13.0f * U, y - 5.0f * U + drip * 9.0f * U, 17.0f * U);
+        }
+    }
+    if (stamp >= 0 && stamp < BOSS_FLEE_TICKS) {
+        float size = 34.0f * U * (stamp == 0 ? 1.3f : (stamp == 1 ? 1.12f : 1.0f));
+        rgb_t c = stamp == 0 ? hd_rgb(255, 255, 255) : hd_rgb(255, 110, 70);
+        if (stamp >= BOSS_FLEE_TICKS - 3) c = hd_mix(c, J_LINE, 0.25f * (float)(stamp - (BOSS_FLEE_TICKS - 4)));
+        juice_text(im, fly_sx, top - 14.0f * U - size - (float)stamp * 1.5f * U, size, "도망!", c);
+    }
+}
+
+/* 꼭짓점 다섯의 별(가운데 (cx, cy), 바깥 반지름 r, 위로 한 꼭짓점). 가장자리는 반 픽셀 부드럽게 */
+static void star(image_t *im, float cx, float cy, float r, float spin, rgb_t c, float a)
+{
+    const float seg = TWO_PI / 5.0f;
+    for (int y = (int)(cy - r - 1.0f); y <= (int)(cy + r + 1.0f); y++)
+        for (int x = (int)(cx - r - 1.0f); x <= (int)(cx + r + 1.0f); x++) {
+            float dx = (float)x + 0.5f - cx, dy = (float)y + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
+            float t = atan2f(dx, -dy) - spin;                 /* 위에서 시계 방향 */
+            t -= floorf(t / seg) * seg;
+            float u = fabsf(t / seg * 2.0f - 1.0f);           /* 꼭짓점에서 1, 두 꼭짓점 사이에서 0 */
+            float edge = r * (0.45f + 0.55f * u * u);
+            hd_blend(im, x, y, c, a * clamp01(0.5f + edge - d));
+        }
+}
+
+/* 막혀서 멈춘 동안 머리 둘레를 도는 별 셋: 머리 위의 납작한 고리를 따라 돈다. 뒤쪽을 지나는 별은 작고 옅다 */
+static void draw_dazed(image_t *im, const boss_snap_t *b)
+{
+    if (!fly_seen || fly_top < 0.0f) return;
+    float rx = minf(maxf(0.34f * fly_px, 26.0f * U), 110.0f * U), ry = rx * 0.28f, cy = fly_top + 0.06f * fly_px;
+    float sz = minf(maxf(0.07f * fly_px, 7.0f * U), 18.0f * U);
+    for (int k = 0; k < 3; k++) {
+        float a = (float)b->tick * 0.45f + (float)k * (TWO_PI / 3.0f), front = 0.5f + 0.5f * sinf(a);
+        float x = fly_sx + cosf(a) * rx, y = cy + sinf(a) * ry, r = sz * (0.7f + 0.3f * front);
+        star(im, x, y, r + maxf(1.2f, 0.16f * r), (float)b->tick * 0.3f, J_LINE, 0.55f + 0.45f * front);
+        star(im, x, y, r, (float)b->tick * 0.3f, hd_rgb(255, 226, 80), 0.55f + 0.45f * front);
+    }
+}
+
+/* 화면 가운데의 큰 알림 한 줄(분노 전환, 막기 성공, 막타 찬스). y는 글의 위 끝(U), age는 뜬 뒤 지난 틱, life는 길이(틱).
+ * 처음 한 틱은 흰 글자로 1.3배, 다음 틱 1.12배, 그 뒤로는 8틱에 한 번 숨쉬듯 4%만큼 커졌다 작아지고(번쩍이지 않는다),
+ * 끝 네 틱은 어두워진다 */
+static void juice_stamp(image_t *im, float y, const char *s, rgb_t col, int age, int life, float size)
+{
+    if (age < 0 || age >= life) return;
+    float k = age == 0 ? 1.3f : (age == 1 ? 1.12f : 1.0f + 0.04f * sinf((float)(age - 2) * (TWO_PI / 8.0f)));
+    rgb_t c = age == 0 ? hd_rgb(255, 255, 255) : col;
+    if (age >= life - 4) c = hd_mix(c, J_LINE, 0.2f * (float)(age - (life - 5)));
+    float sz = size * U * k;
+    juice_text(im, HW * 0.5f * U, y * U + size * U * 0.5f - sz * 0.5f, sz, s, c);
+}
+
+static void draw_juice(image_t *im, const boss_snap_t *b, const boss_view_t *v, int eye)
+{
+    const boss_juice_t *j = v->juice;
+    if (!j || !j->have || eye < 0) return;
+    /* 싸우는 동안과 결정타 정지 동안만(정지 동안은 멈춘 그대로 남는다). 결과가 뜬 뒤에는 그리지 않는다 */
+    if (b->outcome != BOSS_GOING && (boss_view_finisher(b) == BOSS_FINISH_NONE || v->end_ms >= BOSS_FINISH_MS)) return;
+    if (b->outcome == BOSS_GOING) draw_flee(im, b, v, j);
+    draw_pops(im, b, j);
+    draw_chain(im, b, j);
+    if (b->outcome == BOSS_GOING) {
+        if (boss_juice_dazed(j, b)) draw_dazed(im, b);
+        juice_stamp(im, 62.0f, "초파리가 화났다!", hd_rgb(240, 64, 52), (int)b->tick - j->rage_tick, BOSS_RAGE_TICKS, 38.0f);
+        juice_stamp(im, 146.0f, "지금 때려!", hd_rgb(110, 230, 140), (int)b->tick - j->block_tick, BOSS_BLOCK_TICKS, 36.0f);
+        juice_stamp(im, 104.0f, "막타 찬스!", hd_rgb(255, 204, 60), (int)b->tick - j->last_tick, BOSS_LAST_TICKS, 38.0f);
+    }
 }
 
 static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, int eye, float eye_ang)
@@ -2403,7 +2598,8 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
     else if (v->dodge_ms >= 0 && v->dodge_ms < 700) { note = "뛰어넘었다!"; note_col = hd_rgb(85, 200, 120); }
     else if (v->wave_ms >= 0 && v->wave_ms < 500) note = "날갯짓!";
     else if (b->fly.feeding) { note = "먹고 있다!  SHIFT 누른 채 살금살금 다가가라"; note_col = hd_rgb(85, 200, 120); }
-    else if (b->fly.stun) note = "멈췄다! 지금이다";
+    else if (b->fly.stun && !(v->juice && v->juice->have && (int)b->tick - v->juice->block_tick < BOSS_BLOCK_TICKS))
+        note = "멈췄다! 지금이다";                   /* 막아서 멈췄으면 큰 "지금 때려!"가 대신 뜬다 */
     else if (b->fly.air) note = "달아난다!  SHIFT 살금살금";
     else if (b->fly.lured) note = "먹이를 보고 다가간다";
     if (note && eye >= 0 && b->outcome == BOSS_GOING) {
@@ -2411,10 +2607,11 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
         plate(im, x - 10.0f, 38.0f, w + 20.0f, 19.0f, 0.7f);
         text(im, x, 41.0f, note, note_col, 1.1f, 1.0f);
     }
+    draw_juice(im, b, v, eye);
     draw_boss_bar(im, b);
     draw_status(im, b, v, eye);
     if (eye >= 0 && eye == v->me && b->outcome == BOSS_GOING) draw_hint(im, v->pause_can);
-    draw_outcome(im, b, v->end_ms);
+    draw_outcome(im, b, v, v->end_ms);
 }
 
 void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)
@@ -2433,7 +2630,8 @@ void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)
 
     eye = boss_view_eye(b, v);
     int fin = v->end_ms >= 0 ? boss_view_finisher(b) : BOSS_FINISH_NONE;
-    fly_sx = fly_sy = -1.0f;                         /* 이번 장에 초파리가 보이면 draw_fly가 적는다 */
+    fly_sx = fly_sy = fly_top = -1.0f;               /* 이번 장에 초파리가 보이면 draw_fly가 적는다 */
+    fly_seen = 0;
 
     float eye_ang = 0.0f;
     EZ = BOSS_VIEW_EYE_H;

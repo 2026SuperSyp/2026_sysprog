@@ -209,7 +209,13 @@ typedef struct {
     int           n_ev;
     /* 기록(봇과 조정에 쓴다) */
     int           dmg_dealt[BOSS_PLAYERS], dmg_taken[BOSS_PLAYERS];
+    int           killer;          /* 초파리의 체력을 0으로 만든 참가자(막타). 아직이면 -1 */
 } boss_state_t;
+
+/* 막타: 초파리의 체력을 0으로 만든 일격의 주인은 보스전 점수에 BOSS_LAST_BONUS를 더 받는다(서버의 finish_boss).
+ * 그 번호는 쓰러뜨림 사건(BOSS_EV_FLY_DOWN)의 who로도 간다(전에는 늘 255. 형식과 통신 규격은 그대로) */
+#define BOSS_LAST_BONUS 30
+int boss_last_bonus(const boss_state_t *s, int player);   /* 참가자가 받을 막타 점수(0 또는 BOSS_LAST_BONUS) */
 
 #define BOSS_POSE_PERCH   1          /* 벽에 붙어 있다 */
 #define BOSS_POSE_LANDING 2          /* 내려앉으려고 다리를 뻗었다 */
