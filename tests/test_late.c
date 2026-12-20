@@ -19,6 +19,17 @@ int main(void)
     T_CHECK(late_window(0, 40));
     T_CHECK(!late_window(0, 201));
 
+    /* 블라인드 막판: 남은 틱이 BLIND_TICKS(100, 5초)보다 적으면 가린다. 연장전 길이(OT_TICKS) 이하의 판은 가리지 않는다 */
+    T_EQ_INT(BLIND_TICKS, 100);
+    T_CHECK(!blind_window(100, 400));                /* 남은 것이 정확히 5초: 아직 보인다 */
+    T_CHECK(blind_window(99, 400));
+    T_CHECK(blind_window(0, 400));                   /* 마지막 틱(판정 앞의 멈춘 화면) */
+    T_CHECK(!blind_window(-1, 400));                 /* 판이 끝난 뒤 */
+    T_CHECK(!blind_window(399, 400));
+    T_CHECK(!blind_window(50, OT_TICKS));            /* 연장전 */
+    T_CHECK(blind_window(50, OT_TICKS + 1));
+    T_CHECK(BLIND_TICKS < LATE_TICKS);               /* 마지막 10초 안의 끝 5초다 */
+
     /* 늘어난 만큼의 0.2배를 더한다. 반올림은 보낼 때 한다 */
     T_EQ_INT(r(late_score(60.0f, 50.0f)), 62);       /* 10 늘었다: +2 */
     T_EQ_INT(r(late_score(63.0f, 50.0f)), 66);       /* 13 늘었다: 65.6 */

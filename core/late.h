@@ -44,6 +44,20 @@ static inline int late_window(int tick, int n_ticks)
     return n_ticks - tick - 1 < LATE_TICKS;
 }
 
+/* 블라인드 막판: 미니게임의 마지막 5초(BLIND_TICKS틱) 동안 진행 화면은 초파리의 점수와 점수 차이를 가린다(명찰은 "???",
+ * 점수 차이 딱지와 "역전!", "추월당함!"은 쉬고, 글자 칸 화면의 줄다리기 막대는 가운데를 회색으로 덮는다). 내 점수와 다른
+ * 참가자의 점수는 그대로 보인다. 누가 앞섰는지는 판정 화면에서 처음 드러난다. 점수 규칙은 바뀌지 않는다(보이기만 한다).
+ *  - ticks_left는 그 틱을 돈 뒤 남은 틱(진행 화면의 hud_t와 같다). 남은 틱이 BLIND_TICKS보다 적으면 가린다.
+ *  - 연장전(OT_TICKS 길이로 다시 띄운다)은 가리지 않는다: 두 점수가 크게 보여야 하는 판이다. 스테이지 프로세스는 연장전인지
+ *    모르므로 판 길이로 가른다(보통 판은 400틱). 클라이언트는 연장전인지도 따로 본다.
+ *  - 음식 골라 먹기와 플래핑 플라이는 칸 안에 점수를 직접 쓰므로 같은 조건으로 초파리 칸의 점수를 "?"로 쓴다. */
+#define BLIND_TICKS 100          /* 블라인드 막판의 틱 수(5초) */
+
+static inline int blind_window(int ticks_left, int n_ticks)
+{
+    return n_ticks > OT_TICKS && ticks_left >= 0 && ticks_left < BLIND_TICKS;
+}
+
 /* 기준(base)보다 늘어난 만큼에 LATE_EXTRA배를 더한 점수 */
 static inline float late_score(float score, float base)
 {

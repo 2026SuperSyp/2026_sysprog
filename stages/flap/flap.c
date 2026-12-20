@@ -446,15 +446,19 @@ static void draw_side(canvas_t *c, const side_t *s, int is_fly)
     }
 
     char buf[32];
+    /* 블라인드 막판: 판의 마지막 5초(100틱)에는 초파리 칸의 점수와 "+점수"를 "???"로 쓴다. 진행 화면이 초파리의 점수를 가리는
+     * 때와 같다(core/late.h의 blind_window). 연장전(200틱으로 다시 띄운다)은 가리지 않는다. 그리기만 바뀐다 */
+    int hide = is_fly && total_ticks > 200 && total_ticks - tick_no < 100;
     int age = tick_no - 1 - s->pass_tick;                              /* 통과한 뒤 지난 틱 */
-    if (!is_dead(s) && age < GAIN_TICKS) {                             /* 얻은 점수가 몸 옆에서 떠오른다 */
+    if (!is_dead(s) && age < GAIN_TICKS && !hide) {                    /* 얻은 점수가 몸 옆에서 떠오른다 */
         snprintf(buf, sizeof buf, "+%d", (int)s->last_gain);
         int gy = (int)s->y - 10 - age;
         ui_text(c, BIRD_X + 12, gy < CEIL_Y ? CEIL_Y : gy, buf, C_GOOD);
     }
 
-    snprintf(buf, sizeof buf, "%d", (int)s->score);
-    ui_text(c, PANE_W - ui_text_w(buf) - 2, 2, buf, C_TEXT);
+    if (hide) snprintf(buf, sizeof buf, "???");
+    else snprintf(buf, sizeof buf, "%d", (int)s->score);
+    ui_text(c, PANE_W - ui_text_w(buf) - 2, 2, buf, hide ? C_GRAY3 : C_TEXT);
     if (is_fly) {                                                      /* 이번 틱에 잰 아래, 위 위험 */
         ui_text(c, 2, 0, "↓", C_TEXT);
         ui_bar(c, 15, 4, 18, s->danger_below, C_WARN);

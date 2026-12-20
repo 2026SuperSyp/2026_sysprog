@@ -44,6 +44,7 @@
 #include "core/bot_boat.h"
 #include "core/combo.h"
 #include "core/frame.h"
+#include "core/late.h"
 #include "core/msg.h"
 #include "core/scenes.h"
 #include "core/toplist.h"
@@ -1445,6 +1446,18 @@ static const char *play_controls(const phase_msg_t *ph)
     return buf;
 }
 
+/* 블라인드 막판(core/late.h의 blind_window): 마지막 5초에는 초파리의 점수를 가리기 직전의 값에 멈춰 둔다. 그래서 그 점수로
+ * 정하는 것(점수 차이, 앞뒤 바뀜, 초파리 득점의 "+N"과 테두리, 효과음, 손맛 판정)이 막판의 판세를 흘리지 않는다. 보이는
+ * 자리는 hud->blind를 보고 "???"를 쓴다. 연장전과 보스전 1페이즈(추격)는 가리지 않는다. 새 판이면 reset이 1이다 */
+static void blind_hud(hud_t *hud, int reset)
+{
+    static int fly_shown;
+    hud->blind = !S.overtime && !(S.ph.flags & PHASE_F_CHASE) && !hud->time_hidden &&
+                 blind_window(hud->ticks_left, S.head.n_ticks);
+    if (reset || !hud->blind) fly_shown = hud->fly_score;
+    else hud->fly_score = fly_shown;
+}
+
 static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
 {
     const phase_msg_t *ph = &S.ph;
@@ -1484,13 +1497,16 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
      * 다음 라운드 도중에 다시 들어온 사람은 지난 라운드의 점수와 견주게 된다 */
     static int64_t fed_at = -1;
     static int fed_round = -1;
+    int fresh = 0;
     if (S.phase_at != fed_at || ph->round != fed_round) {
         fed_at = S.phase_at;
         fed_round = ph->round;
         note_reset();
         juice_reset();
         brain_fx_reset();                        /* 뇌 연출의 선과 띠의 기록 */
+        fresh = 1;
     }
+    blind_hud(hud, fresh);                       /* 마지막 5초: 초파리의 점수를 멈춰 둔다(core/late.h) */
     note_update(&S.head, hud->my_score, hud->fly_score);
     /* 콤보와 손맛 효과: 지금 보는 칸의 점수와 상태로 센다(새 틱일 때만 일한다). 관전 중이면 보고 있는 칸의 것이다.
      * 그리는 스레드가 그린 화면만 세므로 화면을 건너뛰면 서버가 센 콤보(보너스는 이것으로 준다)와 조금 다를 수 있다 */
@@ -1501,9 +1517,9 @@ static int play_hud(hud_t *hud, float *stim, float *rate, keycap_press_t *keys)
         snd_juice_t sj = { .tick = S.head.tick, .state = S.head.state[view] & FRAME_STATE_MASK, .score = hud->my_score };
         snd_cue_juice(&sj);
     }
-    if (note.flip_tick == S.head.tick) snd_cue_flip(S.head.tick, note.flip);      /* 역전!, 추월당함 */
+    if (note.flip_tick == S.head.tick && !hud->blind) snd_cue_flip(S.head.tick, note.flip);      /* 역전!, 추월당함 */
     hud->juice = juice_view();
-    if (S.head.tick - note.flip_tick < FLIP_TICKS) hud->flip = note.flip;
+    if (S.head.tick - note.flip_tick < FLIP_TICKS && !hud->blind) hud->flip = note.flip;
     if (note.say >= 0 && S.head.tick - note.say_tick < SAY_TICKS) hud->fly_say = say_text[note.say];
     /* 뛰는 사람이 가만히 있으면 할 일과 조작 키를 다시 띄운다. 관전 중에는 띄우지 않는다.
      * 탈락했거나 더 할 일이 없는 사람에게는 그 대신 되살아나는 키와 남은 시간을 넘기는 키를 알린다 */
