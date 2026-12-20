@@ -219,7 +219,14 @@ static void glyph(px_t *p, int x0, int x1, int gx, int gy, int sc, rgb_t top, rg
             }
 }
 
+static int word_draw_at(px_t *p, int cx, int y, const char *s, int scale, int k, rgb_t top, rgb_t bot, int shift, int grow_down);
 static int word_draw(px_t *p, int cx, int y, const char *s, int scale, int k, rgb_t top, rgb_t bot, int shift)
+{
+    return word_draw_at(p, cx, y, s, scale, k, top, bot, shift, 0);
+}
+
+/* grow_down이면 막 박힌 글자(한 배 더 크다)가 위로 넘치지 않고 아래로 커진다(위 끝이 y 그대로) */
+static int word_draw_at(px_t *p, int cx, int y, const char *s, int scale, int k, rgb_t top, rgb_t bot, int shift, int grow_down)
 {
     int n, mw = word_mask(s, &n), cap = pf_cap();
     if (scale < 1) scale = 1;
@@ -233,7 +240,7 @@ static int word_draw(px_t *p, int cx, int y, const char *s, int scale, int k, rg
         rgb_t t = top, b = bot;
         if (shift >= 0) { b = RB[(i + shift) % 7]; t = lighten(b, 0.55f); }
         if (age == 0 && k >= 0) t = b = PAPER;                  /* 막 박힌 틱: 크고 희다 */
-        glyph(p, gx_at[i], gx_at[i + 1], fcx - gw * sc / 2, fcy - cap * sc / 2, sc, t, b, sc >= 3 ? 3 : 2);
+        glyph(p, gx_at[i], gx_at[i + 1], fcx - gw * sc / 2, grow_down ? y : fcy - cap * sc / 2, sc, t, b, sc >= 3 ? 3 : 2);
     }
     return mw * scale + 2;
 }
@@ -414,14 +421,29 @@ static void twinkle(px_t *p, int x, int y, rgb_t c)
 #define FLOOR_Y FXB_CHAMP_FLOOR
 static const rgb_t STEP_COL[3] = { { 0xff, 0xc4, 0x30 }, { 0xc8, 0xd4, 0xe8 }, { 0xd8, 0x8c, 0x4c } };
 
-/* 그림(.spr)을 두 배로: 격자 한 칸을 두 칸 크기로 본 격자에 그린다. (gx, gy)는 왼쪽 위(격자 칸) */
-static void sprite_x2(px_t *p, const char *name, int gx, int gy)
+/* 사람 그림을 그 사람 자리 색 옷으로(그림의 옷 색 19와 그늘 20을 바꾼다. 규칙 카드의 사람과 같다) */
+static void seat_person(px_t *p, int x, int y, rgb_t shirt)
+{
+    int w = 0, h = 0;
+    px_sprite(p, "person", 0, x, y, PAPER, INK, &w, &h);
+    const color_t *px = ui_sprite_pixels(ui_sprite_load("person"), 0, &w, &h);
+    if (!px) return;
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            color_t c = px[j * w + i];
+            if (c == 19) px_dot(p, x + i, y + j, shirt);
+            else if (c == 20) px_dot(p, x + i, y + j, darken(shirt, 0.3f));
+        }
+}
+
+/* 사람 그림을 두 배로: 격자 한 칸을 두 칸 크기로 본 격자에 그린다. (gx, gy)는 왼쪽 위(격자 칸) */
+static void person_x2(px_t *p, int gx, int gy, rgb_t shirt)
 {
     px_t q = *p;
     q.s = p->s * 2;
     q.ox = p->ox + gx * p->s;
     q.oy = p->oy + gy * p->s;
-    px_sprite(&q, name, 0, 0, 0, PAPER, INK, NULL, NULL);
+    seat_person(&q, 0, 0, shirt);
 }
 
 static void crown_x2(px_t *p, int gx, int gy)
@@ -665,19 +687,21 @@ int art_champion(image_t *im, const art_champ_t *v, double t)
     for (int i = 0; i < n; i++) ones += place[i] == 1;
     for (int i = 0; i < n; i++) {
         int cx = step_cx(i, n), top = top_of[i], y = top - ph - 1;
+        /* 자리 색 옷(다른 화면과 같은 파랑, 초록, 분홍). 단상이 멈추기 전에는 누가 어디인지 숨기려고 회색 옷 */
+        rgb_t shirt = shown[i] ? ARCADE_SEAT[clampi(v->color[i], 0, 2)] : (rgb_t){ 0x9c, 0x9c, 0xb4 };
         if (place[i] == 1 && lit) {
             int big = ones == 1, hh = big ? 2 * ph : ph, ww = big ? 2 * pw : pw;
             y = top - hh - 1;
             if (k >= 4) y += hop[(k - 4) % 8];
-            if (big) { sprite_x2(p, "person", cx - ww / 2, y); crown_x2(p, cx - 14, y - 23); }
-            else { px_sprite(p, "person", 0, cx - pw / 2, y, PAPER, INK, NULL, NULL); px_crown(p, cx - 7, y - 13, ACC, INK); }
+            if (big) { person_x2(p, cx - ww / 2, y, shirt); crown_x2(p, cx - 14, y - 23); }
+            else { seat_person(p, cx - pw / 2, y, shirt); px_crown(p, cx - 7, y - 13, ACC, INK); }
             if (k >= 1 && k <= 8) {                      /* 커진 자리에서 퍼지는 고리 둘 */
                 ring_w(p, cx, y + hh / 2, 10 + k * 5, 2.0f, k < 6 ? PAPER : GOLD_HI);
                 if (k >= 3) ring_w(p, cx, y + hh / 2, 10 + (k - 2) * 5, 2.0f, ACC);
             }
             continue;
         }
-        px_sprite(p, "person", 0, cx - pw / 2, y, PAPER, INK, NULL, NULL);
+        seat_person(p, cx - pw / 2, y, shirt);
         if (!shown[i]) {                                 /* 아직 모른다: 머리 위에 "?"(판 없이 테와 그림자) */
             tx_ink_t qk = { ACC, INK, 1, 1, 1 };
             tx_c(p, (float)cx, (float)(y - 14), 10.0f, "?", &qk);
@@ -718,7 +742,8 @@ int art_champion(image_t *im, const art_champ_t *v, double t)
         snprintf(who, sizeof who, "%s", nm);
         scale = 2;
     }
-    int nw = fxb_word(p, PX_GW / 2, 11, who, scale, k, (rgb_t){ 0xff, 0xf6, 0xd0 }, GOLD);   /* 밤 무대에서 금빛 이름 */
+    /* 밤 무대에서 금빛 이름. 위의 "최종 1등 · N점"(1~10칸) 밑 두 칸부터: 막 박힌 큰 글자도 아래로만 커져 겹치지 않는다 */
+    int nw = word_draw_at(p, PX_GW / 2, 13, who, scale, k, (rgb_t){ 0xff, 0xf6, 0xd0 }, GOLD, -1, 1);
     if (k >= 2) {
         int tx0 = PX_GW / 2 - nw / 2 - 24, tx1 = PX_GW / 2 + nw / 2 + 8;
         if (tx0 < 2) tx0 = 2;
