@@ -52,6 +52,7 @@ typedef struct {
     /* 서버와 같은 보스전 수치(boss/config.ini). 돌진의 길이, 겨누는 시간, 날갯짓의 넓이를 그린다. NULL이면 기본값 */
     const boss_cfg_t *cfg;
     int pause_can;                       /* 혼자라서 ESC로 일시 정지할 수 있다(include/protocol.h의 PAUSE_CAN). 키 안내에 "ESC 일시 정지" */
+    const struct boss_juice *juice;      /* 손맛 연출의 기억(아래 boss_juice_t). NULL이면 그 연출을 그리지 않는다(픽셀 그림만 쓴다) */
 } boss_view_t;
 
 /* ---- 연출에서 계산만 하는 곳(boss_view.c). 두 그리는 쪽이 같이 쓰고 tests/test_boss_fx.c가 본다 ----
@@ -160,6 +161,27 @@ void boss_view_brain_glow(const float *stim, const float *rate, int since_fire, 
 /* 이번 틱에 명령 뉴런이 새로 발화했는가: 도주(DNp01)가 뛰는 기준(takeoff)을 넘거나, 걷기, 방향 전환, 후진, 먹기, 착지,
  * 날며 꺾기 명령이 0.5를 넘어선 틱(지난 틱 prev에는 밑이었다) */
 int boss_view_brain_fired(const float *rate, const float *prev, float takeoff);
+
+/* ---- 손맛 연출의 기억(boss_view.c의 boss_juice_*). 클라이언트가 상태를 받을 때마다 먹이고, 3D 화면이 읽는다 ----
+ * 받는 상태는 틱을 건너뛸 수 있다(서버가 최신 것만 보내는 칸에 둔다). 그래서 맞힘은 사건이 아니라 초파리 체력이 준 것으로
+ * 센다(그 틱의 맞힘 사건이 있으면 그 수만큼, 없으면 하나).
+ *   피해 숫자  체력이 준 틱부터 BOSS_POP_TICKS틱 동안 초파리 머리 위에서 준 만큼의 "-10"이 떠오른다
+ *   팀 연타    누가 때렸든 다음 맞힘이 BOSS_CHAIN_GAP틱 안에 오면 연타 수가 하나 는다(2부터 "연타 x2"). 늦으면 1부터 */
+#define BOSS_POP_TICKS  12
+#define BOSS_POPS       4
+#define BOSS_CHAIN_GAP  40
+typedef struct { int tick, dmg, chain; } boss_pop_t;
+typedef struct boss_juice {
+    int have;                            /* 한 번이라도 먹였다 */
+    int tick, hp;                        /* 마지막으로 먹인 상태의 틱과 초파리 체력 */
+    boss_pop_t pop[BOSS_POPS];           /* 피해 숫자(돌려 쓴다) */
+    int n_pop;                           /* 지금까지 띄운 수(다음 칸은 n_pop % BOSS_POPS) */
+    int chain, chain_tick;               /* 팀 연타 수와 마지막 맞힘의 틱 */
+} boss_juice_t;
+/* 새 상태 하나. 틱이 거꾸로 가면 새 싸움으로 보고 처음부터 센다(그 상태에서 이미 준 체력은 숫자로 띄우지 않는다) */
+void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b);
+int  boss_chain_next(int chain, int last_tick, int tick);   /* last_tick에 chain이었고 tick에 맞혔을 때의 연타 수 */
+int  boss_juice_chain(const boss_juice_t *j, int tick);     /* tick에 이어지고 있는 연타 수. 끊겼으면 0 */
 
 /* full은 240x134이거나 그것을 배율 N으로 키운 크기(240N x 134N)다. 키운 화면이면 3D는 그 크기에 맞춰
  * 촘촘하게 그리고, 글자와 상태 줄은 화면에 비해 작게 그려서 3D 화면이 넓어진다. */

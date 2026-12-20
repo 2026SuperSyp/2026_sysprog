@@ -513,8 +513,59 @@ static void slot(void)
     T_CHECK(BOSS_VIEW_SLOT_STOP_MS < BOSS_SLOT_MS);
 }
 
+/* 피해 숫자와 팀 연타: 체력이 준 만큼 숫자 하나, 맞힘이 BOSS_CHAIN_GAP틱 안에 이어지면 연타 수가 는다(누가 때렸든).
+ * 늦으면 1부터. 처음 본 상태와 새 싸움에서는 이미 준 체력을 숫자로 띄우지 않는다 */
+static void juice_chain(void)
+{
+    boss_snap_t b;
+    boss_juice_t j;
+    memset(&j, 0, sizeof j);
+    fresh(&b, 2);
+    b.tick = 5;
+    b.fly.hp = 50;                                                /* 처음 본 상태: 이미 깎여 있어도 숫자는 없다 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.n_pop, 0);
+    T_EQ_INT(boss_juice_chain(&j, 5), 0);
+
+    b.tick = 10; b.fly.hp = 40;                                   /* 0번이 때렸다 */
+    b.n_ev = 1; b.ev[0] = (boss_event_t){ BOSS_EV_SWAT_HIT, 0, 0, 0 };
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.n_pop, 1);
+    T_EQ_INT(j.pop[0].dmg, 10);
+    T_EQ_INT(j.pop[0].tick, 10);
+    T_EQ_INT(boss_juice_chain(&j, 10), 1);
+
+    b.tick = 50; b.fly.hp = 35;                                   /* 40틱 뒤 1번이 때렸다(사건을 놓친 상태여도 하나로 센다) */
+    b.n_ev = 0;
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_chain(&j, 50), 2);
+    T_EQ_INT(j.pop[1].chain, 2);
+    T_EQ_INT(j.pop[1].dmg, 5);
+
+    b.tick = 51; b.fly.hp = 15;                                   /* 한 틱에 둘이 같이 맞혔다 */
+    b.n_ev = 2; b.ev[0] = (boss_event_t){ BOSS_EV_SWAT_HIT, 0, 0, 0 }; b.ev[1] = (boss_event_t){ BOSS_EV_SPRAY_HIT, 1, 0, 0 };
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_chain(&j, 51), 4);
+    T_EQ_INT(j.pop[2].dmg, 20);
+    T_EQ_INT(boss_juice_chain(&j, 51 + BOSS_CHAIN_GAP), 4);      /* 이어질 수 있는 동안은 남는다 */
+    T_EQ_INT(boss_juice_chain(&j, 52 + BOSS_CHAIN_GAP), 0);      /* 끊겼다 */
+
+    b.tick = 52 + BOSS_CHAIN_GAP; b.fly.hp = 10; b.n_ev = 0;      /* 늦은 맞힘은 1부터 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(boss_juice_chain(&j, b.tick), 1);
+    T_EQ_INT(boss_chain_next(3, 10, 10 + BOSS_CHAIN_GAP), 4);
+    T_EQ_INT(boss_chain_next(3, 10, 11 + BOSS_CHAIN_GAP), 1);
+    T_EQ_INT(boss_chain_next(0, 10, 11), 1);
+
+    b.tick = 3; b.fly.hp = 60;                                    /* 새 싸움: 처음부터 */
+    boss_juice_feed(&j, &b);
+    T_EQ_INT(j.n_pop, 0);
+    T_EQ_INT(boss_juice_chain(&j, 3), 0);
+}
+
 int main(void)
 {
+    juice_chain();
     charge();
     wave();
     warning_phase2();

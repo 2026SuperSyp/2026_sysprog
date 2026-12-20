@@ -149,6 +149,43 @@ int boss_view_finisher(const boss_snap_t *b)
     return alive ? BOSS_FINISH_NONE : BOSS_FINISH_WIPE;
 }
 
+/* ---- 손맛 연출의 기억 ---- */
+int boss_chain_next(int chain, int last_tick, int tick)
+{
+    return chain > 0 && tick - last_tick <= BOSS_CHAIN_GAP ? chain + 1 : 1;
+}
+
+int boss_juice_chain(const boss_juice_t *j, int tick)
+{
+    return j && j->have && j->chain > 0 && tick - j->chain_tick <= BOSS_CHAIN_GAP ? j->chain : 0;
+}
+
+void boss_juice_feed(boss_juice_t *j, const boss_snap_t *b)
+{
+    if (!j || !b) return;
+    if (!j->have || b->tick < j->tick) {             /* 처음 봄, 새 싸움 */
+        memset(j, 0, sizeof *j);
+        j->have = 1;
+        j->tick = b->tick;
+        j->hp = b->fly.hp;
+        return;
+    }
+    if (b->fly.hp < j->hp) {                         /* 맞았다: 준 만큼 숫자 하나, 맞힌 수만큼 연타 */
+        int hits = 0;
+        for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
+            hits += b->ev[k].kind == BOSS_EV_SWAT_HIT || b->ev[k].kind == BOSS_EV_SPRAY_HIT;
+        if (hits < 1) hits = 1;
+        for (int k = 0; k < hits; k++) {
+            j->chain = boss_chain_next(j->chain, j->chain_tick, b->tick);
+            j->chain_tick = b->tick;
+        }
+        j->pop[j->n_pop % BOSS_POPS] = (boss_pop_t){ b->tick, j->hp - b->fly.hp, j->chain };
+        j->n_pop++;
+    }
+    j->tick = b->tick;
+    j->hp = b->fly.hp;
+}
+
 int boss_view_lose_rise(int ms)
 {
     if (ms < BOSS_LOSE_WAIT) return -1;

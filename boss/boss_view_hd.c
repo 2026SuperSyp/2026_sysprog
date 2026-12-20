@@ -1248,6 +1248,9 @@ static float thorax_top(const fly_look_t *lk, float x, float y)
 }
 
 static float fly_sx = -1.0f, fly_sy = -1.0f;        /* 이번 장에 초파리 몸이 그려진 자리(그림 픽셀). 격파 연출이 여기서 터진다 */
+/* 이번 장에 초파리 머리 위 끝의 높이(그림 픽셀)와 모형 한 칸의 픽셀 수, 벽에 가리지 않고 보였는가. 손맛 연출이 여기에 붙는다 */
+static float fly_top = -1.0f, fly_px = 0.0f;
+static int   fly_seen;
 
 static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, const thing_t *t, float eye_x, float eye_y)
 {
@@ -1510,6 +1513,9 @@ static void draw_fly(image_t *im, const boss_snap_t *b, const boss_view_t *v, co
 
     /* 돌진 예고의 "!": 겨누는 동안 머리 위에. 처음 두 틱은 크게 찍힌다. 초파리가 벽에 가려 있으면 그리지 않는다 */
     int col = (int)cx < 0 ? 0 : ((int)cx >= VW ? VW - 1 : (int)cx);
+    fly_top = m->fy - 0.98f * S;
+    fly_px = S;
+    fly_seen = t->depth < zbuf[col] && cx > -0.5f * S && cx < (float)VW + 0.5f * S;
     if (b->fly.windup && !stun && t->depth < zbuf[col]) {
         int full = v->cfg ? v->cfg->charge_windup : 12, since = full - (int)b->fly.windup;
         float h = minf(maxf(0.62f * S, 26.0f * U), 74.0f * U);
@@ -2357,6 +2363,72 @@ static void draw_outcome(image_t *im, const boss_snap_t *b, int end_ms)
     text(im, (HW - sw) * 0.5f, by + 44.0f, sub, INK, 1.0f, 1.0f);
 }
 
+/* ---- 손맛 연출(boss_view.h의 boss_juice_t) ----
+ * 글은 판 없이 윤곽선과 그림자를 두른 매끈한 글자(ui/arcade.h의 tx)로 쓴다. 처음 한 틱은 하얗고 조금 크게 찍히고, 끝의 몇 틱은
+ * 어두워지며 사라진다(번쩍이지 않는다). 자리와 크기는 그림 픽셀이다 */
+static const rgb_t J_LINE = { 24, 12, 18 };
+
+static float juice_text(image_t *im, float cx, float y, float size, const char *s, rgb_t fill)
+{
+    px_t p = { im, 1, 0, 0 };                        /* 격자 한 칸 = 그림 픽셀 하나 */
+    tx_ink_t k = { fill, J_LINE, 1, 1, 1 };
+    return tx_c(&p, cx, y, size, s, &k);
+}
+
+/* 피해 숫자: 머리 위에서 처음엔 빨리, 끝엔 천천히 떠오른다. 이어진 맞힘(연타 2부터)은 금빛. 둘이 겹치지 않게 번갈아 좌우로 비킨다 */
+static void draw_pops(image_t *im, const boss_snap_t *b, const boss_juice_t *j)
+{
+    if (!fly_seen || fly_top < 0.0f) return;
+    for (int n = j->n_pop - 1; n >= 0 && n >= j->n_pop - BOSS_POPS; n--) {
+        const boss_pop_t *p = &j->pop[n % BOSS_POPS];
+        int age = (int)b->tick - p->tick;
+        if (age < 0 || age >= BOSS_POP_TICKS || p->dmg <= 0) continue;
+        char buf[16];
+        snprintf(buf, sizeof buf, "-%d", p->dmg);
+        float a = (float)age / (float)BOSS_POP_TICKS, rise = (1.0f - (1.0f - a) * (1.0f - a)) * 70.0f * U;
+        float side = (float)((n & 1) ? 1 : -1) * minf(0.22f * fly_px, 40.0f * U);
+        float size = 26.0f * U * (age == 0 ? 1.35f : (age == 1 ? 1.12f : 1.0f));
+        rgb_t c = age == 0 ? hd_rgb(255, 255, 255) : (p->chain >= 2 ? hd_rgb(255, 214, 72) : hd_rgb(255, 246, 232));
+        if (age >= BOSS_POP_TICKS - 3) c = hd_mix(c, J_LINE, 0.25f * (float)(age - (BOSS_POP_TICKS - 4)));
+        juice_text(im, fly_sx + side, fly_top - 12.0f * U - rise - size * 0.5f, size, buf, c);
+    }
+}
+
+/* 팀 연타: 2번째 맞힘부터 "연타 x2". 초파리가 보이면 머리 오른쪽, 아니면 위 체력 막대 밑. 수가 늘 때 한 틱 크게 찍히고, 수가 클수록
+ * 크고 색이 노랑, 주황, 분홍으로 바뀐다. 이어질 시간이 다해 가면(마지막 8틱) 어두워진다 */
+static void draw_chain(image_t *im, const boss_snap_t *b, const boss_juice_t *j)
+{
+    int c = boss_juice_chain(j, b->tick);
+    if (c < 2) return;
+    int age = (int)b->tick - j->chain_tick, left = BOSS_CHAIN_GAP - age;
+    char buf[24];
+    snprintf(buf, sizeof buf, "연타 x%d", c);
+    float size = (22.0f + 2.5f * (float)(c < 8 ? c : 8)) * U * (age == 0 ? 1.3f : (age == 1 ? 1.12f : 1.0f));
+    rgb_t col = c >= 6 ? hd_rgb(255, 110, 170) : (c >= 4 ? hd_rgb(255, 150, 60) : hd_rgb(255, 220, 70));
+    if (age == 0) col = hd_rgb(255, 255, 255);
+    else if (left < 8) col = hd_mix(col, hd_rgb(120, 110, 120), (float)(8 - left) / 10.0f);
+    float w = tx_w(size, buf), x, y;
+    if (fly_seen && fly_top >= 0.0f) {
+        x = fly_sx + minf(0.45f * fly_px, 120.0f * U) + w * 0.5f + 8.0f * U;
+        y = fly_top - 10.0f * U - size * 0.5f;
+        x = minf(x, (float)VW - w * 0.5f - 10.0f * U);
+    } else {
+        x = HW * 0.5f * U;
+        y = 62.0f * U;
+    }
+    juice_text(im, x, y, size, buf, col);
+}
+
+static void draw_juice(image_t *im, const boss_snap_t *b, const boss_view_t *v, int eye)
+{
+    const boss_juice_t *j = v->juice;
+    if (!j || !j->have || eye < 0) return;
+    /* 싸우는 동안과 결정타 정지 동안만(정지 동안은 멈춘 그대로 남는다). 결과가 뜬 뒤에는 그리지 않는다 */
+    if (b->outcome != BOSS_GOING && (boss_view_finisher(b) == BOSS_FINISH_NONE || v->end_ms >= BOSS_FINISH_MS)) return;
+    draw_pops(im, b, j);
+    draw_chain(im, b, j);
+}
+
 static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, int eye, float eye_ang)
 {
     float mid_x = (float)im->w * 0.5f;
@@ -2411,6 +2483,7 @@ static void draw_hud(image_t *im, const boss_snap_t *b, const boss_view_t *v, in
         plate(im, x - 10.0f, 38.0f, w + 20.0f, 19.0f, 0.7f);
         text(im, x, 41.0f, note, note_col, 1.1f, 1.0f);
     }
+    draw_juice(im, b, v, eye);
     draw_boss_bar(im, b);
     draw_status(im, b, v, eye);
     if (eye >= 0 && eye == v->me && b->outcome == BOSS_GOING) draw_hint(im, v->pause_can);
@@ -2433,7 +2506,8 @@ void boss_view_draw_hd(image_t *im, const boss_snap_t *b, const boss_view_t *v)
 
     eye = boss_view_eye(b, v);
     int fin = v->end_ms >= 0 ? boss_view_finisher(b) : BOSS_FINISH_NONE;
-    fly_sx = fly_sy = -1.0f;                         /* 이번 장에 초파리가 보이면 draw_fly가 적는다 */
+    fly_sx = fly_sy = fly_top = -1.0f;               /* 이번 장에 초파리가 보이면 draw_fly가 적는다 */
+    fly_seen = 0;
 
     float eye_ang = 0.0f;
     EZ = BOSS_VIEW_EYE_H;

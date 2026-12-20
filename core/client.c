@@ -186,6 +186,7 @@ static struct {
     int64_t boss_hit_at, boss_hurt_at, boss_wave_at;     /* 내 공격이 맞은 때, 내가 맞은 때, 날갯짓이 있던 때(ms) */
     int64_t boss_block_at, boss_dodge_at;        /* 내가 돌진을 막은 때, 뛰어넘은 때 */
     int64_t boss_end_at;                         /* 보스전의 승패가 난 것을 처음 본 때(끝 연출). 아직이면 0 */
+    boss_juice_t boss_juice;                     /* 보스전 손맛 연출의 기억(피해 숫자, 팀 연타). 상태를 받을 때마다 먹인다 */
     /* 보스전 갈림길(protocol.h의 GATE_MS). gate: 0 없음, 1 보스전 앞(진출), 2 랭킹 앞(아무도 못 감).
      * 까닭을 말하려고 이번 판에서 자리마다 이긴 라운드 수와 본 판정 수를 센다(로비와 1라운드에서 0으로).
      * chase_seen: 이번 판에서 보스전 1페이즈(초파리 추격, PHASE_F_CHASE)를 보았다. 갈림길은 그 규칙 설명 앞에 띄웠으므로
@@ -379,6 +380,7 @@ static void *recv_main(void *arg)
                     S.boss_hit_at = S.boss_hurt_at = S.boss_wave_at = S.boss_block_at = S.boss_dodge_at = S.boss_end_at = 0;
                     S.jump_at = S.jump_done_at = 0;
                     S.jump_queued = 0;
+                    S.boss_juice.have = 0;                   /* 다음 보스전은 처음부터 센다 */
                 }
                 S.boss_help = 0;
                 S.keys_tried = S.keys_held = 0;
@@ -465,6 +467,7 @@ static void *recv_main(void *arg)
                 if (kind == BOSS_EV_DODGE && who == me) S.boss_dodge_at = now_ms();
                 if (kind == BOSS_EV_WAVE) S.boss_wave_at = now_ms();
             }
+            boss_juice_feed(&S.boss_juice, &S.boss);         /* 피해 숫자와 팀 연타(boss/boss_view.h) */
             snd_cue_boss(&S.boss, me, S.look_ang, boss_cfg.wave_radius);   /* 이 틱의 사건과 상태 변화, 승패의 효과음(ui/snd_cue.h) */
             S.dirty = 1;
             pthread_cond_broadcast(&S.cv);
@@ -1349,7 +1352,7 @@ static boss_view_t boss_view(const phase_msg_t *ph)
                       .phase2 = S.chase_seen,                                   /* 추격을 거쳐 온 3D 싸움 */
                       .pause_can = (ph->pause & PAUSE_CAN) != 0,                /* 키 안내의 "ESC 일시 정지" */
                       .look_on = S.have_look, .look_ang = S.have_look ? shown_look() : 0,
-                      .cfg = &boss_cfg };
+                      .cfg = &boss_cfg, .juice = &S.boss_juice };
     if (S.have_boss_brain) {
         v.brain_stim = S.boss_stim;
         v.brain_rate = S.boss_rate;

@@ -587,6 +587,7 @@ void snd_cue_boss(const boss_snap_t *b, int me, uint16_t look, float wave_r)
 {
     static int last_tick = -1, last_outcome = BOSS_GOING;
     static int fly_hp, fly_stun, stun_cause, wave_warned, my_hp, my_item, my_sneak, low_tick;
+    static int chain, chain_tick;                    /* 팀 연타(boss_chain_next, 화면의 "연타 xN"과 같은 셈) */
     if (!snd_on() || !b) return;
     int fresh = b->tick != last_tick;
     int n = b->n_players < BOSS_PLAYERS ? b->n_players : BOSS_PLAYERS;
@@ -601,9 +602,20 @@ void snd_cue_boss(const boss_snap_t *b, int me, uint16_t look, float wave_r)
         my_item = have ? b->p[me].item : 0;
         my_sneak = have ? b->p[me].sneak : 0;
         low_tick = -1000;
+        chain = 0;
     }
     last_tick = b->tick;
     if (!fresh) return;
+    /* 팀 연타: 초파리 체력이 줄었으면 이번 틱의 맞힘 수(없으면 하나)만큼 잇는다. 맞힘 소리가 연타마다 장음계를 탄다
+     * (미니게임에서 점수를 이어 얻을 때와 같은 사다리, snd_cue_run_step) */
+    int hit_step = 0;
+    if (b->fly.hp < fly_hp) {
+        int hits = 0;
+        for (int k = 0; k < b->n_ev && k < BOSS_EVENTS; k++)
+            hits += b->ev[k].kind == BOSS_EV_SWAT_HIT || b->ev[k].kind == BOSS_EV_SPRAY_HIT;
+        for (int k = 0; k < (hits > 0 ? hits : 1); k++) { chain = boss_chain_next(chain, chain_tick, b->tick); chain_tick = b->tick; }
+        hit_step = chain >= 2 ? snd_cue_run_step(chain) : 0;
+    }
     float mx = have ? (float)b->p[me].x / BOSS_FIX : 0.0f, my = have ? (float)b->p[me].y / BOSS_FIX : 0.0f;
     float ang = (float)look * TWO_PI_F / 65536.0f;
     float fdx = (float)b->fly.x / BOSS_FIX - mx, fdy = (float)b->fly.y / BOSS_FIX - my;
@@ -615,10 +627,10 @@ void snd_cue_boss(const boss_snap_t *b, int me, uint16_t look, float wave_r)
         switch (e->kind) {
         case BOSS_EV_SWAT_HIT:
             cue(SND_SWING, mine ? 0.0f : pan, mine ? 0.8f : 0.3f, 0, 0);
-            cue(SND_SWAT, pan, mine ? 1.0f : 0.45f, 0, mine);
+            cue(SND_SWAT, pan, mine ? 1.0f : 0.45f, hit_step, mine);
             break;
         case BOSS_EV_SWAT_MISS: cue(SND_SWING, mine ? 0.0f : pan, mine ? 0.8f : 0.3f, 0, 0); break;
-        case BOSS_EV_SPRAY_HIT:
+        case BOSS_EV_SPRAY_HIT: cue(SND_SPRAY, mine ? 0.0f : pan, mine ? 0.8f : 0.3f, hit_step, 0); break;
         case BOSS_EV_SPRAY_MISS: cue(SND_SPRAY, mine ? 0.0f : pan, mine ? 0.8f : 0.3f, 0, 0); break;
         case BOSS_EV_TRAP_THROW: cue(SND_TRAP, mine ? 0.0f : pan, mine ? 0.8f : 0.3f, 0, 0); break;
         case BOSS_EV_STUCK: cue(SND_STUCK, pan, 0.9f, 0, 0); stun_cause = 1; break;
