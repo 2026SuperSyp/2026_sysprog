@@ -29,6 +29,7 @@
 
 - 미니게임: 여섯 개 가운데 네 개가 판마다 섞인 순서로
 - 보스전: 마지막 라운드가 끝났을 때 기회가 남은 사람만 참가<br>1페이즈 초파리 추격(30초) → 결전 장소 뽑기 → 2페이즈 3D 싸움(3분)
+- 끝까지 모르는 승부: 판마다 무작위 순간의 3초 골든 타임(점수 두 배), 마지막 5초는 초파리 점수를 가려 판정 화면에서 처음 공개, 마지막 라운드의 꼴찌 역전 찬스, 3D 싸움의 막타 +30
 - 소리: 장면마다 배경 음악, 효과음, 영어 남자 아나운서 목소리
 - 혼자 할 때: <kbd>ESC</kbd>로 일시 정지와 계속
 
@@ -218,7 +219,7 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 **`make test`, `make test-fail`은 기본으로 메모리 검사(ASan, UBSan)를 켠 빌드에서 실행합니다.**
 
-- `make test`: 단위 검사 프로그램 43개(`tests/test_*.c`), 실제 서버와 봇을 띄운 시나리오 9개
+- `make test`: 단위 검사 프로그램 44개(`tests/test_*.c`), 실제 서버와 봇을 띄운 시나리오 9개
 - `make test-fail`: 고장 상황 12가지 (프로세스 강제 종료, 접속 끊김, 데몬 등)
 
 아래는 `make test`와 `make syscalls`를 실제로 돌린 출력의 일부입니다(… 는 줄임).
@@ -227,7 +228,7 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나
 $ make test
 …
 통과 test_wslbt
-검사 43개 중 43개 통과
+검사 44개 중 44개 통과
 …
 통과 rejoin 전부
 통과 verdict (판정 화면 3001ms)
@@ -497,7 +498,7 @@ $ make syscalls
 3. 추격의 판정 → 물린 사람은 탈락하지 않고 3D 싸움 체력이 하나 깎임 (3 → 2), 단계 메시지(`phase_msg_t`)의 `flags`에 `PHASE_F_CHASE`
 4. 결전 장소 뽑기 → 서버가 판의 씨앗으로 맵 셋 가운데 하나를 정해(`boss_arena_pick`) 보스전 상태의 `arena` 칸에 실음, 클라이언트는 2.5초 돌림판(`BOSS_SLOT_MS`)
 5. 등장 컷 WARNING과 키 안내
-6. 2페이즈 3D 싸움 (3분) → 결과 → 숨은 보너스 → 랭킹
+6. 2페이즈 3D 싸움 (3분) → 결과 → 숨은 보너스 → 랭킹<br>초파리를 쓰러뜨린 마지막 일격의 주인 → 서버의 `finish_boss`가 보스전 점수에 막타 +30을 더함, 클라이언트에는 쓰러뜨림 사건의 `who`로 알림 (통신 규격 12 그대로)
 
 - 추격 스테이지를 띄우지 못하거나 도중에 죽음 → 판정 없이 체력을 깎지 않고 바로 3D 싸움
 - 추격 도중에 나가 돌아오지 않은 사람 → 물린 것으로 치고 3D 싸움에서 빠짐
@@ -570,7 +571,7 @@ $ make syscalls
 
 ### A-9. 코드에서 찾는 곳
 
-**위에 나온 기능마다 구현한 파일과 함수입니다 (서버, 뇌, 랭킹, 클라이언트, 방, 연출, 규칙, 설정, 에어팟, 보스전, 일시 정지, 소리의 76개 항목).**
+**위에 나온 기능마다 구현한 파일과 함수입니다 (서버, 뇌, 랭킹, 클라이언트, 방, 연출, 규칙, 설정, 에어팟, 보스전, 일시 정지, 소리의 83개 항목).**
 
 <table>
 <tr><th width="96">분야</th><th>무엇</th><th>파일과 함수</th><th>검사</th></tr>
@@ -600,17 +601,20 @@ $ make syscalls
 <tr><td rowspan="3" width="96"><b>방</b></td><td>방 만들기와 방 참가</td><td><code>ui/room.c</code>의 <code>room_tick</code></td><td><code>tests/test_room.c</code></td></tr>
 <tr><td>방 번호, 끝낼 때의 정리</td><td><code>ui/room.c</code>의 <code>room_code</code>, <code>room_resolve</code>, <code>room_shutdown</code></td><td></td></tr>
 <tr><td>방 만들기의 뇌 자료 받기</td><td><code>core/client.c</code>의 <code>brain_fetch_start</code></td><td></td></tr>
-<tr><td rowspan="21" width="96"><b>연출</b></td><td>규칙 카드와 카운트다운 (픽셀 그림)</td><td><code>ui/card_hd.c</code></td><td><code>tests/test_card.c</code></td></tr>
+<tr><td rowspan="25" width="96"><b>연출</b></td><td>규칙 카드와 카운트다운 (픽셀 그림)</td><td><code>ui/card_hd.c</code></td><td><code>tests/test_card.c</code></td></tr>
+<tr><td>다음 게임 돌림판, 카드를 두는 최소 시간</td><td><code>ui/card_hd.c</code>, <code>include/card_time.h</code>의 <code>CARD_REEL_MS</code>, <code>CARD_HOLD_MS</code></td><td><code>tests/test_card.c</code></td></tr>
 <tr><td>규칙 카드를 부르는 곳</td><td><code>core/client.c</code>의 <code>run_screen</code></td><td></td></tr>
 <tr><td>규칙 카드의 미리보기 자료</td><td><code>ui/preview.c</code>와 <code>ui/assets/preview/</code></td><td></td></tr>
 <tr><td>미리보기 자료를 만드는 도구</td><td><code>tools/preview_cap.c</code></td><td></td></tr>
 <tr><td>보스전 등장 컷 (픽셀 그림)</td><td><code>boss/boss_intro_hd.c</code>의 <code>boss_view_warning_hd</code></td><td></td></tr>
 <tr><td>판이 끝나는 순간과 판정 화면의 순서 (픽셀 그림)</td><td><code>ui/fx_end.c</code>, <code>ui/result_hd.c</code></td><td><code>tests/test_fx_end.c</code></td></tr>
+<tr><td>사진 판정 (붙은 단상과 초파리 선, 돋보기)</td><td><code>ui/fx_end.c</code>의 <code>fx_end_photo</code>, <code>fx_end_split</code>, <code>fx_end_lens</code></td><td><code>tests/test_fx_end.c</code></td></tr>
 <tr><td>판의 끝과 판정 화면을 부르는 곳</td><td><code>core/client.c</code>의 <code>run_screen</code>, <code>draw_result_hd</code></td><td></td></tr>
 <tr><td>진행 화면의 보상 연출 (+N, 콤보 마디 3·5·10·20·30, 역전, 마지막 10초, 하늘이 바뀌는 때, 가로지르는 큰 글자)</td><td><code>ui/fx_hud.c</code></td><td><code>tests/test_fx_hud.c</code></td></tr>
 <tr><td>콤보 단계의 하늘 그림 (10 속도선, 20 밤하늘, 30 네온 전광판)</td><td><code>ui/fx_big.c</code>의 <code>fxb_combo_sky_base</code>, <code>fxb_combo_sky_fx</code>, 잇는 곳은 <code>ui/play_hd.c</code>의 <code>sky_draw</code></td><td><code>tests/test_fx_big.c</code></td></tr>
 <tr><td>진행 화면의 칸 안 손맛 (실루엣, 멈춤, 도장, 알갱이, 기호)</td><td><code>ui/fx_pane.c</code>, <code>ui/fx_parts.c</code></td><td><code>tests/test_fx_pane.c</code></td></tr>
 <tr><td>보스전 연출 (돌진 예고, 날갯짓 예고, 결정타 정지)</td><td><code>boss/boss_view.c</code>의 <code>boss_view_*</code>, <code>boss/boss_view_hd.c</code></td><td><code>tests/test_boss_fx.c</code></td></tr>
+<tr><td>3D 싸움의 손맛 (피해 숫자, 팀 연타, 망설임 게이지, 분노, 막기 성공, 막타 찬스)</td><td><code>boss/boss_view.c</code>의 <code>boss_juice_feed</code>, <code>boss_flee_level</code>, <code>boss_rage_hp</code>, <code>boss_juice_dazed</code></td><td><code>tests/test_boss_fx.c</code></td></tr>
 <tr><td>가장 큰 순간 (이긴 판정, 1등 발표, 숨은 보너스 +20, 보스 격파)</td><td><code>ui/fx_big.c</code></td><td><code>tests/test_fx_big.c</code></td></tr>
 <tr><td>결전 장소 돌림판 (맵 뽑기)</td><td><code>boss/boss_view.c</code>의 <code>boss_view_slot</code>, <code>boss/boss_arena_look.inc</code>의 <code>boss_view_slot_hd</code></td><td></td></tr>
 <tr><td>보스전에 들어갈 때의 넘김</td><td><code>ui/fx_wipe.c</code></td><td></td></tr>
@@ -621,12 +625,15 @@ $ make syscalls
 <tr><td>등장 컷의 뇌 그림, 글자 찍기</td><td><code>ui/brain_art.c</code>, <code>ui/art.c</code>, <code>ui/art_grid.h</code></td><td></td></tr>
 <tr><td>그림의 도형</td><td><code>ui/hd.c</code>의 <code>hd_capsule</code>, <code>hd_polyline</code>, <code>hd_rrect_stroke</code></td><td></td></tr>
 <tr><td>뇌 그림 자료</td><td><code>ui/assets/brain_front.bin</code> (형식은 <code>ui/brain_art.c</code>의 주석)</td><td></td></tr>
-<tr><td rowspan="6" width="96"><b>규칙</b></td><td>마지막 10초 1.2배, 연장전</td><td><code>core/late.h</code></td><td><code>tests/test_late.c</code>, <code>tests/scn_rules.c</code></td></tr>
+<tr><td rowspan="10" width="96"><b>규칙</b></td><td>마지막 10초 1.2배, 연장전</td><td><code>core/late.h</code></td><td><code>tests/test_late.c</code>, <code>tests/scn_rules.c</code></td></tr>
 <tr><td>1.2배를 붙이는 곳</td><td><code>core/stage_host.c</code>의 <code>host_play</code></td><td></td></tr>
+<tr><td>골든 타임 (때 고르기, 두 배 더하기), 블라인드 막판</td><td><code>core/late.h</code>의 <code>gold_pick</code>, <code>gold_apply</code>, <code>blind_window</code>, 서버의 <code>--gold=</code>는 <code>core/server.c</code>의 <code>stage_spawn</code></td><td><code>tests/test_late.c</code></td></tr>
+<tr><td>꼴찌 역전 찬스</td><td><code>core/chance.h</code>의 <code>chance_pick</code>, <code>chance_bonus</code></td><td><code>tests/test_chance.c</code></td></tr>
 <tr><td>연장전</td><td><code>core/server.c</code>의 <code>round_over</code>, <code>start_overtime</code>, <code>ot_frame</code></td><td></td></tr>
 <tr><td>숨은 보너스</td><td><code>core/awards.h</code></td><td><code>tests/test_awards.c</code>, <code>tests/scn_rules.c</code></td></tr>
 <tr><td>숨은 보너스를 정하는 곳</td><td><code>core/server.c</code>의 <code>give_awards</code></td><td></td></tr>
-<tr><td>숨은 보너스 공개 화면</td><td><code>ui/award_show.c</code></td><td></td></tr>
+<tr><td>숨은 보너스 공개 화면, 오가는 조명</td><td><code>ui/award_show.c</code>의 <code>award_show_path</code></td><td><code>tests/test_awards.c</code></td></tr>
+<tr><td>랭킹의 새 기록 줄 오르기</td><td><code>core/toplist.c</code>의 <code>toplist_climb_pos</code></td><td><code>tests/test_ranking.c</code></td></tr>
 <tr><td rowspan="3" width="96"><b>설정</b></td><td>설정 (<code>~/.ssp_prefs</code> 읽고 쓰기)</td><td><code>ui/prefs.c</code>의 <code>prefs_key</code></td><td><code>tests/test_prefs.c</code></td></tr>
 <tr><td>설정 화면의 그림</td><td><code>core/scenes.c</code>의 <code>scene_prefs</code>, <code>ui/art.c</code>의 <code>art_prefs</code></td><td></td></tr>
 <tr><td>고개 감도</td><td><code>ui/pods_setup.c</code>의 <code>pods_setup_set_gain</code></td><td></td></tr>
@@ -637,9 +644,10 @@ $ make syscalls
 <tr><td><code>bluetoothctl</code> 띄우기와 출력 읽기</td><td><code>ui/btctl.c</code></td><td><code>tests/test_btctl.c</code></td></tr>
 <tr><td>WSL에서 어댑터 넘겨받기와 돌려주기</td><td><code>ui/wslbt.c</code></td><td><code>tests/test_wslbt.c</code></td></tr>
 <tr><td>클라이언트의 에어팟 읽기</td><td><code>core/client.c</code>의 <code>pods_open</code>, <code>pods_read</code></td><td></td></tr>
-<tr><td rowspan="6" width="96"><b>보스전</b></td><td>보스전의 순서 (갈림길, 추격, 3D 싸움)</td><td><code>core/server.c</code>의 <code>start_chase</code>, <code>chase_abort</code>, <code>start_boss</code>, <code>boss_step</code>, <code>finish_boss</code></td><td><code>tests/scn_phase2.c</code>, <code>tests/scn_boss.c</code></td></tr>
+<tr><td rowspan="7" width="96"><b>보스전</b></td><td>보스전의 순서 (갈림길, 추격, 3D 싸움)</td><td><code>core/server.c</code>의 <code>start_chase</code>, <code>chase_abort</code>, <code>start_boss</code>, <code>boss_step</code>, <code>finish_boss</code></td><td><code>tests/scn_phase2.c</code>, <code>tests/scn_boss.c</code></td></tr>
 <tr><td>1페이즈 추격 (할 일 알림, 입력 기억, 멀어지기, 물리는 장면)</td><td><code>stages/run/run.c</code>, 수치는 <code>stages/run/config.ini</code></td><td><code>tests/test_run_cue.c</code>, <code>tests/test_run_bite.c</code></td></tr>
 <tr><td>3D 싸움의 규칙, 초파리의 몸, 맵 뽑기</td><td><code>boss/boss.c</code>(<code>boss_arena_pick</code>), <code>boss/body.c</code></td><td><code>tests/test_boss.c</code>, <code>tests/test_body.c</code></td></tr>
+<tr><td>막타 +30</td><td><code>boss/boss.c</code>의 <code>boss_last_bonus</code>, 더하는 곳은 <code>core/server.c</code>의 <code>finish_boss</code></td><td><code>tests/test_boss.c</code></td></tr>
 <tr><td>살금살금 (<kbd>Shift</kbd>를 누른 채 이동)</td><td><code>boss/sneak_want.h</code></td><td><code>tests/test_sneak_want.c</code></td></tr>
 <tr><td>맵 셋의 그림</td><td><code>boss/boss_arena_look.inc</code>, <code>boss/boss_view_hd.c</code></td><td></td></tr>
 <tr><td>병렬 훈련</td><td><code>tools/bossbot.c</code>의 <code>train</code></td><td></td></tr>
@@ -666,9 +674,9 @@ $ make syscalls
 
 ### B-1. make test
 
-**단위 검사 프로그램 43개와 서버·봇을 실제로 띄우는 시나리오 아홉 개로 이루어집니다.**
+**단위 검사 프로그램 44개와 서버·봇을 실제로 띄우는 시나리오 아홉 개로 이루어집니다.**
 
-1. 단위 검사 43개(`tests/test_*.c`) → `tests/run_units.c`가 차례로 실행
+1. 단위 검사 44개(`tests/test_*.c`) → `tests/run_units.c`가 차례로 실행
 2. 시나리오 아홉 → 아래 표
 
 <table>
@@ -697,17 +705,17 @@ $ make syscalls
 </table>
 
 <details>
-<summary>단위 검사 43개가 보는 것 (파일별 목록)</summary>
+<summary>단위 검사 44개가 보는 것 (파일별 목록)</summary>
 
 - **`test_airpods.c`** 에어팟 요청 패킷이 공개 문서의 패킷과 바이트까지 같은가, 켤 때 다섯 패킷을 순서대로 보내는가
 - **`test_arcade.c`** 진행 화면과 판정 화면의 픽셀 그림: 판정 바탕의 차례, 진행 화면의 마우스 좌표, 이름 줄이기
-- **`test_awards.c`** 숨은 보너스: 상 셋의 기준, 공동 수상, 나간 사람, 공개 차례와 시간, 공개 화면이 뜸 뒤에만 받은 사람을 보이는가
+- **`test_awards.c`** 숨은 보너스: 상 셋의 기준, 공동 수상, 나간 사람, 공개 차례와 시간, 공개 화면이 뜸 뒤에만 받은 사람을 보이는가, 오가는 조명의 길(받는 사람으로만 정해지고 느려지다 멈칫한 뒤 닿는가)
 - **`test_bgm.c`** 배경 음악: 음 높이, 마디의 칸 수, 곡끼리 다른가, 범위와 크기, 한 바퀴 돌면 처음 칸, 곡을 바꿀 때 튐이 없는가, 세기, 끄기, 화면마다 곡이 있는가, 곡을 바꾸는 동안 소리 스레드가 섞어도 되는가
 - **`test_boat_chase.c`** 보트 탈출의 초파리가 뇌의 걷기 반응으로 따라붙어 점수를 내는가, 잘 저으면 달아나는가
 - **`test_boat_rules.c`** 보트 탈출의 규칙: 처음 몇 초는 잡히지 않는가, 봇이 내 칸 그림만 보고 제 차례의 노를 젓는가
 - **`test_body.c`** 초파리의 몸이 세 다리씩 번갈아 딛고, 명령만큼 걷고, 좌우 명령의 차이로 돌고, 뒤로 걷는가
-- **`test_boss.c`** 보스전 계산부: 벽, 무기 셋, 끈끈이, 돌진(예고 띠의 길이가 실제로 달리는 거리와 같은가), 날갯짓, 끝나는 조건. 같은 입력이면 같은 결과인가
-- **`test_boss_fx.c`** 보스전 연출의 계산: 돌진 예고의 띠와 차오름, 날갯짓 예고, 추격을 거쳐 온 등장 컷의 한 줄, 결정타인지, 전멸 때 누구의 눈으로 볼지, 진 화면의 큰 글자, 보스전에 들어갈 때의 넘김
+- **`test_boss.c`** 보스전 계산부: 벽, 무기 셋, 끈끈이, 돌진(예고 띠의 길이가 실제로 달리는 거리와 같은가), 날갯짓, 끝나는 조건, 막타 +30의 주인. 같은 입력이면 같은 결과인가
+- **`test_boss_fx.c`** 보스전 연출의 계산: 돌진 예고의 띠와 차오름, 날갯짓 예고, 추격을 거쳐 온 등장 컷의 한 줄, 결정타인지, 전멸 때 누구의 눈으로 볼지, 진 화면의 큰 글자, 보스전에 들어갈 때의 넘김, 피해 숫자와 팀 연타, 망설임 게이지, 분노 전환, 막기 성공, 막타 찬스
 - **`test_brain3d.c`** 도는 입체 뇌: 점 자료의 머리와 점 수, 명령 뉴런 집단의 중심, 틱마다 같은 만큼 돌아 2.5초에 한 바퀴, 돌린 점이 네모 밖으로 나가지 않는가
 - **`test_brain_compare.c`** 대조 실험 도구: 섞은 배선을 만든 난수, 뉴런마다 받는 연결 수가 그대로인가, 두 표를 나란히 놓기
 - **`test_brain_data.c`** 뇌 자료를 받는 도구의 sha256 (알려진 값, 나눠 넣기, 파일)
@@ -715,28 +723,29 @@ $ make syscalls
 - **`test_brain_groups.c`** 뇌 자료의 뉴런 집단과 위치 만들기: 세포 유형과 맛으로 고르기, 좌우, 따옴표 칸과 빈 칸과 모자란 칸, 위치를 모르는 뉴런, 빠진 집단 알아채기, 잘못된 원본
 - **`test_brain_wander.c`** 자발적 좌우 움직임: 0이면 논문 모델 그대로인가, 켜면 자극 없이도 좌우 방향 명령이 나오고 다른 행동은 나오지 않는가, 폭주하지 않는가 (배선 자료가 있을 때)
 - **`test_btctl.c`** `bluetoothctl`의 출력 읽기: 어댑터, 찾은 에어팟, 페어링의 결과
-- **`test_card.c`** 규칙 카드: 미리보기 자료를 만들고 읽기(깨진 파일은 읽지 않음), 게임 이름으로 찾기, 말풍선의 한 글자씩, 넘김과 카운트다운의 때. 여러 크기와 인원으로 그려 보기
+- **`test_card.c`** 규칙 카드: 미리보기 자료를 만들고 읽기(깨진 파일은 읽지 않음), 게임 이름으로 찾기, 말풍선의 한 글자씩, 넘김과 카운트다운의 때, 다음 게임 돌림판이 이번 게임에 멈추는가. 여러 크기와 인원으로 그려 보기
+- **`test_chance.c`** 꼴찌 역전 찬스: 마지막 라운드에서만, 둘 이상이 뛸 때만, 20점 차 기준, 꼴찌가 같은 점수면 없음, 이겼을 때만 +30
 - **`test_combo.c`** 콤보와 보너스의 규칙(`core/combo.h`)
 - **`test_font.c`** UTF-8 읽기, 글자 경계에서 자르는 복사, 한글 글꼴
-- **`test_fx_big.c`** 가장 큰 순간의 연출: 이긴 판정·1등 발표·숨은 보너스·보스 격파의 시간표, 진 판·비긴 판·연장전 패·관전에는 뜨지 않는가, 흰 화면은 한 틱이고 밝기가 바뀌는 간격은 4틱 이상인가, 조명이 한 방향으로만 움직이는가, 피버와 콤보 단계(10, 20, 30)의 하늘과 큰 글자, 밤하늘의 큰 별과 전광판 전구의 깜빡임 간격
-- **`test_fx_end.c`** 판이 끝나는 순간과 판정 화면: 3초의 시간표, 원 넘김, 점수 세기와 보너스, 깜빡임, TIME UP!과 FINISH!, 이유 한 줄(연장전 패 포함)
+- **`test_fx_big.c`** 가장 큰 순간의 연출: 이긴 판정·1등 발표·숨은 보너스·보스 격파의 시간표, 진 판·비긴 판·연장전 패·관전에는 뜨지 않는가, 흰 화면은 한 틱이고 밝기가 바뀌는 간격은 4틱 이상인가, 1등 발표의 북을 훑는 조명이 한 방향으로만 움직이는가, 피버와 콤보 단계(10, 20, 30)의 하늘과 큰 글자, 밤하늘의 큰 별과 전광판 전구의 깜빡임 간격
+- **`test_fx_end.c`** 판이 끝나는 순간과 판정 화면: 3초의 시간표, 원 넘김, 점수 세기와 보너스, 깜빡임, TIME UP!과 FINISH!, 이유 한 줄(연장전 패 포함), 사진 판정(3점 이하로 붙은 판에서만, 갈라지는 때와 돋보기)
 - **`test_fx_hud.c`** 진행 화면의 보상 연출: "+N"의 때와 합치기, 콤보 마디(3, 5, 10, 20, 30)와 고리, 역전의 재사용 대기, 10초 진입(연장전에는 없음), 알림 자리의 순서, 깜빡임 횟수, 칸 안쪽을 덮지 않는가, "x1.2", 판의 마지막 두 틱
 - **`test_fx_pane.c`** 칸 안 손맛: 사건 판정, 멈춤과 흔들림, 도장, 같은 칸의 흰 실루엣이 1초에 3번 이하인가, 초파리의 기호, 칸 그림에서 사람과 초파리 찾기, 알갱이, 의성어, 자국
 - **`test_guide.c`** 로비와 규칙 카드의 준비 안내 한 줄: 지금 누를 키, 몇 명이 눌렀는지, 저절로 시작까지 남은 초
 - **`test_headers.c`** 팀원용 헤더를 하나씩만 넣어도 컴파일되는가
 - **`test_headkeys.c`** 고개 움직임을 키로 바꾸기, 끄덕임 재기(`airpods_nod`)
 - **`test_input.c`** Windows Terminal이 키를 누름과 뗌으로 따로 알릴 때 한글 글자가 빠지지 않는가, 혼자 온 ESC 키와 쪼개져 온 방향키·마우스 보고를 시간으로 가르는가
-- **`test_late.c`** 마지막 10초 1.2배: 구간, 반올림, 사람과 초파리, 잃은 점수, 보이는 점수가 늘 느는가. 연장전의 승패
+- **`test_late.c`** 마지막 10초 1.2배: 구간, 반올림, 사람과 초파리, 잃은 점수, 보이는 점수가 늘 느는가. 연장전의 승패. 골든 타임(때가 판의 20% 뒤이고 마지막 10초와 겹치지 않는가, 두 배 더하기), 블라인드 막판의 구간
 - **`test_lif_bg.c`** 배경 발화: 0이면 논문 모델과 발화가 같은가, 같은 씨앗이면 같은 결과인가, 폭주를 틱 도중에 끊는가(`lif_run_capped`) (배선 자료가 있을 때)
 - **`test_play.c`** 게임 창을 여는 도구(`make play`): 실행 파일 찾기, Windows Terminal 설정 폴더 알아내기, 프로필 넣기, 새 창 명령의 차례
 - **`test_pods_setup.c`** 에어팟 설정의 순서, 어댑터가 윈도우에 있을 때 먼저 묻는 안내. `tests/fake_bluetoothctl.c`와 socketpair로 만든 에어팟으로 봄
 - **`test_prefs.c`** 설정 화면: 마우스 감도의 배율, 설정 파일
-- **`test_ranking.c`** 역대 기록 파일: 붙이고 읽기, 정렬, 틀린 줄, 잠금, 쓰다 막혔을 때 되돌리기, 여러 프로세스가 같이 쓰기
+- **`test_ranking.c`** 역대 기록 파일: 붙이고 읽기, 정렬, 틀린 줄, 잠금, 쓰다 막혔을 때 되돌리기, 여러 프로세스가 같이 쓰기, 새 기록 줄이 맨 아래에서 4틱마다 한 줄씩 오르는가
 - **`test_room.c`** 방 만들기와 방 참가: 방 번호 풀기. 서버는 실제 `build/dev/server`를 띄움
 - **`test_run_bite.c`** 초파리 추격의 물리는 장면: 덮치는 초파리가 제때 내려앉는가, 물린 사람의 칸이 잠깐 자기 자리를 보여 준 뒤 살아 있는 사람을 따라가는가, 화면 기준의 좌우
 - **`test_run_cue.c`** 초파리 추격의 할 일 알림만 보고 그대로 따라 하는 사람이 어떤 씨앗, 구간, 차선에서도 장애물에 걸리지 않는가
 - **`test_sixel.c`** Sixel로 보낸 글자열을 직접 풀어 가상의 화면에 그리고, 원래 그림과 같은지
-- **`test_snd.c`** 효과음과 목소리: 합성의 주파수와 길이, 섞을 때 넘침, 좌우, 고리, PulseAudio 꾸러미의 바이트, 서버와 플레이어가 없을 때, 가짜 `paplay`로 파이프 길, 화면 사건과 들리는 때(`test_timing`, ±50ms)
+- **`test_snd.c`** 효과음과 목소리: 합성의 주파수와 길이, 섞을 때 넘침, 좌우, 고리, PulseAudio 꾸러미의 바이트, 서버와 플레이어가 없을 때, 가짜 `paplay`로 파이프 길, 화면 사건과 들리는 때(`test_timing`, ±50ms), 사진 판정의 두구두구가 공개 순간에 끝나는가
 - **`test_sneak_want.c`** 살금살금: 대문자 이동 글자와 눌린 <kbd>Shift</kbd>로 판단하고, 받은 상태와 다를 때만 서버에 맞추는가
 - **`test_syscalls.c`** 시스템 콜을 세는 도구의 글자 다루기: 번호표 읽기, libc 이름을 커널 이름으로 바꾸기
 - **`test_term.c`** 창 크기가 바뀌면(`SIGWINCH`) 다음에 물을 때 새 크기가 나오는가
@@ -817,6 +826,8 @@ $ make syscalls
 <p align="center"><sub>진짜 배선 / 섞은 배선. 왼쪽에서 다가옴: 도약 뉴런 / 오른쪽 회전 뉴런의 발화(초당) 195 / 15 대 0 / 0 · 양쪽에서 다가옴: 후진 뉴런 24.4 대 0 · 단맛: 먹기 뉴런 66 대 0 · 예제 게임(돌 피하기)에서 초파리의 점수 (시드 10개, 120점 만점) 101 ± 12 대 27 ± 17</sub></p>
 
 섞은 뇌의 초파리는 한 번도 움직이지 않았습니다. 27점은 가만히 서 있을 때의 점수입니다.
+
+게임 안에서도 뇌의 반응이 그대로 보입니다. 3D 싸움에서 초파리 머리 위의 망설임 게이지는 서버가 보낸 뇌의 달아남 반응(`rate[BR_ESCAPE]`)과 뛰어오르는 기준선을 그대로 그리고, 반응이 기준을 넘는 순간 "도망!"이 뜨며 초파리가 실제로 뛰어오릅니다.
 
 말할 수 있는 것은 "반응이 뉴런 모델이 아니라 배선에서 나온다"까지입니다. 연결의 75%만 섞은 뇌는 여전히 99점을 냈습니다. 그러니 "배선 하나하나가 정확해야 한다"고는 말할 수 없습니다.
 
@@ -1110,6 +1121,9 @@ $ make syscalls
 | 기회 감소 | 초파리보다 점수가 낮음 | 기회 1개 감소 |
 | 연장전 | ① 초파리와 점수가 같음<br>② 연장전 도중 | ① 판정 전에 비긴 사람만 같은 미니게임을 10초 다시<br>② 먼저 1점 앞서는 쪽이 승 |
 | 부활전 | ① 기회를 다 잃음<br>② 그 라운드에서 초파리를 이김 | ① 남은 라운드를 계속 뜀<br>② 기회 1개로 복귀 |
+| 골든 타임 | 라운드마다 한 번, 판 도중 무작위 순간의 3초 | 그 3초 동안 얻은 점수 두 배 (참가자와 초파리에 똑같이) |
+| 블라인드 막판 | 마지막 5초 | 초파리 점수를 "???"로 가림, 누가 이겼는지는 판정 화면에서 처음 공개 |
+| 꼴찌 역전 찬스 | 마지막 라운드에서 누적 꼴찌가 1등보다 20점 이상 뒤처짐 | 그 판에서 초파리를 이기면 누적 점수 +30 |
 
 콤보와 피버, 보너스 점수, 마지막 10초, 연장전, 숨은 보너스, 탈락 뒤의 부활, 남은 시간 빨리 감기, 보스전 1페이즈 추격의 자세한 규칙: [E-4](#e-4-콤보-피버-보너스) ~ [E-9](#e-9-보스전-1페이즈-추격-규칙)
 
@@ -1180,6 +1194,15 @@ $ make syscalls
 | 퍼펙트 | +10 | 점수가 한 번도 내려가지 않고 탈락하지 않고 이김 |
 | 피버 | 최고 콤보만큼 15까지 | 최고 콤보가 5 이상 |
 | 연승 | 2연승 +5, 3연승 +10, 4연승부터 +15 | 미니게임 라운드를 연달아 이김 |
+| 역전 찬스 | +30 | 꼴찌 역전 찬스를 받은 사람이 그 판에서 초파리를 이김 (아래) |
+
+**꼴찌 역전 찬스**
+
+- **받는 사람** 마지막 미니게임 라운드에서 둘 이상이 뛸 때, 누적 점수 꼴찌가 1등보다 20점 이상 뒤처져 있으면 그 꼴찌
+- **없는 때** 꼴찌가 같은 점수로 둘 이상, 혼자 뛰는 판, 보스전 추격
+- **보너스** 그 판에서 초파리를 이기면 누적(랭킹) 점수 +30, 그 판의 점수와 승패는 그대로
+- **화면** 규칙 카드의 이름 밑과 카운트다운에 "역전 찬스!", 이기면 판정 화면 오른쪽 위에 "역전 찬스 +30"
+- **규칙** `core/chance.h`의 `chance_pick` 한 곳 (서버와 클라이언트가 같이 씀), 보너스 표시는 `core/combo.h`의 `BONUS_F_CHANCE`
 
 **연출**
 
@@ -1191,15 +1214,16 @@ $ make syscalls
 | 콤보 단계의 하늘 (픽셀 그림) | 5(피버) → 하늘이 분홍과 주황으로 달아오름, 그 라운드의 첫 피버에 "FEVER!"가 위 띠를 가로지름<br>10 → 속도선: 짙은 파랑 하늘에 흰 속도선과 작은 구름이 오른쪽에서 왼쪽으로, 알림 자리에 "10콤보!"<br>20 → 밤하늘과 별똥별: 달, 잔별, 반짝이는 큰 별, 오른쪽 위에서 왼쪽 아래로 지나가는 별똥별, 위 띠를 가로지르는 "20콤보!"<br>30 → 네온 전광판: 짙은 보라 하늘, 화면 가장자리(분홍)와 두 칸 둘레(하늘색)의 전구가 0.2초마다 한 칸씩 돎, 위 띠를 가로지르는 "30콤보!"<br>어두운 하늘(20, 30) → 두 칸과 뇌 칸의 틀 바깥에 밝은 테 | 단계가 오름 → 아래에서 위로 세 걸음(0.3초)에 바뀜<br>콤보가 끊김 → 바로 보통 하늘<br>큰 글자는 1.4초 |
 | 판이 끝남 | 화면이 멈추고 "TIME UP!"(또는 "FINISH!") → 판정 화면으로 넘어감 | 판정 화면은 3초 |
 | 판정 화면 (픽셀 그림) | 점수를 세어 올리며 받은 보너스를 한 줄씩 더함<br>뜸을 들인 뒤 승패와, 왜 이겼는지 또는 졌는지를 숫자 한 줄로 | 판정 화면의 3초 안 |
+| 사진 판정 | 초파리와 3점 이하(동점 포함)로 붙은 판에서만<br>붙은 사람의 단상과 초파리 선이 같은 높이로 함께 오르다 세기의 마지막 10틱에 갈라짐<br>공개 앞 8틱 동안 점수가 멈추고 단상 꼭대기와 초파리 선을 돋보기로 두 배 확대, 두구두구의 마지막 한 번이 공개 순간에 울림 | 판정 3초와 공개 때는 그대로 |
 | 이긴 판정 (픽셀 그림) | 뜸: 바탕 조명이 두 단계 낮아짐 (이기든 지든 같음)<br>공개: 흰 화면 한 장 뒤 금빛 바탕, 무지개 고리, 위에서 내려오는 빛 기둥, 한 글자씩 박히는 "이겼어요!", 쏟아지는 별과 메달<br>진 판, 비긴 판, 관전 → 조용히 | 뜸 1.5~1.9초, 1.9초에 흰 화면, 2.9초에 멈춤 |
 | 판정 화면 (글자 칸) | 점수를 세어 올린 뒤 승패를 크게, 받은 보너스를 한 줄씩 | 판정 화면의 3초 안 |
-| 랭킹 화면 | 꼴찌부터 한 줄씩 들어와 1등을 금색으로 | — |
+| 랭킹 화면 | 꼴찌부터 한 줄씩 들어와 1등을 금색으로<br>이번 판의 기록이 역대 TOP 10에 들면 그 줄이 표 맨 아래에서 4틱마다 한 줄씩 앞지르며 제자리까지 오름, 앞지를 때마다 순위 숫자가 바뀌고 톡 소리가 한 음씩 높아짐 | — |
 
 - 규칙: `core/combo.h` (서버와 화면이 같이 씀)
 
 ### E-5. 마지막 10초와 연장전
 
-**미니게임의 마지막 10초 동안 늘어난 점수는 1.2배가 됩니다. 초파리와 점수가 같으면 비긴 사람만 10초 연장전을 하고, 먼저 1점 앞서는 쪽이 이깁니다.**
+**미니게임의 마지막 10초 동안 늘어난 점수는 1.2배가 되고, 마지막 5초에는 초파리 점수가 가려집니다. 판 도중에는 한 번 3초짜리 골든 타임이 옵니다. 초파리와 점수가 같으면 비긴 사람만 10초 연장전을 하고, 먼저 1점 앞서는 쪽이 이깁니다.**
 
 **마지막 10초**
 
@@ -1210,6 +1234,18 @@ $ make syscalls
 | 똑같이 적용 | 참가자와 초파리 | 똑같이 붙음 → 누가 앞서는지와 같은지는 배율 때문에 바뀌지 않음 |
 | 1.2배 제외 | ① 점수가 판이 끝날 때 정해지는 게임 (보트 탈출, 보스전 1페이즈 추격)<br>② 먼저 도착하는 쪽이 이기는 거미줄 탈출 | 붙지 않음 |
 | 마지막 10초 화면 | 남은 10초에 들어섬 | "마지막 10초!", 그 뒤로 시간 판에 "x1.2" |
+| 블라인드 막판 | 마지막 5초 | 초파리 점수를 "???"로 가리고 점수 차이와 역전 알림을 쉼 (딱지는 "누가 앞설까?")<br>내 점수와 다른 참가자의 점수는 그대로 보임, 누가 이겼는지는 판정 화면에서 처음 공개<br>점수 규칙은 그대로이고 보이는 것만 바뀜, 연장전과 추격은 가리지 않음 (`core/late.h`의 `blind_window`) |
+
+**골든 타임**
+
+미니게임 라운드마다 한 번, 판 도중의 무작위 순간에 3초 동안 얻은 점수가 두 배가 됩니다. 언제 올지 모르므로 판 내내 긴장을 늦출 수 없습니다.
+
+- **때** 서버가 그 라운드의 씨앗에서 뽑아 스테이지에 `--gold=`로 넘김<br>판의 20% 뒤에 시작해 마지막 10초 앞에 끝남 (20초 판이면 4~7초 사이에 시작, 1.2배 구간과 겹치지 않음)
+- **점수** 그 3초 동안 늘어난 점수를 한 번 더 더함, 참가자와 초파리에 똑같이 (줄었으면 더하지도 빼지도 않음)
+- **적용** 스테이지 실행기(`core/stage_host.c`)가 마지막 10초 배율 뒤에 더함 → 진행 화면, 콤보, 판정, 누적 점수가 같은 값
+- **없는 판** 연장전, 보스전 추격, 끝에 점수를 매기는 게임(보트 탈출, 거미줄 탈출)
+- **화면** 1초 전 금빛 "?" 예고 → "골든 타임!"이 위 띠를 가로지르고 두 칸의 테두리가 금빛, 시간 판에 "x2"<br>화면 메시지 머리(`frame_head_t`의 `pad`)의 두 비트로 알림 (통신 규격 12 그대로)
+- **규칙** `core/late.h`의 `gold_pick`, `gold_apply`
 
 **연장전**
 
@@ -1220,6 +1256,7 @@ $ make syscalls
 | 연장전 시간 끝 | ① 10초 동안 정해지지 않음<br>② 그래도 같음 | ① 연장전의 끝 점수로 정함<br>② 사람이 이김 |
 | 연장전 점수 | ① 이김<br>② 짐 | ① 그 1점을 라운드 점수에 더함 (51 대 50)<br>② 50 대 50으로 지고 판정 화면에 "연장전 패" |
 | 연장전 제외 | 보스전 1페이즈 추격, 접속이 끊긴 사람 | 연장전 없음 |
+| 연장전 화면 | 연장전 진행 동안 | 바탕이 한 단계 어두워지고 심장 소리가 0.8초마다 울림, 위쪽에 "나 3 : 3 초파리"처럼 두 점수를 크게 |
 
 - 규칙: `core/late.h`
 
@@ -1240,6 +1277,13 @@ $ make syscalls
 - **받을 자격** 판이 끝날 때 앉아 있고 접속해 있는 참가자 → 이 사람만 받음
 - **보스전 기록** 보스전에서 낸 기록 → 세지 않음
 - **랭킹 반영** 상을 받음 → 랭킹 파일과 역대 순위에 상을 더한 점수가 들어감
+
+**공개하는 법**
+
+- **조명** 후보 이름들 위를 한 칸씩 오가며 느려짐(4 → 6 → 9틱), 받는 사람 옆에서 한 번 멈칫한 뒤 받는 사람에 닿음
+- **소리** 조명이 자리에 닿을 때마다 톡 소리가 한 음씩 높아짐
+- **같은 장면** 상은 서버가 이미 정했고 조명의 길은 받는 사람으로만 정해짐 → 모든 참가자가 같은 장면을 봄 (`ui/award_show.c`의 `award_show_path`)
+- **길이** 상 하나 2.2초, 상 셋이면 머리 0.6초와 합쳐 7.2초
 
 - 규칙: `core/awards.h` (서버와 화면이 같이 씀)
 
@@ -1292,6 +1336,7 @@ $ make syscalls
 3. 판정 → "안 물렸어요!" 또는 "물렸어요...", 물린 사람은 3D 싸움 체력 3 → 2 (모두 물려도 3D 싸움은 함)
 4. 결전 장소 뽑기 ("결전 장소는?" 돌림판, 경북대 맵 셋 가운데 하나) → WARNING 등장 컷과 키 안내
 5. 2페이즈 3D 싸움 → 초파리 체력을 0으로 만들면 승 (참가자 1, 2, 3명일 때 20, 60, 90), 모두 쓰러지거나 3분이 지나면 패
+6. 막타 → 초파리의 체력을 0으로 만든 마지막 일격의 주인이 보스전 점수 +30 (`boss/boss.h`의 `BOSS_LAST_BONUS`), 지면 아무도 받지 않음<br>체력 10% 이하 → 체력 막대가 금빛으로 숨 쉬고 "막타 찬스!", 격파 결과에 "막타 +30 · 이름"
 
 **추격을 돕는 것**
 
@@ -1312,12 +1357,12 @@ $ make syscalls
 
 | 도구 | 하는 일 | 자세한 곳 |
 |---|---|---|
-| 규칙 카드와 카운트다운 (픽셀 그림) | 미니게임 앞 → 진행 화면과 같은 하늘 무대에 띄움<br>띄우는 것: 그 게임의 미리보기(실제 장면 2~4장과 누를 키)와 시프봇의 규칙 설명<br>카운트다운 → 카드에서 진행 화면으로 이어짐 | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
+| 규칙 카드와 카운트다운 (픽셀 그림) | 미니게임 앞 → 진행 화면과 같은 하늘 무대에 띄움<br>처음 1.2초 → "다음 게임은?"과 함께 여섯 미니게임의 미리보기가 돌림판처럼 돌다 느려져 이번 판의 게임에 멈춤 (모든 참가자가 같은 때 같은 그림, 보스전 추격 카드에는 없음)<br>멈추면 게임 이름이 내려오고 시프봇이 규칙을 말하기 시작<br>띄우는 것: 그 게임의 미리보기(실제 장면 2~4장과 누를 키)와 시프봇의 규칙 설명<br>모두 <kbd>SPACE</kbd>를 눌러도 카드는 1.5초까지 (`include/card_time.h`의 `CARD_HOLD_MS`)<br>카운트다운 → 카드에서 진행 화면으로 이어짐 | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
 | 보스전 등장 컷 (픽셀 그림) | 보스전 앞 2초 → 글자로 그린 거대 초파리<br>실제 뉴런 자리로 그린 뇌가 시엽부터 켜지는 장면 | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
-| 판의 끝과 판정 화면 (픽셀 그림) | 판이 끝남 → 화면을 멈추고 "TIME UP!"(또는 "FINISH!")<br>원 넘김 뒤 점수 세기, 승자 공개, 이유 한 줄<br>서버의 판정 단계 3초는 그대로 | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면) |
-| 진행 화면 연출 (픽셀 그림) | 득점, 콤보 마디, 역전, 마지막 10초 → 점수 옆 "+N"과 위 띠의 큰 글자<br>칸 안 → 맞은 대상의 흰 실루엣·멈춤·판정 도장·알갱이<br>도장은 스테이지가 칸에 쓴 글을 피해 찍히고 의성어는 다른 줄에 뜸 | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면) |
-| 보스전 연출 (픽셀 그림) | 돌진 전 → 초파리 머리 위 "!"와 바닥에 달려갈 길의 띠<br>발이 띠 안에 있음 → 맞음<br>날갯짓 앞 → 바닥의 고리<br>판을 끝내는 일격과 전멸 → 짧은 정지<br>보스전에 들어갈 때 → 가운데로 줄어드는 넘김 | [보스전 조작](docs/guide.md#보스전-조작) |
-| 숨은 보너스 공개 | 랭킹 앞 → 상마다 이름과 기준, 뜸을 들인 뒤 받은 사람과 "+20"<br>글자 칸 화면에서도 같은 그림<br>픽셀 그림의 "+20" → 상 하나(1.6초) 안에서 조명이 이름 위를 한 방향으로 훑다가 받는 사람에서 멈추고 터짐 | [점수 규칙](docs/guide.md#점수-규칙) |
+| 판의 끝과 판정 화면 (픽셀 그림) | 판이 끝남 → 화면을 멈추고 "TIME UP!"(또는 "FINISH!")<br>원 넘김 뒤 점수 세기, 승자 공개, 이유 한 줄<br>초파리와 3점 이하로 붙은 판 → 사진 판정(함께 오르다 갈라지는 단상과 초파리 선, 공개 앞 돋보기, [E-4](#e-4-콤보-피버-보너스))<br>서버의 판정 단계 3초는 그대로 | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면) |
+| 진행 화면 연출 (픽셀 그림) | 득점, 콤보 마디, 역전, 마지막 10초 → 점수 옆 "+N"과 위 띠의 큰 글자<br>칸 안 → 맞은 대상의 흰 실루엣·멈춤·판정 도장·알갱이<br>도장은 스테이지가 칸에 쓴 글을 피해 찍히고 의성어는 다른 줄에 뜸<br>골든 타임 → 1초 전 금빛 "?", "골든 타임!"과 금빛 테두리와 "x2" · 마지막 5초 → 초파리 점수 "???" · 연장전 → 어두운 바탕과 두근 소리, 두 점수를 크게 ([E-5](#e-5-마지막-10초와-연장전)) | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면) |
+| 보스전 연출 (픽셀 그림) | 돌진 전 → 초파리 머리 위 "!"와 바닥에 달려갈 길의 띠<br>발이 띠 안에 있음 → 맞음<br>날갯짓 앞 → 바닥의 고리<br>판을 끝내는 일격과 전멸 → 짧은 정지<br>보스전에 들어갈 때 → 가운데로 줄어드는 넘김<br>맞힘 → 머리 위로 깎인 체력("-10"), 누가 때렸든 2초 안에 이어지면 "연타 x2, x3…"와 한 음씩 높아지는 맞힘 소리<br>망설임 게이지 → 초파리 머리 위 막대가 뇌의 달아남 반응과 뛰는 기준선을 그대로 보임, 기준에 가까우면 떨리고 땀방울, 넘으면 "도망!"<br>체력 40% 밑 → 잠깐 굳은 뒤 겹눈이 짙은 빨강, "초파리가 화났다!"<br>돌진을 <kbd>R</kbd>로 막음 → 초파리가 잠깐 굳고 머리 둘레를 별이 돌며 모두의 화면에 "지금 때려!"<br>체력 10% 이하 → 체력 막대가 금빛으로 숨 쉬고 "막타 찬스!" | [보스전 조작](docs/guide.md#보스전-조작) |
+| 숨은 보너스 공개 | 랭킹 앞 → 상마다 이름과 기준, 뜸을 들인 뒤 받은 사람과 "+20"<br>글자 칸 화면에서도 같은 그림<br>상 하나(2.2초) 안에서 조명이 후보 이름들 위를 오가며 느려지다 받는 사람 옆에서 멈칫한 뒤 받는 사람에 닿고 "+20"이 터짐, 닿을 때마다 톡이 한 음씩 높아짐 | [점수 규칙](docs/guide.md#점수-규칙) |
 | 가장 큰 순간 (픽셀 그림) | 이긴 판정 → 금빛 바탕과 "이겼어요!" ([E-4](#e-4-콤보-피버-보너스))<br>1등 발표 → 숨은 보너스 공개 뒤 2.6초(뜸 0.5초), 조명 둘이 1등 자리로 모이고 1등이 단상에 내려앉음, 왕관, 큰 이름, 트로피<br>1등 발표 뒤 → 랭킹 표가 3초 넘게 남음 (서버의 랭킹 단계 길이는 그대로)<br>보스 격파 → 결정타 정지 0.4초 뒤 흰 화면 한 장, 큰 "격파!"와 금빛 쏟아짐, 0.9초 뒤 결과 띠<br>코드 `ui/fx_big.c`, 검사 `tests/test_fx_big.c` | [미니게임 진행 화면과 판정 화면](docs/guide.md#미니게임-진행-화면과-판정-화면)의 "가장 큰 순간" |
 | 뇌 그림 자료 | 저장소에 넣은 작은 자료(`ui/assets/brain_front.bin`, 입체 뇌는 `ui/assets/brain_points.bin`) → 모든 클라이언트가 실제 뇌 모양을 그림<br>통신 규격은 바꾸지 않음<br>없거나 틀림 → 식으로 그린 뇌로 대신<br>파일 형식 → `ui/brain_art.c`의 주석 | [규칙 카드와 보스전 등장 컷](docs/guide.md#규칙-카드와-보스전-등장-컷) |
 | 결전 장소 뽑기 | 3D 싸움의 등장 컷 앞 2.5초 → "결전 장소는?" 돌림판, 세 맵 카드가 돌다 서버가 정한 맵에 멈춤<br>맵: IT대학 강의실, 일청담 광장, 밤의 실습실 (교표와 KNU 글자) | [보스전 조작](docs/guide.md#보스전-조작) |
@@ -1561,13 +1606,13 @@ cd 2026_sysprog && git pull && make release
 
 **폴더 하나에 한 가지 일을 맡겼습니다.**
 
-- **`core/`** 서버, 클라이언트, 스테이지를 띄우는 코드, 랭킹, 뇌 프로세스 감시
+- **`core/`** 서버, 클라이언트, 스테이지를 띄우는 코드, 랭킹, 뇌 프로세스 감시, 서버와 화면이 같이 쓰는 점수 규칙(`combo.h`, `late.h`, `awards.h`, `chance.h`)
 - **`brain/`** 뇌 시뮬레이터와 뇌 프로세스, 공유 메모리
 - **`boss/`** 보스전의 계산(규칙, 초파리의 몸)과 3D 그리기
 - **`ui/`** 터미널, 입력, 글자와 그림, 화면 내보내기, 소리(효과음, 배경 음악, 목소리)
 - **`ui/assets/`** 글꼴, 그림, 뇌 그림 자료(`brain_front.bin`), 입체 뇌의 점 자료(`brain_points.bin`), 규칙 카드의 미리보기 자료(`preview/`), 배경 음악(`bgm/`), 목소리 조각(`voice/`)
 - **`stages/`** 미니게임 (폴더 하나가 게임 하나)
-- **`include/`** 미니게임이 쓰는 헤더 네 개와 통신 규격
+- **`include/`** 미니게임이 쓰는 헤더 네 개, 통신 규격, 서버와 클라이언트가 같이 쓰는 규칙 카드의 때(`card_time.h`)
 - **`tools/`** 자료 준비, 검사, 측정 도구 ([G-2](#g-2-tools에-있는-것))
 - **`screens/`** 로비, 결과, 랭킹, 관전 화면을 따로 만들 때 넣는 자리 (비어 있으면 코어의 기본 화면을 씀)
 - **`tests/`** 자동 검사
@@ -1636,12 +1681,13 @@ cd 2026_sysprog && git pull && make release
 
 **Super Syp Party** is the ELEC462 System Programming team project of Team 5: a multiplayer party game that runs entirely in the terminal. Up to three players join one server and play four 20-second mini-games against a fruit fly driven by a whole-brain simulation (FlyWire v783 wiring data, 138,639 neurons, a leaky integrate-and-fire simulator we wrote ourselves). The survivors then face the boss in two phases: phase 1 is a 30-second chase in which a giant fly runs after the players from behind (players who get bitten lose one heart but keep playing), then a slot picks one of three campus maps and phase 2 is a 3-minute 3D fight against the fly.
 
-- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 60,000 lines without comments and blank lines (about 17,500 of them tests). It uses 64 distinct system calls, counted from the built object files by `make syscalls`. `make test` runs 43 unit test programs and 9 scenarios; `make test-fail` runs 12 failure cases.
+- Written in C (gnu11) with Linux system calls and pthreads only, no external libraries. About 60,000 lines without comments and blank lines (about 17,500 of them tests). It uses 64 distinct system calls, counted from the built object files by `make syscalls`. `make test` runs 44 unit test programs and 9 scenarios; `make test-fail` runs 12 failure cases.
 - Key features and the system programming behind them:
   - Multi-client lobby over TCP with spectators and reconnection (`socket`, `accept4`, `poll`, `eventfd`, threads, mutexes, condition variables); spectator views rotate every 3 seconds, and TAB switches at once
   - Each mini-game and the boss chase run as their own process, so a crashed game only voids that round (`fork`, `execv`, `pipe`, `waitpid`, `SIGCHLD`, a signal thread with `sigwaitinfo`, `setitimer`)
   - The fly brain runs as a separate process and talks through shared memory (`shm_open`, `mmap`, semaphores, seqlock); a watchdog thread restarts it when it hangs or dies, and a runaway tick is cut short and the brain reset
   - Crash-safe ranking file (`flock`, `fsync`, `rename`), UDP server discovery, a FIFO control channel, daemon mode
+  - Uncertainty until the reveal: a random 3-second golden time (double points) in every mini-game round, the fly's score hidden for the last 5 seconds and revealed only on the verdict screen (with a photo finish when it is within 3 points), a +30 comeback chance for the last-placed player in the final round, and +30 for the player who lands the last blow in the 3D fight
   - Sound: a client thread mixes sound effects, music and an English announcer voice and streams them to PulseAudio over a UNIX domain socket using its native protocol (WSLg on Windows); a single player can pause and resume with ESC (mini-games, chase, 3D fight)
   - AirPods Pro head tracking over a raw Bluetooth L2CAP socket; on WSL the game takes over the Windows Bluetooth adapter only after the player confirms with ENTER (Bluetooth headset audio stops meanwhile and is given back on exit)
 - Our addition to the published brain model: optional spontaneous left/right turning (small mean-reverting noise on the five strongest excitatory inputs to the DNa02 steering neurons on each side), turned on only for the boat game and the 3D fight (`brain_wander = 1.0`); 0 is the paper's model as is.
