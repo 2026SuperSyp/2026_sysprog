@@ -120,6 +120,104 @@ float card_exit_dy(int i, double t)
     return (float)(0.5 * 2000.0 * f * f);
 }
 
+/* ---- 다음 미니게임 돌림판(규칙 카드의 처음 CARD_REEL_END초) ----
+ * 보스전의 맵 뽑기(boss/boss_view.c의 boss_view_slot)와 같은 꼴: 자리는 시간만의 순수 함수(카드 단위. 정수이면 그 카드가 창
+ * 가운데에 섰다)이고, 가운데에 가장 가까운 카드는 floor(pos + 0.5), 카드가 위에서 아래로 흐른다. 다른 것은 느려지는 모양이다.
+ * 맵 뽑기의 세제곱 감속은 끝에서 셋째 카드가 2.6틱만 보여 "느려졌는데 휙 지나가는" 카드가 생긴다. 그래서 빠른 몫(9틱 동안
+ * 한 틱에 1.67칸에서 1칸으로 고르게 느려지며 12칸) 뒤에 마지막 세 칸을 4, 5, 6틱에 걸쳐 한 칸씩 톱니처럼 넘긴다(빨리 넘어가
+ * 천천히 자리에 앉는다). 마지막 칸은 조금 지나쳤다가 돌아와 앉는다. 느려진 뒤의 카드는 모두 4틱 넘게 가운데에 선다 */
+static const char *const REEL_GAMES[] = { "돌 피하기", "파리채 피하기", "거미줄 탈출", "음식 골라 먹기", "플래핑 플라이", "보트 탈출" };
+#define REEL_N_GAMES   ((int)(sizeof REEL_GAMES / sizeof REEL_GAMES[0]))
+#define REEL_FAST      12            /* 빠른 몫에 넘어가는 칸 */
+#define REEL_FAST_TK   9.0           /* 빠른 몫의 틱 수 */
+static const double REEL_NOTCH_TK[3] = { 4.0, 5.0, 6.0 };
+
+double card_reel_pos(double t)
+{
+    double k = t * 20.0;                                 /* 틱 */
+    if (k <= 0.0) return 0.0;
+    if (k < REEL_FAST_TK) {
+        double v0 = 2.0 * REEL_FAST / REEL_FAST_TK - 1.0;    /* 처음 빠르기(칸/틱). 끝은 1 */
+        return v0 * k - (v0 - 1.0) * k * k / (2.0 * REEL_FAST_TK);
+    }
+    k -= REEL_FAST_TK;
+    double pos = REEL_FAST;
+    for (int i = 0; i < 3; i++, pos += 1.0) {
+        if (k < REEL_NOTCH_TK[i]) {
+            double u = k / REEL_NOTCH_TK[i], w = u - 1.0;
+            return pos + (i < 2 ? 1.0 + w * w * w : 1.0 + 2.2 * w * w * w + 1.2 * w * w);   /* 마지막은 5%쯤 지나쳤다 앉는다 */
+        }
+        k -= REEL_NOTCH_TK[i];
+    }
+    return CARD_REEL_STEPS;
+}
+
+int card_reel_step(double t) { return (int)floor(card_reel_pos(t) + 0.5); }
+
+/* 돌림판에 오르는 게임(미리보기 자료가 있는 것만, 차례는 위 표. 모든 클라이언트가 같다). 이번 게임의 자리를 *target에 */
+static int reel_list(const char *title, const pv_t *out[REEL_N_GAMES], int *target)
+{
+    int n = 0;
+    *target = -1;
+    for (int i = 0; i < REEL_N_GAMES; i++) {
+        const pv_t *p = pv_find(REEL_GAMES[i]);
+        if (!p) continue;
+        if (title && !strcmp(title, REEL_GAMES[i])) *target = n;
+        out[n++] = p;
+    }
+    return n;
+}
+
+int card_reel_game(int step, int n, int target)
+{
+    if (n <= 0) return -1;
+    int g = (target - CARD_REEL_STEPS + step) % n;
+    return g < 0 ? g + n : g;
+}
+
+int art_card_reel(const char *title, int phase2)
+{
+    const pv_t *l[REEL_N_GAMES];
+    int target;
+    return !phase2 && reel_list(title, l, &target) >= 2 && target >= 0;
+}
+
+/* 내 칸(x, PY부터 PANE_W x PANE_H) 안에 돌림판: 카드(미리보기의 첫 장면) 사이에 3칸 검은 띠, 카드마다 아래에 게임 이름.
+ * 창의 위아래 끝은 원통처럼 어둡게 */
+#define REEL_GAP 3
+static void reel_pane(px_t *p, const art_card_t *c, int x, double t)
+{
+    const pv_t *l[REEL_N_GAMES];
+    int target, n = reel_list(c->title, l, &target);
+    if (n < 2 || target < 0) return;
+    static canvas_t *cv;
+    if (!cv) cv = canvas_new(PANE_W, PANE_H);
+    if (!cv) return;
+    const int step = PANE_H + REEL_GAP;
+    double pos = card_reel_pos(t);
+    int shift = (int)lround(pos * step);                 /* 카드 i의 윗줄은 창에서 shift - i*step */
+    for (int y = 0; y < PANE_H; y++) {
+        int a = shift - y, i = a >= 0 ? (a + step - 1) / step : -((-a) / step);   /* ceil(a / step) */
+        int r = i * step - a, g = card_reel_game(i, n, target);
+        color_t *row = cv->px + y * PANE_W;
+        if (r < 0 || r >= PANE_H || g < 0) { memset(row, C_BLACK, PANE_W); continue; }
+        const uint8_t *src = l[g]->scene[0].px + r * PANE_W;
+        for (int k = 0; k < PANE_W; k++) row[k] = (color_t)src[k];
+    }
+    px_canvas(p, x, PY, cv, 0);
+    for (int i = (int)floor(pos) - 1; i <= (int)floor(pos) + 1; i++) {   /* 이름: 카드의 아래쪽, 창 안에 다 들어올 때만 */
+        int g = card_reel_game(i, n, target), ly = PY + (shift - i * step) + PANE_H - 14;
+        if (g < 0 || ly < PY + 1 || ly + 11 > PY + PANE_H) continue;
+        tx_ink_t nk = { PAPER, INK, 1, 1, 1 };
+        tx_c(p, (float)(x + PANE_W / 2), (float)ly, 8.0f, l[g]->title, &nk);
+    }
+    for (int r = 0; r < 8; r++) {                        /* 원통의 위아래 */
+        float a = 0.55f * (1.0f - (float)r / 8.0f);
+        px_blend(p, x, PY + r, PANE_W, 1, INK, a);
+        px_blend(p, x, PY + PANE_H - 1 - r, PANE_W, 1, INK, a);
+    }
+}
+
 /* ---- 바탕: 진행 화면의 하늘과 큰 원(ui/play_hd.c의 background와 같은 자리). 그림 크기가 바뀔 때만 그린다 ---- */
 static void background(image_t *im)
 {
@@ -314,7 +412,7 @@ static void mini_keys(px_t *p, const card_key_t *lay, int n, int x, int y, const
 }
 
 /* ---- 내 칸: 미리보기(장면 + 키 묶음) 또는 할 일 한마디와 큰 자판 ---- */
-static void pane(px_t *p, const art_card_t *c, const pv_t *pv, double t, int dx, int still, int dim)
+static void pane(px_t *p, const art_card_t *c, const pv_t *pv, double t, int dx, int still, int dim, double spin)
 {
     int me = -1;
     for (int s = 0; s < 3; s++) if (c->seat[s].me && c->seat[s].state != ART_SEAT_EMPTY) me = s;
@@ -323,6 +421,7 @@ static void pane(px_t *p, const art_card_t *c, const pv_t *pv, double t, int dx,
     card_key_t lay[CARD_KEYS_MAX];
     int nk = card_key_layout(c->controls, c->verb, lay);
     px_frame(p, x, PY, PANE_W, PANE_H, T, col, INK, PAPER);
+    if (spin >= 0.0) { reel_pane(p, c, x, spin); return; }   /* 돌림판이 도는 중: 키 묶음은 멈춘 뒤에 */
     if (pv) {
         static canvas_t *cv;
         if (!cv) cv = canvas_new(PANE_W, PANE_H);
@@ -588,26 +687,36 @@ static void draw_card(image_t *im, const art_card_t *c, const card_opt_t *o)
     else background(im);
     px_t P = px_begin(im), *p = &P;
     const pv_t *pv = pv_find(c->title);
-    double t = o->t;
-    pane(p, c, pv, t, o->pane_dx, o->still, o->dim);
+    /* 돌림판(미니게임 카드의 처음 CARD_REEL_END초): 그동안 내 칸에서 게임들이 돌고, 이름 자리에 "다음 게임은?". 멈추면 이름이
+     * 위에서 내려오고 미리보기가 첫 장면부터 돈다. 말풍선은 CARD_REEL_SHIFT초 늦게 말한다 */
+    int reel = pv && !o->still && art_card_reel(c->title, c->phase2);
+    double t = o->t, tp = reel ? t - CARD_REEL_END : t, spin = reel && t < CARD_REEL_END ? t : -1.0;
+    pane(p, c, pv, tp, o->pane_dx, o->still, o->dim, spin);
     tx_ink_t lk = { PAPER, INK, 1, 1, 1 };
-    float lw = tx(p, (float)(MX + o->pane_dx), 9.0f, TS, pv ? "미리보기" : "내 칸", &lk);
+    float lw = tx(p, (float)(MX + o->pane_dx), 9.0f, TS, spin >= 0.0 ? "다음 게임" : pv ? "미리보기" : "내 칸", &lk);
     if (pv) for (int r = 0; r < 7; r++) px_rect(p, MX + o->pane_dx + (int)lw + 3, 10 + r, r < 4 ? r + 1 : 7 - r, 1, ACC);   /* 재생 표시 */
     else for (int r = 0; r < 4; r++) px_rect(p, MX + o->pane_dx + (int)lw + 3 + r, 11 + r, 7 - 2 * r, 1, ACC);           /* 아래를 가리킴 */
+    if (reel) t -= CARD_REEL_SHIFT;                     /* 아래(말풍선, 시프봇의 말)는 늦춘 때로 */
 
     /* 오른쪽 위: 게임 이름, 몇째 판과 할 일 */
     int dx = o->right_dx, dxo = dx + o->right_out, x0 = RX + 4;
     pf_ink_t tk = { PAPER, ACC, INK, INK, 1, 2 };
     const char *title = c->title ? c->title : "";
-    int tw = px_text_x2(NULL, 0, 0, title, &tk);
-    if (tw <= PX_GW - 6 - x0) px_text_x2(p, x0 + dxo + tw / 2, 5, title, &tk);
-    else px_text(p, x0 + dxo, 10, title, &tk);
+    if (spin >= 0.0) {
+        tx_ink_t qk = { PAPER, INK, 1, 1, 1 };
+        tx(p, (float)(x0 + dxo), 8.0f, 13.0f, "다음 게임은?", &qk);
+    } else {
+        int ty = reel ? -(int)lround((1.0 - ease_out((o->t - CARD_REEL_END) / 0.2)) * 26.0) : 0;   /* 멈추면 위에서 내려온다 */
+        int tw = px_text_x2(NULL, 0, 0, title, &tk);
+        if (tw <= PX_GW - 6 - x0) px_text_x2(p, x0 + dxo + tw / 2, 5 + ty, title, &tk);
+        else px_text(p, x0 + dxo, 10 + ty, title, &tk);
+    }
     char rbuf[48];
     if (c->phase2) snprintf(rbuf, sizeof rbuf, "보스전 1페이즈");
     else snprintf(rbuf, sizeof rbuf, "%d/%d판", c->round, c->n_rounds);
     tx_ink_t rk = { lighten(SKY, 0.85f), INK, 1, 1, 1 };
     float rw = tx(p, (float)(x0 + dxo), 31.0f, TS, rbuf, &rk);
-    if (pv && c->verb) {                                 /* 미리보기가 없으면 할 일은 내 칸에 크게 있다 */
+    if (pv && c->verb && spin < 0.0) {                   /* 미리보기가 없으면 할 일은 내 칸에 크게 있다 */
         pf_ink_t vk = { ACC, ACC2, INK, INK, 1, 1 };
         px_text(p, x0 + dxo + (int)ceilf(rw) + 6, 30, c->verb, &vk);
     }
@@ -640,8 +749,8 @@ static void draw_card(image_t *im, const art_card_t *c, const card_opt_t *o)
         if (o->say) face = 1;
         px_sprite(p, "sipbot_face", face, CARD_HOST_X + dx, CARD_HOST_Y, INK, INK, NULL, NULL);
     }
-    if (o->people) lineup(p, c, t, dx, o->exit_t);
-    if (o->guide) ready_line(p, c, t, o->pane_dx);
+    if (o->people) lineup(p, c, o->t, dx, o->exit_t);
+    if (o->guide) ready_line(p, c, o->t, o->pane_dx);
 }
 
 int art_card(image_t *im, const art_card_t *c, double t)

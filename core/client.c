@@ -1563,6 +1563,26 @@ static void result_fill(round_result_t *rr, double t)
 /* 효과음의 때(ui/snd_cue.h): 단계의 시작(시간 끝, 시작), 카운트다운, 준비 완료, 판정의 보너스 줄과 승자 공개.
  * 글자 칸 화면과 픽셀 그림이 같은 시간 함수를 쓰므로 어느 쪽으로 그리든 같은 때에 난다. 그리는 장마다 부른다.
  * S.mu를 잡은 채로 부른다 */
+static int card_reel_live(void);
+
+/* 다음 미니게임 돌림판의 소리(ui/hd.h의 card_reel_step): 가운데의 카드가 바뀔 때마다 똑(빠를 때는 장마다 한 번, 느려지면
+ * 똑... 똑), 멈추면 규칙 카드가 뜰 때의 소리. 도중에 봤으면(1초 넘어) 똑은 내지 않는다 */
+static void card_reel_sound(int64_t at, double tc)
+{
+    static int64_t for_at = -1;
+    static int last = -1, done;
+    if (at != for_at) { for_at = at; last = -1; done = tc >= 1.0; }   /* 도중에 봤으면 내지 않는다 */
+    if (tc < 0.0 || done) return;
+    if (tc >= CARD_REEL_END) {
+        snd_play(SND_CARD_IN, 0.0f, 0.8f);
+        done = 1;
+        return;
+    }
+    int step = card_reel_step(tc);
+    if (step != last) snd_play(SND_MENU, 0.0f, step >= CARD_REEL_STEPS - 3 ? 0.75f : 0.45f);   /* 느려진 마지막 세 칸은 또렷이 */
+    last = step;
+}
+
 static void sound_cues(void)
 {
     if (!snd_on() || !S.have_phase || S.rejoining || paused_now()) return;     /* 일시 정지 중에는 효과음을 내지 않는다 */
@@ -1574,7 +1594,11 @@ static void sound_cues(void)
     snd_cue_fly_pan(atomic_load(&hd_play_art) ? 0.16f : -0.6f);   /* 초파리 칸의 자리(ui/play_hd.c, ui/compose.c) */
     snd_cue_seats(ph);                                           /* 로비: 들어옴, 다른 사람의 준비 */
     if (gate_on()) snd_cue_gate(S.phase_at, S.gate == 2 || (me >= 0 && ph->pane_of[me] < 0));
-    if (ph->phase == PH_CARD && !gate_on()) snd_cue_card(S.phase_at, (double)(now_ms() - S.phase_at - gate_shift()) / 1000.0);
+    if (ph->phase == PH_CARD && !gate_on()) {
+        double tc = (double)(now_ms() - S.phase_at - gate_shift()) / 1000.0;
+        if (card_reel_live()) card_reel_sound(S.phase_at, tc);   /* 돌림판: 카드 소리는 멈출 때 */
+        else snd_cue_card(S.phase_at, tc);
+    }
     if (ph->phase == PH_READY && S.overtime) snd_cue_overtime(S.phase_at);
     if (ph->phase == PH_BOSS && !gate_on() && S.have_boss && S.boss.outcome == BOSS_GOING && S.boss.tick == 0 && !S.boss_help) {
         int64_t age = now_ms() - S.phase_at - gate_shift();     /* 등장 컷(boss/boss_intro_hd.c)의 시간 */
@@ -2085,6 +2109,13 @@ static int draw_card_hd(void)
 /* 진행 화면과 판정 화면의 픽셀 그림은 격자 한 칸이 그림의 3픽셀은 되어야 작은 글자가 읽힌다(ui/arcade.h. 한글 한 칸이
  * 21픽셀). 그보다 작은 창(가로 960 미만)에서는 캔버스 화면을 키운다 */
 #define ART_MIN_W (SCREEN_W * 4)
+
+/* 지금 규칙 카드에 돌림판이 돈다(픽셀 그림으로 카드를 그리고, 미니게임 카드다. ui/hd.h의 art_card_reel). S.mu를 잡은 채로 */
+static int card_reel_live(void)
+{
+    return gfx_sixel && hd_img && hd_img->w >= ART_MIN_W && S.have_phase && S.ph.phase == PH_CARD &&
+           art_card_reel(S.ph.title, (S.ph.flags & PHASE_F_CHASE) != 0);
+}
 
 /* 카운트다운(READY)을 큰 그림에 바로 그린다: 규칙 카드에서 진행 화면으로 이어진다(ui/card_hd.c의 art_count). 이 라운드의
  * 화면은 아직 오지 않았으므로 칸은 비워 그리고, 이번 판의 길이도 아직 모르므로 남은 시간은 "--"로 둔다(첫 화면이 오면 숫자).

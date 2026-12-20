@@ -130,6 +130,19 @@ void art_card_drop(image_t *im, const image_t *from, double t);
 /* 규칙 카드와 카운트다운의 때(계산만 한다. tests/test_card.c가 본다) */
 #define CARD_TALK_AT  0.5            /* 말풍선이 말하기 시작하는 때(오른쪽이 들어온 뒤) */
 #define CARD_TALK_CPS 22.0           /* 한 초에 말하는 글자 수 */
+/* 다음 미니게임 돌림판: 미니게임의 규칙 카드(보스전 1페이즈가 아닌 것)를 픽셀 그림으로 그릴 때 처음 CARD_REEL_END초 동안
+ * 내 칸에서 여섯 미니게임의 미리보기 첫 장면이 세로로 돌다가 느려져 이번 게임(서버가 정했다)에 멈춘다. 그동안 이름 자리에는
+ * "다음 게임은?", 멈추면 이름이 위에서 내려오고 말풍선은 CARD_REEL_SHIFT초 늦게(멈추고 0.2초 뒤) 말하기 시작한다.
+ * 시간만의 함수라 모든 클라이언트가 같게 본다. 준비(스페이스)는 돌림판과 상관없이 받는다(서버는 모두 눌러도
+ * include/card_time.h의 CARD_HOLD_MS까지는 카드를 둔다) */
+#include "card_time.h"
+#define CARD_REEL_END   (CARD_REEL_MS / 1000.0)
+#define CARD_REEL_SHIFT (CARD_REEL_END + 0.2 - CARD_TALK_AT)
+#define CARD_REEL_STEPS 15                                /* 처음 카드에서 멈추는 카드까지 넘어가는 칸 수 */
+double card_reel_pos(double t);      /* t초에 돌림판의 자리(카드 단위, 0에서 CARD_REEL_STEPS까지. 마지막에 조금 지나쳤다 앉는다) */
+int    card_reel_step(double t);     /* 창 가운데에 가장 가까운 카드(0~CARD_REEL_STEPS). 바뀔 때마다 똑, 멈추면 카드 소리 */
+int    card_reel_game(int step, int n, int target);       /* n개의 게임이 오른 돌림판에서 그 칸의 게임(멈추는 칸이 target) */
+int    art_card_reel(const char *title, int phase2);      /* 이 카드에 돌림판을 띄우는가(미리보기가 둘 이상이고 이번 게임도 있다) */
 int card_rule_chars(const char *rule);              /* 말풍선에 나오는 글자 수("+ ", "[", "]"와 줄바꿈은 세지 않는다) */
 int card_reveal(double t, int total);               /* t초에 말풍선에 나와 있는 글자 수(0~total) */
 float card_drop_at(double t);                       /* 넘김: 앞 화면이 떨어진 몫(0~1) */

@@ -49,9 +49,10 @@
 #include "core/msg.h"
 #include "core/selfdir.h"
 #include "core/toplist.h"
+#include "card_time.h"
 #include "protocol.h"
 #include "stage.h"
-#include "ui/fx_big.h"                 /* FXB_RANK_MS: 1등 발표 뒤에도 랭킹 표가 3초 넘게 남는 랭킹 단계 길이 */
+#include "ui/fx_big.h"               /* FXB_RANK_MS: 1등 발표 뒤에도 랭킹 표가 3초 넘게 남는 랭킹 단계 길이 */
 #include "ui/ui_internal.h"
 
 #include <errno.h>
@@ -1089,6 +1090,7 @@ static void stage_failed(const char *why)
 #define CARD_WAIT_MS  60000
 #define CARD_MIN_MS   800
 static int64_t card_at;                      /* 규칙 설명이 뜬 때(앞에 갈림길이 있으면 그것이 끝난 때) */
+static int card_hold;                        /* 모두 눌러도 CARD_HOLD_MS까지는 둔다(include/card_time.h: 돌림판이 멈추는 것을 본다) */
 
 static int card_done(int s)                  /* 이 자리는 넘어가도 된다고 했다(눌렀거나, 봇이거나, 이번 판에 안 뛴다) */
 {
@@ -1106,6 +1108,7 @@ static void start_card(int lead_ms)
     phase = PH_CARD;
     card_at = now_ms() + lead_ms;
     deadline = card_at + (humans > 0 && !opt.fast ? CARD_WAIT_MS : opt.card_ms);
+    card_hold = humans > 0 && !opt.fast && !chase_on;
     send_phase();
 }
 
@@ -1114,8 +1117,8 @@ static void card_check(void)
 {
     if (phase != PH_CARD) return;
     for (int s = 0; s < PROTO_SEATS; s++) if (!card_done(s)) return;
-    int64_t now = now_ms();
-    deadline = now > card_at ? now : card_at;
+    int64_t now = now_ms(), at = card_at + (card_hold ? CARD_HOLD_MS : 0);
+    deadline = now > at ? now : at;
 }
 
 /* 이번 라운드의 스테이지 이름. 연장전도 같은 스테이지를 띄운다 */
