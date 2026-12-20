@@ -173,7 +173,7 @@ static inline void over(acc_t *o, col_t c, float cov)
 static int arena;                                    /* 지금 그리는 맵 */
 static int bg_reset;                                 /* 1이면 적어 둔 배경을 버린다(맵이 바뀌었거나 미리보기를 그렸다) */
 
-static const col_t KNU_RED = { 218, 34, 41 }, KNU_GRAY = { 128, 126, 122 }, KNU_INK = { 77, 77, 79 };   /* 지정색, 로고타입 글씨(K80) */
+static const col_t KNU_RED = { 218, 34, 41 }, KNU_INK = { 77, 77, 79 };   /* 지정색, 로고타입 글씨(K80) */
 
 static inline col_t rgbc(float r, float g, float b) { return (col_t){ r, g, b }; }
 static inline float cover(float sd, float ppu) { return clamp01(0.5f - sd * ppu); }      /* sd: 가장자리까지(안이 음수) */
