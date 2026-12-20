@@ -170,6 +170,10 @@ int  compose_big_w(const char *s, int scale);
 int  compose_big_h(const char *s, int scale);
 /* 할 일 한 마디를 두 배로 키워 가로 가운데가 cx, 위가 y인 곳에 놓는다. 너비가 max_w를 넘으면 빈칸에서 두 줄로 나눈다.
  * 차지한 높이를 돌려준다. s가 없거나 비었으면 아무것도 그리지 않고 0 */
+/* 글자열 s를 너비 max_w(픽셀) 안에 들 때까지 뒤에서부터 글자 단위로 줄인다(한글이 반쪽으로 잘리지 않는다). 끝의 빈칸도 뺀다 */
+void compose_fit(char *s, int max_w);
+/* 진행 화면 위 띠 오른쪽의 남은 시간이 가장 넓을 때("R9  TIME 99")의 왼쪽 끝. 위 띠에 덧그리는 것은 이 앞에서 멈춘다 */
+int  compose_top_free_x(void);
 int  compose_shout(canvas_t *c, int cx, int y, int max_w, const char *s, color_t col);
 
 /* ---- 키보드 자판 그림 (keycap.c) ---- */
