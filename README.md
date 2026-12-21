@@ -196,7 +196,7 @@ ioctl
 <tr><td>완성도: 검사</td><td><b>메모리 검사(ASan, UBSan)</b>를 켠 빌드에서 기능 검사와 고장 상황 검사</td><td><code>make test</code> · <code>make test-fail</code> (<a href="#10-자동-검사">10. 자동 검사</a>)</td></tr>
 <tr><td>문서: README</td><td>빌드 · 실행 · 사용 방법 (이 문서)</td><td><a href="#9-빌드--실행--사용-명령-두-줄로-한-컴퓨터에서-바로">9. 빌드 · 실행 · 사용</a> · <a href="#f-사용-설명">F. 사용 설명</a></td></tr>
 <tr><td>문서: Makefile</td><td><code>make</code> 한 번에 전부 빌드, <b>경고 0</b></td><td><code>make</code> · 명령 목록은 <code>make help</code></td></tr>
-<tr><td>공개 코드 복사 없음</td><td><b>코드는 전부 직접 작성</b></td><td><a href="#c-5-인용한-연구와-쓴-방법">C-5. 인용한 연구와 쓴 방법</a></td></tr>
+<tr><td>공개 코드 복사 없음</td><td><b>공개된 코드를 복사하지 않음 · 외부 라이브러리 없음</b></td><td><a href="#c-5-인용한-연구와-쓴-방법">C-5. 인용한 연구와 쓴 방법</a></td></tr>
 </table>
 
 > [!NOTE]
@@ -1110,7 +1110,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 - 마우스 장치 → `/dev/input/eventN`에서 직접 읽음
 - 에어팟의 머리 움직임 → 블루투스 소켓으로 읽어 보스전의 시선으로 쓰고, 미니게임에서는 키로 바꿈
 
-**7. 한글 채팅.** 뇌와 보스전에 시간을 썼습니다. 한글은 이름과 화면의 글자(픽셀로 그리는 글꼴)에만 씁니다.
+**7. 한글 채팅.** 뇌와 보스전에 집중했습니다. 한글은 이름과 화면의 글자(픽셀로 그리는 글꼴)에만 씁니다.
 
 **8. 랭킹 쓰기.** 붙여 쓰기는 도중에 꺼져도 앞의 기록이 그대로 남고, 실패하면 원래 길이로 되돌리면 됩니다. 파일이 커져 줄일 때만 임시 파일과 `rename`을 씁니다.
 
@@ -1679,16 +1679,15 @@ cd 2026_sysprog && git pull && make release
 
 ### G-3. 더 자세한 문서
 
-README 밖의 문서 네 가지입니다.
+README 밖의 문서 세 가지입니다.
 
 - [`docs/guide.md`](docs/guide.md): 팀원 안내: 스테이지와 화면을 만드는 법, 명령, 바뀐 것, 방 만들기와 방 참가, 에어팟 연결
 - [`docs/network.md`](docs/network.md): 여러 대로 접속하는 법: 손으로 할 때, 그리고 방 만들기가 그 밑에서 하는 일
 - [`docs/brain-notes.md`](docs/brain-notes.md): 초파리 뇌 실험 기록, 보스전 초파리의 몸과 비행의 근거
-- [`docs/skeleton-design.md`](docs/skeleton-design.md): 설계서
 
 ### G-4. 출처와 라이선스
 
-게임에 넣은 곡, 목소리, 글꼴과 그림 가운데 남이 만든 것의 출처와 라이선스입니다. 코드는 모두 직접 작성했고, 논문과 뇌 자료의 출처는 [C-5](#c-5-인용한-연구와-쓴-방법)에 있습니다.
+게임에 넣은 곡, 목소리, 글꼴과 그림 가운데 남이 만든 것의 출처와 라이선스입니다. 공개된 코드는 복사하지 않았고, 논문과 뇌 자료의 출처는 [C-5](#c-5-인용한-연구와-쓴-방법)에 있습니다.
 
 **배경 음악** 모두 [OpenGameArt.org](https://opengameart.org)에서 받음 (곡마다 받은 파일과 되풀이 구간: `ui/assets/bgm/SOURCE.txt`)
 
