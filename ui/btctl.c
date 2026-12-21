@@ -3,10 +3,10 @@
  * 읽어 내는 줄(bluetoothctl 5.72, Ubuntu 24.04에서 실제로 찍힌 것)
  *   Waiting to connect to bluetoothd...                 블루투스 데몬이 꺼져 있다. 켜질 때까지 다른 말은 없다
  *   No default controller available                     어댑터가 없다
- *   Controller EC:4C:8C:32:26:24 (public)               어댑터가 있다. [NEW] Controller ..., [DEL] Controller ... 도 온다
+ *   Controller 12:34:56:78:9A:BC (public)               어댑터가 있다. [NEW] Controller ..., [DEL] Controller ... 도 온다
  *   	Powered: yes                                     show의 답. 바뀌면 [CHG] Controller 주소 Powered: yes
  *   Discovery started                                   찾기가 켜졌다
- *   Device 00:C5:85:65:E1:EF AirPods Pro                devices의 답(전부터 알던 기기)
+ *   Device 00:11:22:33:44:55 AirPods Pro                devices의 답(전부터 알던 기기)
  *   [NEW] Device 주소 이름                              새로 보인 기기. 처음 뜰 때는 알던 기기도 이렇게 줄줄이 나온다
  *   [CHG] Device 주소 RSSI: 0xffffffc4 (-60)            알던 기기가 지금 보인다
  *   [CHG] Device 주소 Name: 이름                        이름이 나중에 왔다

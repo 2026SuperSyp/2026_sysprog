@@ -27,18 +27,18 @@ static void test_adapter(void)
     T_EQ_INT(b.waiting, 0);
     feed(&b, "Waiting to connect to bluetoothd...\n");
     T_EQ_INT(b.waiting, 1);
-    feed(&b, "[NEW] Controller EC:4C:8C:32:26:24 HENRY [default]\n");
+    feed(&b, "[NEW] Controller 12:34:56:78:9A:BC HENRY [default]\n");
     T_EQ_INT(b.waiting, 0);
     btctl_init(&b);
 
     /* 어댑터가 생기면 스스로 알린다. 프롬프트와 색 코드가 앞에 붙는다 */
-    feed(&b, "\033[0;94m[bluetooth]\033[0m# [\033[0;92mNEW\033[0m] Controller EC:4C:8C:32:26:24 HENRY [default]\n");
+    feed(&b, "\033[0;94m[bluetooth]\033[0m# [\033[0;92mNEW\033[0m] Controller 12:34:56:78:9A:BC HENRY [default]\n");
     T_EQ_INT(b.adapter, 1);
-    feed(&b, "Controller EC:4C:8C:32:26:24 (public)\n\tName: HENRY\n\tPowered: no\n\tDiscoverable: no\n");
+    feed(&b, "Controller 12:34:56:78:9A:BC (public)\n\tName: HENRY\n\tPowered: no\n\tDiscoverable: no\n");
     T_EQ_INT(b.powered, 0);
-    feed(&b, "[\033[0;93mCHG\033[0m] Controller EC:4C:8C:32:26:24 Powered: yes\n");
+    feed(&b, "[\033[0;93mCHG\033[0m] Controller 12:34:56:78:9A:BC Powered: yes\n");
     T_EQ_INT(b.powered, 1);
-    feed(&b, "[\033[0;91mDEL\033[0m] Controller EC:4C:8C:32:26:24 HENRY [default]\n");
+    feed(&b, "[\033[0;91mDEL\033[0m] Controller 12:34:56:78:9A:BC HENRY [default]\n");
     T_EQ_INT(b.adapter, 0);
     T_EQ_INT(b.powered, -1);
 }
@@ -48,19 +48,19 @@ static void test_devices(void)
     btctl_t b;
     btctl_init(&b);
     /* 리눅스가 전부터 알던 기기: 목록에는 오르지만 지금 보이는 것은 아니다. 에어팟이 아닌 것은 버린다 */
-    feed(&b, "Device 00:C5:85:65:E1:EF AirPods Pro - Find My\nDevice D3:36:1F:39:EC:12 MX Anywhere 3S\n");
+    feed(&b, "Device 00:11:22:33:44:55 AirPods Pro - Find My\nDevice 66:77:88:99:AA:BB MX Anywhere 3S\n");
     T_EQ_INT(b.n_dev, 1);
-    T_CHECK(strcmp(b.dev[0].addr, "00:C5:85:65:E1:EF") == 0);
+    T_CHECK(strcmp(b.dev[0].addr, "00:11:22:33:44:55") == 0);
     T_CHECK(strcmp(b.dev[0].name, "AirPods Pro - Find My") == 0);
     T_EQ_INT(b.dev[0].seen, 0);
     T_CHECK(btctl_seen(&b) == NULL);
 
     /* 찾기를 켠 뒤에 세기가 잡히면 지금 보이는 것이다 */
-    feed(&b, "Discovery started\n[CHG] Controller EC:4C:8C:32:26:24 Discovering: yes\n");
-    feed(&b, "[CHG] Device 00:C5:85:65:E1:EF RSSI: 0xffffffc4 (-60)\n");
+    feed(&b, "Discovery started\n[CHG] Controller 12:34:56:78:9A:BC Discovering: yes\n");
+    feed(&b, "[CHG] Device 00:11:22:33:44:55 RSSI: 0xffffffc4 (-60)\n");
     T_EQ_INT(b.dev[0].seen, 1);
     T_CHECK(btctl_seen(&b) == &b.dev[0]);
-    feed(&b, "[CHG] Device 00:C5:85:65:E1:EF RSSI is nil\n");           /* 찾기가 끝나 세기가 지워진 것은 본 것이 아니다 */
+    feed(&b, "[CHG] Device 00:11:22:33:44:55 RSSI is nil\n");           /* 찾기가 끝나 세기가 지워진 것은 본 것이 아니다 */
     T_EQ_INT(b.n_dev, 1);
 
     /* 처음 보는 기기. 이름이 주소로만 왔다가 나중에 오기도 한다 */
@@ -84,7 +84,7 @@ static void test_devices(void)
     /* 찾기를 켜기 전에 처음 줄줄이 나오는 [NEW]는 전부터 알던 기기다 */
     btctl_t c;
     btctl_init(&c);
-    feed(&c, "[NEW] Device 00:C5:85:65:E1:EF AirPods Pro\n");
+    feed(&c, "[NEW] Device 00:11:22:33:44:55 AirPods Pro\n");
     T_EQ_INT(c.n_dev, 1);
     T_EQ_INT(c.dev[0].seen, 0);
 }
@@ -95,9 +95,9 @@ static void test_pair(void)
     btctl_init(&b);
     T_EQ_INT(b.pair, 0);
     /* 실제 순서: 속성이 바뀌는 줄들 뒤에 결과 한 줄. 프롬프트가 기기 이름으로 바뀌어 앞에 붙는다 */
-    feed(&b, "Attempting to pair with 00:C5:85:65:E1:EF\n[CHG] Device 00:C5:85:65:E1:EF Connected: yes\n");
+    feed(&b, "Attempting to pair with 00:11:22:33:44:55\n[CHG] Device 00:11:22:33:44:55 Connected: yes\n");
     T_EQ_INT(b.pair, 0);
-    feed(&b, "\033[0;94m[AirPods Pro - Find My]\033[0m# [CHG] Device 00:C5:85:65:E1:EF Paired: yes\nPairing successful\n");
+    feed(&b, "\033[0;94m[AirPods Pro - Find My]\033[0m# [CHG] Device 00:11:22:33:44:55 Paired: yes\nPairing successful\n");
     T_EQ_INT(b.pair, 1);
 
     btctl_init(&b);
@@ -110,7 +110,7 @@ static void test_pair(void)
     T_EQ_INT(b.pair, 1);
 
     btctl_init(&b);
-    feed(&b, "Device 00:C5:85:65:E1:EF not available\n");
+    feed(&b, "Device 00:11:22:33:44:55 not available\n");
     T_EQ_INT(b.pair, -1);
     T_EQ_INT(b.n_dev, 0);
 
@@ -129,8 +129,8 @@ static void test_pair(void)
 /* 줄이 어디에서 잘려 와도 한 번에 온 것과 같다 */
 static void test_split(void)
 {
-    static const char all[] = "\033[0;94m[bluetooth]\033[0m# Controller EC:4C:8C:32:26:24 (public)\n\tPowered: yes\n"
-                              "Discovery started\n[\033[0;92mNEW\033[0m] Device 00:C5:85:65:E1:EF AirPods Pro\r\n"
+    static const char all[] = "\033[0;94m[bluetooth]\033[0m# Controller 12:34:56:78:9A:BC (public)\n\tPowered: yes\n"
+                              "Discovery started\n[\033[0;92mNEW\033[0m] Device 00:11:22:33:44:55 AirPods Pro\r\n"
                               "Pairing successful\n";
     for (size_t cut = 1; cut < sizeof all - 1; cut++) {
         btctl_t b;

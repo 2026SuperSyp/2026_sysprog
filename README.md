@@ -136,7 +136,7 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 <p align="center"><img src="docs/img/fig_arch.png" width="900" alt="전체 구성: 클라이언트와 서버는 TCP와 UDP, 서버와 미니게임 프로세스는 fork와 파이프, 미니게임과 뇌 프로세스는 공유 메모리와 세마포어로 주고받는다"></p>
 
 - 미니게임이 죽거나 멈춤 → **서버는 살고 그 라운드만 무효** (2초 동안 답이 없으면 `kill`, `SIGCHLD`를 받아 `waitpid`로 거둠)
-- 뇌가 멈추거나 죽음 → **감시 스레드가 다시 실행**, 계속 실패하면 규칙으로 움직이는 가짜 뇌로 바꿔 판을 이어 감
+- 뇌가 멈추거나 죽음 → **감시 스레드가 다시 실행**, 계속 실패하면 규칙으로 움직이는 뇌(규칙 뇌)로 바꿔 판을 이어 감
 - 참가자의 접속이 끊김 → **10초 안에 다시 붙으면 점수, 기회, 자리를 그대로**
 - 서버가 꺼짐 → **랭킹 기록은 남음** (`flock` `fsync` `rename`), 띄운 스테이지도 같이 종료 (`prctl(PR_SET_PDEATHSIG)`)
 
@@ -223,7 +223,7 @@ make                      # 전부 빌드 (메모리 검사를 켠 build/dev)
 make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나 (build/dev)
 ```
 
-- 진짜 초파리 뇌: 처음 실행할 때 뇌 자료(약 126MB)를 진행 막대를 보이며 한 번 받고 시작 (`BRAIN=fast`를 붙이면 받지 않고 가짜 뇌로 실행)
+- 진짜 초파리 뇌: 처음 실행할 때 뇌 자료(약 126MB)를 진행 막대를 보이며 한 번 받고 시작 (`BRAIN=fast`를 붙이면 받지 않고 규칙 뇌로 실행)
 - 빌드 방식: `make`와 `make demo-local`은 메모리 검사(ASan, UBSan)를 켠 `build/dev`, 이 빌드는 `-O1`이고 뇌 계산(`brain/lif.c`)만 `-O2`로 컴파일되어 **진짜 뇌로 50ms 틱을 지킴**<br>`make release`, `make play`, `make demo-local MODE=release`는 검사 없이 최적화한 `build/release`
 - 윈도우: WSL 설치 → 우분투에서 `gcc`, `make`, `git` 설치와 코드 받기 → 같은 명령 ([F-1](#f-1-설치와-실행))
 - 여러 명 (다른 컴퓨터와): 각자 `make release` 뒤 `build/release/client` → 한 명이 <kbd>1</kbd> 방 만들기 → 나머지가 <kbd>2</kbd> 방 참가에 방 번호 입력 ([F-2](#f-2-여러-명이-같이-하기))
@@ -459,7 +459,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 **구조의 강점**
 
 - 프로세스로 떼어 낸 미니게임: 미니게임 하나 = 프로세스 하나<br>미니게임이 죽거나 멈춤 → **서버는 살고 그 라운드만 무효** ([A-5](#a-5-미니게임-라운드와-파이프))
-- 장애 복구: 뇌가 멈추거나 죽음 → 다시 실행<br>계속 실패 → 가짜 뇌로 바꿔 판을 이어 감
+- 장애 복구: 뇌가 멈추거나 죽음 → 다시 실행<br>계속 실패 → 규칙 뇌로 바꿔 판을 이어 감
 - 쓴 시스템 콜: [A-3의 구조의 강점](#a-3-기능별로-쓴-시스템-콜)
 
 <p align="center"><img src="docs/img/fig_fault.png" width="900" alt="고장에 강한 구조: 미니게임이 죽으면 그 라운드만 무효, 뇌가 멈추면 다시 띄움, 접속이 끊기면 10초 안에 돌아오면 그대로, 서버가 꺼져도 랭킹 기록은 남음"></p>
@@ -550,7 +550,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 - 초파리: 타원체, 둥근 막대, 얇은 판을 픽셀마다 광선으로 맞혀 그림 (`boss/boss_view_hd.c`)
 - 다른 참가자: 로비의 사람을 입체로 옮긴 모형, 윗옷은 참가자 색
 - 파리채: 오른쪽에서 조준점을 지나 왼쪽으로 크게 휘두름 (1인칭과 3인칭이 같은 시간표)
-- 왼쪽 위의 뇌: 미니게임과 같은 도는 입체 뇌와 반응 막대, 이름 곁에 "진짜 뇌" 또는 "가짜 뇌"
+- 왼쪽 위의 뇌: 미니게임과 같은 도는 입체 뇌와 반응 막대, 이름 곁에 지금 쓰는 뇌의 종류
 
 ### A-8. 에어팟
 
@@ -719,9 +719,9 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 <tr><td><b><code>tests/scn_e2e.c</code></b></td><td>서버와 봇 접속자 2명</td><td>화면 없이 로비부터 랭킹까지 (라운드 뒤 1페이즈 추격과 5초짜리 3D 싸움 포함, 서버 로그의 차례)</td></tr>
 <tr><td rowspan="2"><b><code>tests/scn_brain.c</code></b></td><td>뇌 프로세스를 <code>kill -9</code>로 죽이거나 <code>SIGSTOP</code>으로 멈춤</td><td>서버가 다시 띄우고 랭킹까지 진행</td></tr>
 <tr><td>서버가 끝난 뒤</td><td>뇌와 스테이지 프로세스, <code>/dev/shm</code>의 공유 메모리가 남지 않음</td></tr>
-<tr><td rowspan="4"><b><code>tests/scn_fallback.c</code></b></td><td>뇌 자료가 없음</td><td>가짜 뇌로 바꿔 판이 끝남</td></tr>
+<tr><td rowspan="4"><b><code>tests/scn_fallback.c</code></b></td><td>뇌 자료가 없음</td><td>규칙 뇌로 바꿔 판이 끝남</td></tr>
 <tr><td><code>--brain-strict</code></td><td>서버가 서지 않음</td></tr>
-<tr><td>진짜 뇌로 돌다가 뇌가 3번 실패</td><td>가짜 뇌로 바뀜</td></tr>
+<tr><td>진짜 뇌로 돌다가 뇌가 3번 실패</td><td>규칙 뇌로 바뀜</td></tr>
 <tr><td>뇌가 한 번 죽음</td><td>같은 모델로 다시 뜸</td></tr>
 <tr><td><b><code>tests/scn_boss.c</code></b></td><td>3D 싸움 도중 참가자가 나가거나 뇌가 죽거나 멈춤</td><td>판이 끝까지 진행</td></tr>
 <tr><td rowspan="4"><b><code>tests/scn_phase2.c</code></b></td><td>보통 보스전</td><td>추격 → 3D 싸움의 차례, 물린 사람은 체력 2, 안 물린 사람은 3으로 3D 싸움</td></tr>
@@ -1062,13 +1062,13 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
     - `SO_REUSEADDR`와 `TCP_NODELAY`, 터미널 raw 모드, 시그널 전담 스레드
     - 약속한 "게임을 `kill -9`로 죽여도 파티가 이어지는 것" → `make test-fail`의 1번이 확인
 - **계획에 없었는데 넣은 것**
-    - 초파리 뇌 프로세스와 감시, 재시작, 가짜 뇌 전환
+    - 초파리 뇌 프로세스와 감시, 재시작, 규칙 뇌 전환
     - 보스전(1페이즈 추격, 2페이즈 3D 싸움), 관전, 혼자일 때 일시 정지
     - 소리: 효과음, 배경 음악, 목소리 (PulseAudio에 UNIX 도메인 소켓으로 직접 붙는 소리 스레드)
     - 같은 망의 서버 찾기(UDP), 관리 창구(FIFO), 데몬
     - 타이머 틱, 병렬 자가 대전 훈련
     - 서버의 스레드 → 다섯 종류에서 여덟 종류로
-- 넣지 못한 것: 한글 채팅, 지연 보정 판정, USB 게임패드 (까닭: [D-3](#d-3-바꾼-이유))
+- 설계를 바꾸며 뺀 것: 한글 채팅, 지연 보정 판정, USB 게임패드 (까닭: [D-3](#d-3-바꾼-이유))
 
 ### D-2. 항목별 비교
 
@@ -1202,11 +1202,11 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 </table>
 
 - 그림과 움직이는 그림 두 개: 실제 서버, 진짜 뇌 프로세스, 클라이언트를 띄워 만듦<br>클라이언트가 터미널에 보낸 Sixel 그림을 그대로 받음
-- 녹화 중의 조작: 실제 서버와 진짜 초파리 뇌 프로세스로 한 판을 돌려 녹화<br>사람 자리(민수): 미리 정해 둔 키와 정해진 간격의 무작위 키 (<kbd>A</kbd> <kbd>D</kbd> <kbd>W</kbd> <kbd>SPACE</kbd>)<br>나머지 두 자리(지우, 하나): 게임에 들어 있는 봇 클라이언트<br>보스전: 격파까지 한 GIF에 담으려고 녹화용 서버에서만 초파리 체력을 낮춤 (저장소의 설정은 그대로)
+- 녹화: 실제 서버와 진짜 초파리 뇌 프로세스로 한 판을 돌려 녹화<br>보스전 GIF: 격파 장면까지 한 GIF에 담으려고 녹화용으로 짧게 조정한 판 (게임의 설정은 그대로)
 - 입장 화면, 로비, 랭킹의 배경: 화면을 글자 칸 400 x 134로 나눔 → 칸마다 밝기에 맞는 글자를 찍은 그림 (계속 움직임)
 - 장면: 입장 화면: 안개 낀 숲의 햇살<br>로비: 눈 오는 밤의 방<br>랭킹: 언 호수 위의 오로라
 - 장면 위: 시프봇과 초파리가 서고 돎
-- 이름과 점수: 이름은 녹화용으로 넣은 것, 점수는 녹화한 판의 실제 결과
+- 점수: 녹화한 판의 실제 결과
 - 이 배경: 픽셀 그림(Sixel)을 받는 터미널에서만 나옴
 
 ### E-4. 콤보, 피버, 보너스
@@ -1433,7 +1433,7 @@ fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom g
 - 창이 240칸 x 67줄보다 작음: 게임 대신 지금 몇 칸인지와 글자를 줄이라는 안내 (창을 키우면 바로 이어짐)
 - `make`: 메모리 검사를 켠 빌드를 `build/dev`에 생성 (검사 도구가 없으면 저절로 검사 없이 빌드)
 - 진짜 뇌(기본): `make demo-local`과 `make server`가 처음 실행 때 자료(약 126MB)를 `curl`로 받아 `data/`에 준비, 터미널에서는 진행 막대가 보임 (미리 받으려면 `make brain-data`)<br>파이썬 불필요, 받는 시간 말고는 몇 초
-- 가짜 뇌: `BRAIN=fast`를 붙였거나 자료를 받지 못함 → 규칙으로 만든 가짜 뇌로 실행 ([F-6](#f-6-뇌-자료가-없을-때))
+- 규칙 뇌: `BRAIN=fast`를 붙였거나 자료를 받지 못함 → 규칙으로 움직이는 뇌로 실행 ([F-6](#f-6-뇌-자료가-없을-때))
 - 여러 명이 할 때: 한 사람이 입장 화면에서 <kbd>1</kbd> 방 만들기 후 방 번호를 불러 줌<br>나머지는 <kbd>2</kbd> 방 참가에서 그 번호 입력 ([F-2](#f-2-여러-명이-같이-하기))
 - 명령의 전체 목록: `make help` (`Makefile` 맨 위에도 있음), 서버와 클라이언트의 옵션은 `--help`
 
@@ -1575,13 +1575,13 @@ cd 2026_sysprog && git pull && make release
 
 ### F-6. 뇌 자료가 없을 때
 
-뇌 자료가 없어도 게임은 됩니다.<br>이때는 가짜 뇌로 진행합니다.
+뇌 자료가 없어도 게임은 됩니다.<br>이때는 규칙 뇌로 진행합니다.
 
-- `make demo-local`, `make server`: 자료가 없으면 먼저 받고 진짜 뇌로 시작 (`BRAIN=fast` → 받지 않고 가짜 뇌)
-- 자료를 받지 못했거나 뇌가 뜨지 못함: 서버가 알리고 가짜 뇌로 바꿔 진행
+- `make demo-local`, `make server`: 자료가 없으면 먼저 받고 진짜 뇌로 시작 (`BRAIN=fast` → 받지 않고 규칙 뇌)
+- 자료를 받지 못했거나 뇌가 뜨지 못함: 서버가 알리고 규칙 뇌로 바꿔 진행
 - 진짜 뇌가 아니면 띄우지 않게 하려면: `server --brain-strict`
 - 받는 자료: 저장소에 들어 있지 않음 (`data/`는 올리지 않음)<br>터미널에서 받으면 `curl`의 진행 막대, 뉴런 집단은 한 줄 요약 (집단마다 보려면 `BRAIN_GROUPS_VERBOSE=1`)
-- 자료가 없는 컴퓨터에서 방 만들기: 클라이언트가 자료를 뒤에서 받기 시작 (몇 분 걸림)<br>그 방은 가짜 뇌로 돌고, 다 받은 뒤에 만드는 방부터 진짜 뇌를 씀
+- 자료가 없는 컴퓨터에서 방 만들기: 클라이언트가 자료를 뒤에서 받기 시작 (몇 분 걸림)<br>그 방은 규칙 뇌로 돌고, 다 받은 뒤에 만드는 방부터 진짜 뇌를 씀
 
 ### F-7. 조작 키
 
