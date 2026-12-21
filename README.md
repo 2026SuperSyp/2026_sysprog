@@ -97,13 +97,10 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 <p align="center"><img src="docs/img/fig_input.png" width="900" alt="조작 장치를 직접 읽기. 센서와 장치 → 커널의 소켓과 장치 파일 → 게임의 시선과 키. 에어팟 프로(머리 움직임 센서, 1초에 50번 표본) → 블루투스 L2CAP 소켓(블루투스 라이브러리 없이 커널의 소켓만, socket(AF_BLUETOOTH) setsockopt connect poll recv) → 보스전의 시선(고개를 돌린 만큼), 미니게임의 키(고개로 W A S D). 마우스(리눅스로 부팅한 컴퓨터에서) → 장치 파일 /dev/input/eventN(마우스가 보낸 그대로의 input_event, open ioctl(EVIOCGNAME) read) → 보스전의 시선(가로로 움직인 양), 보스전의 도구(왼쪽 버튼으로 쓰기). 클라이언트의 입력 스레드가 키보드 · 마우스 장치 · 에어팟 소켓을 poll 하나로 같이 지켜봄"></p>
 
-- 에어팟 소켓 열기: `socket(AF_BLUETOOTH, SOCK_SEQPACKET, L2CAP)`, 기다리지 않는 `connect`(`EINPROGRESS`), 열렸는지는 `poll`(`POLLOUT`)로 확인
-- 에어팟 읽기: 입력 스레드가 `recv`로 패킷을 하나씩 읽음
-- 고개로 키 누르기: 고개를 오른쪽·왼쪽으로 돌림, 숙임, 듦 → 키보드와 같은 `D` `A` `S` `W` 키 누름 (키보드와 같은 입력으로 보내므로 서버와 미니게임은 고칠 것이 없음)
-- 마우스 장치 열기: `client --mouse-dev=/dev/input/eventN`, 장치 확인은 `ioctl(EVIOCGNAME)`
-- 마우스 읽기: `read`로 `struct input_event`를 읽어 보스전 시선에 바로 씀 (리눅스로 부팅한 컴퓨터에서 동작)
-- 연결 설정 화면: 입장 화면의 "3 에어팟 연결하기" → `bluetoothctl`을 자식 프로세스로 띄워 찾기와 페어링 (`pipe2` 두 개, `fork`, `dup2`, `execlp`)
-- WSL: 안내 화면에서 <kbd>ENTER</kbd>로 확인했을 때만 윈도우에서 블루투스 어댑터를 넘겨받음, 게임을 끄면 돌려줌
+- 에어팟: 블루투스 L2CAP 소켓을 라이브러리 없이 직접 열어 센서 패킷을 읽음 (`socket` `connect` `poll` `recv`)
+- 고개로 조작: 보스전에서는 시선, 미니게임에서는 <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 키 누름으로 바꿔 보냄 (서버와 미니게임은 고칠 것이 없음)
+- 마우스: 장치 파일 `/dev/input/eventN`을 직접 읽어 보스전 시선으로 씀 (`open` `ioctl` `read`)
+- 연결 설정 화면: `bluetoothctl`을 자식 프로세스로 띄워 찾기와 페어링 (`fork` `pipe2` `dup2` `execlp`)
 
 자세히: [A-8. 에어팟](#a-8-에어팟) (읽는 순서, 설정 화면, WSL에서 어댑터 넘겨받기) · [A-3. 기능별로 쓴 시스템 콜](#a-3-기능별로-쓴-시스템-콜) (마우스 장치)
 
@@ -112,8 +109,6 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 # 어떻게 동작하나
 
 ## 5. 스레드와 소켓: 서버 스레드 8종류, 소켓 네 가지(TCP · UDP · 블루투스 · UNIX)
-
-서버에서는 **게임 마스터 스레드 하나만** 게임 상태를 바꾸고, 다른 스레드는 일어난 일을 이벤트 큐에 넣기만 합니다.<br>소켓은 TCP(게임 접속) · UDP(방 찾기) · 블루투스 L2CAP(에어팟) · UNIX 도메인(소리) 네 가지를 씁니다.
 
 <p align="center"><img src="docs/img/fig_server.png" width="900" alt="서버 안: 게임을 바꾸는 스레드는 하나. 접속 받기(accept4), 접속마다 읽기(recv), 시그널 전담(sigwaitinfo), 서버 찾기(UDP), 관리 명령(FIFO), 뇌 감시(100ms마다)의 스레드 여섯 종류가 이벤트 큐(mutex, eventfd)에 넣고, 게임 마스터가 poll 하나로 큐, 미니게임 파이프, 마감 시각을 본다. 차례대로 보낼 것(로비, 판정, 랭킹)과 최신 화면 한 장(늦은 사람은 최신 것만)을 접속자마다 쓰기 스레드(pthread_cond_wait, send)가 보낸다"></p>
 
@@ -206,36 +201,19 @@ ioctl
 
 <img src="docs/img/screen_lobby.png" align="right" width="40%" alt="로비: 세 사람 모두 준비, R 시작, B 미니게임 건너뛰고 보스전으로, M 소리, 역대 순위">
 
-한 컴퓨터에서 서버, 봇 2명, 나까지 띄워 바로 해 볼 수 있습니다.<br>윈도우에서는 WSL의 우분투에서 같은 명령으로 실행합니다.<br>**명령은 모두 저장소 맨 위 폴더(`2026_sysprog`)에서 칩니다.**<br>프로그램이 `data/`, `build/logs/`, `ui/assets/`, `stages/`를 그 폴더 기준의 상대 경로로 읽습니다.
+한 컴퓨터에서 서버, 봇 2명, 나까지 띄워 바로 해 볼 수 있습니다.<br>윈도우에서는 WSL의 우분투에서 같은 명령으로 실행합니다.<br>**명령은 모두 저장소 맨 위 폴더(`2026_sysprog`)에서 칩니다.**
 
-**빌드**: Ubuntu 24.04(리눅스 · WSL2) + `gcc` + `make` (명령 목록은 `make help`)
-
-```sh
-make                      # 전부 빌드 (메모리 검사를 켠 build/dev)
-```
-
-**실행**
+**빌드**: Ubuntu 24.04(리눅스 · WSL2) + `gcc` + `make`
 
 ```sh
-make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나 (build/dev)
+make              # 전부 빌드
+make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 ```
 
-- 진짜 초파리 뇌: 처음 실행할 때 뇌 자료(약 126MB)를 진행 막대를 보이며 한 번 받고 시작 (`BRAIN=fast`를 붙이면 받지 않고 규칙 뇌로 실행)
-- 빌드 방식: `make`와 `make demo-local`은 메모리 검사(ASan, UBSan)를 켠 `build/dev`, 이 빌드는 `-O1`이고 뇌 계산(`brain/lif.c`)만 `-O2`로 컴파일되어 **진짜 뇌로 50ms 틱을 지킴**<br>`make release`, `make play`, `make demo-local MODE=release`는 검사 없이 최적화한 `build/release`
+- 진짜 초파리 뇌: 처음 실행할 때 뇌 자료(약 126MB)를 한 번 받고 시작 (`BRAIN=fast`를 붙이면 받지 않고 규칙 뇌로 실행)
 - 윈도우: WSL 설치 → 우분투에서 `gcc`, `make`, `git` 설치와 코드 받기 → 같은 명령 ([F-1](#f-1-설치와-실행))
 - 여러 명 (다른 컴퓨터와): 각자 `make release` 뒤 `build/release/client` → 한 명이 <kbd>1</kbd> 방 만들기 → 나머지가 <kbd>2</kbd> 방 참가에 방 번호 입력 ([F-2](#f-2-여러-명이-같이-하기))
-- 게임 창 열기: `make play` → 발표용 빌드를 만들고, WSL의 Windows Terminal이면 글자 크기를 맞춘 전체 화면 창을 새로 열어 게임 실행
-- 옵션 목록: `build/dev/server --help`, `build/dev/client --help` (받는 옵션을 한국어로 한 줄씩)
-
-**사용**
-
-- 입장 화면: <kbd>1</kbd> 방 만들기 · <kbd>2</kbd> 방 참가 · <kbd>3</kbd> 에어팟 연결하기 · <kbd>5</kbd> 지난 랭킹
-- 로비: <kbd>Space</kbd> 준비 · <kbd>R</kbd> 시작(방장) · 어디서나 <kbd>Tab</kbd> 볼 화면 바꾸기(관전, 미니게임의 오른쪽 위 칸은 3초마다 저절로 넘어감)
-- 미니게임: <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 이동 · <kbd>Space</kbd> 쓰기 (에어팟을 연결했으면 고개로도)
-- 보스전 1페이즈 (추격): <kbd>A</kbd> <kbd>D</kbd> 차선 · <kbd>W</kbd>나 <kbd>Space</kbd> 점프 · <kbd>S</kbd> 슬라이드
-- 보스전 2페이즈 (3D 싸움): <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 이동 · <kbd>Shift</kbd>를 누른 채 이동하면 살금살금 · 마우스로 시선 · 클릭이나 <kbd>E</kbd>로 도구 쓰기
-- 일시 정지: 혼자 할 때는 <kbd>ESC</kbd>로 일시 정지/계속 (미니게임, 추격, 3D 싸움)
-- 소리: <kbd>M</kbd> 켜고 끄기
+- 조작: <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 이동 · <kbd>Space</kbd> 쓰기 · 보스전 3D 싸움은 마우스로 시선 (화면마다의 키 전부: [F-7](#f-7-조작-키))
 
 <br clear="right">
 
@@ -250,24 +228,6 @@ make demo-local           # 한 컴퓨터에서 서버 + 봇 2명 + 나 (build/d
 
 - `make test`: **단위 검사 프로그램 45개**(`tests/test_*.c`), 실제 서버와 봇을 띄운 **시나리오 9개**
 - `make test-fail`: **고장 상황 12가지** (프로세스 강제 종료, 접속 끊김, 데몬 등)
-
-아래는 `make test`와 `make syscalls`를 실제로 돌린 출력의 일부입니다(… 는 줄임).
-
-```console
-$ make test
-…
-통과 test_wslbt
-검사 45개 중 45개 통과
-…
-통과 rejoin 전부
-통과 verdict (판정 화면 3001ms)
-
-$ make syscalls
-시스템 콜 64종 (build/dev 의 목적 파일에서 센 값. tests/, tools/ 제외)
-accept4 access alarm bind clock_gettime close close_range connect dup2 eventfd execve fcntl flock 
-fork fstat fsync ftruncate getcwd geteuid getpeername getpid getppid getrandom getrlimit getrusage 
-…
-```
 
 자세히: [B. 자동 검사](#b-자동-검사) (검사마다 상황과 확인하는 결과)
 
