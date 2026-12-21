@@ -1717,25 +1717,26 @@ README 밖의 문서 세 가지입니다.
 
 ## English summary
 
-**Super Syp Party** is the ELEC462 System Programming team project of Team 5: a multiplayer party game that runs entirely in the terminal. Up to three players join one server (later arrivals spectate) and play four 20-second mini-game rounds against a fruit fly driven by a whole-brain simulation (FlyWire v783 wiring data, 138,639 neurons, a leaky integrate-and-fire simulator we wrote ourselves). The four rounds are drawn from six mini-games in a new order every game: Food Pick, Swatter Dodge, Rock Dodge, Web Escape, Boat Escape (co-op) and Flapping Fly. Each player starts with three chances and loses one for every round lost to the fly. Players with chances left after the last round face the boss in two phases: phase 1 is a 30-second chase in which a giant fly runs after the players from behind (players who get bitten lose one of their three hearts for the fight but keep playing), then a spinning wheel picks one of three campus maps and phase 2 is a 3-minute 3D fight against the fly. The game ends with three hidden bonus awards (+20 each) and the ranking.
+**Super Syp Party** is a terminal party game in which up to three players compete against a fruit fly controlled by a simulation of its real brain: the full FlyWire v783 wiring, 138,639 neurons, computed in real time by a simulator we wrote in C. It is the ELEC462 System Programming project of Team 5.
 
-- **C only, no external libraries.** About 62,000 lines of C (gnu11) on Linux system calls and pthreads, about 18,300 of them tests. The game uses 64 distinct system calls (`make syscalls`). `make test` runs 45 unit test programs and 9 scenarios, and `make test-fail` runs 12 failure cases, both under AddressSanitizer and UBSan by default.
-- **Processes.** Each mini-game and the boss chase runs as its own process (`fork`, `execv`, `pipe`, `waitpid`), so a crashed or stuck game voids only that round. The fly brain is a separate process that talks through shared memory (`shm_open`, `mmap`, semaphores, seqlock). A watchdog thread restarts it when it hangs or dies, and switches to a rule-based stand-in brain if it keeps failing.
-- **Threads and sockets.** The server runs 8 kinds of threads. Only the game master changes the game state; the others pass it events through a queue woken by `eventfd`. The client runs five threads (receive, input, draw, terminal output, sound). Sockets: TCP for the game, UDP broadcast to find rooms, Bluetooth L2CAP for AirPods head tracking, and a UNIX domain socket to PulseAudio. A player who drops and comes back within 10 seconds keeps score, chances and seat. The ranking file is crash-safe (`flock`, `fsync`, `rename`), and the server can run as a daemon with a FIFO control channel.
-- **A real-time brain.** Every neuron is updated in 0.1 ms steps, and 50 ms of game time takes 4.5 to 5.2 ms on average (20 ms at most, no late ticks). With the wiring shuffled, the same simulator's fly never moves (`make brain-compare`).
-- **What we added to the published model.** Small spontaneous left/right turning (Boat Escape and the 3D fight only), and random "phantom approaches" from one side in Swatter Dodge and Food Pick, fed through the same sensory path as real objects. Both can be turned off, which leaves the paper's model as is.
-- **Credits.** Music from OpenGameArt.org (CC0 and CC-BY 3.0), voice from Kenney's Voiceover Pack: Fighter (CC0) and the Kokoro-82M speech model (Apache 2.0), fonts Freesentation and Galmuri (SIL OFL 1.1). No public code was copied. The full list is in section G-4.
+A game has four 20-second mini-game rounds against the fly, drawn from six. Players who survive the rounds team up for a two-phase boss fight: a chase, then a 3D battle on a campus map.
+
+- **Plain C on Linux.** About 62,000 lines including about 18,300 lines of tests, 64 distinct system calls, no external libraries.
+- **Processes that fail safely.** Each mini-game runs in its own process and the brain in another, connected by pipes and shared memory. If one crashes or hangs, the server keeps going: the round is voided, or the brain is restarted.
+- **Threads and sockets.** The server runs 8 kinds of threads, and only the game-master thread changes the game state. The game uses TCP, UDP broadcast, Bluetooth L2CAP and UNIX domain sockets.
+- **The brain matters.** 50 ms of game time is computed in about 5 ms on average, with no late ticks. With the wiring shuffled, the fly stops responding (`make brain-compare`).
+- **Head tracking.** AirPods Pro motion data is read straight from a Bluetooth socket and turns the view in the 3D fight.
+
+We added two things to the published brain model: slight spontaneous turning in two modes, and random "phantom" looming stimuli in two mini-games. Both can be switched off. Music, voice and fonts come from open sources listed in [G-4](#g-4-출처와-라이선스); no public code was copied.
 
 ### Quick start
 
-Use Ubuntu 24.04 (WSL2 on Windows works) with `gcc`, `make` and `git`, and run every command from the repository root. The terminal must be at least 240 x 67 cells: go full screen, then press `Ctrl` + `-` to shrink the font.
+On Ubuntu 24.04 (or WSL2 on Windows) with `gcc` and `make`, run these from the repository root in a terminal of at least 240 x 67 cells:
 
 ```sh
-make                      # build everything (dev build with AddressSanitizer and UBSan)
-make test                 # automated tests
-make demo-local           # server + 2 bots + you, on one machine
-make release              # optimised build: build/release/client
-make syscalls             # list the system calls the game really calls
+make              # build
+make demo-local   # play on one machine: server + 2 bots + you
+make test         # automated tests
 ```
 
-The first run of `make demo-local` or `make server` downloads the brain data once (about 126 MB with `curl`). Add `BRAIN=fast` to skip it and play against the rule-based brain. To play on several computers on the same Wi-Fi, everyone runs `build/release/client`: one player picks 1 "방 만들기" (make a room) and reads out the room number, and the others pick 2 "방 참가" (join) and type it.
+The first run downloads the brain data once (about 126 MB). To play on several computers, see [F-2](#f-2-여러-명이-같이-하기).
