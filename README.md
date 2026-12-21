@@ -311,6 +311,9 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 `make syscalls`가 센 **64종** 가운데 코드에서 다른 이름(libc 함수)으로 부르는 것입니다.<br>64종 전체와 분류: 위 요약의 [7. 시스템 콜 64종](#7-시스템-콜-64종과-기능마다-쓴-곳)
 
+<details>
+<summary>커널 이름과 libc 함수 대응표, 스레드와 동기화 함수</summary>
+
 <table>
 <tr><th>분류</th><th>커널 이름</th><th>코드에서 부르는 libc 함수</th></tr>
 <tr><td rowspan="2"><b>프로세스</b></td><td><code>execve</code></td><td><code>execv</code></td></tr>
@@ -331,6 +334,8 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 - **pthread** `pthread_create` `pthread_join` `pthread_detach`, mutex, 조건 변수의 `wait` `timedwait` `signal` `broadcast`
 - **POSIX 세마포어** `sem_init` `sem_post` `sem_clockwait` `sem_getvalue`
 - **seqlock** 원자 연산으로 만듦
+
+</details>
 
 ### A-2. 핵심 기능이 하는 일
 
@@ -568,6 +573,9 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 위에 나온 기능마다 구현한 파일과 함수입니다 (서버, 뇌, 랭킹, 클라이언트, 방, 연출, 규칙, 설정, 에어팟, 보스전, 일시 정지, 소리의 **84개 항목**).
 
+<details>
+<summary>기능마다 구현한 파일과 함수 (84개 항목)</summary>
+
 <table>
 <tr><th width="96">분야</th><th>무엇</th><th>파일과 함수</th><th>검사</th></tr>
 <tr><td rowspan="8" width="96"><b>서버</b></td><td>접속 받기, 접속마다의 읽기와 쓰기</td><td><code>core/server.c</code>의 <code>accept_main</code>, <code>reader_main</code>, <code>writer_main</code></td><td></td></tr>
@@ -655,6 +663,8 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 <tr><td>배경 음악 (합성 곡과 받은 곡)</td><td><code>ui/bgm.c</code>, 곡은 <code>ui/assets/bgm/</code></td><td><code>tests/test_bgm.c</code></td></tr>
 <tr><td>소리를 들어 보는 도구</td><td><code>tools/sound_test.c</code> (<code>make sound-test</code>)</td><td></td></tr>
 </table>
+
+</details>
 
 <p align="right"><a href="#top">↑ 맨 위로</a></p>
 
@@ -917,6 +927,9 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 
 [Shiu 외 2024, Nature 634:210](https://doi.org/10.1038/s41586-024-07763-9) "A Drosophila computational brain model reveals sensorimotor processing"의 식과 상수를 `brain/lif.c`에 C로 직접 구현했습니다.
 
+<details>
+<summary>논문, 우리 구현, 확인과 대처</summary>
+
 **논문**
 
 - 계산: 뇌 전체의 배선 위에서 뉴런을 가장 단순한 모델로 계산
@@ -949,9 +962,14 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 - 논문에 없는 문제: 냄새나 센 짠맛 같은 어떤 자극 → 뇌 전체가 스스로 계속 발화하는 상태에 빠짐
 - 대처: 그 자극은 게임에서 쓰지 않음<br>그래도 폭주가 시작됨 → 틱이 끝나기를 기다리지 않고 5ms 사이의 발화가 3,000번 또는 그 틱의 발화가 10,000번을 넘는 순간 끊고 뇌를 처음 상태로 되돌림 (`lif_run_capped`, 그 틱도 50ms 안에 끝남, brain-notes 2절)
 
+</details>
+
 ### C-8. 인용 3: 행동마다 쓴 뉴런
 
 장면을 "넣는 자극" 열의 감각 뉴런 자극으로 바꿔 넣고, "읽는 뉴런" 열의 뉴런이 발화하는 정도를 읽어 초파리를 움직입니다.
+
+<details>
+<summary>행동마다 넣는 자극, 읽는 뉴런, 근거 연구 표</summary>
 
 | 행동 | 넣는 자극 (감각 뉴런) | 읽는 뉴런 | 근거로 삼은 연구 |
 |---|---|---|---|
@@ -976,6 +994,8 @@ make demo-local   # 한 컴퓨터에서 서버 + 봇 2명 + 나
 | 먹기 | 단맛은 켜고 쓴맛은 끔 | 먹이에 닿음 → 단맛 자극, 발화하면 먹음<br>먹는 중에도 빨리 다가감 → 도약 회로가 먼저 켜짐 |
 | 날면서 피해 꺾기 | LPLC2와 DNp06이 비행 중 회피 회전을 일으킴 | 떠 있는 동안 좌우 발화의 차이만큼 날아가는 방향이 돎 |
 | 내려앉기 | 이 뉴런을 켜면 날던 초파리가 다리 여섯을 뻗고, 끄면 착지가 줄어듦<br>날 때만 반응함 | 날아가는 쪽의 벽을 자극으로 줌, 발화하면 다리를 뻗고 그 벽에 붙음<br>LPLC4를 고른 것은 배선에서 센 결과<br>그 뉴런이 실제로 무엇을 보는지는 확인된 것이 없어서 가정 |
+
+</details>
 
 ### C-9. 인용 4: 몸의 수치와 걸음
 
@@ -1452,6 +1472,9 @@ README 밖의 문서 네 가지입니다.
 
 게임에 넣은 곡, 목소리, 글꼴과 그림 가운데 남이 만든 것의 출처와 라이선스입니다.<br>공개된 코드는 복사하지 않았고, 논문과 뇌 자료의 출처는 [C-5](#c-5-인용한-연구와-쓴-방법)에 있습니다.
 
+<details>
+<summary>배경 음악 · 안내 음성 · 글꼴 · 그 밖에 참고한 것 (곡마다의 출처와 라이선스)</summary>
+
 **배경 음악** 모두 [OpenGameArt.org](https://opengameart.org)에서 받음 (곡마다 받은 파일과 되풀이 구간: `ui/assets/bgm/SOURCE.txt`)
 
 - 입장 화면, 로비: "Summer Sunday" · celestialghost8 · CC0 · <https://opengameart.org/content/summer-sunday>
@@ -1478,6 +1501,8 @@ README 밖의 문서 네 가지입니다.
 
 - 에어팟 통신 규격: 공개 분석 문서의 사실만 참고, 코드는 가져오지 않음: LibrePods의 "AAP Definitions" 문서(<https://github.com/librepods-org/librepods>), MousePods의 문서(<https://github.com/starman-tech/mousepods>) (출처는 `ui/airpods.c`의 맨 위)
 - 경북대 교표와 KNU 워드마크: 학교 UI 안내(en.knu.ac.kr의 Symbols)에 실린 모양과 비율을 식으로 옮겨 3D 싸움의 맵에 그림 (`boss/boss_view_hd.c`의 맵 셋 부분)
+
+</details>
 
 <p align="right"><a href="#top">↑ 맨 위로</a></p>
 
